@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - main
-      - "feature/**"
   pull_request:
     branches:
       - main
@@ -48,8 +47,17 @@ jobs:
             -scheme XMage \
             -configuration Debug \
             -destination 'platform=macOS' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             CODE_SIGNING_ALLOWED=NO \
             build | tee "$RUNNER_TEMP/xmage-build.log"
 
       - name: Run card search filter unit tests
-        run: swift test --package-path . --parallel
+        run: swift test --package-path .
+
+      - name: Upload unsigned macOS app
+        uses: actions/upload-artifact@v7
+        with:
+          name: XMage-macOS-Debug-unsigned
+          path: ${{ runner.temp }}/DerivedData/Build/Products/Debug/XMage.app
+          if-no-files-found: error
+          retention-days: 7
