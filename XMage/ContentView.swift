@@ -110,6 +110,7 @@ struct Card: Identifiable {
   let typeLine: String
   let rulesText: String
   let statsLine: String?
+  let types: [String]
   var printings: [CardPrinting]
 
   var sets: [String] {
@@ -729,6 +730,7 @@ enum CardDatabaseLoader {
           typeLine: typeLine,
           rulesText: rulesText,
           statsLine: statsLine,
+          types: types,
           printings: entry.printings
         )
       }
@@ -1173,6 +1175,14 @@ final class DeckAppModel: ObservableObject {
     @Published var isLoadingCards = true
     @Published var loadError: String?
     @Published var deckName = "Untitled"
+
+    @Published var quantityDrafts: [UUID: String] = [:]
+
+    @Published var searchText = ""
+    @Published var selectedSetFilter = "All Sets"
+    @Published var selectedCardTypes: Set<String> = []
+    @Published var selectedRarities: Set<String> = []
+    @Published var isFullSearchMode = false
 }
 
 
@@ -1262,141 +1272,107 @@ struct DeckBuilderWindowHost: View {
         DeckBuilderView(
             selectedCards: $model.selectedCards,
             deckName: $model.deckName,
+            quantityDrafts: $model.quantityDrafts,
             cards: model.allCards
         )
         .background(InitialWindowSizer())
     }
 }
 
-// MARK: - Initial Window Sizing
+// MARK: - Separate Card Search Window
 
-private struct InitialWindowSizer: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView {
-        WindowSizeView()
-    }
+struct CardSearchWindowHost: View {
+    @ObservedObject var model: DeckAppModel
 
-    func updateNSView(_ nsView: NSView, context: Context) {
+    var body: some View {
+        CardSearchWindowView(model: model)
+            .background(SearchWindowSizer(isExpanded: model.isFullSearchMode))
     }
 }
 
-private final class WindowSizeView: NSView {
-    private var hasResized = false
+private struct SearchWindowSizer: NSViewRepresentable {
+    let isExpanded: Bool
+
+    func makeNSView(context: Context) -> SearchWindowFrameView {
+        SearchWindowFrameView()
+    }
+
+    func updateNSView(_ nsView: SearchWindowFrameView, context: Context) {
+        nsView.setExpanded(isExpanded)
+    }
+}
+
+private final class SearchWindowFrameView: NSView {
+    private var lastExpanded: Bool?
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        applyWindowSize(force: true)
+    }
 
-        guard !hasResized,
-              let window else {
-            return
-        }
+    func setExpanded(_ expanded: Bool) {
+        guard lastExpanded != expanded else { return }
+        lastExpanded = expanded
+        applyWindowSize(force: false)
+    }
 
-        hasResized = true
+    private func applyWindowSize(force: Bool) {
+        guard force || lastExpanded != nil else { return }
 
-        DispatchQueue.main.async {
-            guard let screen = window.screen ?? NSScreen.main else {
+        DispatchQueue.main.async { [weak self] in
+            guard let self,
+                  let window = self.window,
+                  let screen = window.screen ?? NSScreen.main else {
                 return
             }
 
-            window.setFrame(
-                screen.visibleFrame,
-                display: true,
-                animate: false
-            )
+            if self.lastExpanded == true {
+                window.setFrame(screen.visibleFrame, display: true, animate: true)
+            } else {
+                let width: CGFloat = 760
+                let height: CGFloat = 620
+                let frame = NSRect(
+                    x: screen.visibleFrame.midX - width / 2,
+                    y: screen.visibleFrame.midY - height / 2,
+                    width: width,
+                    height: height
+                )
+                window.setFrame(frame, display: true, animate: true)
+            }
         }
     }
 }
 
-// MARK: - Deck Builder
+struct CardSearchWindowView: View {
+    @ObservedObject var model: DeckAppModel
+    @Environment(\.dismiss) private var dismiss
 
-struct DeckBuilderView: View {
+    private let cardTypeOptions = [
+        "Creature",
+        "Instant",
+        "Sorcery",
+        "Artifact",
+        "Enchantment",
+        "Planeswalker",
+        "Land",
+        "Battle",
+        "Tribal",
+        "Kindred"
+    ]
 
-    @Binding var selectedCards: [SelectedCard]
-    @Binding var deckName: String
+    private let rarityOptions = [
+        "Common",
+        "Uncommon",
+        "Rare",
+        "Mythic Rare",
+        "Special"
+    ]
 
-    let cards: [Card]
+    private let resultColumns = [
+        GridItem(.adaptive(minimum: 175, maximum: 220), spacing: 16)
+    ]
 
-  @State private var searchText = ""
-  @State private var selectedSetFilter = "All Sets"
-  @State private var quantityDrafts: [UUID: String] = [:]
-
-  @State private var showingImporter = false
-  @State private var showingExporter = false
-
-  @State private var fileError: String?
-  @State private var importErrorReport: String?
-
-  // MARK: Legality State
-
-  @State private var selectedFormat: MTGFormatOption = .standard
-  @State private var legalityReport: DeckLegalityReport?
-  @State private var isCheckingLegality = false
-  @State private var legalityError: String?
-
-  private let selectedCardTypeOrder = [
-    "Lands",
-    "Creatures",
-    "Planeswalkers",
-    "Battles",
-    "Artifacts",
-    "Enchantments",
-    "Instants",
-    "Sorceries",
-    "Other"
-  ]
-
-  // MARK: Computed Properties
-
-  private var availableSets: [String] {
-
-    Array(
-      Set(cards.flatMap {
-        $0.printings.map(\.setCode)
-      })
-    )
-    .sorted()
-  }
-
-  private var filteredCards: [Card] {
-
-    let trimmed = searchText.trimmingCharacters(
-      in: .whitespacesAndNewlines
-    )
-
-    let matching = cards.filter { card in
-
-      let matchesSet =
-        selectedSetFilter == "All Sets"
-        || card.printings.contains {
-          $0.setCode == selectedSetFilter
-        }
-
-      let matchesName =
-        trimmed.isEmpty
-        || card.name.localizedCaseInsensitiveContains(trimmed)
-
-      return matchesSet && matchesName
-    }
-
-    return Array(
-      matching.prefix(trimmed.isEmpty ? 100 : 150)
-    )
-  }
-
-  private func printingForCurrentSet(
-    _ card: Card
-  ) -> CardPrinting? {
-
-    if selectedSetFilter != "All Sets",
-       let printing = card.printings.first(
-         where: { $0.setCode == selectedSetFilter }
-       ) {
-      return printing
-    }
-
-    return card.printings.first
-  }
-
-  private var totalCards: Int {
+    private var totalCards: Int {  private var totalCards: Int {
     selectedCards.reduce(0) {
       $0 + $1.quantity
     }
@@ -1574,37 +1550,25 @@ struct DeckBuilderView: View {
   private var mainContent: some View {
 
     HStack(alignment: .top, spacing: 16) {
-
-      // Left side: search and selected cards
-
       VStack(alignment: .leading, spacing: 16) {
-
         titleView
-
         fileControls
 
-        VSplitView {
-
-          VStack(alignment: .leading, spacing: 12) {
-            searchBar
-            resultsSection
+        HStack {
+          Button {
+            modelOpenSearchWindow()
+          } label: {
+            Label("Search Cards", systemImage: "magnifyingglass")
           }
-          .frame(minHeight: 220, maxHeight: .infinity)
+          .buttonStyle(.borderedProminent)
 
-          VStack(alignment: .leading, spacing: 12) {
-            selectedSection
-          }
-          .frame(minHeight: 180, maxHeight: .infinity)
+          Spacer()
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-      }
-      .frame(
-        minWidth: 650,
-        maxWidth: .infinity,
-        maxHeight: .infinity
-      )
 
-      // Right side: formats and legality
+        selectedSection
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+      }
+      .frame(minWidth: 650, maxWidth: .infinity, maxHeight: .infinity)
 
       formatPanel
         .frame(width: 285)
@@ -1613,7 +1577,11 @@ struct DeckBuilderView: View {
     .padding(20)
   }
 
-    // MARK: Header
+  private func modelOpenSearchWindow() {
+    openWindow(id: "card-search")
+  }
+
+    // MARK: Header    // MARK: Header
 
     private var titleView: some View {
         HStack {
@@ -1655,141 +1623,7 @@ struct DeckBuilderView: View {
     }
   }
 
-  // MARK: Search
-
-  private var searchBar: some View {
-
-    HStack(spacing: 10) {
-
-      TextField(
-        "Search \(cards.count) cards...",
-        text: $searchText
-      )
-      .textFieldStyle(.roundedBorder)
-      .font(.title3)
-
-      Picker("Set", selection: $selectedSetFilter) {
-
-        Text("All Sets")
-          .tag("All Sets")
-
-        ForEach(availableSets, id: \.self) { setCode in
-          Text(setCode)
-            .tag(setCode)
-        }
-      }
-      .frame(width: 175)
-    }
-  }
-
-  // MARK: Available Cards
-
-  private var resultsSection: some View {
-
-    VStack(alignment: .leading, spacing: 12) {
-
-      HStack {
-
-        Text("Available Cards")
-          .font(.title2)
-          .fontWeight(.semibold)
-
-        Spacer()
-
-        if searchText.isEmpty {
-
-          Text(
-            "Showing first 100 — type to search all \(cards.count)"
-          )
-          .font(.caption)
-          .foregroundStyle(.secondary)
-        }
-      }
-
-      ScrollView {
-
-        LazyVStack(spacing: 8) {
-
-          ForEach(filteredCards) { card in
-            cardResultRow(card)
-          }
-        }
-      }
-      .frame(maxHeight: .infinity)
-    }
-  }
-
-  private func cardResultRow(
-    _ card: Card
-  ) -> some View {
-
-    HStack {
-
-      cardInformation(card)
-        .modifier(
-          CardArtworkHoverModifier(
-            card: card,
-            printing: printingForCurrentSet(card)
-          )
-        )
-
-      Spacer()
-
-      addButton(for: card)
-    }
-    .padding(12)
-    .background(Color.gray.opacity(0.08))
-    .clipShape(RoundedRectangle(cornerRadius: 8))
-  }
-
-  private func cardInformation(
-    _ card: Card
-  ) -> some View {
-
-    VStack(alignment: .leading, spacing: 4) {
-
-      HStack(spacing: 8) {
-
-        Text(card.name)
-          .font(.headline)
-
-        if !card.manaCost.isEmpty {
-          ManaCostView(
-            manaCost: card.manaCost,
-            symbolSize: 17
-          )
-          .foregroundStyle(.secondary)
-        }
-      }
-
-      if !card.typeLine.isEmpty {
-        Text(card.typeLine)
-          .font(.caption)
-          .foregroundStyle(.secondary)
-      }
-
-      Text(card.sets.joined(separator: ", "))
-        .font(.caption2)
-        .foregroundStyle(.secondary)
-        .lineLimit(1)
-    }
-  }
-
-  private func addButton(
-    for card: Card
-  ) -> some View {
-
-    Button {
-      addCard(card)
-    } label: {
-      Image(systemName: "plus.circle.fill")
-        .font(.title2)
-        .foregroundStyle(.green)
-    }
-    .buttonStyle(.plain)
-  }
-
-  // MARK: Selected Cards
+  // MARK: Selected Cards  // MARK: Selected Cards
 
   private var selectedSection: some View {
 
@@ -2032,41 +1866,7 @@ struct DeckBuilderView: View {
     )
   }
 
-  private func addCard(
-    _ card: Card
-  ) {
-
-    guard let defaultPrinting = printingForCurrentSet(card) else {
-      return
-    }
-
-    if let index = selectedCards.firstIndex(
-      where: {
-        $0.card.id == card.id
-          && $0.selectedSet == defaultPrinting.setCode
-          && $0.selectedCardNumber == defaultPrinting.cardNumber
-      }
-    ) {
-
-      selectedCards[index].quantity += 1
-
-      quantityDrafts[selectedCards[index].id] =
-        String(selectedCards[index].quantity)
-
-    } else {
-
-      let newCard = SelectedCard(
-        card: card,
-        quantity: 1,
-        selectedSet: defaultPrinting.setCode,
-        selectedCardNumber: defaultPrinting.cardNumber
-      )
-
-      selectedCards.append(newCard)
-      quantityDrafts[newCard.id] = "1"
-    }
-  }
-
+  private func removeCard(
   private func removeCard(
     _ selectedCard: SelectedCard
   ) {
