@@ -1487,7 +1487,7 @@ struct DeckBuilderView: View {
 
   // MARK: Computed Properties
 
-  private var totalCards: Int {  private var totalCards: Int {
+  private var totalCards: Int {
     selectedCards.reduce(0) {
       $0 + $1.quantity
     }
@@ -1959,7 +1959,7 @@ struct DeckBuilderView: View {
     )
   }
 
-  private func removeCard(  private func removeCard(
+  private func removeCard(
     _ selectedCard: SelectedCard
   ) {
 
