@@ -1674,7 +1674,7 @@ struct DeckBuilderView: View {
     }.padding(20)
   }
 
-    // MARK: Header    // MARK: Header
+    // MARK: Header
 
     private var titleView: some View {
         HStack {
