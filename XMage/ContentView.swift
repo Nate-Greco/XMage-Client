@@ -1307,23 +1307,32 @@ struct CardSearchWindowView: View {
  private let types = ["Creature","Instant","Sorcery","Artifact","Enchantment","Planeswalker","Land","Battle","Tribal","Kindred"]
  private let rarities = ["Common","Uncommon","Rare","Mythic Rare","Special"]
  private let columns = [GridItem(.adaptive(minimum: 175, maximum: 220), spacing: 16)]
- private var sets: [String] { Array(Set(model.allCards.flatMap { $0.printings.map(\.setCode) })).sorted() }
- private func rarity(_ r: String) -> String {
-  switch r.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) {
-  case "common": return "Common"; case "uncommon": return "Uncommon"; case "rare": return "Rare"
-  case "mythic","mythic rare","mythicrare": return "Mythic Rare"
-  case "special","bonus","timeshifted": return "Special"; default: return r.capitalized
-  }
+ private var sets: [String] {
+  Array(Set(model.allCards.flatMap { $0.printings.map(\.setCode) })).sorted()
  }
- private func printings(_ c: Card) -> [CardPrinting] {
-  c.printings.filter { (model.selectedSetFilter == "All Sets" || $0.setCode == model.selectedSetFilter) && (model.selectedRarities.isEmpty || model.selectedRarities.contains(rarity($0.rarity))) }
+ private var searchFilter: CardSearchFilter {
+  CardSearchFilter(
+   query: model.searchText,
+   selectedSet: model.selectedSetFilter == "All Sets" ? nil : model.selectedSetFilter,
+   selectedTypes: model.selectedCardTypes,
+   selectedRarities: model.selectedRarities
+  )
+ }
+ private func printings(_ card: Card) -> [CardPrinting] {
+  let matchedIDs = Set(searchFilter.matchingPrintings(card.printings.map {
+   CardSearchPrinting(setCode: $0.setCode, cardNumber: $0.cardNumber, rarity: $0.rarity)
+  }).map { "\($0.setCode):\($0.cardNumber)" })
+  return card.printings.filter { matchedIDs.contains("\($0.setCode):\($0.cardNumber)") }
  }
  private var results: [Card] {
-  let q = model.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-  return model.allCards.filter { c in
-   (q.isEmpty || c.name.localizedCaseInsensitiveContains(q))
-   && (model.selectedCardTypes.isEmpty || c.types.contains { t in model.selectedCardTypes.contains { $0.caseInsensitiveCompare(t) == .orderedSame } })
-   && !printings(c).isEmpty
+  model.allCards.filter { card in
+   searchFilter.matchesCard(
+    name: card.name,
+    types: card.types,
+    printings: card.printings.map {
+     CardSearchPrinting(setCode: $0.setCode, cardNumber: $0.cardNumber, rarity: $0.rarity)
+    }
+   )
   }
  }
  private func typeBinding(_ t: String) -> Binding<Bool> {
@@ -1371,7 +1380,7 @@ struct CardSearchWindowView: View {
     VStack(alignment:.leading,spacing:4) {
      HStack { Text(c.name).font(.headline).foregroundStyle(.primary); if !c.manaCost.isEmpty { ManaCostView(manaCost:c.manaCost,symbolSize:15) } }
      Text(c.typeLine).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-     if let p=printings(c).first { Text("\(p.setCode) • \(rarity(p.rarity))").font(.caption2).foregroundStyle(.secondary) }
+     if let p=printings(c).first { Text("\(p.setCode) • \(CardSearchFilter.normalizedRarity(p.rarity))").font(.caption2).foregroundStyle(.secondary) }
     }
     Spacer(); Image(systemName:"plus.circle.fill").font(.title2).foregroundStyle(.green)
    }.padding(10).frame(maxWidth:.infinity,alignment:.leading).background(Color.gray.opacity:0.09).clipShape(RoundedRectangle(cornerRadius:8))
