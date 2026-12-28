@@ -77,8 +77,8 @@ final class CardSearchFilterTests: XCTestCase {
     func testTypeAndPrintingFiltersCombineWithNameSearch() {
         let filter = CardSearchFilter(
             query: "mage",
-            selectedTypes: ["Creature"],
             selectedSet: "M21",
+            selectedTypes: ["Creature"],
             selectedRarities: ["Rare"]
         )
 
