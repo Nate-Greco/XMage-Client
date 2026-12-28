@@ -1374,40 +1374,131 @@ struct CardSearchWindowView: View {
    HStack { Text("Click a result to add one copy.").font(.caption).foregroundStyle(.secondary); Spacer(); Text("Press Return for full artwork").font(.caption).foregroundStyle(.secondary) }.padding(.horizontal,16).padding(.bottom,12)
   }
  }
- private func quickRow(_ c: Card) -> some View {
-  Button { add(c) } label: {
-   HStack {
-    VStack(alignment:.leading,spacing:4) {
-     HStack { Text(c.name).font(.headline).foregroundStyle(.primary); if !c.manaCost.isEmpty { ManaCostView(manaCost:c.manaCost,symbolSize:15) } }
-     Text(c.typeLine).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-     if let p=printings(c).first { Text("\(p.setCode) • \(CardSearchFilter.normalizedRarity(p.rarity))").font(.caption2).foregroundStyle(.secondary) }
+ private func quickRow(_ card: Card) -> some View {
+  Button {
+   add(card)
+  } label: {
+   HStack(spacing: 12) {
+    VStack(alignment: .leading, spacing: 4) {
+     HStack(spacing: 8) {
+      Text(card.name)
+       .font(.headline)
+       .foregroundStyle(.primary)
+
+      if !card.manaCost.isEmpty {
+       ManaCostView(manaCost: card.manaCost, symbolSize: 15)
+      }
+     }
+
+     Text(card.typeLine)
+      .font(.caption)
+      .foregroundStyle(.secondary)
+      .lineLimit(1)
+
+     if let printing = printings(card).first {
+      Text("\(printing.setCode) • \(CardSearchFilter.normalizedRarity(printing.rarity))")
+       .font(.caption2)
+       .foregroundStyle(.secondary)
+     }
     }
-    Spacer(); Image(systemName:"plus.circle.fill").font(.title2).foregroundStyle(.green)
-   }.padding(10).frame(maxWidth:.infinity,alignment:.leading).background(Color.gray.opacity:0.09).clipShape(RoundedRectangle(cornerRadius:8))
-  }.buttonStyle(.plain)
+
+    Spacer()
+
+    Image(systemName: "plus.circle.fill")
+     .font(.title2)
+     .foregroundStyle(.green)
+   }
+   .padding(10)
+   .frame(maxWidth: .infinity, alignment: .leading)
+   .background(Color.gray.opacity(0.09))
+   .clipShape(RoundedRectangle(cornerRadius: 8))
+   .contentShape(Rectangle())
+  }
+  .buttonStyle(.plain)
  }
+
  private var fullResults: some View {
   VStack(alignment:.leading,spacing:10) {
    HStack { Text("Search Results").font(.title2.weight(.semibold)); Spacer(); Text("\(results.count) cards").font(.caption).foregroundStyle(.secondary) }.padding(.horizontal,16).padding(.top,12)
    ScrollView { LazyVGrid(columns:columns,alignment:.leading,spacing:16) { ForEach(results) { c in artworkCard(c) } }.padding(16) }
   }
  }
- private func artworkCard(_ c: Card) -> some View {
-  let p=printings(c).first
-  let url=p.flatMap { CardArtworkResolver.imageURL(cardName:c.name,setCode:$0.setCode,cardNumber:$0.cardNumber) }
-  return Button { add(c) } label: {
-   VStack(alignment:.leading,spacing:7) {
-    if let url,let image=NSImage(contentsOf:url) {
-     Image(nsImage:image).resizable().interpolation(.high).aspectRatio(contentMode:.fit).frame(maxWidth:.infinity).clipShape(RoundedRectangle(cornerRadius:8))
+ private func artworkCard(_ card: Card) -> some View {
+  let printing = printings(card).first
+  let imageURL = printing.flatMap { selectedPrinting in
+   CardArtworkResolver.imageURL(
+    cardName: card.name,
+    setCode: selectedPrinting.setCode,
+    cardNumber: selectedPrinting.cardNumber
+   )
+  }
+
+  return Button {
+   add(card)
+  } label: {
+   VStack(alignment: .leading, spacing: 7) {
+    if let imageURL, let image = NSImage(contentsOf: imageURL) {
+     Image(nsImage: image)
+      .resizable()
+      .interpolation(.high)
+      .aspectRatio(contentMode: .fit)
+      .frame(maxWidth: .infinity)
+      .clipShape(RoundedRectangle(cornerRadius: 8))
     } else {
-     ZStack { RoundedRectangle(cornerRadius:8).fill(Color.gray.opacity:0.15); VStack { Image(systemName:"rectangle.portrait").font(.largeTitle); Text(c.name).font(.headline).multilineTextAlignment(.center); Text("Artwork unavailable").font(.caption).foregroundStyle(.secondary) }.padding(12) }.aspectRatio(5.0/7.0,contentMode:.fit)
+     ZStack {
+      RoundedRectangle(cornerRadius: 8)
+       .fill(Color.gray.opacity(0.15))
+
+      VStack(spacing: 8) {
+       Image(systemName: "rectangle.portrait")
+        .font(.largeTitle)
+
+       Text(card.name)
+        .font(.headline)
+        .multilineTextAlignment(.center)
+
+       Text("Artwork unavailable")
+        .font(.caption)
+        .foregroundStyle(.secondary)
+      }
+      .padding(12)
+     }
+     .aspectRatio(5.0 / 7.0, contentMode: .fit)
     }
-    Text(c.name).font(.headline).lineLimit(2).foregroundStyle(.primary)
-    HStack { if !c.manaCost.isEmpty { ManaCostView(manaCost:c.manaCost,symbolSize:13) }; Spacer(); if let p { Text(rarity(p.rarity)).font(.caption2).foregroundStyle(.secondary) } }
-    Text(c.typeLine).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
-   }.padding(9).frame(maxWidth:.infinity,alignment:.leading).background(Color.gray.opacity(0.08)).clipShape(RoundedRectangle(cornerRadius:10))
-  }.buttonStyle(.plain)
+
+    Text(card.name)
+     .font(.headline)
+     .lineLimit(2)
+     .foregroundStyle(.primary)
+
+    HStack {
+     if !card.manaCost.isEmpty {
+      ManaCostView(manaCost: card.manaCost, symbolSize: 13)
+     }
+
+     Spacer()
+
+     if let printing {
+      Text(CardSearchFilter.normalizedRarity(printing.rarity))
+       .font(.caption2)
+       .foregroundStyle(.secondary)
+     }
+    }
+
+    Text(card.typeLine)
+     .font(.caption2)
+     .foregroundStyle(.secondary)
+     .lineLimit(2)
+   }
+   .padding(9)
+   .frame(maxWidth: .infinity, alignment: .leading)
+   .background(Color.gray.opacity(0.08))
+   .clipShape(RoundedRectangle(cornerRadius: 10))
+   .contentShape(Rectangle())
+  }
+  .buttonStyle(.plain)
  }
+
  private func add(_ c: Card) {
   guard let p=printings(c).first else { return }
   if let i=model.selectedCards.firstIndex(where:{$0.card.id==c.id && $0.selectedSet==p.setCode && $0.selectedCardNumber==p.cardNumber}) {
