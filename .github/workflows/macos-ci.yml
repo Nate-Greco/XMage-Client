@@ -27,9 +27,16 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v7
 
-      - name: Verify Xcode toolchain
+      - name: Select and verify Xcode 27.3
         run: |
           set -euo pipefail
+          XCODE_APP="/Applications/Xcode_27.3.app"
+          if [ ! -d "$XCODE_APP" ]; then
+            echo "::error::Xcode 27.3 was not found on this runner."
+            ls -1 /Applications | grep '^Xcode' || true
+            exit 1
+          fi
+          sudo xcode-select --switch "$XCODE_APP"
           xcodebuild -version
           xcodebuild -list -project XMage.xcodeproj
 
