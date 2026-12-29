@@ -70,6 +70,22 @@ enum CardPrintingVisibility {
 
         return canonicalImageURL
     }
+
+    /// A canonical card image must outrank artwork returned by a potentially
+    /// mismatched printing lookup. Other cards retain their verified URL first.
+    static func preferredImageURL(
+        cardName: String,
+        setCode: String,
+        cardNumber: String,
+        verifiedURL: URL?,
+        fallbackURL: URL?
+    ) -> URL? {
+        imageURL(
+            cardName: cardName,
+            setCode: setCode,
+            cardNumber: cardNumber
+        ) ?? verifiedURL ?? fallbackURL
+    }
 }
 
 struct CardSearchFilter {

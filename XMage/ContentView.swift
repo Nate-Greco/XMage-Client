@@ -460,8 +460,18 @@ struct SelectedCard: Identifiable {
     self.fileReference = canonicalPrinting != nil
       ? "\(finalSet):\(finalNumber)"
       : (fileReference ?? "\(finalSet):\(finalNumber)")
-    self.verifiedArtworkURL = verifiedArtworkURL
-    self.requiresVerifiedArtwork = requiresVerifiedArtwork
+    self.verifiedArtworkURL = CardPrintingVisibility.preferredImageURL(
+      cardName: card.name,
+      setCode: finalSet,
+      cardNumber: finalNumber,
+      verifiedURL: verifiedArtworkURL,
+      fallbackURL: nil
+    )
+    self.requiresVerifiedArtwork = CardPrintingVisibility.imageURL(
+      cardName: card.name,
+      setCode: finalSet,
+      cardNumber: finalNumber
+    ) == nil && requiresVerifiedArtwork
   }
 }
 
@@ -1575,30 +1585,32 @@ struct CardArtworkPreview: View {
     )
   }
 
+  private var preferredArtworkURL: URL? {
+    guard let setCode, let cardNumber else {
+      return remoteImageURL ?? imageURL
+    }
+
+    return CardPrintingVisibility.preferredImageURL(
+      cardName: card.name,
+      setCode: setCode,
+      cardNumber: cardNumber,
+      verifiedURL: remoteImageURL,
+      fallbackURL: imageURL
+    )
+  }
+
   var body: some View {
 
     VStack(spacing: 10) {
 
-      if let printingID {
-        if let remoteImageURL {
-          RemoteCardArtwork(
-            url: remoteImageURL,
-            printingID: printingID,
-            width: 260,
-            height: 365
-          )
-          .clipShape(RoundedRectangle(cornerRadius: 10))
-        } else if let imageURL {
-          RemoteCardArtwork(
-            url: imageURL,
-            printingID: printingID,
-            width: 260,
-            height: 365
-          )
-          .clipShape(RoundedRectangle(cornerRadius: 10))
-        } else {
-          textCardPreview
-        }
+      if let printingID, let preferredArtworkURL {
+        RemoteCardArtwork(
+          url: preferredArtworkURL,
+          printingID: printingID,
+          width: 260,
+          height: 365
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 10))
       } else {
         textCardPreview
       }
@@ -3433,15 +3445,18 @@ struct DeckBuilderView: View {
   }
 
   private func deckArtwork(for selectedCard: SelectedCard) -> some View {
-    Group {
-      if let remoteURL = selectedCard.verifiedArtworkURL {
-        RemoteCardArtwork(
-          url: remoteURL,
-          printingID: deckPrintingID(for: selectedCard),
-          priority: .activeDeck
-        )
-      } else if !selectedCard.requiresVerifiedArtwork,
-                let imageURL = deckArtworkURL(for: selectedCard) {
+    let imageURL = CardPrintingVisibility.preferredImageURL(
+      cardName: selectedCard.card.name,
+      setCode: selectedCard.selectedSet,
+      cardNumber: selectedCard.selectedCardNumber,
+      verifiedURL: selectedCard.verifiedArtworkURL,
+      fallbackURL: selectedCard.requiresVerifiedArtwork
+        ? nil
+        : deckArtworkURL(for: selectedCard)
+    )
+
+    return Group {
+      if let imageURL {
         RemoteCardArtwork(
           url: imageURL,
           printingID: deckPrintingID(for: selectedCard),
@@ -4067,6 +4082,18 @@ struct DeckBuilderView: View {
     selectedCards[index].selectedCardNumber = printing.cardNumber
     selectedCards[index].fileReference =
       "\(printing.setCode):\(printing.cardNumber)"
+    if let canonicalImageURL = CardPrintingVisibility.imageURL(
+      cardName: selectedCard.card.name,
+      setCode: printing.setCode,
+      cardNumber: printing.cardNumber
+    ) {
+      // Do not let the Scryfall collection verifier replace the known-good
+      // image for this canonical printing.
+      selectedCards[index].verifiedArtworkURL = canonicalImageURL
+      selectedCards[index].requiresVerifiedArtwork = false
+      return
+    }
+
     selectedCards[index].verifiedArtworkURL = nil
     selectedCards[index].requiresVerifiedArtwork = true
 
@@ -4668,6 +4695,18 @@ struct DeckBuilderView: View {
     var artworkVerificationWarnings: [String] = []
 
     for index in importedCards.indices {
+      if let canonicalImageURL = CardPrintingVisibility.imageURL(
+        cardName: importedCards[index].card.name,
+        setCode: importedCards[index].selectedSet,
+        cardNumber: importedCards[index].selectedCardNumber
+      ) {
+        // Canonical artwork wins even if the printing lookup returns a stale
+        // or mismatched Scryfall image URI.
+        importedCards[index].verifiedArtworkURL = canonicalImageURL
+        importedCards[index].requiresVerifiedArtwork = false
+        continue
+      }
+
       guard let verification = printingVerifications[importedCards[index].id] else {
         artworkVerificationWarnings.append(importedCards[index].card.name)
         continue
