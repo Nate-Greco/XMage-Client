@@ -4,7 +4,7 @@
 //! that the checked-in corpus exactly matches the selected JDK's output.
 
 use xmage_java_ser::{
-    decode_stream, encode_stream, CustomData, DecodeLimits, FieldValue, ValueNode,
+    CustomData, DecodeLimits, FieldValue, ValueNode, decode_stream, encode_stream,
 };
 
 const GOLDEN_FIXTURES: &str = include_str!("data/golden.hex");
