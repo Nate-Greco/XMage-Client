@@ -254,3 +254,28 @@ state invalidates the socket.
 
 A passing parser test is not a live-server compatibility claim. Cargo compilation,
 Swift FFI integration and live-server interoperability are reported separately.
+
+
+## Callback-first user session startup
+
+`MageServerRpcSession::login_user_with_callback_transport` matches the
+stock XMage client startup order on an already-established primary RPC socket:
+
+1. Validate that the callback client's session ID matches
+   `UserLoginRequest.player_session_id`.
+2. Open the Bisocket control channel, register the CALLBACK listener, and send
+   the empty CALLBACK stream-open request.
+3. Process control commands until CREATE_CALLBACK_SOCKET arrives, then open and
+   handshake the action-4 callback socket.
+4. Adopt the callback client's Remoting session ID for the subsequent
+   MageServer calls.
+5. Run `connectUser`, fetch and validate `ServerState`, and send the typed
+   `UserData` preferences through `connectSetUserData`.
+
+If the login sequence fails after callback setup, the session attempts
+server-side listener removal, shuts down the local Bisocket sockets, and
+restores the previous primary RPC session ID. `UserSessionStartError` records
+the failed stage and any secondary cleanup error. A successful
+`ConnectedUserSession` returns the callback transport, registration
+responses, and typed login result. Lease renewal timing remains caller-owned;
+this entry point does not spawn a background task.
