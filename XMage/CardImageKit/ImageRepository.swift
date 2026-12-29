@@ -17,6 +17,7 @@ public protocol CardImageRepository: Sendable {
     func prefetch(_ requests: [ImageRequest], priority: ImagePriority) async
     func setOffline(_ request: ImageRequest, enabled: Bool) async throws
     func availability(for request: ImageRequest) async -> ImageAvailability
+    func setPolicy(_ policy: ImageNetworkPolicy) async
 }
 
 public actor DefaultCardImageRepository: CardImageRepository {
@@ -30,7 +31,8 @@ public actor DefaultCardImageRepository: CardImageRepository {
     private let diskStore: any ImageDiskStore
     private let processor: any ImageProcessor
     private let maximumConcurrentPrefetches: Int
-    private var inFlight: [ImageSourceID: InFlight] = [:]
+    private var inFlight: [String: InFlight] = [:]
+    private var policy: ImageNetworkPolicy = .preset(for: .automatic)
 
     public init(
         resolver: ImageResolver,
@@ -50,7 +52,7 @@ public actor DefaultCardImageRepository: CardImageRepository {
         for request: ImageRequest,
         priority: ImagePriority = .browserVisible
     ) async throws -> StoredImage {
-        let candidates = try await resolver.candidates(for: request)
+        let candidates = try await resolver.candidates(for: request, policy: policy)
 
         // Prefer a locally cached candidate, even if a different remote rendition
         // would normally rank higher. This prevents an avoidable network fetch.
@@ -65,10 +67,11 @@ public actor DefaultCardImageRepository: CardImageRepository {
 
         guard let candidate = candidates.first else { throw CardImageError.emptyCandidates }
         let sourceID = candidate.id
+        let flightKey = sourceID.rawValue + "|" + candidate.url.absoluteString
         let task: Task<StoredImage, Error>
         let token: UUID
 
-        if let current = inFlight[sourceID] {
+        if let current = inFlight[flightKey] {
             task = current.task
             token = current.token
         } else {
@@ -85,13 +88,13 @@ public actor DefaultCardImageRepository: CardImageRepository {
                 )
             }
             task = newTask
-            inFlight[sourceID] = InFlight(token: token, task: newTask)
+            inFlight[flightKey] = InFlight(token: token, task: newTask)
         }
 
         do {
             let original = try await task.value
-            if inFlight[sourceID]?.token == token {
-                inFlight[sourceID] = nil
+            if inFlight[flightKey]?.token == token {
+                inFlight[flightKey] = nil
             }
             return try await processor.prepare(original, for: request)
         } catch {
@@ -106,7 +109,7 @@ public actor DefaultCardImageRepository: CardImageRepository {
         _ requests: [ImageRequest],
         priority: ImagePriority = .prefetch
     ) async {
-        guard !requests.isEmpty else { return }
+        guard !requests.isEmpty, policy.allowsPrefetching || priority == .bulk else { return }
         // Bound task creation as well as network concurrency. A huge prefetch list
         // should not create tens of thousands of waiting tasks at once.
         for start in stride(from: 0, to: requests.count, by: maximumConcurrentPrefetches) {
@@ -128,6 +131,10 @@ public actor DefaultCardImageRepository: CardImageRepository {
         try await diskStore.setPinned(enabled, sourceID: candidate.id)
     }
 
+    public func setPolicy(_ policy: ImageNetworkPolicy) async {
+        self.policy = policy
+    }
+
     public func availability(for request: ImageRequest) async -> ImageAvailability {
         do {
             let candidates = try await resolver.candidates(for: request)
@@ -138,7 +145,7 @@ public actor DefaultCardImageRepository: CardImageRepository {
                 ) {
                     return .available(image)
                 }
-                if inFlight[candidate.id] != nil { return .downloading }
+                if inFlight[candidate.id.rawValue + "|" + candidate.url.absoluteString] != nil { return .downloading }
             }
             return .notDownloaded
         } catch {
