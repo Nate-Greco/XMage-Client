@@ -9,6 +9,7 @@ pub mod callback_decode;
 pub mod callback_dispatch;
 pub mod callback_order;
 pub mod callback_transport;
+pub mod runtime;
 pub mod session;
 
 pub use callback::CallbackEnvelope;
@@ -24,6 +25,12 @@ pub use callback_order::{
 pub use callback_transport::{
     CallbackLeaseSchedule, CallbackTransport, CallbackTransportConfig, CallbackTransportError,
     CallbackTransportPoll,
+};
+pub use runtime::{
+    LeaseRenewalEvent, RpcCallHandle, RuntimeRpcFailureClass, SessionRuntime,
+    SessionRuntimeConfig, SessionRuntimeError, SessionRuntimeLifecycle, SessionRuntimePoll,
+    SessionRuntimeShutdownError, SessionRuntimeShutdownIssue, SessionRuntimeStartError,
+    classify_rpc_failure,
 };
 pub use xmage_java_ser as java_serialization;
 pub use xmage_jboss_remoting as jboss_remoting;
