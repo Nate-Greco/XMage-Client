@@ -27,10 +27,9 @@ pub use callback_transport::{
     CallbackTransportPoll,
 };
 pub use runtime::{
-    LeaseRenewalEvent, RpcCallHandle, RuntimeRpcFailureClass, SessionRuntime,
-    SessionRuntimeConfig, SessionRuntimeError, SessionRuntimeLifecycle, SessionRuntimePoll,
-    SessionRuntimeShutdownError, SessionRuntimeShutdownIssue, SessionRuntimeStartError,
-    classify_rpc_failure,
+    LeaseRenewalEvent, RpcCallHandle, RuntimeRpcFailureClass, SessionRuntime, SessionRuntimeConfig,
+    SessionRuntimeError, SessionRuntimeLifecycle, SessionRuntimePoll, SessionRuntimeShutdownError,
+    SessionRuntimeShutdownIssue, SessionRuntimeStartError, classify_rpc_failure,
 };
 pub use xmage_java_ser as java_serialization;
 pub use xmage_jboss_remoting as jboss_remoting;

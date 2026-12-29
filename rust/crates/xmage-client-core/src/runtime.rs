@@ -11,9 +11,7 @@
 //! when server-side cleanup is required.
 
 use std::io;
-use std::sync::mpsc::{
-    self, Receiver, SyncSender, TryRecvError, TrySendError,
-};
+use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -100,13 +98,11 @@ pub enum RuntimeRpcFailureClass {
 pub fn classify_rpc_failure(error: &RpcError) -> RuntimeRpcFailureClass {
     match error {
         RpcError::ServerClosed => RuntimeRpcFailureClass::ReconnectRequired,
-        RpcError::Connection(ConnectionError::Closed) => {
-            RuntimeRpcFailureClass::ReconnectRequired
-        }
+        RpcError::Connection(ConnectionError::Closed) => RuntimeRpcFailureClass::ReconnectRequired,
         RpcError::Connection(ConnectionError::Io(error)) => match error.kind() {
-            io::ErrorKind::TimedOut
-            | io::ErrorKind::WouldBlock
-            | io::ErrorKind::Interrupted => RuntimeRpcFailureClass::Transient,
+            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted => {
+                RuntimeRpcFailureClass::Transient
+            }
             io::ErrorKind::ConnectionReset
             | io::ErrorKind::ConnectionAborted
             | io::ErrorKind::BrokenPipe
@@ -252,7 +248,9 @@ pub struct RpcCallHandle {
 }
 
 impl RpcCallHandle {
-    pub fn try_complete(&self) -> Result<Option<Result<RpcResponse, RpcError>>, SessionRuntimeError> {
+    pub fn try_complete(
+        &self,
+    ) -> Result<Option<Result<RpcResponse, RpcError>>, SessionRuntimeError> {
         match self.receiver.try_recv() {
             Ok(result) => Ok(Some(result)),
             Err(TryRecvError::Empty) => Ok(None),
@@ -306,10 +304,7 @@ enum RpcCommand {
     },
 }
 
-fn server_response_result(
-    operation: &'static str,
-    response: RpcResponse,
-) -> Result<(), RpcError> {
+fn server_response_result(operation: &'static str, response: RpcResponse) -> Result<(), RpcError> {
     if response.is_exception() {
         Err(RpcError::ServerException {
             operation,
@@ -320,10 +315,7 @@ fn server_response_result(
     }
 }
 
-fn run_rpc_worker(
-    mut session: MageServerRpcSession,
-    commands: Receiver<RpcCommand>,
-) {
+fn run_rpc_worker(mut session: MageServerRpcSession, commands: Receiver<RpcCommand>) {
     while let Ok(command) = commands.recv() {
         match command {
             RpcCommand::Call {
@@ -384,12 +376,12 @@ fn run_rpc_worker(
                 let _ = reply.send(result);
             }
             RpcCommand::DisconnectLease { lease, reply } => {
-                let result = session
-                    .disconnect_callback_lease(&lease)
-                    .and_then(|(holder, lease_response)| {
+                let result = session.disconnect_callback_lease(&lease).and_then(
+                    |(holder, lease_response)| {
                         server_response_result("ClientHolder disconnect", holder)?;
                         server_response_result("$DISCONNECT$", lease_response)
-                    });
+                    },
+                );
                 let _ = reply.send(result);
             }
             RpcCommand::Close { reply } => {
@@ -461,7 +453,11 @@ impl SessionRuntime {
     }
 
     pub fn login(&self) -> &crate::session::UserLoginResult {
-        &self.connected.as_ref().expect("runtime owns connected session").login
+        &self
+            .connected
+            .as_ref()
+            .expect("runtime owns connected session")
+            .login
     }
 
     pub fn callback_registration(&self) -> &CallbackTransportRegistration {
@@ -473,7 +469,11 @@ impl SessionRuntime {
     }
 
     pub fn callback_transport(&self) -> &crate::callback_transport::CallbackTransport {
-        &self.connected.as_ref().expect("runtime owns connected session").callback_transport
+        &self
+            .connected
+            .as_ref()
+            .expect("runtime owns connected session")
+            .callback_transport
     }
 
     pub fn queued_callbacks(&self) -> usize {
@@ -552,7 +552,10 @@ impl SessionRuntime {
         }
 
         let callback_result = {
-            let connected = self.connected.as_mut().expect("runtime owns connected session");
+            let connected = self
+                .connected
+                .as_mut()
+                .expect("runtime owns connected session");
             connected.callback_transport.poll_once()
         };
         match callback_result {
@@ -604,7 +607,11 @@ impl SessionRuntime {
         self.wait_for_renewal_during_recovery()?;
 
         let (listener_id, callback_session_id, callback_host, callback_port, registered) = {
-            let transport = &self.connected.as_ref().expect("runtime owns connected session").callback_transport;
+            let transport = &self
+                .connected
+                .as_ref()
+                .expect("runtime owns connected session")
+                .callback_transport;
             (
                 transport.listener_id().to_owned(),
                 transport.callback_session_id().to_owned(),
@@ -668,15 +675,15 @@ impl SessionRuntime {
         }
 
         let listener_to_remove = self.connected.as_ref().and_then(|connected| {
-            connected
-                .callback_transport
-                .listener_registered()
-                .then(|| {
-                    (
-                        connected.callback_transport.listener_id().to_owned(),
-                        connected.callback_transport.callback_session_id().to_owned(),
-                    )
-                })
+            connected.callback_transport.listener_registered().then(|| {
+                (
+                    connected.callback_transport.listener_id().to_owned(),
+                    connected
+                        .callback_transport
+                        .callback_session_id()
+                        .to_owned(),
+                )
+            })
         });
         if let Some((listener_id, callback_session_id)) = listener_to_remove {
             if let Err(message) = self.wait_unit_command(|reply| RpcCommand::RemoveListener {
@@ -698,10 +705,9 @@ impl SessionRuntime {
         }
 
         let lease = self.lease.clone();
-        if let Err(message) = self.wait_unit_command(|reply| RpcCommand::DisconnectLease {
-            lease,
-            reply,
-        }) {
+        if let Err(message) =
+            self.wait_unit_command(|reply| RpcCommand::DisconnectLease { lease, reply })
+        {
             issues.push(SessionRuntimeShutdownIssue {
                 operation: "disconnect callback lease",
                 message,
@@ -975,8 +981,10 @@ fn callback_error_needs_recovery(error: &CallbackTransportError) -> bool {
             BisocketError::InvalidListenerIdLength(_) | BisocketError::UnexpectedCommand(_),
         )
         | CallbackTransportError::CallbackPoll(
-            CallbackPollError::Receive(CallbackReceiveError::Decode(_) | CallbackReceiveError::Wire(_))
-                | CallbackPollError::Dispatch(_),
+            CallbackPollError::Receive(
+                CallbackReceiveError::Decode(_) | CallbackReceiveError::Wire(_),
+            )
+            | CallbackPollError::Dispatch(_),
         ) => false,
     }
 }
@@ -995,7 +1003,11 @@ pub struct SessionRuntimeShutdownError {
 
 impl std::fmt::Display for SessionRuntimeShutdownError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "session shutdown had {} failure(s)", self.issues.len())?;
+        write!(
+            formatter,
+            "session shutdown had {} failure(s)",
+            self.issues.len()
+        )?;
         for issue in &self.issues {
             write!(formatter, "; {}: {}", issue.operation, issue.message)?;
         }
@@ -1032,9 +1044,10 @@ mod tests {
 
     #[test]
     fn primary_rpc_failures_are_classified_without_unsafe_replay() {
-        let transient = RpcError::Connection(ConnectionError::Io(
-            io::Error::new(io::ErrorKind::TimedOut, "test timeout"),
-        ));
+        let transient = RpcError::Connection(ConnectionError::Io(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "test timeout",
+        )));
         assert_eq!(
             classify_rpc_failure(&transient),
             RuntimeRpcFailureClass::Transient
