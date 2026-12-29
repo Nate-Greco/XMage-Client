@@ -236,7 +236,7 @@ mod tests {
         ));
     }
 
-[test]
+    #[test]
     fn decodes_xmage_remoting_2_2_message_prefix() {
         let bytes = [
             0xac, 0xed, 0x00, 0x05, // ObjectOutputStream header
