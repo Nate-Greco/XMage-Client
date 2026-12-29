@@ -4611,18 +4611,6 @@ struct DeckBuilderView: View {
         }
       }
 
-      // Preserve the exact DCK printing reference until Scryfall verifies it.
-      // Falling back to a different database printing here can hide a bad
-      // set/collector-number pair before the identity check runs.
-      let matchedPrinting = cardNumber == nil
-        ? matchingCard.printings.first(where: {
-            $0.setCode.caseInsensitiveCompare(setCode) == .orderedSame
-          }) ?? matchingCard.printings.first
-        : nil
-
-      let displaySet = setCode
-      let displayNumber = cardNumber ?? matchedPrinting?.cardNumber ?? "1"
-
       var setCode = parsed.setCode
       var cardNumber = parsed.cardNumber
       var rawReference = parsed.rawReference
@@ -4642,6 +4630,16 @@ struct DeckBuilderView: View {
         cardNumber = canonicalPrinting.cardNumber
         rawReference = canonicalReference
       }
+
+      // Resolve an unspecified number from the filtered printing list only.
+      let matchedPrinting = cardNumber == nil
+        ? matchingCard.selectablePrintings.first(where: {
+            $0.setCode.caseInsensitiveCompare(setCode) == .orderedSame
+          }) ?? matchingCard.selectablePrintings.first
+        : nil
+
+      let displaySet = setCode
+      let displayNumber = cardNumber ?? matchedPrinting?.cardNumber ?? "1"
 
       let importKey = "\(matchingCard.id)|\(rawReference)|\(isSideboard ? "SB" : "MAIN")|\(isCommander ? "CMDR" : "CARD")"
 
