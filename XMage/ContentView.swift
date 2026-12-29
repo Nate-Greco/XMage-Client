@@ -866,40 +866,90 @@ enum DeckLegalityChecker {
 
 // Eager wrapping layout. All type piles remain instantiated while scrolling,
 // rather than being recycled by LazyVGrid/LazyVStack.
-private struct WrappingHStackLayout: Layout {
+private struct BalancedStackColumnsLayout: Layout {
+  var columnWidth: CGFloat
   var horizontalSpacing: CGFloat = 14
   var verticalSpacing: CGFloat = 18
+
+  private struct Placement {
+    let column: Int
+    let y: CGFloat
+    let size: CGSize
+  }
+
+  private func plan(
+    for subviews: Subviews,
+    availableWidth: CGFloat
+  ) -> (placements: [Placement], height: CGFloat, columnCount: Int) {
+    guard !subviews.isEmpty else {
+      return ([], 0, 1)
+    }
+
+    let safeWidth = max(columnWidth, availableWidth.isFinite ? availableWidth : columnWidth)
+    let fittingColumns = Int(
+      floor((safeWidth + horizontalSpacing) / (columnWidth + horizontalSpacing))
+    )
+    let columnCount = max(1, min(subviews.count, fittingColumns))
+
+    let measured = subviews.indices.map { index in
+      (index: index, size: subviews[index].sizeThatFits(.unspecified))
+    }
+    // Longest piles anchor separate columns first. Short stacks naturally
+    // accumulate beneath the longest available column.
+    let ordered = measured.sorted {
+      if abs($0.size.height - $1.size.height) > 0.5 {
+        return $0.size.height > $1.size.height
+      }
+      return $0.index < $1.index
+    }
+
+    var columnHeights = Array(repeating: CGFloat.zero, count: columnCount)
+    var columnHasItems = Array(repeating: false, count: columnCount)
+    var placements = Array(
+      repeating: Placement(column: 0, y: 0, size: .zero),
+      count: subviews.count
+    )
+
+    for item in ordered {
+      let column = columnHeights.indices.min {
+        columnHeights[$0] < columnHeights[$1]
+      } ?? 0
+
+      let y = columnHasItems[column]
+        ? columnHeights[column] + verticalSpacing
+        : 0
+
+      placements[item.index] = Placement(
+        column: column,
+        y: y,
+        size: item.size
+      )
+      columnHeights[column] = y + item.size.height
+      columnHasItems[column] = true
+    }
+
+    return (placements, columnHeights.max() ?? 0, columnCount)
+  }
 
   func sizeThatFits(
     proposal: ProposedViewSize,
     subviews: Subviews,
     cache: inout ()
   ) -> CGSize {
-    let proposedWidth = (proposal.width?.isFinite == true)
+    let naturalWidth = max(
+      columnWidth,
+      CGFloat(subviews.count) * (columnWidth + horizontalSpacing) - horizontalSpacing
+    )
+    let availableWidth = proposal.width?.isFinite == true
       ? proposal.width!
-      : .greatestFiniteMagnitude
-    var x: CGFloat = 0
-    var y: CGFloat = 0
-    var rowHeight: CGFloat = 0
-    var usedWidth: CGFloat = 0
-
-    for subview in subviews {
-      let size = subview.sizeThatFits(.unspecified)
-      let gap = x > 0 ? horizontalSpacing : 0
-      if x > 0 && x + gap + size.width > proposedWidth {
-        x = 0
-        y += rowHeight + verticalSpacing
-        rowHeight = 0
-      }
-      if x > 0 { x += horizontalSpacing }
-      x += size.width
-      rowHeight = max(rowHeight, size.height)
-      usedWidth = max(usedWidth, x)
-    }
+      : naturalWidth
+    let result = plan(for: subviews, availableWidth: availableWidth)
 
     return CGSize(
-      width: proposal.width?.isFinite == true ? proposal.width! : usedWidth,
-      height: y + rowHeight
+      width: proposal.width?.isFinite == true
+        ? proposal.width!
+        : CGFloat(result.columnCount) * (columnWidth + horizontalSpacing) - horizontalSpacing,
+      height: result.height
     )
   }
 
@@ -909,28 +959,18 @@ private struct WrappingHStackLayout: Layout {
     subviews: Subviews,
     cache: inout ()
   ) {
-    var x = bounds.minX
-    var y = bounds.minY
-    var rowHeight: CGFloat = 0
+    let result = plan(for: subviews, availableWidth: bounds.width)
 
-    for subview in subviews {
-      let size = subview.sizeThatFits(.unspecified)
-
-      let gap = x > bounds.minX ? horizontalSpacing : 0
-      if x > bounds.minX && x + gap + size.width > bounds.maxX {
-        x = bounds.minX
-        y += rowHeight + verticalSpacing
-        rowHeight = 0
-      }
-
-      subview.place(
-        at: CGPoint(x: x, y: y),
+    for (index, placement) in result.placements.enumerated() {
+      let x = bounds.minX + CGFloat(placement.column) * (columnWidth + horizontalSpacing)
+      subviews[index].place(
+        at: CGPoint(x: x, y: bounds.minY + placement.y),
         anchor: .topLeading,
-        proposal: ProposedViewSize(width: size.width, height: size.height)
+        proposal: ProposedViewSize(
+          width: placement.size.width,
+          height: placement.size.height
+        )
       )
-
-      x += size.width + horizontalSpacing
-      rowHeight = max(rowHeight, size.height)
     }
   }
 }
@@ -953,20 +993,26 @@ enum CardArtworkResolver {
     return cache
   }()
 
-  private static func normalized(_ value: String) -> String {
+  private static func normalizedName(_ value: String) -> String {
     value
       .decomposedStringWithCanonicalMapping
       .folding(
         options: [.diacriticInsensitive, .caseInsensitive],
         locale: .current
       )
-      .filter {
-        $0.isLetter || $0.isNumber
-      }
+      .split(whereSeparator: \.isWhitespace)
+      .joined(separator: " ")
   }
 
   private static func normalizedCollectorNumber(_ value: String) -> String {
-    let value = normalized(value)
+    let value = value
+      .decomposedStringWithCanonicalMapping
+      .folding(
+        options: [.diacriticInsensitive, .caseInsensitive],
+        locale: .current
+      )
+      .filter { $0.isLetter || $0.isNumber }
+
     let digits = value.prefix { $0.isNumber }
     let suffix = value.dropFirst(digits.count)
     let trimmedDigits = String(digits.drop(while: { $0 == "0" }))
@@ -974,8 +1020,9 @@ enum CardArtworkResolver {
       + String(suffix)
   }
 
-  // Never guess artwork by card name alone after a numbered lookup fails.
-  // A broad filename fallback can silently pick an unrelated image from a set.
+  // Match a printing by its exact card name, set directory, and collector
+  // number. Punctuation is preserved in card names to avoid collisions such
+  // as "A-B" and "AB". Ambiguous matches intentionally return no image.
   static func imageURL(
     cardName: String,
     setCode: String,
@@ -990,6 +1037,13 @@ enum CardArtworkResolver {
       .appendingPathComponent("images", isDirectory: true)
       .appendingPathComponent(setCode, isDirectory: true)
 
+    let targetName = normalizedName(cardName)
+    let targetNumber = normalizedCollectorNumber(cardNumber)
+    let cacheKey = "\(setCode.lowercased())|\(targetName)|\(targetNumber)" as NSString
+    if let cachedURL = resolvedURLCache.object(forKey: cacheKey) {
+      return cachedURL as URL
+    }
+
     guard let files = try? FileManager.default.contentsOfDirectory(
       at: setDirectory,
       includingPropertiesForKeys: nil,
@@ -998,22 +1052,12 @@ enum CardArtworkResolver {
       return nil
     }
 
-    let targetName = normalized(cardName)
-    let targetNumber = normalizedCollectorNumber(cardNumber)
-    let cacheKey = "\(setCode.lowercased())|\(targetName)|\(targetNumber)" as NSString
-    if let cachedURL = resolvedURLCache.object(forKey: cacheKey) {
-      return cachedURL as URL
+    let artworkFiles = files.filter {
+      $0.lastPathComponent.lowercased().hasSuffix(".full.jpg")
     }
 
-    let artworkFiles = files
-      .filter { $0.lastPathComponent.lowercased().hasSuffix(".full.jpg") }
-      .sorted {
-        $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending
-      }
-
-    if let exactNumbered = artworkFiles.first(where: { url in
-      let filename = url.lastPathComponent
-      let stem = String(filename.dropLast(".full.jpg".count))
+    let numberedMatches = artworkFiles.filter { url in
+      let stem = String(url.lastPathComponent.dropLast(".full.jpg".count))
 
       guard let separator = stem.lastIndex(of: ".") else {
         return false
@@ -1022,19 +1066,28 @@ enum CardArtworkResolver {
       let namePart = String(stem[..<separator])
       let numberPart = String(stem[stem.index(after: separator)...])
 
-      return normalized(namePart) == targetName
+      return normalizedName(namePart) == targetName
         && normalizedCollectorNumber(numberPart) == targetNumber
-    }) {
-      resolvedURLCache.setObject(exactNumbered as NSURL, forKey: cacheKey)
-      return exactNumbered
     }
 
-    // Some image packs contain one unnumbered image per card. Only accept an
-    // exact whole-stem name match, never a partial or suffix-based match.
-    if let unnumbered = artworkFiles.first(where: { url in
+    if numberedMatches.count == 1, let exact = numberedMatches.first {
+      resolvedURLCache.setObject(exact as NSURL, forKey: cacheKey)
+      return exact
+    }
+
+    // More than one exact candidate means the local image pack is ambiguous.
+    // Do not silently choose the first one and risk displaying another card.
+    guard numberedMatches.isEmpty else {
+      return nil
+    }
+
+    // Some image packs contain a single unnumbered file per card.
+    let unnumberedMatches = artworkFiles.filter { url in
       let stem = String(url.lastPathComponent.dropLast(".full.jpg".count))
-      return normalized(stem) == targetName
-    }) {
+      return normalizedName(stem) == targetName
+    }
+
+    if unnumberedMatches.count == 1, let unnumbered = unnumberedMatches.first {
       resolvedURLCache.setObject(unnumbered as NSURL, forKey: cacheKey)
       return unnumbered
     }
@@ -1767,7 +1820,7 @@ private struct DeckCardDisplayItem: Identifiable {
   let quantity: Int
 
   var id: String {
-    selectedCard.card.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    "\(selectedCard.card.id.lowercased())|\(selectedCard.selectedSet.lowercased())|\(selectedCard.selectedCardNumber.lowercased())"
   }
 }
 
@@ -3018,7 +3071,7 @@ struct DeckBuilderView: View {
     let grouped = Dictionary(
       grouping: cards,
       by: {
-        $0.card.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        "\($0.card.id.lowercased())|\($0.selectedSet.lowercased())|\($0.selectedCardNumber.lowercased())"
       }
     )
 
@@ -3212,7 +3265,11 @@ struct DeckBuilderView: View {
     _ groups: [(type: String, cards: [SelectedCard])],
     splitCopies: Bool
   ) -> some View {
-    WrappingHStackLayout(horizontalSpacing: 14, verticalSpacing: 18) {
+    BalancedStackColumnsLayout(
+      columnWidth: stackCardWidth + 12,
+      horizontalSpacing: 14,
+      verticalSpacing: 18
+    ) {
       ForEach(groups, id: \.type) { group in
         imageStackTypeColumn(group, splitCopies: splitCopies)
       }
