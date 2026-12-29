@@ -292,6 +292,6 @@ mod tests {
             "\"quote: \\\" and emoji: 🪄\""
         );
         assert_eq!(optional_string(None), "None");
-        assert_eq!(optional_string(Some("abc")), "\"abc\"");
+        assert_eq!(optional_string(Some("abc")), "Some(\"abc\")");
     }
 }
