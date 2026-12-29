@@ -5,7 +5,7 @@
 //! request/response object. The stock XMage client uses Remoting 2.2 (22); older
 //! peers may use versions 1 or 2. A closing record starts with 254.
 
-use xmage_java_ser::{decode_stream, DecodeLimits, DecodedStream, JavaSerError, StreamItem};
+use xmage_java_ser::{DecodeLimits, DecodedStream, JavaSerError, StreamItem, decode_stream};
 
 pub const REMOTING_VERSION_2_2: u8 = 22;
 pub const LEGACY_VERSIONS: [u8; 2] = [1, 2];
@@ -37,10 +37,7 @@ pub enum DecodedFrame {
     /// Peer closed this pooled connection using JBoss's 254 marker.
     Closing,
     /// Complete stream containing the version/reset prefix and at least one payload root.
-    Message {
-        version: u8,
-        stream: DecodedStream,
-    },
+    Message { version: u8, stream: DecodedStream },
 }
 
 /// Decode a complete Java ObjectOutputStream containing one or more remoting
@@ -76,7 +73,12 @@ pub fn decode_remoting_stream(
         return Err(FrameError::MissingReset);
     }
 
-    if !stream.items.iter().skip(2).any(|item| matches!(item, StreamItem::Object(_))) {
+    if !stream
+        .items
+        .iter()
+        .skip(2)
+        .any(|item| matches!(item, StreamItem::Object(_)))
+    {
         return Err(FrameError::MissingPayload);
     }
 
@@ -143,10 +145,7 @@ mod tests {
 
     #[test]
     fn decodes_connection_closing_marker() {
-        let bytes = [
-            0xac, 0xed, 0x00, 0x05,
-            0x77, 0x02, 0xfe, 0xfe,
-        ];
+        let bytes = [0xac, 0xed, 0x00, 0x05, 0x77, 0x02, 0xfe, 0xfe];
         assert_eq!(
             decode_remoting_stream(&bytes, limits()).unwrap(),
             DecodedFrame::Closing
@@ -168,9 +167,7 @@ mod tests {
     #[test]
     fn rejects_a_missing_reset_before_the_payload() {
         let bytes = [
-            0xac, 0xed, 0x00, 0x05,
-            0x77, 0x01, 0x16,
-            0x74, 0x00, 0x01, b'x',
+            0xac, 0xed, 0x00, 0x05, 0x77, 0x01, 0x16, 0x74, 0x00, 0x01, b'x',
         ];
         assert_eq!(
             decode_remoting_stream(&bytes, limits()),
