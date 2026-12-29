@@ -413,6 +413,49 @@ mod tests {
     }
 
     #[test]
+    fn reconnect_control_reuses_listener_identity_and_preserves_dispatcher() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+
+        let server = thread::spawn(move || {
+            let (mut first, _) = listener.accept().unwrap();
+            assert_eq!(read_action(&mut first), (2, "listener-reconnect".into()));
+
+            let mut byte = [0u8; 1];
+            assert_eq!(first.read(&mut byte).unwrap(), 0);
+
+            let (mut second, _) = listener.accept().unwrap();
+            assert_eq!(read_action(&mut second), (2, "listener-reconnect".into()));
+            second.write_all(&[1]).unwrap();
+            second.flush().unwrap();
+            assert_eq!(second.read(&mut byte).unwrap(), 0);
+        });
+
+        let mut transport = CallbackTransport::connect(
+            CallbackTransportConfig::new(
+                address,
+                "listener-reconnect",
+                "127.0.0.1",
+                45678,
+                "callback-session",
+            )
+            .with_timeouts(Duration::from_secs(2), Duration::from_secs(2)),
+        )
+        .unwrap();
+        assert_eq!(transport.expected_message_id(), 1);
+
+        transport.reconnect_control().unwrap();
+        assert_eq!(transport.expected_message_id(), 1);
+        assert_eq!(
+            transport.receive_control_command().unwrap(),
+            BisocketCommand::Ping
+        );
+
+        transport.shutdown();
+        server.join().unwrap();
+    }
+
+    #[test]
     fn callback_socket_must_be_requested_before_receiving_events() {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let address = listener.local_addr().unwrap();
