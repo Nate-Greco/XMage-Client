@@ -1023,39 +1023,45 @@ impl InvocationBuilder {
         session_id: &str,
         request_metadata: &[(String, String)],
     ) -> Result<RemotingMessage, WireError> {
-        let candidates: Vec<_> = xmage_protocol::generated::MAGE_SERVER_METHODS
+        // Resolve overloads in one pass without allocating candidate,
+        // same-arity, and compatible Vecs on every RPC. The generated catalog
+        // is small and immutable, so borrowed references are sufficient.
+        let mut first_candidate = None;
+        let mut first_same_arity = None;
+        let mut selected = None;
+        let mut selected_count = 0usize;
+
+        for method in xmage_protocol::generated::MAGE_SERVER_METHODS
             .iter()
             .filter(|method| method.name == method_name)
-            .collect();
-        if candidates.is_empty() {
-            return Err(WireError::UnknownServerMethod(method_name.to_owned()));
+        {
+            first_candidate.get_or_insert(method);
+            if method.params.len() != parameters.len() {
+                continue;
+            }
+            first_same_arity.get_or_insert(method);
+            if parameters
+                .iter()
+                .zip(method.params)
+                .all(|(argument, parameter)| argument.matches_java_type(parameter.java_type))
+            {
+                selected = Some(method);
+                selected_count += 1;
+            }
         }
 
-        let same_arity: Vec<_> = candidates
-            .iter()
-            .copied()
-            .filter(|method| method.params.len() == parameters.len())
-            .collect();
-        if same_arity.is_empty() {
+        let Some(first_candidate) = first_candidate else {
+            return Err(WireError::UnknownServerMethod(method_name.to_owned()));
+        };
+        if first_same_arity.is_none() {
             return Err(WireError::InvalidArgumentCount {
-                expected: candidates[0].params.len(),
+                expected: first_candidate.params.len(),
                 actual: parameters.len(),
             });
         }
 
-        let compatible: Vec<_> = same_arity
-            .iter()
-            .copied()
-            .filter(|method| {
-                parameters
-                    .iter()
-                    .zip(method.params)
-                    .all(|(argument, parameter)| argument.matches_java_type(parameter.java_type))
-            })
-            .collect();
-
-        if compatible.is_empty() {
-            let method = same_arity[0];
+        if selected_count == 0 {
+            let method = first_same_arity.expect("same-arity method was recorded");
             if let Some((index, (argument, parameter))) =
                 parameters.iter().zip(method.params).enumerate().find(
                     |(_, (argument, parameter))| !argument.matches_java_type(parameter.java_type),
@@ -1069,14 +1075,15 @@ impl InvocationBuilder {
             }
         }
 
-        if compatible.len() > 1 {
+        if selected_count > 1 {
             return Err(WireError::AmbiguousServerMethod {
                 method: method_name.to_owned(),
-                matches: compatible.len(),
+                matches: selected_count,
             });
         }
 
-        let signature: Vec<String> = compatible[0]
+        let selected = selected.expect("one compatible overload was selected");
+        let signature: Vec<String> = selected
             .params
             .iter()
             .map(|parameter| parameter.java_type.to_owned())
