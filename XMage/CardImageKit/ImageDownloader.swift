@@ -58,7 +58,8 @@ public actor DownloadScheduler {
         let continuation: CheckedContinuation<Bool, Never>
     }
 
-    private let maximumConcurrentDownloads: Int
+    private var maximumConcurrentDownloads: Int
+    private var policy = ImageNetworkPolicy.preset(for: .automatic)
     private var activeDownloads = 0
     private var nextSequence: UInt64 = 0
     private var waiters: [Waiter] = []
@@ -68,8 +69,30 @@ public actor DownloadScheduler {
         self.maximumConcurrentDownloads = max(1, maximumConcurrentDownloads)
     }
 
+    public func setPolicy(_ newPolicy: ImageNetworkPolicy) {
+        policy = newPolicy
+        maximumConcurrentDownloads = newPolicy.maximumConcurrentDownloads
+        drain()
+    }
+
     public func setMode(_ newMode: NetworkActivityMode) {
         mode = newMode
+        switch newMode {
+        case .normal:
+            policy = .preset(for: .automatic)
+        case .gameplay:
+            policy = .preset(for: .automatic)
+        case .lowBandwidth:
+            policy = .preset(for: .minimalBandwidth)
+        case .offline:
+            policy = .init(
+                allowsVisibleDownloads: false,
+                allowsPrefetching: false,
+                allowsBulkDownloads: false,
+                maximumConcurrentDownloads: maximumConcurrentDownloads,
+                maximumRendition: .small
+            )
+        }
         if case .offline = newMode {
             let blocked = waiters
             waiters.removeAll()
@@ -125,13 +148,14 @@ public actor DownloadScheduler {
     }
 
     private func isAllowed(_ priority: ImagePriority) -> Bool {
+        if !policy.permits(priority) { return false }
         switch mode {
         case .normal:
             return true
         case .gameplay:
-            return priority == .gameplayVisible
+            return priority == .gameplayVisible && policy.allowsVisibleDownloads
         case .lowBandwidth:
-            return priority <= .activeDeck
+            return priority <= .activeDeck && policy.allowsVisibleDownloads
         case .offline:
             return false
         }
