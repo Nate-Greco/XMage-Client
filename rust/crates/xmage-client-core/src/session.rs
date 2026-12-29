@@ -13,10 +13,9 @@ use xmage_java_ser::{
     ArrayElements, CustomData, FieldValue, NodeId, ObjectGraph, PrimitiveValue, ValueNode,
 };
 use xmage_jboss_remoting::{
-    CALLBACK_SUBSYSTEM, BisocketError, ConnectionError, InvocationBuilder,
-    InvocationResponseView, InvokerLocatorView, MageUserData, RemotingConnection,
-    RemotingMessage, RemotingRecord, RpcArgument, WireError, decode_invocation_response,
-    decode_invoker_locator,
+    BisocketError, CALLBACK_SUBSYSTEM, ConnectionError, InvocationBuilder, InvocationResponseView,
+    InvokerLocatorView, MageUserData, RemotingConnection, RemotingMessage, RemotingRecord,
+    RpcArgument, WireError, decode_invocation_response, decode_invoker_locator,
 };
 
 use crate::callback_transport::{CallbackTransport, CallbackTransportConfig};
@@ -1059,15 +1058,13 @@ impl MageServerRpcSession {
             callback_port,
             &callback_session_id,
         ) {
-            Ok((add_listener_response, stream_open_response)) => {
-                Ok((
-                    transport,
-                    CallbackTransportRegistration {
-                        add_listener_response,
-                        stream_open_response,
-                    },
-                ))
-            }
+            Ok((add_listener_response, stream_open_response)) => Ok((
+                transport,
+                CallbackTransportRegistration {
+                    add_listener_response,
+                    stream_open_response,
+                },
+            )),
             Err(error) => {
                 transport.shutdown();
                 Err(error)
@@ -1082,10 +1079,8 @@ impl MageServerRpcSession {
         &mut self,
         mut transport: CallbackTransport,
     ) -> Result<RpcResponse, RpcError> {
-        let removal = self.remove_callback_listener(
-            transport.listener_id(),
-            transport.callback_session_id(),
-        );
+        let removal =
+            self.remove_callback_listener(transport.listener_id(), transport.callback_session_id());
         transport.shutdown();
         let response = removal?;
         if response.is_exception() {
@@ -2680,8 +2675,7 @@ mod tests {
 
             let (callback, _) = secondary_listener.accept().unwrap();
             let callback_connection =
-                RemotingConnection::handshake(callback, Duration::from_secs(2), limits())
-                    .unwrap();
+                RemotingConnection::handshake(callback, Duration::from_secs(2), limits()).unwrap();
             drop(callback_connection);
         });
 
@@ -2702,9 +2696,7 @@ mod tests {
             "callback-session",
         )
         .with_timeouts(Duration::from_secs(2), Duration::from_secs(2));
-        let (mut transport, registration) = session
-            .establish_callback_transport(config)
-            .unwrap();
+        let (mut transport, registration) = session.establish_callback_transport(config).unwrap();
         assert!(!registration.add_listener_response.is_exception());
         assert!(!registration.stream_open_response.is_exception());
         assert_eq!(

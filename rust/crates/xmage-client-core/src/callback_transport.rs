@@ -10,15 +10,13 @@ use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
 use xmage_java_ser::DecodeLimits;
-use xmage_jboss_remoting::{
-    BisocketCommand, BisocketControl, BisocketError, CallbackSocket,
-};
+use xmage_jboss_remoting::{BisocketCommand, BisocketControl, BisocketError, CallbackSocket};
 
+use crate::callback_decode::DecodedClientCallback;
 use crate::callback_dispatch::{
     CallbackDispatchLimits, CallbackDispatchResult, CallbackDispatcher, CallbackGapResult,
     CallbackPollError,
 };
-use crate::callback_decode::DecodedClientCallback;
 use crate::callback_order::ReorderError;
 use crate::session::CallbackLease;
 
@@ -130,9 +128,7 @@ pub struct CallbackTransport {
 }
 
 impl CallbackTransport {
-    pub(crate) fn connect(
-        config: CallbackTransportConfig,
-    ) -> Result<Self, BisocketError> {
+    pub(crate) fn connect(config: CallbackTransportConfig) -> Result<Self, BisocketError> {
         let control = BisocketControl::connect(
             config.secondary_addr,
             config.listener_id.clone(),
@@ -144,10 +140,7 @@ impl CallbackTransport {
         Ok(Self {
             control,
             callback_socket: None,
-            dispatcher: CallbackDispatcher::new(
-                config.first_message_id,
-                config.dispatch_limits,
-            ),
+            dispatcher: CallbackDispatcher::new(config.first_message_id, config.dispatch_limits),
             decode_limits: config.decode_limits,
             listener_id: config.listener_id,
             callback_session_id: config.callback_session_id,
@@ -180,9 +173,7 @@ impl CallbackTransport {
     /// CREATE_CALLBACK_SOCKET is handled immediately; a newly opened socket
     /// replaces and closes the previous callback socket, supporting server-
     /// requested callback-channel recovery without disturbing the control peer.
-    pub fn receive_control_command(
-        &mut self,
-    ) -> Result<BisocketCommand, CallbackTransportError> {
+    pub fn receive_control_command(&mut self) -> Result<BisocketCommand, CallbackTransportError> {
         let command = self.control.receive_command()?;
         if command == BisocketCommand::CreateCallbackSocket {
             let replacement = self.control.open_callback_socket()?;
@@ -406,12 +397,7 @@ mod tests {
 
     #[test]
     fn lease_schedule_uses_monotonic_deadlines_and_server_interval() {
-        let lease = CallbackLease::new(
-            "lease-session",
-            "lease-pinger",
-            "callback-session",
-            2_500,
-        );
+        let lease = CallbackLease::new("lease-session", "lease-pinger", "callback-session", 2_500);
         let start = Instant::now();
         let mut schedule = CallbackLeaseSchedule::new(&lease, start);
 
@@ -420,14 +406,11 @@ mod tests {
         assert!(!schedule.is_due(start + Duration::from_millis(2_499)));
         assert!(schedule.is_due(start + Duration::from_millis(2_500)));
         schedule.mark_renewed(start + Duration::from_millis(2_600));
-        assert_eq!(
-            schedule.deadline(),
-            start + Duration::from_millis(5_100)
+        assert_eq!(schedule.deadline(), start + Duration::from_millis(5_100));
+        schedule.defer_retry(
+            start + Duration::from_millis(5_200),
+            Duration::from_millis(250),
         );
-        schedule.defer_retry(start + Duration::from_millis(5_200), Duration::from_millis(250));
-        assert_eq!(
-            schedule.deadline(),
-            start + Duration::from_millis(5_450)
-        );
+        assert_eq!(schedule.deadline(), start + Duration::from_millis(5_450));
     }
 }
