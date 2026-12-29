@@ -42,7 +42,9 @@ lease $PING$, inspect the nested response for the server-negotiated
 clientLeasePeriod, and renew via the JBoss ClientHolderKey map; register/open/
 remove a callback listener; and decode callback pushes. CallbackLease exposes
 the server-derived renewal interval while leaving timer scheduling to the
-application runtime. Callback listener registration/open/removal follows the stock
+application runtime. Shutdown removes the listener, closes caller-owned
+Bisocket sockets, sends the holder-detach $DISCONNECT$, then releases the
+invoker lease with the second $DISCONNECT$. Callback listener registration/open/removal follows the stock
 CALLBACK request flow. Callback decoding preserves exact raw JBoss record bytes,
 extracts method/message/object IDs, inflates GZIP-wrapped ZippedObjectImpl
 payloads under byte/ratio budgets, and sends an InvocationResponse only for
@@ -55,10 +57,12 @@ commands, ACKs, split/coalesced records and closing markers.
 
 This is not yet a complete XMage connection/login flow. connectUser has a
 schema-driven request builder but is not integrated into authentication;
-secondary-locator discovery and the first lease request are primitives only.
+secondary-locator discovery and lease requests are available as explicit
+session APIs, including renewal and orderly disconnect.
 Mapping callback payloads into typed game, prompt, lobby and table application
-events, automatic lease timer scheduling, connection pools, reconnect and
-live-server interoperability remain outstanding. The pinned 1.4.64-V1 schema
+events, complete connectUser authentication orchestration, automatic lease
+timer scheduling, connection pools, reconnect and live-server interoperability
+remain outstanding. The pinned 1.4.64-V1 schema
 is checked in and validated: 161 serializable classes, 70 MageServer methods,
 43 callback entries and zero extraction errors. Typed game/prompt models and
 Swift FFI remain outstanding.
