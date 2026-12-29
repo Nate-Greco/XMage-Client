@@ -202,10 +202,16 @@ impl WriterState {
     }
 
     fn write_metadata_java_string(&mut self, value: &JavaString) -> Result<(), JavaSerError> {
-        let key = value.clone();
-        if let Some(handle) = self.metadata_string_handles.get(&key).copied() {
+        // Borrow the UTF-16 units for the common repeated-string case. Clone
+        // the key only when a new stream handle actually needs to be stored.
+        if let Some(handle) = self
+            .metadata_string_handles
+            .get(value.as_utf16_units())
+            .copied()
+        {
             return self.write_reference(handle);
         }
+        let key = value.clone();
 
         let bytes = encode_modified_utf8(value.as_utf16_units());
         self.budget.charge_string_bytes(bytes.len())?;
