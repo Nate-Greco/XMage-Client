@@ -402,6 +402,7 @@ mod tests {
     use super::*;
     use std::io::{Read, Write};
     use std::net::{TcpListener, TcpStream};
+    use std::sync::mpsc;
     use std::thread;
 
     fn read_action(stream: &mut TcpStream) -> (u8, String) {
@@ -457,6 +458,64 @@ mod tests {
         );
         assert!(transport.has_callback_socket());
         assert!(transport.callback_peer_addr().is_some());
+
+        transport.shutdown();
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn poll_once_nonblocking_services_control_and_callback_channels() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let (control_ready_tx, control_ready_rx) = mpsc::channel();
+        let (create_tx, create_rx) = mpsc::channel();
+        let (create_written_tx, create_written_rx) = mpsc::channel();
+
+        let server = thread::spawn(move || {
+            let (mut control, _) = listener.accept().unwrap();
+            assert_eq!(read_action(&mut control), (2, "listener-poll".into()));
+            control_ready_tx.send(()).unwrap();
+
+            create_rx.recv().unwrap();
+            control.write_all(&[4]).unwrap();
+            control.flush().unwrap();
+            create_written_tx.send(()).unwrap();
+
+            let (mut callback, _) = listener.accept().unwrap();
+            assert_eq!(read_action(&mut callback), (4, "listener-poll".into()));
+            let mut header = [0u8; 4];
+            callback.read_exact(&mut header).unwrap();
+            assert_eq!(header, [0xac, 0xed, 0x00, 0x05]);
+            callback.write_all(&header).unwrap();
+            callback.flush().unwrap();
+        });
+
+        let mut transport = CallbackTransport::connect(
+            CallbackTransportConfig::new(
+                address,
+                "listener-poll",
+                "127.0.0.1",
+                45678,
+                "callback-session",
+            )
+            .with_timeouts(Duration::from_secs(2), Duration::from_secs(2)),
+        )
+        .unwrap();
+
+        control_ready_rx.recv().unwrap();
+        let idle = transport.poll_once().unwrap();
+        assert_eq!(idle.control_command, None);
+        assert_eq!(idle.callback, None);
+
+        create_tx.send(()).unwrap();
+        create_written_rx.recv().unwrap();
+        let created = transport.poll_once().unwrap();
+        assert_eq!(
+            created.control_command,
+            Some(BisocketCommand::CreateCallbackSocket)
+        );
+        assert_eq!(created.callback, None);
+        assert!(transport.has_callback_socket());
 
         transport.shutdown();
         server.join().unwrap();
