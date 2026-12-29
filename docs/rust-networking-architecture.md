@@ -6,8 +6,11 @@ control/callback primitives, schema-driven JBoss invocation envelopes, an
 established-session MageServer RPC client, callback-first stock user startup,
 coordinated action-2/addListener/action-4 callback bootstrap and recovery with
 listener re-registration, primary RPC reconnection with fresh callback-first
-user login, bounded ordered callback dispatch, negotiated JBoss ClientHolder
-renewal and monotonic lease schedule policy are implemented and CI-tested.
+user login, bounded ordered callback dispatch, nonblocking single-owner polling
+of both callback channels, negotiated JBoss ClientHolder renewal and monotonic
+lease schedule policy are implemented and CI-tested. The callback poll checks
+each channel without waiting for socket data; a server-requested action-4
+connection still uses a bounded synchronous connect and ObjectStream handshake.
 This is not yet a release-ready playable client: the application runtime,
 typed game/prompt/lobby models, Swift FFI integration and live-server
 interoperability remain outstanding. Track release acceptance in
@@ -21,9 +24,11 @@ SwiftUI
        - established RPC session and callback-first user startup
        - coordinated Bisocket listener/control/callback bootstrap and recovery
        - lossless callback decode and ordered bounded dispatch
+       - nonblocking single-owner poll of action-2 and action-4 channels
        - negotiated lease state and monotonic renewal deadlines
        - primary RPC reconnect with fresh callback-first authentication
-       - remaining: admin auth, timer execution
+       - remaining: admin auth, app timer/lease and gap-deadline execution,
+         lifecycle cancellation/shutdown orchestration
        - game/lobby/table application models
        - optional JSONL diagnostics
        - xmage-protocol (generated DTOs + handwritten callback taxonomy)
