@@ -204,7 +204,7 @@ pub fn decode_callback_invocation(
         _ => return Err(CallbackDecodeError::InvalidCallbackMethod),
     };
 
-    let object_id = match reference_field(graph, class_data, CLIENT_CALLBACK, "objectId")? {
+    let object_id = match reference_field(&graph, class_data, CLIENT_CALLBACK, "objectId")? {
         Some(node) => Some(decode_uuid(&graph, node)?),
         None => None,
     };
