@@ -2797,10 +2797,8 @@ mod tests {
                 let request =
                     xmage_jboss_remoting::decode_invocation_request(&decoded.graph, payload)
                         .unwrap();
-                let callback_request = matches!(
-                    expected,
-                    "addListener" | "open-stream" | "removeListener"
-                );
+                let callback_request =
+                    matches!(expected, "addListener" | "open-stream" | "removeListener");
                 assert_eq!(
                     request.session_id.as_deref(),
                     Some(if callback_request {
@@ -2834,7 +2832,11 @@ mod tests {
 
                 if expected == "getServerState" {
                     let state = server_state_fixture();
-                    let root = *state.graph.roots().first().expect("ServerState response root");
+                    let root = *state
+                        .graph
+                        .roots()
+                        .first()
+                        .expect("ServerState response root");
                     let serialized = xmage_java_ser::encode_stream(
                         &state.graph,
                         &[
@@ -2967,8 +2969,18 @@ mod tests {
                 },
             )
             .unwrap();
-        assert!(!connected.callback_registration.add_listener_response.is_exception());
-        assert!(!connected.callback_registration.stream_open_response.is_exception());
+        assert!(
+            !connected
+                .callback_registration
+                .add_listener_response
+                .is_exception()
+        );
+        assert!(
+            !connected
+                .callback_registration
+                .stream_open_response
+                .is_exception()
+        );
         assert_eq!(
             connected.login.connect_user_response.result_boolean(),
             Some(true)
