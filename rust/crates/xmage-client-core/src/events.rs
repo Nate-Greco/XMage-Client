@@ -1,0 +1,920 @@
+//! Typed application-facing callback event classification and DTO projections.
+//!
+//! This layer deliberately keeps the original DecodedClientCallback, including
+//! its Java object graph and wire bytes. The typed views project only stable,
+//! schema-pinned top-level fields. Nested collections and DTOs remain NodeIds
+//! into the retained graph so newer fields are never discarded or guessed.
+
+use xmage_java_ser::{
+    ArrayElements, ClassData, CustomData, FieldValue, NodeId, ObjectGraph, PrimitiveValue,
+    ValueNode,
+};
+use xmage_protocol::CallbackMethod;
+
+use crate::callback::CallbackEnvelope;
+use crate::callback_decode::DecodedClientCallback;
+
+/// User-visible category for one callback. GAME_UPDATE and
+/// GAME_UPDATE_AND_INFORM intentionally have different variants.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ClientEventKind {
+    Message(MessageEventKind),
+    TableChange(TableChangeEventKind),
+    Update(UpdateEventKind),
+    Prompt(PromptEventKind),
+    ClientLocal(ClientLocalEventKind),
+    KnownUnprojected(CallbackMethod),
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MessageEventKind {
+    Chat,
+    UserMessage,
+    ServerMessage,
+    PersonalGameInformation,
+    GameError,
+    ViewLimitedDeck,
+    ViewSideboard,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TableChangeEventKind {
+    JoinedTable,
+    StartTournament,
+    TournamentInit,
+    TournamentOver,
+    StartDraft,
+    Sideboard,
+    Construct,
+    DraftOver,
+    DraftInit,
+    DraftPick,
+    ShowTournament,
+    WatchGame,
+    StartGame,
+    GameInit,
+    GameOver,
+    EndGameInfo,
+    ReplayGame,
+    ReplayInit,
+    ReplayDone,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UpdateEventKind {
+    Tournament,
+    Draft,
+    GameSnapshot,
+    GameSnapshotWithInform,
+    ReplaySnapshot,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PromptEventKind {
+    UserRequest,
+    Target,
+    ChooseAbility,
+    ChoosePile,
+    ChooseChoice,
+    Ask,
+    Select,
+    PlayMana,
+    PlayXMana,
+    GetAmount,
+    GetMultiAmount,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ClientLocalEventKind {
+    RedrawGameGui,
+}
+
+/// One callback plus a stable typed view of its top-level payload.
+/// All NodeIds in payload views refer to callback().payload_graph.
+#[derive(Clone, Debug)]
+pub struct ClientEvent {
+    kind: ClientEventKind,
+    payload: TypedCallbackPayload,
+    callback: DecodedClientCallback,
+}
+
+impl ClientEvent {
+    pub fn from_callback(callback: DecodedClientCallback) -> Self {
+        let kind = classify_callback(callback.envelope.known_method());
+        let payload = project_payload(
+            callback.envelope.known_method(),
+            &callback.payload_graph,
+            callback.payload_node,
+        );
+        Self {
+            kind,
+            payload,
+            callback,
+        }
+    }
+
+    pub fn kind(&self) -> ClientEventKind {
+        self.kind
+    }
+
+    pub fn payload(&self) -> &TypedCallbackPayload {
+        &self.payload
+    }
+
+    pub fn callback(&self) -> &DecodedClientCallback {
+        &self.callback
+    }
+
+    pub fn into_callback(self) -> DecodedClientCallback {
+        self.callback
+    }
+
+    pub fn envelope(&self) -> &CallbackEnvelope {
+        &self.callback.envelope
+    }
+
+    pub fn message_id(&self) -> i32 {
+        self.callback.envelope.message_id()
+    }
+}
+
+/// Typed top-level payload projections. Reference fields are retained as
+/// NodeIds rather than recursively flattened, preserving access to unknown
+/// nested DTO fields in the original graph.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TypedCallbackPayload {
+    None,
+    Text(String),
+    TextList(Vec<Option<String>>),
+    ChatMessage(ChatMessageView),
+    TableMessage(TableClientMessageView),
+    DraftMessage(DraftClientMessageView),
+    GameSnapshot(GameSnapshotView),
+    GameMessage(GameClientMessageView),
+    UserRequest(UserRequestMessageView),
+    AbilityPicker(AbilityPickerView),
+    GameEnd(GameEndView),
+    Opaque {
+        class_name: Option<String>,
+        node: NodeId,
+    },
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ChatMessageView {
+    pub username: Option<String>,
+    pub message: Option<String>,
+    pub turn_info: Option<String>,
+    pub message_type: Option<String>,
+    pub color: Option<String>,
+    pub sound_to_play: Option<String>,
+    /// java.util.Date node in the retained payload graph.
+    pub time: Option<NodeId>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct TableClientMessageView {
+    pub flag: Option<bool>,
+    pub time: Option<i32>,
+    pub current_table_id: Option<NodeId>,
+    pub deck: Option<NodeId>,
+    pub game_id: Option<NodeId>,
+    pub parent_table_id: Option<NodeId>,
+    pub player_id: Option<NodeId>,
+    pub room_id: Option<NodeId>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct DraftClientMessageView {
+    pub draft_pick_view: Option<NodeId>,
+    pub draft_view: Option<NodeId>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct GameSnapshotView {
+    pub buffer_time: Option<i32>,
+    pub game_cycle: Option<i32>,
+    pub priority_time: Option<i32>,
+    pub rollback_turns_allowed: Option<bool>,
+    pub special: Option<bool>,
+    pub total_effects_count: Option<i32>,
+    pub total_errors_count: Option<i32>,
+    pub turn: Option<i32>,
+    pub active_player_id: Option<NodeId>,
+    pub active_player_name: Option<String>,
+    pub can_play_objects: Option<NodeId>,
+    pub combat: Option<NodeId>,
+    pub companion: Option<NodeId>,
+    pub exiles: Option<NodeId>,
+    pub looked_at: Option<NodeId>,
+    pub my_hand: Option<NodeId>,
+    pub my_helper_emblems: Option<NodeId>,
+    pub my_player_id: Option<NodeId>,
+    pub opponent_hands: Option<NodeId>,
+    pub phase: Option<String>,
+    pub players: Option<NodeId>,
+    pub priority_player_name: Option<String>,
+    pub revealed: Option<NodeId>,
+    pub stack: Option<NodeId>,
+    pub step: Option<String>,
+    pub watched_hands: Option<NodeId>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct GameClientMessageView {
+    pub flag: Option<bool>,
+    pub max: Option<i32>,
+    pub min: Option<i32>,
+    pub cards_view1: Option<NodeId>,
+    pub cards_view2: Option<NodeId>,
+    pub choice: Option<NodeId>,
+    pub game_view: Option<NodeId>,
+    pub message: Option<String>,
+    pub messages: Option<NodeId>,
+    pub options: Option<NodeId>,
+    pub targets: Option<NodeId>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct UserRequestMessageView {
+    pub window_size_ratio: Option<f64>,
+    pub button1_action: Option<String>,
+    pub button1_text: Option<String>,
+    pub button2_action: Option<String>,
+    pub button2_text: Option<String>,
+    pub button3_action: Option<String>,
+    pub button3_text: Option<String>,
+    pub game_id: Option<NodeId>,
+    pub match_id: Option<NodeId>,
+    pub message: Option<String>,
+    pub related_user_id: Option<NodeId>,
+    pub related_user_name: Option<String>,
+    pub room_id: Option<NodeId>,
+    pub table_id: Option<NodeId>,
+    pub title: Option<String>,
+    pub tournament_id: Option<NodeId>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct AbilityPickerView {
+    pub choices: Option<NodeId>,
+    pub game_view: Option<NodeId>,
+    pub message: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct GameEndView {
+    pub loses: Option<i32>,
+    pub wins: Option<i32>,
+    pub wins_needed: Option<i32>,
+    pub won: Option<bool>,
+    pub additional_info: Option<String>,
+    pub client_player: Option<NodeId>,
+    pub end_time: Option<NodeId>,
+    pub game_info: Option<String>,
+    pub match_info: Option<String>,
+    pub match_view: Option<NodeId>,
+    pub players: Option<NodeId>,
+    pub start_time: Option<NodeId>,
+}
+
+pub fn classify_callback(method: Option<CallbackMethod>) -> ClientEventKind {
+    match method {
+        Some(CallbackMethod::ChatMessage) => ClientEventKind::Message(MessageEventKind::Chat),
+        Some(CallbackMethod::ShowUserMessage) => {
+            ClientEventKind::Message(MessageEventKind::UserMessage)
+        }
+        Some(CallbackMethod::ServerMessage) => {
+            ClientEventKind::Message(MessageEventKind::ServerMessage)
+        }
+        Some(CallbackMethod::ViewLimitedDeck) => {
+            ClientEventKind::Message(MessageEventKind::ViewLimitedDeck)
+        }
+        Some(CallbackMethod::ViewSideboard) => {
+            ClientEventKind::Message(MessageEventKind::ViewSideboard)
+        }
+        Some(CallbackMethod::GameInformPersonal) => {
+            ClientEventKind::Message(MessageEventKind::PersonalGameInformation)
+        }
+        Some(CallbackMethod::GameError) => {
+            ClientEventKind::Message(MessageEventKind::GameError)
+        }
+        Some(CallbackMethod::JoinedTable) => {
+            ClientEventKind::TableChange(TableChangeEventKind::JoinedTable)
+        }
+        Some(CallbackMethod::StartTournament) => {
+            ClientEventKind::TableChange(TableChangeEventKind::StartTournament)
+        }
+        Some(CallbackMethod::TournamentInit) => {
+            ClientEventKind::TableChange(TableChangeEventKind::TournamentInit)
+        }
+        Some(CallbackMethod::TournamentOver) => {
+            ClientEventKind::TableChange(TableChangeEventKind::TournamentOver)
+        }
+        Some(CallbackMethod::StartDraft) => {
+            ClientEventKind::TableChange(TableChangeEventKind::StartDraft)
+        }
+        Some(CallbackMethod::Sideboard) => {
+            ClientEventKind::TableChange(TableChangeEventKind::Sideboard)
+        }
+        Some(CallbackMethod::Construct) => {
+            ClientEventKind::TableChange(TableChangeEventKind::Construct)
+        }
+        Some(CallbackMethod::DraftOver) => {
+            ClientEventKind::TableChange(TableChangeEventKind::DraftOver)
+        }
+        Some(CallbackMethod::DraftInit) => {
+            ClientEventKind::TableChange(TableChangeEventKind::DraftInit)
+        }
+        Some(CallbackMethod::DraftPick) => {
+            ClientEventKind::TableChange(TableChangeEventKind::DraftPick)
+        }
+        Some(CallbackMethod::ShowTournament) => {
+            ClientEventKind::TableChange(TableChangeEventKind::ShowTournament)
+        }
+        Some(CallbackMethod::WatchGame) => {
+            ClientEventKind::TableChange(TableChangeEventKind::WatchGame)
+        }
+        Some(CallbackMethod::StartGame) => {
+            ClientEventKind::TableChange(TableChangeEventKind::StartGame)
+        }
+        Some(CallbackMethod::GameInit) => {
+            ClientEventKind::TableChange(TableChangeEventKind::GameInit)
+        }
+        Some(CallbackMethod::GameOver) => {
+            ClientEventKind::TableChange(TableChangeEventKind::GameOver)
+        }
+        Some(CallbackMethod::EndGameInfo) => {
+            ClientEventKind::TableChange(TableChangeEventKind::EndGameInfo)
+        }
+        Some(CallbackMethod::ReplayGame) => {
+            ClientEventKind::TableChange(TableChangeEventKind::ReplayGame)
+        }
+        Some(CallbackMethod::ReplayInit) => {
+            ClientEventKind::TableChange(TableChangeEventKind::ReplayInit)
+        }
+        Some(CallbackMethod::ReplayDone) => {
+            ClientEventKind::TableChange(TableChangeEventKind::ReplayDone)
+        }
+        Some(CallbackMethod::TournamentUpdate) => {
+            ClientEventKind::Update(UpdateEventKind::Tournament)
+        }
+        Some(CallbackMethod::DraftUpdate) => ClientEventKind::Update(UpdateEventKind::Draft),
+        Some(CallbackMethod::GameUpdate) => {
+            ClientEventKind::Update(UpdateEventKind::GameSnapshot)
+        }
+        Some(CallbackMethod::GameUpdateAndInform) => {
+            ClientEventKind::Update(UpdateEventKind::GameSnapshotWithInform)
+        }
+        Some(CallbackMethod::ReplayUpdate) => {
+            ClientEventKind::Update(UpdateEventKind::ReplaySnapshot)
+        }
+        Some(CallbackMethod::UserRequestDialog) => {
+            ClientEventKind::Prompt(PromptEventKind::UserRequest)
+        }
+        Some(CallbackMethod::GameTarget) => {
+            ClientEventKind::Prompt(PromptEventKind::Target)
+        }
+        Some(CallbackMethod::GameChooseAbility) => {
+            ClientEventKind::Prompt(PromptEventKind::ChooseAbility)
+        }
+        Some(CallbackMethod::GameChoosePile) => {
+            ClientEventKind::Prompt(PromptEventKind::ChoosePile)
+        }
+        Some(CallbackMethod::GameChooseChoice) => {
+            ClientEventKind::Prompt(PromptEventKind::ChooseChoice)
+        }
+        Some(CallbackMethod::GameAsk) => ClientEventKind::Prompt(PromptEventKind::Ask),
+        Some(CallbackMethod::GameSelect) => ClientEventKind::Prompt(PromptEventKind::Select),
+        Some(CallbackMethod::GamePlayMana) => {
+            ClientEventKind::Prompt(PromptEventKind::PlayMana)
+        }
+        Some(CallbackMethod::GamePlayXmana) => {
+            ClientEventKind::Prompt(PromptEventKind::PlayXMana)
+        }
+        Some(CallbackMethod::GameGetAmount) => {
+            ClientEventKind::Prompt(PromptEventKind::GetAmount)
+        }
+        Some(CallbackMethod::GameGetMultiAmount) => {
+            ClientEventKind::Prompt(PromptEventKind::GetMultiAmount)
+        }
+        Some(CallbackMethod::GameRedrawGui) => {
+            ClientEventKind::ClientLocal(ClientLocalEventKind::RedrawGameGui)
+        }
+        None => ClientEventKind::Unknown,
+    }
+}
+
+fn project_payload(
+    method: Option<CallbackMethod>,
+    graph: &ObjectGraph,
+    node: Option<NodeId>,
+) -> TypedCallbackPayload {
+    let Some(node) = node else {
+        return TypedCallbackPayload::None;
+    };
+    let Some(method) = method else {
+        return opaque(graph, node);
+    };
+
+    match method {
+        CallbackMethod::ChatMessage | CallbackMethod::ServerMessage => {
+            project_chat_message(graph, node)
+                .map(TypedCallbackPayload::ChatMessage)
+                .unwrap_or_else(|| opaque(graph, node))
+        }
+        CallbackMethod::ShowUserMessage => {
+            project_string_list(graph, node)
+                .map(TypedCallbackPayload::TextList)
+                .unwrap_or_else(|| opaque(graph, node))
+        }
+        CallbackMethod::JoinedTable
+        | CallbackMethod::StartTournament
+        | CallbackMethod::StartDraft
+        | CallbackMethod::Sideboard
+        | CallbackMethod::Construct
+        | CallbackMethod::ShowTournament
+        | CallbackMethod::WatchGame
+        | CallbackMethod::StartGame
+        | CallbackMethod::ViewLimitedDeck
+        | CallbackMethod::ViewSideboard => project_table_message(graph, node)
+            .map(TypedCallbackPayload::TableMessage)
+            .unwrap_or_else(|| opaque(graph, node)),
+        CallbackMethod::DraftInit | CallbackMethod::DraftPick | CallbackMethod::DraftUpdate => {
+            project_draft_message(graph, node)
+                .map(TypedCallbackPayload::DraftMessage)
+                .unwrap_or_else(|| opaque(graph, node))
+        }
+        CallbackMethod::GameInit | CallbackMethod::GameUpdate | CallbackMethod::ReplayInit
+        | CallbackMethod::ReplayUpdate => project_game_snapshot(graph, node)
+            .map(TypedCallbackPayload::GameSnapshot)
+            .unwrap_or_else(|| opaque(graph, node)),
+        CallbackMethod::GameUpdateAndInform
+        | CallbackMethod::GameInformPersonal
+        | CallbackMethod::GameTarget
+        | CallbackMethod::GameChoosePile
+        | CallbackMethod::GameChooseChoice
+        | CallbackMethod::GameAsk
+        | CallbackMethod::GameSelect
+        | CallbackMethod::GamePlayMana
+        | CallbackMethod::GamePlayXmana
+        | CallbackMethod::GameGetAmount
+        | CallbackMethod::GameGetMultiAmount
+        | CallbackMethod::GameOver => project_game_message(graph, node)
+            .map(TypedCallbackPayload::GameMessage)
+            .unwrap_or_else(|| opaque(graph, node)),
+        CallbackMethod::UserRequestDialog => project_user_request(graph, node)
+            .map(TypedCallbackPayload::UserRequest)
+            .unwrap_or_else(|| opaque(graph, node)),
+        CallbackMethod::GameChooseAbility => project_ability_picker(graph, node)
+            .map(TypedCallbackPayload::AbilityPicker)
+            .unwrap_or_else(|| opaque(graph, node)),
+        CallbackMethod::EndGameInfo => project_game_end(graph, node)
+            .map(TypedCallbackPayload::GameEnd)
+            .unwrap_or_else(|| opaque(graph, node)),
+        CallbackMethod::GameError | CallbackMethod::ReplayDone => {
+            string_node(graph, node).map(TypedCallbackPayload::Text).unwrap_or_else(|| opaque(graph, node))
+        }
+        CallbackMethod::TournamentInit
+        | CallbackMethod::TournamentUpdate
+        | CallbackMethod::TournamentOver
+        | CallbackMethod::DraftOver
+        | CallbackMethod::ReplayGame
+        | CallbackMethod::GameRedrawGui => opaque(graph, node),
+    }
+}
+
+fn project_chat_message(graph: &ObjectGraph, node: NodeId) -> Option<ChatMessageView> {
+    const CLASS: &str = "mage.view.ChatMessage";
+    if class_name(graph, node).as_deref() != Some(CLASS) {
+        return None;
+    }
+    Some(ChatMessageView {
+        username: string_field(graph, node, CLASS, "username"),
+        message: string_field(graph, node, CLASS, "message"),
+        turn_info: string_field(graph, node, CLASS, "turnInfo"),
+        message_type: enum_field(graph, node, CLASS, "messageType"),
+        color: enum_field(graph, node, CLASS, "color"),
+        sound_to_play: enum_field(graph, node, CLASS, "soundToPlay"),
+        time: reference_field(graph, node, CLASS, "time"),
+    })
+}
+
+fn project_table_message(graph: &ObjectGraph, node: NodeId) -> Option<TableClientMessageView> {
+    const CLASS: &str = "mage.view.TableClientMessage";
+    if class_name(graph, node).as_deref() != Some(CLASS) {
+        return None;
+    }
+    Some(TableClientMessageView {
+        flag: bool_field(graph, node, CLASS, "flag"),
+        time: int_field(graph, node, CLASS, "time"),
+        current_table_id: reference_field(graph, node, CLASS, "currentTableId"),
+        deck: reference_field(graph, node, CLASS, "deck"),
+        game_id: reference_field(graph, node, CLASS, "gameId"),
+        parent_table_id: reference_field(graph, node, CLASS, "parentTableId"),
+        player_id: reference_field(graph, node, CLASS, "playerId"),
+        room_id: reference_field(graph, node, CLASS, "roomId"),
+    })
+}
+
+fn project_draft_message(graph: &ObjectGraph, node: NodeId) -> Option<DraftClientMessageView> {
+    const CLASS: &str = "mage.view.DraftClientMessage";
+    if class_name(graph, node).as_deref() != Some(CLASS) {
+        return None;
+    }
+    Some(DraftClientMessageView {
+        draft_pick_view: reference_field(graph, node, CLASS, "draftPickView"),
+        draft_view: reference_field(graph, node, CLASS, "draftView"),
+    })
+}
+
+fn project_game_snapshot(graph: &ObjectGraph, node: NodeId) -> Option<GameSnapshotView> {
+    const CLASS: &str = "mage.view.GameView";
+    if class_name(graph, node).as_deref() != Some(CLASS) {
+        return None;
+    }
+    Some(GameSnapshotView {
+        buffer_time: int_field(graph, node, CLASS, "bufferTime"),
+        game_cycle: int_field(graph, node, CLASS, "gameCycle"),
+        priority_time: int_field(graph, node, CLASS, "priorityTime"),
+        rollback_turns_allowed: bool_field(graph, node, CLASS, "rollbackTurnsAllowed"),
+        special: bool_field(graph, node, CLASS, "special"),
+        total_effects_count: int_field(graph, node, CLASS, "totalEffectsCount"),
+        total_errors_count: int_field(graph, node, CLASS, "totalErrorsCount"),
+        turn: int_field(graph, node, CLASS, "turn"),
+        active_player_id: reference_field(graph, node, CLASS, "activePlayerId"),
+        active_player_name: string_field(graph, node, CLASS, "activePlayerName"),
+        can_play_objects: reference_field(graph, node, CLASS, "canPlayObjects"),
+        combat: reference_field(graph, node, CLASS, "combat"),
+        companion: reference_field(graph, node, CLASS, "companion"),
+        exiles: reference_field(graph, node, CLASS, "exiles"),
+        looked_at: reference_field(graph, node, CLASS, "lookedAt"),
+        my_hand: reference_field(graph, node, CLASS, "myHand"),
+        my_helper_emblems: reference_field(graph, node, CLASS, "myHelperEmblems"),
+        my_player_id: reference_field(graph, node, CLASS, "myPlayerId"),
+        opponent_hands: reference_field(graph, node, CLASS, "opponentHands"),
+        phase: enum_field(graph, node, CLASS, "phase"),
+        players: reference_field(graph, node, CLASS, "players"),
+        priority_player_name: string_field(graph, node, CLASS, "priorityPlayerName"),
+        revealed: reference_field(graph, node, CLASS, "revealed"),
+        stack: reference_field(graph, node, CLASS, "stack"),
+        step: enum_field(graph, node, CLASS, "step"),
+        watched_hands: reference_field(graph, node, CLASS, "watchedHands"),
+    })
+}
+
+fn project_game_message(graph: &ObjectGraph, node: NodeId) -> Option<GameClientMessageView> {
+    const CLASS: &str = "mage.view.GameClientMessage";
+    if class_name(graph, node).as_deref() != Some(CLASS) {
+        return None;
+    }
+    Some(GameClientMessageView {
+        flag: bool_field(graph, node, CLASS, "flag"),
+        max: int_field(graph, node, CLASS, "max"),
+        min: int_field(graph, node, CLASS, "min"),
+        cards_view1: reference_field(graph, node, CLASS, "cardsView1"),
+        cards_view2: reference_field(graph, node, CLASS, "cardsView2"),
+        choice: reference_field(graph, node, CLASS, "choice"),
+        game_view: reference_field(graph, node, CLASS, "gameView"),
+        message: string_field(graph, node, CLASS, "message"),
+        messages: reference_field(graph, node, CLASS, "messages"),
+        options: reference_field(graph, node, CLASS, "options"),
+        targets: reference_field(graph, node, CLASS, "targets"),
+    })
+}
+
+fn project_user_request(graph: &ObjectGraph, node: NodeId) -> Option<UserRequestMessageView> {
+    const CLASS: &str = "mage.view.UserRequestMessage";
+    if class_name(graph, node).as_deref() != Some(CLASS) {
+        return None;
+    }
+    Some(UserRequestMessageView {
+        window_size_ratio: double_field(graph, node, CLASS, "windowSizeRatio"),
+        button1_action: enum_field(graph, node, CLASS, "button1Action"),
+        button1_text: string_field(graph, node, CLASS, "button1Text"),
+        button2_action: enum_field(graph, node, CLASS, "button2Action"),
+        button2_text: string_field(graph, node, CLASS, "button2Text"),
+        button3_action: enum_field(graph, node, CLASS, "button3Action"),
+        button3_text: string_field(graph, node, CLASS, "button3Text"),
+        game_id: reference_field(graph, node, CLASS, "gameId"),
+        match_id: reference_field(graph, node, CLASS, "matchId"),
+        message: string_field(graph, node, CLASS, "message"),
+        related_user_id: reference_field(graph, node, CLASS, "relatedUserId"),
+        related_user_name: string_field(graph, node, CLASS, "relatedUserName"),
+        room_id: reference_field(graph, node, CLASS, "roomId"),
+        table_id: reference_field(graph, node, CLASS, "tableId"),
+        title: string_field(graph, node, CLASS, "title"),
+        tournament_id: reference_field(graph, node, CLASS, "tournamentId"),
+    })
+}
+
+fn project_ability_picker(graph: &ObjectGraph, node: NodeId) -> Option<AbilityPickerView> {
+    const CLASS: &str = "mage.view.AbilityPickerView";
+    if class_name(graph, node).as_deref() != Some(CLASS) {
+        return None;
+    }
+    Some(AbilityPickerView {
+        choices: reference_field(graph, node, CLASS, "choices"),
+        game_view: reference_field(graph, node, CLASS, "gameView"),
+        message: string_field(graph, node, CLASS, "message"),
+    })
+}
+
+fn project_game_end(graph: &ObjectGraph, node: NodeId) -> Option<GameEndView> {
+    const CLASS: &str = "mage.view.GameEndView";
+    if class_name(graph, node).as_deref() != Some(CLASS) {
+        return None;
+    }
+    Some(GameEndView {
+        loses: int_field(graph, node, CLASS, "loses"),
+        wins: int_field(graph, node, CLASS, "wins"),
+        wins_needed: int_field(graph, node, CLASS, "winsNeeded"),
+        won: bool_field(graph, node, CLASS, "won"),
+        additional_info: string_field(graph, node, CLASS, "additionalInfo"),
+        client_player: reference_field(graph, node, CLASS, "clientPlayer"),
+        end_time: reference_field(graph, node, CLASS, "endTime"),
+        game_info: string_field(graph, node, CLASS, "gameInfo"),
+        match_info: string_field(graph, node, CLASS, "matchInfo"),
+        match_view: reference_field(graph, node, CLASS, "matchView"),
+        players: reference_field(graph, node, CLASS, "players"),
+        start_time: reference_field(graph, node, CLASS, "startTime"),
+    })
+}
+
+fn project_string_list(graph: &ObjectGraph, node: NodeId) -> Option<Vec<Option<String>>> {
+    let nodes = match graph.node(node)? {
+        ValueNode::Array {
+            elements: ArrayElements::References(values),
+            ..
+        } => values.clone(),
+        ValueNode::Object { class_data } => {
+            let data = class_data.iter().find(|data| {
+                graph.class(data.class).is_some_and(|descriptor| {
+                    matches!(
+                        descriptor.name.as_str(),
+                        "java.util.ArrayList" | "java.util.LinkedList" | "java.util.Vector"
+                    )
+                })
+            })?;
+            let mut values = Vec::new();
+            for item in &data.custom_data {
+                match item {
+                    CustomData::Value(value) => values.push(Some(*value)),
+                    CustomData::Null => values.push(None),
+                    CustomData::Block(_) => {}
+                }
+            }
+            values
+        }
+        _ => return None,
+    };
+    nodes
+        .into_iter()
+        .map(|value| {
+            let Some(node) = value else {
+                return Some(None);
+            };
+            match graph.node(node)? {
+                ValueNode::String(value) => value.try_to_string().map(Some),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+fn opaque(graph: &ObjectGraph, node: NodeId) -> TypedCallbackPayload {
+    TypedCallbackPayload::Opaque {
+        class_name: class_name(graph, node),
+        node,
+    }
+}
+
+fn class_name(graph: &ObjectGraph, node: NodeId) -> Option<String> {
+    match graph.node(node)? {
+        ValueNode::String(_) => Some("java.lang.String".to_owned()),
+        ValueNode::Enum { class, .. } => graph.class(*class).map(|class| class.name.clone()),
+        ValueNode::Array { class, .. } => graph.class(*class).map(|class| class.name.clone()),
+        ValueNode::Object { class_data } => class_data
+            .iter()
+            .rev()
+            .find_map(|data| graph.class(data.class).map(|class| class.name.clone())),
+        ValueNode::Class(class) => graph.class(*class).map(|class| class.name.clone()),
+    }
+}
+
+fn field_value<'a>(
+    graph: &'a ObjectGraph,
+    node: NodeId,
+    expected_class: &str,
+    field_name: &str,
+) -> Option<&'a FieldValue> {
+    let ValueNode::Object { class_data } = graph.node(node)? else {
+        return None;
+    };
+    for data in class_data.iter().rev() {
+        let descriptor = graph.class(data.class)?;
+        if descriptor.name != expected_class {
+            continue;
+        }
+        let index = descriptor
+            .fields
+            .iter()
+            .position(|field| field.name == field_name)?;
+        return data.fields.get(index);
+    }
+    None
+}
+
+fn reference_field(
+    graph: &ObjectGraph,
+    node: NodeId,
+    expected_class: &str,
+    field_name: &str,
+) -> Option<NodeId> {
+    match field_value(graph, node, expected_class, field_name)? {
+        FieldValue::Reference(value) => *value,
+        FieldValue::Primitive(_) => None,
+    }
+}
+
+fn string_node(graph: &ObjectGraph, node: NodeId) -> Option<String> {
+    match graph.node(node)? {
+        ValueNode::String(value) => value.try_to_string(),
+        _ => None,
+    }
+}
+
+fn string_field(
+    graph: &ObjectGraph,
+    node: NodeId,
+    expected_class: &str,
+    field_name: &str,
+) -> Option<String> {
+    let node = reference_field(graph, node, expected_class, field_name)?;
+    string_node(graph, node)
+}
+
+fn enum_field(
+    graph: &ObjectGraph,
+    node: NodeId,
+    expected_class: &str,
+    field_name: &str,
+) -> Option<String> {
+    let node = reference_field(graph, node, expected_class, field_name)?;
+    match graph.node(node)? {
+        ValueNode::Enum { constant, .. } => constant.try_to_string(),
+        ValueNode::String(value) => value.try_to_string(),
+        _ => None,
+    }
+}
+
+fn int_field(
+    graph: &ObjectGraph,
+    node: NodeId,
+    expected_class: &str,
+    field_name: &str,
+) -> Option<i32> {
+    match field_value(graph, node, expected_class, field_name)? {
+        FieldValue::Primitive(PrimitiveValue::Int(value)) => Some(*value),
+        _ => None,
+    }
+}
+
+fn bool_field(
+    graph: &ObjectGraph,
+    node: NodeId,
+    expected_class: &str,
+    field_name: &str,
+) -> Option<bool> {
+    match field_value(graph, node, expected_class, field_name)? {
+        FieldValue::Primitive(PrimitiveValue::Boolean(value)) => Some(*value),
+        _ => None,
+    }
+}
+
+fn double_field(
+    graph: &ObjectGraph,
+    node: NodeId,
+    expected_class: &str,
+    field_name: &str,
+) -> Option<f64> {
+    match field_value(graph, node, expected_class, field_name)? {
+        FieldValue::Primitive(PrimitiveValue::Double(value)) => Some(*value),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use xmage_java_ser::{ClassDescriptor, ClassField, GraphBuilder};
+
+    fn descriptor(name: &str, fields: &[ClassField]) -> ClassDescriptor {
+        ClassDescriptor {
+            name: name.into(),
+            serial_version_uid: 1,
+            flags: xmage_java_ser::SC_SERIALIZABLE,
+            fields: fields.to_vec(),
+            proxy_interfaces: vec![],
+            annotations: vec![],
+            superclass: None,
+        }
+    }
+
+    fn callback(graph: ObjectGraph, node: NodeId, method: &str) -> DecodedClientCallback {
+        DecodedClientCallback {
+            envelope: CallbackEnvelope::new(
+                method,
+                1,
+                None,
+                bytes::Bytes::from_static(b"callback-wire"),
+                None,
+            ),
+            payload_graph: graph,
+            payload_node: Some(node),
+            payload_was_compressed: false,
+            decompressed_payload_bytes: 0,
+        }
+    }
+
+    #[test]
+    fn classifies_every_server_callback_and_preserves_the_update_inform_distinction() {
+        assert_eq!(CallbackMethod::ALL.len(), 43);
+        assert_eq!(
+            classify_callback(Some(CallbackMethod::GameUpdate)),
+            ClientEventKind::Update(UpdateEventKind::GameSnapshot)
+        );
+        assert_eq!(
+            classify_callback(Some(CallbackMethod::GameUpdateAndInform)),
+            ClientEventKind::Update(UpdateEventKind::GameSnapshotWithInform)
+        );
+        assert_eq!(
+            classify_callback(None),
+            ClientEventKind::Unknown
+        );
+    }
+
+    #[test]
+    fn projects_chat_message_fields_while_preserving_the_graph() {
+        let mut builder = GraphBuilder::new();
+        let class = builder
+            .add_class(descriptor(
+                "mage.view.ChatMessage",
+                &[
+                    ClassField { name: "username".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "message".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "turnInfo".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "messageType".into(), type_code: b'L', signature: Some("Ljava/lang/Object;".into()) },
+                    ClassField { name: "color".into(), type_code: b'L', signature: Some("Ljava/lang/Object;".into()) },
+                    ClassField { name: "soundToPlay".into(), type_code: b'L', signature: Some("Ljava/lang/Object;".into()) },
+                    ClassField { name: "time".into(), type_code: b'L', signature: Some("Ljava/util/Date;".into()) },
+                ],
+            ))
+            .unwrap();
+        let username = builder.add_string("Alice").unwrap();
+        let message = builder.add_string("Good game").unwrap();
+        let turn_info = builder.add_string("Turn 3").unwrap();
+        let node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                node,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class,
+                        fields: vec![
+                            FieldValue::Reference(Some(username)),
+                            FieldValue::Reference(Some(message)),
+                            FieldValue::Reference(Some(turn_info)),
+                            FieldValue::Reference(None),
+                            FieldValue::Reference(None),
+                            FieldValue::Reference(None),
+                            FieldValue::Reference(None),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let decoded = callback(builder.finish().unwrap(), node, "CHATMESSAGE");
+        let event = ClientEvent::from_callback(decoded);
+        assert_eq!(event.kind(), ClientEventKind::Message(MessageEventKind::Chat));
+        let TypedCallbackPayload::ChatMessage(view) = event.payload() else {
+            panic!("expected typed chat message");
+        };
+        assert_eq!(view.username.as_deref(), Some("Alice"));
+        assert_eq!(view.message.as_deref(), Some("Good game"));
+        assert_eq!(view.turn_info.as_deref(), Some("Turn 3"));
+        assert_eq!(event.callback().payload_graph.node(node).is_some(), true);
+    }
+
+    #[test]
+    fn mismatched_known_payload_is_preserved_as_opaque_not_discarded() {
+        let mut builder = GraphBuilder::new();
+        let node = builder.add_string("wrong-shape").unwrap();
+        let event = ClientEvent::from_callback(callback(builder.finish().unwrap(), node, "CHATMESSAGE"));
+        assert!(matches!(event.payload(), TypedCallbackPayload::Opaque { node: id, .. } if *id == node));
+        assert_eq!(event.callback().envelope.raw_serialized_callback().as_ref(), b"callback-wire");
+    }
+}
