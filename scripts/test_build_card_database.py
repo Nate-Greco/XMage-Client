@@ -26,6 +26,7 @@ def raw_card(
     red: bool = False,
     night: bool = False,
     split_half: bool = False,
+    subtypes: str = "",
 ) -> dict[str, object]:
     return {
         "NAME": name,
@@ -33,7 +34,7 @@ def raw_card(
         "CARDNUMBER": number,
         "MANACOSTS": "",
         "TYPES": types,
-        "SUBTYPES": "",
+        "SUBTYPES": subtypes,
         "SUPERTYPES": "",
         "RARITY": rarity,
         "RULES": "",
@@ -54,6 +55,7 @@ class CardDatabaseBuilderTests(unittest.TestCase):
             raw_card("Boros Recruit", "RVR", "201", "Uncommon", white=True, red=True),
             raw_card("Blue Mage", "M21", "42", "Rare", types="Wizard@@@Creature", blue=True),
             raw_card("Wastes", "OGW", "183", "Common", types="Basic@@@Land"),
+            raw_card("Plains", "TST", "250", "Common", types="Basic@@@Land", subtypes="Plains"),
             raw_card("Ignored Night Face", "MID", "1", "Rare", night=True),
             raw_card("Ignored Split Half", "MKM", "2", "Rare", split_half=True),
         ]
@@ -73,11 +75,11 @@ class CardDatabaseBuilderTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     database.execute("SELECT COUNT(*) FROM cards").fetchone()[0],
-                    3,
+                    4,
                 )
                 self.assertEqual(
                     database.execute("SELECT COUNT(*) FROM printings").fetchone()[0],
-                    4,
+                    5,
                 )
 
                 boros_printings = database.execute(
@@ -121,6 +123,38 @@ class CardDatabaseBuilderTests(unittest.TestCase):
                         ("oro", "Boros Recruit"),
                     ).fetchone()[0],
                     0,
+                )
+
+                # Plains is colourless as a card, but produces white mana.
+                self.assertEqual(
+                    database.execute(
+                        "SELECT COUNT(*) FROM card_colors WHERE card_id = ?",
+                        ("Plains",),
+                    ).fetchone()[0],
+                    0,
+                )
+                self.assertEqual(
+                    database.execute(
+                        "SELECT color FROM card_mana_colors WHERE card_id = ?",
+                        ("Plains",),
+                    ).fetchone()[0],
+                    "White",
+                )
+                self.assertEqual(
+                    database.execute(
+                        "SELECT COUNT(*) FROM card_types "
+                        "WHERE card_id = ? AND type = ? COLLATE NOCASE",
+                        ("Plains", "Land"),
+                    ).fetchone()[0],
+                    1,
+                )
+                self.assertEqual(
+                    database.execute(
+                        "SELECT COUNT(*) FROM card_name_trigrams "
+                        "WHERE trigram IN (?, ?, ?, ?) AND card_id = ?",
+                        ("pla", "lai", "ain", "ins", "Plains"),
+                    ).fetchone()[0],
+                    4,
                 )
 
                 indexes = {
