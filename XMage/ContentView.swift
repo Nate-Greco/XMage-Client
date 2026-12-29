@@ -136,6 +136,7 @@ struct SelectedCard: Identifiable {
   var selectedCardNumber: String
   var fileReference: String
   var isSideboard: Bool
+  var isCommander: Bool
 
   init(
     card: Card,
@@ -143,13 +144,15 @@ struct SelectedCard: Identifiable {
     selectedSet: String,
     selectedCardNumber: String? = nil,
     fileReference: String? = nil,
-    isSideboard: Bool = false
+    isSideboard: Bool = false,
+    isCommander: Bool = false
   ) {
     self.id = UUID()
     self.card = card
     self.quantity = quantity
     self.selectedSet = selectedSet
     self.isSideboard = isSideboard
+    self.isCommander = isSideboard ? false : isCommander
 
     let resolvedNumber =
       selectedCardNumber
@@ -344,10 +347,22 @@ private struct ScryfallCollectionRequest: Encodable {
   let identifiers: [Identifier]
 }
 
+struct ScryfallCardData: Sendable {
+  let legalities: [String: String]
+  let colorIdentity: [String]?
+}
+
 private struct ScryfallCollectionResponse: Decodable {
   struct Card: Decodable {
     let name: String
     let legalities: [String: String]
+    let colorIdentity: [String]?
+
+    enum CodingKeys: String, CodingKey {
+      case name
+      case legalities
+      case colorIdentity = "color_identity"
+    }
   }
 
   struct NotFoundCard: Decodable {
@@ -363,7 +378,7 @@ private struct ScryfallCollectionResponse: Decodable {
 actor ScryfallLegalityService {
   static let shared = ScryfallLegalityService()
 
-  private var cache: [String: [String: String]] = [:]
+  private var cache: [String: ScryfallCardData] = [:]
 
   private func normalizedName(_ name: String) -> String {
     name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -372,12 +387,19 @@ actor ScryfallLegalityService {
   func legalities(
     for cardNames: [String]
   ) async throws -> [String: [String: String]] {
+    let data = try await cardData(for: cardNames)
+    return data.mapValues { $0.legalities }
+  }
+
+  func cardData(
+    for cardNames: [String]
+  ) async throws -> [String: ScryfallCardData] {
 
     let uniqueNames = Array(
       Set(cardNames.map { normalizedName($0) })
     )
 
-    var results: [String: [String: String]] = [:]
+    var results: [String: ScryfallCardData] = [:]
 
     let missingNames = uniqueNames.filter { name in
       if let cached = cache[name] {
@@ -438,7 +460,7 @@ actor ScryfallLegalityService {
           code: 2,
           userInfo: [
             NSLocalizedDescriptionKey:
-              "Scryfall could not return card legality data."
+              "Scryfall could not return card legality and colour-identity data."
           ]
         )
       }
@@ -446,29 +468,6 @@ actor ScryfallLegalityService {
       let decoded = try JSONDecoder().decode(
         ScryfallCollectionResponse.self,
         from: data
-      )
-
-      for card in decoded.data {
-        let key = normalizedName(card.name)
-        cache[key] = card.legalities
-        results[key] = card.legalities
-      }
-
-      // Cache cards that Scryfall did not find as unknown.
-      let returnedNames = Set(
-        decoded.data.map { normalizedName($0.name) }
-      )
-
-      for name in batch where !returnedNames.contains(name) {
-        cache[name] = [:]
-        results[name] = [:]
-      }
-    }
-
-    return results
-  }
-}
-
 // MARK: - Deck Legality Checker
 
 enum DeckLegalityChecker {
@@ -477,31 +476,24 @@ enum DeckLegalityChecker {
     cards: [SelectedCard],
     format: MTGFormatOption
   ) async throws -> DeckLegalityReport {
-    let legalityData: [String: [String: String]]
-
-    if format.scryfallKey != nil {
-      let names = Array(Set(cards.map { $0.card.name }))
-      legalityData = try await ScryfallLegalityService.shared.legalities(
-        for: names
-      )
-    } else {
-      legalityData = [:]
-    }
+    let names = Array(Set(cards.map { $0.card.name }))
+    let cardData = try await ScryfallLegalityService.shared.cardData(
+      for: names
+    )
 
     return makeReport(
       cards: cards,
       format: format,
-      legalityData: legalityData
+      cardData: cardData
     )
   }
 
-  // Fetch Scryfall legality data once, then build a report for every format.
-  // The format rows can therefore show their status without being selected.
+  // Fetch Scryfall card data once, then build a report for every format.
   static func checkAllFormats(
     cards: [SelectedCard]
   ) async throws -> [MTGFormatOption: DeckLegalityReport] {
     let names = Array(Set(cards.map { $0.card.name }))
-    let legalityData = try await ScryfallLegalityService.shared.legalities(
+    let cardData = try await ScryfallLegalityService.shared.cardData(
       for: names
     )
 
@@ -512,7 +504,7 @@ enum DeckLegalityChecker {
           makeReport(
             cards: cards,
             format: format,
-            legalityData: legalityData
+            cardData: cardData
           )
         )
       }
@@ -522,7 +514,7 @@ enum DeckLegalityChecker {
   private static func makeReport(
     cards: [SelectedCard],
     format: MTGFormatOption,
-    legalityData: [String: [String: String]]
+    cardData: [String: ScryfallCardData]
   ) -> DeckLegalityReport {
 
     // Group printings by card name so different printings
@@ -546,19 +538,52 @@ enum DeckLegalityChecker {
       .reduce(0) { $0 + $1.quantity }
 
     let totalCards = mainDeckTotal + sideboardTotal
-    let sideboardRulesImplemented =
-      sideboardTotal == 0 || format.sideboardLimit != nil
-
-    let constructionRulesImplemented =
-      format.constructionRule != nil && sideboardRulesImplemented
-
     var issues: [String] = []
+
+    let commanderValidation: CommanderDeckValidationResult?
+    if format == .commander {
+      let commanderCards = cards.map { selectedCard in
+        let normalizedName = selectedCard.card.name
+          .trimmingCharacters(in: .whitespacesAndNewlines)
+          .lowercased()
+        let identity = cardData[normalizedName]?.colorIdentity.map {
+          Set($0)
+        }
+
+        return CommanderDeckCard(
+          name: selectedCard.card.name,
+          quantity: selectedCard.quantity,
+          typeLine: selectedCard.card.typeLine,
+          rulesText: selectedCard.card.rulesText,
+          colorIdentity: identity,
+          isCommander: selectedCard.isCommander,
+          isSideboard: selectedCard.isSideboard
+        )
+      }
+
+      let validation = CommanderDeckValidator.validate(commanderCards)
+      issues.append(contentsOf: validation.issues)
+      commanderValidation = validation
+    } else {
+      commanderValidation = nil
+    }
 
     if let sideboardLimit = format.sideboardLimit,
        sideboardTotal > sideboardLimit {
       issues.append(
         "Sideboard has \(sideboardTotal) cards, maximum \(sideboardLimit)."
       )
+    }
+
+    let constructionRulesImplemented: Bool
+    if format == .commander {
+      constructionRulesImplemented =
+        commanderValidation?.colorIdentityVerified ?? false
+    } else {
+      let sideboardRulesImplemented =
+        sideboardTotal == 0 || format.sideboardLimit != nil
+      constructionRulesImplemented =
+        format.constructionRule != nil && sideboardRulesImplemented
     }
 
     // Formats without a Scryfall legality key cannot be checked.
@@ -597,7 +622,7 @@ enum DeckLegalityChecker {
       }
 
       let quantity = quantities[normalizedName] ?? 0
-      let legality = legalityData[normalizedName]?[formatKey]
+      let legality = cardData[normalizedName]?.legalities[formatKey]
 
       let status: CardLegalityStatus
 
@@ -641,6 +666,35 @@ enum DeckLegalityChecker {
           quantity: quantity,
           status: status,
           exceedsCopyLimit: exceedsCopyLimit
+        )
+      )
+    }
+
+    // Check minimum deck size for formats with a minimum-size rule.
+
+    if let rule = format.constructionRule,
+       mainDeckTotal < rule.minimumCards {
+      issues.append(
+        "Main deck needs at least \(rule.minimumCards) cards. Currently: \(mainDeckTotal)."
+      )
+    }
+
+    return DeckLegalityReport(
+      cardResults: cardResults.sorted {
+        $0.name.localizedCaseInsensitiveCompare($1.name)
+          == .orderedAscending
+      },
+      constructionIssues: issues,
+      totalCards: totalCards,
+      mainDeckCards: mainDeckTotal,
+      sideboardCards: sideboardTotal,
+      formatSupportsCardLegality: true,
+      constructionRulesImplemented: constructionRulesImplemented
+    )
+  }
+}
+
+: exceedsCopyLimit
         )
       )
     }
@@ -1954,7 +2008,7 @@ struct DeckBuilderView: View {
 
     let deck = selectedCards
       .map {
-        "\($0.isSideboard ? "SB" : "MAIN"):\($0.card.name.lowercased())=\($0.quantity)"
+        "\($0.isSideboard ? "SB" : "MAIN"):\($0.isCommander ? "CMDR" : "CARD"):\($0.card.name.lowercased())=\($0.quantity)"
       }
       .sorted()
       .joined(separator: "|")
@@ -2387,6 +2441,22 @@ struct DeckBuilderView: View {
       setMenu(for: selectedCard)
         .frame(maxWidth: .infinity, alignment: .leading)
 
+      if model.selectedFormat == .commander {
+        Button {
+          toggleCommander(selectedCard)
+        } label: {
+          Label(
+            selectedCard.isCommander ? "Remove Commander" : "Set as Commander",
+            systemImage: selectedCard.isCommander ? "crown.fill" : "crown"
+          )
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .tint(selectedCard.isCommander ? .purple : .accentColor)
+        .disabled(selectedCard.isSideboard)
+        .help("Designate this card as one of your Commander cards")
+      }
+
       HStack(spacing: 6) {
         Button {
           moveCardToOtherSection(selectedCard)
@@ -2489,7 +2559,20 @@ struct DeckBuilderView: View {
       selectedCards.remove(at: sourceIndex)
     } else {
       selectedCards[sourceIndex].isSideboard = destinationIsSideboard
+      if destinationIsSideboard {
+        selectedCards[sourceIndex].isCommander = false
+      }
     }
+  }
+
+  private func toggleCommander(_ selectedCard: SelectedCard) {
+    guard !selectedCard.isSideboard,
+          let index = selectedCards.firstIndex(where: { $0.id == selectedCard.id })
+    else {
+      return
+    }
+
+    selectedCards[index].isCommander.toggle()
   }
 
   private func removeButton(
@@ -2645,7 +2728,7 @@ struct DeckBuilderView: View {
         .font(.title2)
         .fontWeight(.semibold)
 
-      Text("Red: illegal cards • Yellow: deck rules • Green: legal • Gray: unverified")
+      Text("Red: illegal cards • Yellow: deck rules • Green: legal • Gray: unverified. Select one or two commanders below.")
         .font(.caption)
         .foregroundStyle(.secondary)
 
@@ -2685,6 +2768,10 @@ struct DeckBuilderView: View {
 
     if !report.illegalCards.isEmpty {
       return (.red, "xmark.circle.fill")
+    }
+
+    if format == .commander && !report.constructionRulesImplemented {
+      return (.secondary, "questionmark.circle")
     }
 
     if !report.copyLimitViolations.isEmpty
@@ -3072,6 +3159,7 @@ struct DeckBuilderView: View {
 
       let quantity = parsed.quantity
       let isSideboard = parsed.isSideboard
+      let isCommander = parsed.isCommander
       let setCode = parsed.setCode
       let cardNumber = parsed.cardNumber
       let rawReference = parsed.rawReference
@@ -3125,7 +3213,7 @@ struct DeckBuilderView: View {
       let displaySet = matchedPrinting?.setCode ?? setCode
       let displayNumber = matchedPrinting?.cardNumber ?? cardNumber ?? "1"
 
-      let importKey = "\(matchingCard.id)|\(rawReference)|\(isSideboard ? "SB" : "MAIN")"
+      let importKey = "\(matchingCard.id)|\(rawReference)|\(isSideboard ? "SB" : "MAIN")|\(isCommander ? "CMDR" : "CARD")"
 
       if let existingIndex = importedCardIndices[importKey] {
         importedCards[existingIndex].quantity += quantity
@@ -3136,7 +3224,8 @@ struct DeckBuilderView: View {
           selectedSet: displaySet,
           selectedCardNumber: displayNumber,
           fileReference: rawReference,
-          isSideboard: isSideboard
+          isSideboard: isSideboard,
+          isCommander: isCommander
         )
 
         importedCardIndices[importKey] = importedCards.count
@@ -3200,7 +3289,7 @@ struct DeckBuilderView: View {
     let mainDeckLines = selectedCards
       .filter { !$0.isSideboard }
       .map { selectedCard in
-        "\(selectedCard.quantity) [\(selectedCard.fileReference)] \(selectedCard.card.name)"
+        "\(selectedCard.isCommander ? "CMDR: " : "")\(selectedCard.quantity) [\(selectedCard.fileReference)] \(selectedCard.card.name)"
       }
 
     let sideboardLines = selectedCards
