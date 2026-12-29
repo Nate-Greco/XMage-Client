@@ -326,7 +326,7 @@ enum CommanderDeckValidator {
 
         let remainder = text[range.upperBound...]
         guard let rawName = remainder
-            .split(whereSeparator: { $0 == "." || $0 == "\n" || $0 == "\r" })
+            .split(whereSeparator: { $0 == "." || $0 == "(" || $0 == "\n" || $0 == "\r" })
             .first else {
             return nil
         }
