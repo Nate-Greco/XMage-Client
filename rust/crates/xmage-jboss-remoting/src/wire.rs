@@ -798,10 +798,7 @@ fn default_field_value(type_code: u8) -> FieldValue {
     }
 }
 
-fn class_data_for(
-    graph: &ObjectGraph,
-    root: NodeId,
-) -> Result<(&[ClassData], String), WireError> {
+fn class_data_for(graph: &ObjectGraph, root: NodeId) -> Result<(&[ClassData], String), WireError> {
     let Some(ValueNode::Object { class_data }) = graph.node(root) else {
         return Err(WireError::WrongRootType {
             expected: "serializable object".into(),
