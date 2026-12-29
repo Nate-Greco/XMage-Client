@@ -565,11 +565,8 @@ impl InvocationBuilder {
         lease_period_ms: i64,
         callback_config: &[(String, String)],
     ) -> Result<RemotingMessage, WireError> {
-        let holder = self.add_client_holder(
-            callback_session_id,
-            lease_period_ms,
-            callback_config,
-        )?;
+        let holder =
+            self.add_client_holder(callback_session_id, lease_period_ms, callback_config)?;
 
         let holders = self.add_hash_map_nodes(&[(callback_session_id.to_owned(), holder)])?;
         let pinger = self.add_string(lease_pinger_id)?;
@@ -600,11 +597,8 @@ impl InvocationBuilder {
         lease_period_ms: i64,
         callback_config: &[(String, String)],
     ) -> Result<RemotingMessage, WireError> {
-        let holder = self.add_client_holder(
-            callback_session_id,
-            lease_period_ms,
-            callback_config,
-        )?;
+        let holder =
+            self.add_client_holder(callback_session_id, lease_period_ms, callback_config)?;
         let timeout = self.add_string("30000")?;
         let request_payload = self.add_hash_map_nodes(&[
             ("ClientHolderKey".to_owned(), holder),
@@ -628,8 +622,7 @@ impl InvocationBuilder {
         lease_session_id: &str,
     ) -> Result<RemotingMessage, WireError> {
         let timeout = self.add_string("30000")?;
-        let request_payload =
-            self.add_hash_map_nodes(&[("timeout".to_owned(), timeout)])?;
+        let request_payload = self.add_hash_map_nodes(&[("timeout".to_owned(), timeout)])?;
         let argument = self.add_string("$DISCONNECT$")?;
         self.finish_invocation_request(
             Some(argument),
@@ -1655,19 +1648,18 @@ mod tests {
             DecodeLimits::default(),
         )
         .unwrap();
-        let request =
-            decode_invocation_request(&decoded.graph, decoded.graph.roots()[0]).unwrap();
+        let request = decode_invocation_request(&decoded.graph, decoded.graph.roots()[0]).unwrap();
         assert_eq!(request.session_id.as_deref(), Some("invoker-session"));
         assert!(request.return_payload.is_none());
-        let Some(ValueNode::String(argument)) =
-            decoded.graph.node(request.argument.expect("disconnect argument"))
+        let Some(ValueNode::String(argument)) = decoded
+            .graph
+            .node(request.argument.expect("disconnect argument"))
         else {
             panic!("disconnect argument should be a direct Java String");
         };
         assert_eq!(argument.try_to_string().as_deref(), Some("$DISCONNECT$"));
 
-        let entries =
-            string_map_entries(&decoded.graph, request.request_payload.unwrap());
+        let entries = string_map_entries(&decoded.graph, request.request_payload.unwrap());
         let payload = entries
             .iter()
             .map(|(key, node)| (key.as_str(), *node))
@@ -1677,8 +1669,7 @@ mod tests {
             Some(ValueNode::String(value))
                 if value.try_to_string().as_deref() == Some("30000")
         ));
-        let Some(ValueNode::Object { class_data }) =
-            decoded.graph.node(payload["ClientHolderKey"])
+        let Some(ValueNode::Object { class_data }) = decoded.graph.node(payload["ClientHolderKey"])
         else {
             panic!("first disconnect ClientHolderKey should be a direct object");
         };
@@ -1702,15 +1693,10 @@ mod tests {
         let lease_request =
             decode_invocation_request(&lease_decoded.graph, lease_decoded.graph.roots()[0])
                 .unwrap();
-        assert_eq!(
-            lease_request.session_id.as_deref(),
-            Some("invoker-session")
-        );
+        assert_eq!(lease_request.session_id.as_deref(), Some("invoker-session"));
         assert!(lease_request.return_payload.is_none());
-        let lease_entries = string_map_entries(
-            &lease_decoded.graph,
-            lease_request.request_payload.unwrap(),
-        );
+        let lease_entries =
+            string_map_entries(&lease_decoded.graph, lease_request.request_payload.unwrap());
         assert_eq!(lease_entries.len(), 1);
         assert_eq!(lease_entries[0].0, "timeout");
         assert!(matches!(
