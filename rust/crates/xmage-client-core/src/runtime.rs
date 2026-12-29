@@ -397,12 +397,13 @@ fn execute_rpc_command(session: &mut MageServerRpcSession, command: RpcCommand) 
             let _ = reply.send(result);
         }
         RpcCommand::DisconnectLease { lease, reply } => {
-            let result = session.disconnect_callback_lease(&lease).and_then(
-                |(holder, lease_response)| {
-                    server_response_result("ClientHolder disconnect", holder)?;
-                    server_response_result("$DISCONNECT$", lease_response)
-                },
-            );
+            let result =
+                session
+                    .disconnect_callback_lease(&lease)
+                    .and_then(|(holder, lease_response)| {
+                        server_response_result("ClientHolder disconnect", holder)?;
+                        server_response_result("$DISCONNECT$", lease_response)
+                    });
             let _ = reply.send(result);
         }
         RpcCommand::Close { reply } => {
