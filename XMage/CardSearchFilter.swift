@@ -396,7 +396,7 @@ enum CommanderDeckValidator {
         }
 
         let creatureSubtypes = Set(
-            parts[1].lowercased().split(whereSeparator: \.isWhitespace)
+            parts[1].lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
         )
         return creatureSubtypes == Set(["time", "lord", "doctor"])
     }
