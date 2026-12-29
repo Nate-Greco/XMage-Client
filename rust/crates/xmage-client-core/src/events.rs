@@ -6,8 +6,7 @@
 //! into the retained graph so newer fields are never discarded or guessed.
 
 use xmage_java_ser::{
-    ArrayElements, CustomData, FieldValue, NodeId, ObjectGraph, PrimitiveValue,
-    ValueNode,
+    ArrayElements, CustomData, FieldValue, NodeId, ObjectGraph, PrimitiveValue, ValueNode,
 };
 use xmage_protocol::CallbackMethod;
 
