@@ -107,6 +107,11 @@ decodes ServerState's version, test-mode/content-version fields and string
 arrays, while its game/player/tournament collection values remain NodeIds into
 the same response graph. get_compatible_server_state mirrors MageVersion's
 strict major/minor/release/releaseInfo check and deliberately ignores buildTime.
+MageUserData and the nested UserSkipPrioritySteps/SkipPrioritySteps settings
+have schema-driven builders; their Default implementation mirrors the pinned
+Java UserData.getDefaultUserDataView() defaults. connect_set_user_data sends
+the preferences DTO and separate userIdStr argument without flattening it to
+JSON.
 
 The internal-call surface can request getSecondaryInvokerLocator, send the
 initial $PING$ callback-lease request, and renew that lease using the JBoss
