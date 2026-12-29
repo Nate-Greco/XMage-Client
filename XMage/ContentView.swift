@@ -1881,7 +1881,7 @@ struct DeckBuilderView: View {
           .onSubmit(of: .search) {
             openFullCardSearch()
           }
-          .toolbar(isFullSearchMode ? .hidden : .visible, for: .navigationBar)
+          .toolbar(isFullSearchMode ? .hidden : .visible, for: .automatic)
           .fileImporter(
             isPresented: $showingImporter,
             allowedContentTypes: DeckDocument.readableContentTypes,
