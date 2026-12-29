@@ -64,7 +64,7 @@ pub enum CallbackDispatchErrorKind {
 #[derive(Debug)]
 pub struct CallbackDispatchError {
     pub kind: CallbackDispatchErrorKind,
-    pub callback: DecodedClientCallback,
+    pub callback: Box<DecodedClientCallback>,
 }
 
 impl fmt::Display for CallbackDispatchError {
@@ -157,7 +157,7 @@ impl CallbackDispatcher {
                 kind: CallbackDispatchErrorKind::QueueFull {
                     limit: self.limits.max_queued_callbacks,
                 },
-                callback,
+                callback: Box::new(callback),
             });
         }
 
@@ -174,7 +174,7 @@ impl CallbackDispatcher {
                     retained: self.queued_wire_bytes,
                     incoming: incoming_bytes,
                 },
-                callback,
+                callback: Box::new(callback),
             });
         }
 
@@ -183,7 +183,7 @@ impl CallbackDispatcher {
             .offer_sized(message_id, callback, incoming_bytes)
             .map_err(|error| CallbackDispatchError {
                 kind: CallbackDispatchErrorKind::Reorder(error.kind),
-                callback: error.callback,
+                callback: Box::new(error.callback),
             })?;
 
         let released = offered.delivered.len();
@@ -341,7 +341,7 @@ mod tests {
         assert_eq!(error.callback.envelope.message_id(), 2);
 
         assert_eq!(dispatcher.pop_ready().unwrap().envelope.message_id(), 1);
-        dispatcher.offer(error.callback).unwrap();
+        dispatcher.offer(*error.callback).unwrap();
         assert_eq!(dispatcher.pop_ready().unwrap().envelope.message_id(), 2);
     }
 
