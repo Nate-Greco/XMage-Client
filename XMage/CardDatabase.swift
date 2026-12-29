@@ -583,13 +583,14 @@ enum CardDatabaseLoader {
             .replacingOccurrences(of: "<i>", with: "")
             .replacingOccurrences(of: "</i>", with: "")
 
-        let isCreatureOrVehicle = types.contains {
-            $0.caseInsensitiveCompare("Creature") == .orderedSame
-                || $0.caseInsensitiveCompare("Vehicle") == .orderedSame
+        let hasPowerToughnessStats = types.contains { rawType in
+            ["Creature", "Vehicle", "Spacecraft"].contains {
+                rawType.caseInsensitiveCompare($0) == .orderedSame
+            }
         }
 
         let statsLine: String?
-        if isCreatureOrVehicle,
+        if hasPowerToughnessStats,
            let power = raw.power,
            let toughness = raw.toughness,
            !power.isEmpty,
