@@ -26,5 +26,6 @@ pub use frame::{
 pub use wire::{
     InternalInvocationView, InvocationBuilder, InvocationRequestView, InvocationResponseView,
     InvokerLocatorView, NameBasedInvocationView, RemotingMessage, RpcArgument, WireError,
-    decode_invocation_request, decode_invocation_response, decode_name_based_invocation,
+    decode_internal_invocation, decode_invocation_request, decode_invocation_response,
+    decode_invoker_locator, decode_name_based_invocation,
 };
