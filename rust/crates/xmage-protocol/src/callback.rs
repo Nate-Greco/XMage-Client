@@ -146,11 +146,26 @@ mod tests {
 
     #[test]
     fn categories_match_xmage_callback_groups() {
-        assert_eq!(CallbackMethod::ChatMessage.category(), CallbackCategory::Message);
-        assert_eq!(CallbackMethod::JoinedTable.category(), CallbackCategory::TableChange);
-        assert_eq!(CallbackMethod::GameUpdate.category(), CallbackCategory::Update);
-        assert_eq!(CallbackMethod::GameSelect.category(), CallbackCategory::Dialog);
-        assert_eq!(CallbackMethod::GameRedrawGui.category(), CallbackCategory::ClientSideEvent);
+        assert_eq!(
+            CallbackMethod::ChatMessage.category(),
+            CallbackCategory::Message
+        );
+        assert_eq!(
+            CallbackMethod::JoinedTable.category(),
+            CallbackCategory::TableChange
+        );
+        assert_eq!(
+            CallbackMethod::GameUpdate.category(),
+            CallbackCategory::Update
+        );
+        assert_eq!(
+            CallbackMethod::GameSelect.category(),
+            CallbackCategory::Dialog
+        );
+        assert_eq!(
+            CallbackMethod::GameRedrawGui.category(),
+            CallbackCategory::ClientSideEvent
+        );
     }
 
     #[test]

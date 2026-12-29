@@ -68,9 +68,17 @@ pub enum ArrayElements {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ValueNode {
     String(String),
-    Enum { class: ClassId, constant: String },
-    Object { class_data: Vec<ClassData> },
-    Array { class: ClassId, elements: ArrayElements },
+    Enum {
+        class: ClassId,
+        constant: String,
+    },
+    Object {
+        class_data: Vec<ClassData>,
+    },
+    Array {
+        class: ClassId,
+        elements: ArrayElements,
+    },
     /// java.lang.Class objects refer to a descriptor, not an object node.
     Class(ClassId),
 }
@@ -292,11 +300,14 @@ mod tests {
             name: name.into(),
             serial_version_uid: 1,
             flags: 2,
-            fields: fields.iter().map(|name| ClassField {
-                name: (*name).into(),
-                type_code: b'L',
-                signature: Some("Ljava/lang/Object;".into()),
-            }).collect(),
+            fields: fields
+                .iter()
+                .map(|name| ClassField {
+                    name: (*name).into(),
+                    type_code: b'L',
+                    signature: Some("Ljava/lang/Object;".into()),
+                })
+                .collect(),
             superclass: None,
         }
     }
@@ -306,13 +317,18 @@ mod tests {
         let mut builder = GraphBuilder::new();
         let class_id = builder.add_class(class("example.Node", &["next"])).unwrap();
         let node_id = builder.reserve_node().unwrap();
-        builder.define_node(node_id, ValueNode::Object {
-            class_data: vec![ClassData {
-                class: class_id,
-                fields: vec![FieldValue::Reference(Some(node_id))],
-                custom_data: vec![],
-            }],
-        }).unwrap();
+        builder
+            .define_node(
+                node_id,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: class_id,
+                        fields: vec![FieldValue::Reference(Some(node_id))],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
         builder.add_root(node_id).unwrap();
 
         let graph = builder.finish().unwrap();
@@ -325,21 +341,30 @@ mod tests {
     #[test]
     fn arena_preserves_shared_references() {
         let mut builder = GraphBuilder::new();
-        let class_id = builder.add_class(class("example.Pair", &["left", "right"])).unwrap();
+        let class_id = builder
+            .add_class(class("example.Pair", &["left", "right"]))
+            .unwrap();
         let text_id = builder.reserve_node().unwrap();
         let pair_id = builder.reserve_node().unwrap();
 
-        builder.define_node(text_id, ValueNode::String("shared".into())).unwrap();
-        builder.define_node(pair_id, ValueNode::Object {
-            class_data: vec![ClassData {
-                class: class_id,
-                fields: vec![
-                    FieldValue::Reference(Some(text_id)),
-                    FieldValue::Reference(Some(text_id)),
-                ],
-                custom_data: vec![],
-            }],
-        }).unwrap();
+        builder
+            .define_node(text_id, ValueNode::String("shared".into()))
+            .unwrap();
+        builder
+            .define_node(
+                pair_id,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: class_id,
+                        fields: vec![
+                            FieldValue::Reference(Some(text_id)),
+                            FieldValue::Reference(Some(text_id)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
         builder.add_root(pair_id).unwrap();
 
         let graph = builder.finish().unwrap();
@@ -355,11 +380,18 @@ mod tests {
         let child = builder.reserve_class().unwrap();
         let parent = builder.reserve_class().unwrap();
 
-        builder.define_class(child, ClassDescriptor {
-            superclass: Some(parent),
-            ..class("example.Child", &[])
-        }).unwrap();
-        builder.define_class(parent, class("example.Parent", &[])).unwrap();
+        builder
+            .define_class(
+                child,
+                ClassDescriptor {
+                    superclass: Some(parent),
+                    ..class("example.Child", &[])
+                },
+            )
+            .unwrap();
+        builder
+            .define_class(parent, class("example.Parent", &[]))
+            .unwrap();
 
         let graph = builder.finish().unwrap();
         assert_eq!(graph.class(child).unwrap().superclass, Some(parent));

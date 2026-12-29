@@ -41,7 +41,10 @@ pub enum GapDisposition {
     /// There was no pending callback behind a gap.
     NoGap,
     /// Advanced over the missing interval and delivered the now-contiguous callbacks.
-    Skipped { first_missing: i64, last_missing: i64 },
+    Skipped {
+        first_missing: i64,
+        last_missing: i64,
+    },
 }
 
 #[derive(Debug, Eq, PartialEq)]

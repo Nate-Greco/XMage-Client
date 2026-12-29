@@ -31,15 +31,39 @@ impl Default for DecodeLimits {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DecodeError {
-    MessageTooLarge { limit: usize, actual: usize },
-    DecompressedTooLarge { limit: usize, actual: usize },
-    CompressionRatioExceeded { limit: usize, compressed: usize, decompressed: usize },
-    NodeLimitExceeded { limit: usize },
-    HandleLimitExceeded { limit: usize },
-    CollectionLimitExceeded { limit: usize, actual: usize },
-    DepthLimitExceeded { limit: usize, actual: usize },
-    StringBudgetExceeded { limit: usize },
-    FieldNameBudgetExceeded { limit: usize },
+    MessageTooLarge {
+        limit: usize,
+        actual: usize,
+    },
+    DecompressedTooLarge {
+        limit: usize,
+        actual: usize,
+    },
+    CompressionRatioExceeded {
+        limit: usize,
+        compressed: usize,
+        decompressed: usize,
+    },
+    NodeLimitExceeded {
+        limit: usize,
+    },
+    HandleLimitExceeded {
+        limit: usize,
+    },
+    CollectionLimitExceeded {
+        limit: usize,
+        actual: usize,
+    },
+    DepthLimitExceeded {
+        limit: usize,
+        actual: usize,
+    },
+    StringBudgetExceeded {
+        limit: usize,
+    },
+    FieldNameBudgetExceeded {
+        limit: usize,
+    },
     ArithmeticOverflow,
 }
 
@@ -114,7 +138,10 @@ impl DecodeBudget {
     }
 
     pub fn charge_node(&mut self) -> Result<(), DecodeError> {
-        self.nodes = self.nodes.checked_add(1).ok_or(DecodeError::ArithmeticOverflow)?;
+        self.nodes = self
+            .nodes
+            .checked_add(1)
+            .ok_or(DecodeError::ArithmeticOverflow)?;
         if self.nodes > self.limits.max_nodes {
             return Err(DecodeError::NodeLimitExceeded {
                 limit: self.limits.max_nodes,
@@ -124,7 +151,10 @@ impl DecodeBudget {
     }
 
     pub fn charge_handle(&mut self) -> Result<(), DecodeError> {
-        self.handles = self.handles.checked_add(1).ok_or(DecodeError::ArithmeticOverflow)?;
+        self.handles = self
+            .handles
+            .checked_add(1)
+            .ok_or(DecodeError::ArithmeticOverflow)?;
         if self.handles > self.limits.max_handles {
             return Err(DecodeError::HandleLimitExceeded {
                 limit: self.limits.max_handles,
@@ -134,7 +164,8 @@ impl DecodeBudget {
     }
 
     pub fn charge_collection(&mut self, elements: usize) -> Result<(), DecodeError> {
-        self.collection_elements = self.collection_elements
+        self.collection_elements = self
+            .collection_elements
             .checked_add(elements)
             .ok_or(DecodeError::ArithmeticOverflow)?;
         if self.collection_elements > self.limits.max_collection_elements {
@@ -147,7 +178,8 @@ impl DecodeBudget {
     }
 
     pub fn charge_string_bytes(&mut self, bytes: usize) -> Result<(), DecodeError> {
-        self.string_bytes = self.string_bytes
+        self.string_bytes = self
+            .string_bytes
             .checked_add(bytes)
             .ok_or(DecodeError::ArithmeticOverflow)?;
         if self.string_bytes > self.limits.max_total_string_bytes {
@@ -159,7 +191,8 @@ impl DecodeBudget {
     }
 
     pub fn charge_field_name_bytes(&mut self, bytes: usize) -> Result<(), DecodeError> {
-        self.field_name_bytes = self.field_name_bytes
+        self.field_name_bytes = self
+            .field_name_bytes
             .checked_add(bytes)
             .ok_or(DecodeError::ArithmeticOverflow)?;
         if self.field_name_bytes > self.limits.max_total_field_name_bytes {
@@ -198,12 +231,18 @@ mod tests {
         assert!(budget.check_message_bytes(16).is_ok());
         assert_eq!(
             budget.check_message_bytes(17),
-            Err(DecodeError::MessageTooLarge { limit: 16, actual: 17 })
+            Err(DecodeError::MessageTooLarge {
+                limit: 16,
+                actual: 17
+            })
         );
         assert!(budget.check_decompressed_bytes(8, 32).is_ok());
         assert_eq!(
             budget.check_decompressed_bytes(8, 33),
-            Err(DecodeError::DecompressedTooLarge { limit: 32, actual: 33 })
+            Err(DecodeError::DecompressedTooLarge {
+                limit: 32,
+                actual: 33
+            })
         );
         assert_eq!(
             budget.check_decompressed_bytes(1, 5),
@@ -224,7 +263,10 @@ mod tests {
         };
         let mut budget = DecodeBudget::new(limits);
         budget.charge_node().unwrap();
-        assert_eq!(budget.charge_node(), Err(DecodeError::NodeLimitExceeded { limit: 1 }));
+        assert_eq!(
+            budget.charge_node(),
+            Err(DecodeError::NodeLimitExceeded { limit: 1 })
+        );
         budget.charge_string_bytes(3).unwrap();
         assert_eq!(
             budget.charge_string_bytes(2),

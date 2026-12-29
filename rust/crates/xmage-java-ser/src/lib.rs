@@ -12,8 +12,8 @@ mod graph;
 mod limits;
 
 pub use graph::{
-    ArrayElements, ClassDescriptor, ClassField, ClassId, ClassData, CustomData,
-    FieldValue, GraphBuilder, GraphError, NodeId, ObjectGraph, ValueNode,
+    ArrayElements, ClassData, ClassDescriptor, ClassField, ClassId, CustomData, FieldValue,
+    GraphBuilder, GraphError, NodeId, ObjectGraph, ValueNode,
 };
 pub use limits::{DecodeBudget, DecodeError, DecodeLimits};
 

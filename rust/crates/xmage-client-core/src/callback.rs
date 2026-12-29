@@ -108,20 +108,8 @@ mod tests {
 
     #[test]
     fn envelope_classifies_known_server_and_local_events() {
-        let server = CallbackEnvelope::new(
-            "GAME_SELECT",
-            4,
-            None,
-            Bytes::new(),
-            None,
-        );
-        let local = CallbackEnvelope::new(
-            "GAME_REDRAW_GUI",
-            5,
-            None,
-            Bytes::new(),
-            None,
-        );
+        let server = CallbackEnvelope::new("GAME_SELECT", 4, None, Bytes::new(), None);
+        let local = CallbackEnvelope::new("GAME_REDRAW_GUI", 5, None, Bytes::new(), None);
 
         assert!(server.is_server_callback());
         assert!(!local.is_server_callback());
