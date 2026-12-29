@@ -223,7 +223,9 @@ mod tests {
 
     #[test]
     fn recognizes_standalone_callback_transport_acknowledgements() {
-        let ack = [0x77, 0x01, 0x01, 0x77, 0x01, 0x16, 0x79, 0x74, 0x00, 0x01, b'x'];
+        let ack = [
+            0x77, 0x01, 0x01, 0x77, 0x01, 0x16, 0x79, 0x74, 0x00, 0x01, b'x',
+        ];
         assert_eq!(
             decode_next_callback_record(&ack, limits()),
             Ok(CallbackRecord::TransportAck { bytes_consumed: 3 })
