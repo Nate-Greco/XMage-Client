@@ -885,7 +885,8 @@ private struct WrappingHStackLayout: Layout {
 
     for subview in subviews {
       let size = subview.sizeThatFits(.unspecified)
-      if x > 0 && x + size.width > proposedWidth {
+      let gap = x > 0 ? horizontalSpacing : 0
+      if x > 0 && x + gap + size.width > proposedWidth {
         x = 0
         y += rowHeight + verticalSpacing
         rowHeight = 0
@@ -915,7 +916,8 @@ private struct WrappingHStackLayout: Layout {
     for subview in subviews {
       let size = subview.sizeThatFits(.unspecified)
 
-      if x > bounds.minX && x + size.width > bounds.maxX {
+      let gap = x > bounds.minX ? horizontalSpacing : 0
+      if x > bounds.minX && x + gap + size.width > bounds.maxX {
         x = bounds.minX
         y += rowHeight + verticalSpacing
         rowHeight = 0
@@ -939,6 +941,13 @@ enum CardArtworkResolver {
 
   private static let imageCache: NSCache<NSURL, NSImage> = {
     let cache = NSCache<NSURL, NSImage>()
+    cache.countLimit = 0
+    cache.totalCostLimit = 0
+    return cache
+  }()
+
+  private static let resolvedURLCache: NSCache<NSString, NSURL> = {
+    let cache = NSCache<NSString, NSURL>()
     cache.countLimit = 0
     cache.totalCostLimit = 0
     return cache
@@ -991,6 +1000,11 @@ enum CardArtworkResolver {
 
     let targetName = normalized(cardName)
     let targetNumber = normalizedCollectorNumber(cardNumber)
+    let cacheKey = "\(setCode.lowercased())|\(targetName)|\(targetNumber)" as NSString
+    if let cachedURL = resolvedURLCache.object(forKey: cacheKey) {
+      return cachedURL as URL
+    }
+
     let artworkFiles = files
       .filter { $0.lastPathComponent.lowercased().hasSuffix(".full.jpg") }
       .sorted {
@@ -1011,15 +1025,21 @@ enum CardArtworkResolver {
       return normalized(namePart) == targetName
         && normalizedCollectorNumber(numberPart) == targetNumber
     }) {
+      resolvedURLCache.setObject(exactNumbered as NSURL, forKey: cacheKey)
       return exactNumbered
     }
 
     // Some image packs contain one unnumbered image per card. Only accept an
     // exact whole-stem name match, never a partial or suffix-based match.
-    return artworkFiles.first { url in
+    if let unnumbered = artworkFiles.first(where: { url in
       let stem = String(url.lastPathComponent.dropLast(".full.jpg".count))
       return normalized(stem) == targetName
+    }) {
+      resolvedURLCache.setObject(unnumbered as NSURL, forKey: cacheKey)
+      return unnumbered
     }
+
+    return nil
   }
 
   static func image(at url: URL) -> NSImage? {
