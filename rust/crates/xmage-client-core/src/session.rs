@@ -9,7 +9,7 @@ use std::fmt;
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use xmage_java_ser::{ObjectGraph, ValueNode};
+use xmage_java_ser::{CustomData, FieldValue, NodeId, ObjectGraph, PrimitiveValue, ValueNode};
 use xmage_jboss_remoting::{
     CALLBACK_SUBSYSTEM, ConnectionError, InvocationBuilder, InvocationResponseView,
     InvokerLocatorView, RemotingConnection, RemotingMessage, RemotingRecord, RpcArgument,
@@ -85,6 +85,161 @@ impl RpcResponse {
             _ => None,
         }
     }
+
+    /// Read JBoss's negotiated clientLeasePeriod from the nested response
+    /// returned by the initial $PING$ bootstrap invocation.
+    pub fn negotiated_lease_period_ms(&self) -> Option<i64> {
+        let nested_node = self.result()?;
+        let nested = decode_invocation_response(&self.graph, nested_node).ok()?;
+        if nested.is_exception {
+            return None;
+        }
+        let payload = nested.payload?;
+        let period_node = java_hash_map_value(&self.graph, payload, "clientLeasePeriod")?;
+        boxed_java_long(&self.graph, period_node)
+    }
+}
+
+/// The callback lease established by JBoss Remoting's $PING$ protocol.
+///
+/// XMage's pinned server configuration sets leasePeriod=5000 ms. The initial
+/// ping may negotiate a different value; construct this from its response
+/// using from_bootstrap_response so the timer follows the server value.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CallbackLease {
+    lease_session_id: String,
+    lease_pinger_id: String,
+    callback_session_id: String,
+    lease_period_ms: i64,
+    callback_config: Vec<(String, String)>,
+}
+
+const DEFAULT_CALLBACK_LEASE_PERIOD_MS: i64 = 5_000;
+const CALLBACK_LEASE_CONFIG: &[(&str, &str)] = &[
+    ("maxNumThreadsOneway", "10"),
+    ("generalizeSocketException", "true"),
+    ("enableLease", "true"),
+    ("useClientConnectionIdentity", "true"),
+    ("writeTimeout", "10000"),
+    ("validatorPingTimeout", "3000"),
+    ("validatorPingPeriod", "4000"),
+    ("numberOfCallRetries", "1"),
+];
+
+impl CallbackLease {
+    pub fn new(
+        lease_session_id: impl Into<String>,
+        lease_pinger_id: impl Into<String>,
+        callback_session_id: impl Into<String>,
+        lease_period_ms: i64,
+    ) -> Self {
+        let lease_period_ms = if lease_period_ms > 0 {
+            lease_period_ms
+        } else {
+            DEFAULT_CALLBACK_LEASE_PERIOD_MS
+        };
+        Self {
+            lease_session_id: lease_session_id.into(),
+            lease_pinger_id: lease_pinger_id.into(),
+            callback_session_id: callback_session_id.into(),
+            lease_period_ms,
+            callback_config: CALLBACK_LEASE_CONFIG
+                .iter()
+                .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+                .collect(),
+        }
+    }
+
+    pub fn from_bootstrap_response(
+        lease_session_id: impl Into<String>,
+        lease_pinger_id: impl Into<String>,
+        callback_session_id: impl Into<String>,
+        response: &RpcResponse,
+    ) -> Self {
+        let negotiated = response
+            .negotiated_lease_period_ms()
+            .filter(|period| *period > 0)
+            .unwrap_or(DEFAULT_CALLBACK_LEASE_PERIOD_MS);
+        Self::new(
+            lease_session_id,
+            lease_pinger_id,
+            callback_session_id,
+            negotiated,
+        )
+    }
+
+    pub fn lease_session_id(&self) -> &str {
+        &self.lease_session_id
+    }
+
+    pub fn lease_pinger_id(&self) -> &str {
+        &self.lease_pinger_id
+    }
+
+    pub fn callback_session_id(&self) -> &str {
+        &self.callback_session_id
+    }
+
+    pub fn lease_period_ms(&self) -> i64 {
+        self.lease_period_ms
+    }
+
+    /// Match the stock JBoss client policy: never schedule faster than 1 s,
+    /// and otherwise renew once per server-negotiated lease period.
+    pub fn renewal_interval(&self) -> Duration {
+        Duration::from_millis(self.lease_period_ms.max(1_000) as u64)
+    }
+
+    fn callback_config(&self) -> &[(String, String)] {
+        &self.callback_config
+    }
+}
+
+fn java_hash_map_value(graph: &ObjectGraph, map_node: NodeId, key: &str) -> Option<NodeId> {
+    let ValueNode::Object { class_data } = graph.node(map_node)? else {
+        return None;
+    };
+    let map_data = class_data.iter().find(|data| {
+        graph
+            .class(data.class)
+            .is_some_and(|descriptor| descriptor.name == "java.util.HashMap")
+    })?;
+    let mut items = map_data.custom_data.iter();
+    while let Some(item) = items.next() {
+        let CustomData::Value(key_node) = item else {
+            continue;
+        };
+        let Some(CustomData::Value(value_node)) = items.next() else {
+            return None;
+        };
+        let Some(ValueNode::String(key_value)) = graph.node(*key_node) else {
+            continue;
+        };
+        if key_value.try_to_string().as_deref() == Some(key) {
+            return Some(*value_node);
+        }
+    }
+    None
+}
+
+fn boxed_java_long(graph: &ObjectGraph, node: NodeId) -> Option<i64> {
+    let ValueNode::Object { class_data } = graph.node(node)? else {
+        return None;
+    };
+    for data in class_data.iter().rev() {
+        let descriptor = graph.class(data.class)?;
+        if descriptor.name != "java.lang.Long" {
+            continue;
+        }
+        for (field, value) in descriptor.fields.iter().zip(&data.fields) {
+            if field.name == "value"
+                && let FieldValue::Primitive(PrimitiveValue::Long(value)) = value
+            {
+                return Some(*value);
+            }
+        }
+    }
+    None
 }
 
 /// One primary MageServer request/response socket.
@@ -237,6 +392,25 @@ impl MageServerRpcSession {
             ("timeout".to_owned(), "30000".to_owned()),
         ];
         self.call_string_argument("$PING$", Some(lease_session_id), None, &metadata)
+    }
+
+    /// Renew an established callback lease with the nested ClientHolder value
+    /// required by JBoss Remoting. The caller owns timer scheduling; use the
+    /// lease's renewal_interval and pass a fresh Unix timestamp for each ping.
+    pub fn renew_callback_lease(
+        &mut self,
+        lease: &CallbackLease,
+        timestamp_ms: u128,
+    ) -> Result<RpcResponse, RpcError> {
+        let message = InvocationBuilder::new().build_lease_ping_request(
+            lease.lease_session_id(),
+            lease.lease_pinger_id(),
+            timestamp_ms,
+            lease.callback_session_id(),
+            lease.lease_period_ms(),
+            lease.callback_config(),
+        )?;
+        self.exchange(message, Some(lease.lease_session_id()))
     }
 
     /// Register the client callback listener after the caller has already
