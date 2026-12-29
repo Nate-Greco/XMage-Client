@@ -209,7 +209,7 @@ pub fn decode_callback_invocation(
         None => None,
     };
 
-    let data_node = reference_field(graph, class_data, CLIENT_CALLBACK, "data")?;
+    let data_node = reference_field(&graph, class_data, CLIENT_CALLBACK, "data")?;
     let (payload_graph, payload_node, payload_was_compressed, decompressed_payload_bytes) =
         match data_node {
             None => (graph, None, false, 0),
