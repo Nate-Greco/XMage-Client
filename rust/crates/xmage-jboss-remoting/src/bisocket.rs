@@ -46,7 +46,10 @@ impl std::fmt::Display for BisocketError {
                 "listener id modified-UTF length {length} exceeds Java writeUTF limit"
             ),
             Self::UnexpectedCommand(command) => {
-                write!(formatter, "unexpected JBoss Bisocket control command {command}")
+                write!(
+                    formatter,
+                    "unexpected JBoss Bisocket control command {command}"
+                )
             }
         }
     }
@@ -130,16 +133,14 @@ impl BisocketControl {
     /// The callback role action frame must precede the Java stream header.
     pub fn open_callback_socket(&self) -> Result<CallbackSocket, BisocketError> {
         let identify = action_frame(ACTION_CALLBACK_SOCKET, &self.listener_id)?;
-        let mut stream =
-            TcpStream::connect_timeout(&self.secondary_addr, self.connect_timeout)?;
+        let mut stream = TcpStream::connect_timeout(&self.secondary_addr, self.connect_timeout)?;
         stream.set_nodelay(true)?;
         stream.set_read_timeout(Some(self.io_timeout))?;
         stream.set_write_timeout(Some(self.io_timeout))?;
         stream.write_all(&identify)?;
         stream.flush()?;
 
-        let connection =
-            RemotingConnection::handshake(stream, self.io_timeout, self.limits)?;
+        let connection = RemotingConnection::handshake(stream, self.io_timeout, self.limits)?;
         Ok(CallbackSocket { connection })
     }
 
@@ -405,7 +406,8 @@ mod tests {
             let mut header = [0u8; 4];
             peer.read_exact(&mut header).unwrap();
             peer.write_all(&header).unwrap();
-            peer.write_all(&[0x77, 0x02, REMOTING_CLOSING, REMOTING_CLOSING]).unwrap();
+            peer.write_all(&[0x77, 0x02, REMOTING_CLOSING, REMOTING_CLOSING])
+                .unwrap();
             peer.flush().unwrap();
         });
 
