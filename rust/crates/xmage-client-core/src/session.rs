@@ -367,9 +367,11 @@ mod tests {
                 xmage_jboss_remoting::decode_invocation_request(&decoded.graph, payload).unwrap();
             assert!(request.session_id.is_none());
             assert!(request.subsystem.is_none());
-            let invocation =
-                xmage_jboss_remoting::decode_internal_invocation(&decoded.graph, request.argument.unwrap())
-                    .unwrap();
+            let invocation = xmage_jboss_remoting::decode_internal_invocation(
+                &decoded.graph,
+                request.argument.unwrap(),
+            )
+            .unwrap();
             assert_eq!(invocation.method_name, "getSecondaryInvokerLocator");
             assert!(invocation.parameters.is_empty());
 
@@ -383,7 +385,9 @@ mod tests {
                     &[("serverBindAddress".into(), "127.0.0.1".into())],
                 )
                 .unwrap();
-            let response = builder.build_response(None, false, Some(locator), None).unwrap();
+            let response = builder
+                .build_response(None, false, Some(locator), None)
+                .unwrap();
             response.send(&mut connection).unwrap();
         });
 
@@ -424,7 +428,10 @@ mod tests {
             };
             let request =
                 xmage_jboss_remoting::decode_invocation_request(&decoded.graph, payload).unwrap();
-            assert_eq!(request.session_id.as_deref(), Some("callback-lease-session"));
+            assert_eq!(
+                request.session_id.as_deref(),
+                Some("callback-lease-session")
+            );
             assert!(request.subsystem.is_none());
             let Some(ValueNode::String(argument)) = decoded.graph.node(request.argument.unwrap())
             else {
