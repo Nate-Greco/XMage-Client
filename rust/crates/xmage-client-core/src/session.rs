@@ -433,7 +433,8 @@ mod tests {
                 Some("callback-lease-session")
             );
             assert!(request.subsystem.is_none());
-            let Some(ValueNode::String(argument)) = decoded.graph.node(request.argument.unwrap())
+            let Some(ValueNode::String(argument)) =
+                decoded.graph.node(request.argument.unwrap())
             else {
                 panic!("lease ping arg should be a direct Java String");
             };
