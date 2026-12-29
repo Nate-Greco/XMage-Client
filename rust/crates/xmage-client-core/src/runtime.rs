@@ -1196,7 +1196,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(invocation.method_name, "ping");
-        let first = invocation.parameters[0];
+        let first = invocation.parameters[0].expect("ping request should include a first argument");
         match decoded.graph.node(first) {
             Some(xmage_java_ser::ValueNode::String(value)) => value.try_to_string().unwrap(),
             other => panic!("expected first string parameter, got {other:?}"),
