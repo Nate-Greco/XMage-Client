@@ -489,6 +489,53 @@ mod tests {
     }
 
     #[test]
+    fn nonblocking_callback_read_preserves_partial_record_across_polls() {
+        let (client, mut server) = pair();
+        let (partial_tx, partial_rx) = std::sync::mpsc::channel();
+        let (finish_tx, finish_rx) = std::sync::mpsc::channel();
+        let (finished_tx, finished_rx) = std::sync::mpsc::channel();
+
+        let server_thread = thread::spawn(move || {
+            let mut peer_header = [0u8; 4];
+            server.read_exact(&mut peer_header).unwrap();
+            assert_eq!(peer_header, STREAM_HEADER);
+            server.write_all(&STREAM_HEADER).unwrap();
+            server.flush().unwrap();
+
+            let marker = crate::frame::closing_block();
+            server.write_all(&marker[..2]).unwrap();
+            server.flush().unwrap();
+            partial_tx.send(()).unwrap();
+
+            finish_rx.recv().unwrap();
+            server.write_all(&marker[2..]).unwrap();
+            server.flush().unwrap();
+            finished_tx.send(()).unwrap();
+        });
+
+        let mut connection =
+            RemotingConnection::handshake(client, Duration::from_secs(2), limits()).unwrap();
+
+        partial_rx.recv().unwrap();
+        assert!(connection
+            .try_receive_callback_record_with_raw_bytes()
+            .unwrap()
+            .is_none());
+
+        finish_tx.send(()).unwrap();
+        finished_rx.recv().unwrap();
+        let (record, raw) = connection
+            .try_receive_callback_record_with_raw_bytes()
+            .unwrap()
+            .expect("completed closing record should be ready");
+        assert!(matches!(record, CallbackRecord::Closing { bytes_consumed: 4 }));
+        assert_eq!(raw.as_ref(), crate::frame::closing_block());
+
+        connection.shutdown();
+        server_thread.join().unwrap();
+    }
+
+    #[test]
     fn rejects_invalid_peer_stream_header() {
         let (client, mut server) = pair();
         let server_thread = thread::spawn(move || {
