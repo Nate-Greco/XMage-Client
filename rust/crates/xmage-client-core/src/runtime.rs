@@ -134,6 +134,12 @@ pub enum SessionRuntimeLifecycle {
     Closed,
 }
 
+impl Default for SessionRuntimeLifecycle {
+    fn default() -> Self {
+        Self::Active
+    }
+}
+
 /// Lease-renewal transition emitted by a runtime poll.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum LeaseRenewalEvent {
@@ -163,6 +169,7 @@ pub struct SessionRuntimePoll {
     pub callback_transport: CallbackTransportPoll,
     pub skipped_gap: Option<CallbackGapResult>,
     pub lease_renewal: Option<LeaseRenewalEvent>,
+    pub lifecycle: SessionRuntimeLifecycle,
 }
 
 /// Error while starting or operating a session runtime.
@@ -245,16 +252,28 @@ impl std::error::Error for SessionRuntimeStartError {}
 /// Java object graph, so callers can retain NodeIds and inspect unknown DTOs.
 pub struct RpcCallHandle {
     receiver: Receiver<Result<RpcResponse, RpcError>>,
+    completed: bool,
 }
 
 impl RpcCallHandle {
+    /// Poll once for a response. A completed handle returns None on subsequent
+    /// polls; callers should drop it after consuming its result.
     pub fn try_complete(
-        &self,
+        &mut self,
     ) -> Result<Option<Result<RpcResponse, RpcError>>, SessionRuntimeError> {
+        if self.completed {
+            return Ok(None);
+        }
         match self.receiver.try_recv() {
-            Ok(result) => Ok(Some(result)),
+            Ok(result) => {
+                self.completed = true;
+                Ok(Some(result))
+            }
             Err(TryRecvError::Empty) => Ok(None),
-            Err(TryRecvError::Disconnected) => Err(SessionRuntimeError::RpcWorkerStopped),
+            Err(TryRecvError::Disconnected) => {
+                self.completed = true;
+                Err(SessionRuntimeError::RpcWorkerStopped)
+            }
         }
     }
 
@@ -504,7 +523,10 @@ impl SessionRuntime {
             arguments,
             reply,
         })?;
-        Ok(RpcCallHandle { receiver })
+        Ok(RpcCallHandle {
+            receiver,
+            completed: false,
+        })
     }
 
     /// Queue an invocation whose builder already contains complex DTO nodes.
@@ -522,7 +544,10 @@ impl SessionRuntime {
             arguments,
             reply,
         })?;
-        Ok(RpcCallHandle { receiver })
+        Ok(RpcCallHandle {
+            receiver,
+            completed: false,
+        })
     }
 
     /// Poll both callback sockets, advance expired ordering gaps, and enqueue a
@@ -548,6 +573,7 @@ impl SessionRuntime {
         let mut result = SessionRuntimePoll::default();
         result.lease_renewal = self.complete_renewal_if_ready(now)?;
         if self.lifecycle != SessionRuntimeLifecycle::Active {
+            result.lifecycle = self.lifecycle;
             return Ok(result);
         }
 
@@ -574,6 +600,7 @@ impl SessionRuntime {
         if result.lease_renewal.is_none() {
             result.lease_renewal = self.schedule_renewal(now, unix_timestamp_ms)?;
         }
+        result.lifecycle = self.lifecycle;
         Ok(result)
     }
 
@@ -738,6 +765,18 @@ impl SessionRuntime {
         }
     }
 
+    fn apply_rpc_failure_state(&mut self, error: &RpcError) {
+        match classify_rpc_failure(error) {
+            RuntimeRpcFailureClass::Transient => {}
+            RuntimeRpcFailureClass::ReconnectRequired => {
+                self.lifecycle = SessionRuntimeLifecycle::ReconnectRequired;
+            }
+            RuntimeRpcFailureClass::Terminal => {
+                self.lifecycle = SessionRuntimeLifecycle::Failed;
+            }
+        }
+    }
+
     fn ensure_active(&self) -> Result<(), SessionRuntimeError> {
         if self.lifecycle == SessionRuntimeLifecycle::Active {
             Ok(())
@@ -891,22 +930,32 @@ impl SessionRuntime {
     }
 
     fn request_remove_listener(
-        &self,
+        &mut self,
         listener_id: &str,
         callback_session_id: &str,
     ) -> Result<(), SessionRuntimeError> {
-        let listener_id = listener_id.to_owned();
-        let callback_session_id = callback_session_id.to_owned();
-        self.wait_unit_command(|reply| RpcCommand::RemoveListener {
-            listener_id,
-            callback_session_id,
-            reply,
-        })
-        .map_err(SessionRuntimeError::RpcWorkerRequest)
+        let (reply, receiver) = mpsc::channel();
+        self.rpc_commands
+            .send(RpcCommand::RemoveListener {
+                listener_id: listener_id.to_owned(),
+                callback_session_id: callback_session_id.to_owned(),
+                reply,
+            })
+            .map_err(|_| SessionRuntimeError::RpcWorkerStopped)?;
+        match receiver
+            .recv()
+            .map_err(|_| SessionRuntimeError::RpcWorkerStopped)?
+        {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                self.apply_rpc_failure_state(&error);
+                Err(SessionRuntimeError::Rpc(error))
+            }
+        }
     }
 
     fn request_register_listener(
-        &self,
+        &mut self,
         listener_id: String,
         callback_host: String,
         callback_port: u16,
@@ -922,11 +971,16 @@ impl SessionRuntime {
                 reply,
             })
             .map_err(|_| SessionRuntimeError::RpcWorkerStopped)?;
-        receiver
+        match receiver
             .recv()
             .map_err(|_| SessionRuntimeError::RpcWorkerStopped)?
-            .map(|_| ())
-            .map_err(SessionRuntimeError::Rpc)
+        {
+            Ok(_) => Ok(()),
+            Err(error) => {
+                self.apply_rpc_failure_state(&error);
+                Err(SessionRuntimeError::Rpc(error))
+            }
+        }
     }
 
     fn wait_unit_command(
@@ -954,11 +1008,12 @@ impl SessionRuntime {
                 Ok(())
             }
             Ok(Err(error)) => {
+                let message = error.to_string();
                 let event = self.handle_renewal_error(Instant::now(), error);
                 if matches!(event, LeaseRenewalEvent::RetryScheduled { .. }) {
                     Ok(())
                 } else {
-                    Err(SessionRuntimeError::InvalidLifecycle(self.lifecycle))
+                    Err(SessionRuntimeError::RpcWorkerRequest(message))
                 }
             }
             Err(_) => {
