@@ -78,7 +78,7 @@ struct WriterState {
     next_handle: u32,
     node_handles: HashMap<NodeId, u32>,
     class_handles: HashMap<ClassId, u32>,
-    metadata_string_handles: HashMap<Vec<u16>, u32>,
+    metadata_string_handles: HashMap<JavaString, u32>,
 }
 
 impl WriterState {
@@ -147,7 +147,9 @@ impl WriterState {
     }
 
     fn write_utf(&mut self, value: &str) -> Result<(), JavaSerError> {
-        let bytes = encode_modified_utf8(&value.encode_utf16().collect::<Vec<_>>());
+        // Encode from str::encode_utf16 directly; avoid materializing a
+        // temporary Vec<u16> for every class/field descriptor string.
+        let bytes = encode_modified_utf8_iter(value.encode_utf16());
         let length = u16::try_from(bytes.len())
             .map_err(|_| JavaSerError::InvalidLength(bytes.len() as i64))?;
         self.budget.charge_field_name_bytes(bytes.len())?;
@@ -183,13 +185,14 @@ impl WriterState {
     }
 
     fn write_metadata_string(&mut self, value: &str) -> Result<(), JavaSerError> {
-        let value = JavaString::from(value);
-        let key = value.as_utf16_units().to_vec();
+        // JavaString itself is the UTF-16 handle key, so it can be moved into
+        // the lookup map after writing instead of cloning its code-unit Vec.
+        let key = JavaString::from(value);
         if let Some(handle) = self.metadata_string_handles.get(&key).copied() {
             return self.write_reference(handle);
         }
 
-        let bytes = encode_modified_utf8(value.as_utf16_units());
+        let bytes = encode_modified_utf8(key.as_utf16_units());
         self.budget.charge_string_bytes(bytes.len())?;
         self.budget.charge_node()?;
         self.write_new_string_bytes(&bytes)?;
@@ -199,7 +202,7 @@ impl WriterState {
     }
 
     fn write_metadata_java_string(&mut self, value: &JavaString) -> Result<(), JavaSerError> {
-        let key = value.as_utf16_units().to_vec();
+        let key = value.clone();
         if let Some(handle) = self.metadata_string_handles.get(&key).copied() {
             return self.write_reference(handle);
         }
@@ -216,8 +219,15 @@ impl WriterState {
 
 /// Java modified UTF-8 encodes UTF-16 code units, including NUL as C0 80.
 fn encode_modified_utf8(units: &[u16]) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(units.len());
-    for &unit in units {
+    encode_modified_utf8_iter(units.iter().copied())
+}
+
+fn encode_modified_utf8_iter(units: impl Iterator<Item = u16>) -> Vec<u8> {
+    // Reserve the iterator's lower-bound unit count. This avoids the extra
+    // UTF-16 Vec while keeping typical ASCII descriptor strings allocation-
+    // efficient; non-ASCII strings grow normally when their bytes need it.
+    let mut bytes = Vec::with_capacity(units.size_hint().0);
+    for unit in units {
         match unit {
             0 => bytes.extend_from_slice(&[0xc0, 0x80]),
             0x0001..=0x007f => bytes.push(unit as u8),
@@ -552,6 +562,16 @@ mod tests {
     fn round_trip(graph: &ObjectGraph) -> ObjectGraph {
         let bytes = encode_objects(graph, DecodeLimits::default()).unwrap();
         crate::decode_objects(&bytes, DecodeLimits::default()).unwrap()
+    }
+
+    #[test]
+    fn string_iterator_writer_matches_utf16_slice_encoding() {
+        let text = "plain ascii   café 漢字 🧙";
+        let units: Vec<_> = text.encode_utf16().collect();
+        assert_eq!(
+            encode_modified_utf8_iter(text.encode_utf16()),
+            encode_modified_utf8(&units)
+        );
     }
 
     #[test]
