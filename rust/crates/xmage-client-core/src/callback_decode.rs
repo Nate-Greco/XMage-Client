@@ -570,9 +570,15 @@ mod tests {
 
     use flate2::Compression;
     use flate2::write::GzEncoder;
-    use std::io::Write;
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::thread;
+    use std::time::Duration;
     use xmage_java_ser::{
         ClassDescriptor, ClassField, GraphBuilder, JavaString, StreamItem, encode_stream,
+    };
+    use xmage_jboss_remoting::{
+        BisocketCommand, BisocketControl, RemotingConnection, decode_invocation_response,
     };
 
     #[derive(Clone, Copy)]
@@ -736,6 +742,8 @@ mod tests {
         classes: TestClasses,
         data: Option<NodeId>,
         message_id: i32,
+        session_id: Option<&str>,
+        request_payload: Option<NodeId>,
     ) -> NodeId {
         let method = builder.reserve_node().unwrap();
         builder
@@ -765,6 +773,7 @@ mod tests {
             )
             .unwrap();
 
+        let session = session_id.map(|value| add_string(builder, value));
         let callback_payload = builder.reserve_node().unwrap();
         builder
             .define_node(
@@ -795,9 +804,9 @@ mod tests {
                             fields: vec![
                                 FieldValue::Reference(Some(callback_payload)),
                                 FieldValue::Reference(None),
+                                FieldValue::Reference(request_payload),
                                 FieldValue::Reference(None),
-                                FieldValue::Reference(None),
-                                FieldValue::Reference(None),
+                                FieldValue::Reference(session),
                                 FieldValue::Reference(None),
                             ],
                             custom_data: vec![],
@@ -820,7 +829,7 @@ mod tests {
         let mut builder = GraphBuilder::new();
         let classes = classes(&mut builder);
         let text = add_string(&mut builder, "selection prompt");
-        let root = add_callback(&mut builder, classes, Some(text), 73);
+        let root = add_callback(&mut builder, classes, Some(text), 73, None, None);
         let graph = builder.finish().unwrap();
         let raw = vec![0x77, 0x01, 0x16, 0x79, 0x73];
 
@@ -889,7 +898,7 @@ mod tests {
                 },
             )
             .unwrap();
-        let root = add_callback(&mut outer, classes, Some(zipped), 74);
+        let root = add_callback(&mut outer, classes, Some(zipped), 74, None, None);
         let graph = outer.finish().unwrap();
 
         let decoded = decode_callback_invocation(
@@ -1035,6 +1044,150 @@ mod tests {
         );
     }
 
+    fn add_request_payload_flag(
+        builder: &mut GraphBuilder,
+        name: &str,
+        value: &str,
+    ) -> NodeId {
+        let hash_map = add_class(
+            builder,
+            "java.util.HashMap",
+            vec![
+                ClassField {
+                    name: "loadFactor".into(),
+                    type_code: b'F',
+                    signature: None,
+                },
+                ClassField {
+                    name: "threshold".into(),
+                    type_code: b'I',
+                    signature: None,
+                },
+            ],
+            0x03,
+            None,
+        );
+        let key = add_string(builder, name);
+        let value = add_string(builder, value);
+        let map = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                map,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: hash_map,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Float(0.75)),
+                            FieldValue::Primitive(PrimitiveValue::Int(12)),
+                        ],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 16, 0, 0, 0, 1]),
+                            CustomData::Value(key),
+                            CustomData::Value(value),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+        map
+    }
+
+    fn read_bisocket_action(stream: &mut TcpStream) -> u8 {
+        let mut header = [0u8; 3];
+        stream.read_exact(&mut header).unwrap();
+        let length = u16::from_be_bytes([header[1], header[2]]) as usize;
+        let mut listener_id = vec![0u8; length];
+        stream.read_exact(&mut listener_id).unwrap();
+        header[0]
+    }
+
+    #[test]
+    fn receive_callback_sends_invocation_response_for_non_oneway_request() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let limits = DecodeLimits::default();
+
+        let server = thread::spawn(move || {
+            let (mut control_stream, _) = listener.accept().unwrap();
+            assert_eq!(read_bisocket_action(&mut control_stream), 2);
+            control_stream.write_all(&[4]).unwrap();
+
+            let (callback_stream, _) = listener.accept().unwrap();
+            let mut callback = RemotingConnection::handshake(
+                callback_stream,
+                Duration::from_secs(2),
+                limits,
+            )
+            .unwrap();
+
+            let mut builder = GraphBuilder::new();
+            let classes = classes(&mut builder);
+            let payload = add_string(&mut builder, "callback prompt");
+            let request_payload = add_request_payload_flag(&mut builder, "oneway", "false");
+            let root = add_callback(
+                &mut builder,
+                classes,
+                Some(payload),
+                91,
+                Some("callback-session"),
+                Some(request_payload),
+            );
+            builder.add_root(root).unwrap();
+            let graph = builder.finish().unwrap();
+            callback
+                .send_message(
+                    &graph,
+                    &[
+                        StreamItem::BlockData(vec![22]),
+                        StreamItem::Reset,
+                        StreamItem::Object(root),
+                    ],
+                )
+                .unwrap();
+
+            let response = callback.receive_record().unwrap();
+            let xmage_jboss_remoting::RemotingRecord::Message {
+                payload,
+                decoded,
+                ..
+            } = response
+            else {
+                panic!("expected callback InvocationResponse");
+            };
+            let response = decode_invocation_response(&decoded.graph, payload).unwrap();
+            assert_eq!(response.session_id.as_deref(), Some("callback-session"));
+            assert!(!response.is_exception);
+            assert!(response.result.is_none());
+            assert!(response.payload.is_none());
+        });
+
+        let mut control = BisocketControl::connect(
+            address,
+            "listener-ack-test",
+            Duration::from_secs(2),
+            Duration::from_secs(2),
+            limits,
+        )
+        .unwrap();
+        assert_eq!(
+            control.receive_command().unwrap(),
+            BisocketCommand::CreateCallbackSocket
+        );
+        let mut socket = control.open_callback_socket().unwrap();
+        let callback = receive_callback(&mut socket, limits).unwrap();
+
+        assert_eq!(callback.envelope.method_name(), "GAME_SELECT");
+        assert_eq!(callback.envelope.message_id(), 91);
+        assert!(!callback.payload_was_compressed);
+        assert!(matches!(
+            callback.payload(),
+            Some(ValueNode::String(value))
+                if value.try_to_string().as_deref() == Some("callback prompt")
+        ));
+
+        server.join().unwrap();
+    }
+
     #[test]
     fn rejects_gzip_payloads_over_decompression_budget() {
         let mut inner_builder = GraphBuilder::new();
@@ -1081,7 +1234,7 @@ mod tests {
                 },
             )
             .unwrap();
-        let root = add_callback(&mut builder, classes, Some(zipped), 75);
+        let root = add_callback(&mut builder, classes, Some(zipped), 75, None, None);
         let graph = builder.finish().unwrap();
 
         let limits = DecodeLimits {
