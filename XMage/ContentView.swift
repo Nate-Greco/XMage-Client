@@ -108,6 +108,7 @@ struct Card: Identifiable {
   let name: String
   let manaCost: String
   let manaValue: Int?
+  let requiresFaceManaValueCheck: Bool
   let typeLine: String
   let rulesText: String
   let statsLine: String?
@@ -625,6 +626,7 @@ enum DeckLegalityChecker {
           manaValue: selectedCard.card.manaValue,
           colorIdentity: identity,
           isLeader: selectedCard.isCommander,
+          requiresFaceManaValueCheck: selectedCard.card.requiresFaceManaValueCheck,
           isSideboard: selectedCard.isSideboard
         )
       }
