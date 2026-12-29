@@ -55,12 +55,13 @@ prevents an entirely full reorder queue from blocking the missing next ID.
 Loopback tests cover these request/reply paths, control PING/CREATE_CALLBACK_SOCKET
 commands, ACKs, split/coalesced records and closing markers.
 
-This is not yet a complete XMage connection/login flow. connectUser has a
-schema-driven request builder but is not integrated into authentication;
+This is not yet a complete XMage connection/login flow. The typed connectUser
+RPC is implemented, but server-state retrieval/version validation and
+connectSetUserData are not yet orchestrated;
 secondary-locator discovery and lease requests are available as explicit
 session APIs, including renewal and orderly disconnect.
 Mapping callback payloads into typed game, prompt, lobby and table application
-events, complete connectUser authentication orchestration, automatic lease
+events, connectUser authentication orchestration, automatic lease
 timer scheduling, connection pools, reconnect and live-server interoperability
 remain outstanding. The pinned 1.4.64-V1 schema
 is checked in and validated: 161 serializable classes, 70 MageServer methods,
