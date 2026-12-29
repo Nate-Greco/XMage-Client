@@ -212,6 +212,78 @@ pub struct DraftPickView {
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct CardViewProjection {
+    pub class_name: Option<String>,
+    pub game_object: Option<bool>,
+    pub is_choosable: Option<bool>,
+    pub is_selected: Option<bool>,
+    pub uses_various_art: Option<bool>,
+    pub card_number: Option<String>,
+    pub expansion_set_code: Option<String>,
+    pub id: Option<NodeId>,
+    pub playable_stats: Option<NodeId>,
+    pub can_attack: Option<bool>,
+    pub can_block: Option<bool>,
+    pub controlled_by_owner: Option<bool>,
+    pub extra_deck_card: Option<bool>,
+    pub face_down: Option<bool>,
+    pub flip_card: Option<bool>,
+    pub hide_info: Option<bool>,
+    pub image_number: Option<i32>,
+    pub in_viewer_only: Option<bool>,
+    pub is_ability: Option<bool>,
+    pub is_double_faced_card: Option<bool>,
+    pub is_split_card: Option<bool>,
+    pub is_token: Option<bool>,
+    pub mana_value: Option<i32>,
+    pub original_is_copy: Option<bool>,
+    pub paid: Option<bool>,
+    pub rotate: Option<bool>,
+    pub transformable: Option<bool>,
+    pub transformed: Option<bool>,
+    pub alternate_name: Option<String>,
+    pub display_full_name: Option<String>,
+    pub display_name: Option<String>,
+    pub image_file_name: Option<String>,
+    pub name: Option<String>,
+    pub power: Option<String>,
+    pub toughness: Option<String>,
+    pub loyalty: Option<String>,
+    pub defense: Option<String>,
+    pub rules: Option<Vec<Option<String>>>,
+    pub card_types: Option<Vec<Option<String>>>,
+    pub super_types: Option<Vec<Option<String>>>,
+    pub ability_type: Option<String>,
+    pub zone: Option<String>,
+    pub rarity: Option<String>,
+    pub color: Option<NodeId>,
+    pub second_card_face: Option<NodeId>,
+    pub permanent: Option<PermanentViewProjection>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct PermanentViewProjection {
+    pub attached_controller_differs: Option<bool>,
+    pub attached_to_permanent: Option<bool>,
+    pub cloaked: Option<bool>,
+    pub controlled: Option<bool>,
+    pub copy: Option<bool>,
+    pub damage: Option<i32>,
+    pub disguised: Option<bool>,
+    pub flipped: Option<bool>,
+    pub manifested: Option<bool>,
+    pub morphed: Option<bool>,
+    pub mutated: Option<bool>,
+    pub phased_in: Option<bool>,
+    pub summoning_sickness: Option<bool>,
+    pub tapped: Option<bool>,
+    pub attached_to: Option<NodeId>,
+    pub attachments: Option<NodeId>,
+    pub name_controller: Option<String>,
+    pub name_owner: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct PlayerView {
     pub buffer_time_left: Option<i32>,
     pub controlled: Option<bool>,
@@ -249,6 +321,7 @@ pub struct PlayerView {
     pub mana_pool: Option<NodeId>,
     pub sideboard: Option<NodeId>,
     pub top_card: Option<NodeId>,
+    pub top_card_typed: Option<CardViewProjection>,
     pub user_data: Option<NodeId>,
 }
 
@@ -625,6 +698,120 @@ fn project_draft_pick_view(graph: &ObjectGraph, node: NodeId) -> Option<DraftPic
     })
 }
 
+fn has_class_data(graph: &ObjectGraph, node: NodeId, expected_class: &str) -> bool {
+    let Some(ValueNode::Object { class_data }) = graph.node(node) else {
+        return false;
+    };
+    class_data.iter().any(|data| {
+        graph
+            .class(data.class)
+            .is_some_and(|descriptor| descriptor.name == expected_class)
+    })
+}
+
+fn project_card_view(graph: &ObjectGraph, node: NodeId) -> Option<CardViewProjection> {
+    const SIMPLE: &str = "mage.view.SimpleCardView";
+    const CARD: &str = "mage.view.CardView";
+    const PERMANENT: &str = "mage.view.PermanentView";
+    if !has_class_data(graph, node, CARD) {
+        return None;
+    }
+
+    let permanent = has_class_data(graph, node, PERMANENT).then(|| {
+        PermanentViewProjection {
+            attached_controller_differs: bool_field(graph, node, PERMANENT, "attachedControllerDiffers"),
+            attached_to_permanent: bool_field(graph, node, PERMANENT, "attachedToPermanent"),
+            cloaked: bool_field(graph, node, PERMANENT, "cloaked"),
+            controlled: bool_field(graph, node, PERMANENT, "controlled"),
+            copy: bool_field(graph, node, PERMANENT, "copy"),
+            damage: int_field(graph, node, PERMANENT, "damage"),
+            disguised: bool_field(graph, node, PERMANENT, "disguised"),
+            flipped: bool_field(graph, node, PERMANENT, "flipped"),
+            manifested: bool_field(graph, node, PERMANENT, "manifested"),
+            morphed: bool_field(graph, node, PERMANENT, "morphed"),
+            mutated: bool_field(graph, node, PERMANENT, "mutated"),
+            phased_in: bool_field(graph, node, PERMANENT, "phasedIn"),
+            summoning_sickness: bool_field(graph, node, PERMANENT, "summoningSickness"),
+            tapped: bool_field(graph, node, PERMANENT, "tapped"),
+            attached_to: reference_field(graph, node, PERMANENT, "attachedTo"),
+            attachments: reference_field(graph, node, PERMANENT, "attachments"),
+            name_controller: string_field(graph, node, PERMANENT, "nameController"),
+            name_owner: string_field(graph, node, PERMANENT, "nameOwner"),
+        }
+    });
+
+    Some(CardViewProjection {
+        class_name: class_name(graph, node),
+        game_object: bool_field(graph, node, SIMPLE, "gameObject"),
+        is_choosable: bool_field(graph, node, SIMPLE, "isChoosable"),
+        is_selected: bool_field(graph, node, SIMPLE, "isSelected"),
+        uses_various_art: bool_field(graph, node, SIMPLE, "usesVariousArt"),
+        card_number: string_field(graph, node, SIMPLE, "cardNumber"),
+        expansion_set_code: string_field(graph, node, SIMPLE, "expansionSetCode"),
+        id: reference_field(graph, node, SIMPLE, "id"),
+        playable_stats: reference_field(graph, node, SIMPLE, "playableStats"),
+        can_attack: bool_field(graph, node, CARD, "canAttack"),
+        can_block: bool_field(graph, node, CARD, "canBlock"),
+        controlled_by_owner: bool_field(graph, node, CARD, "controlledByOwner"),
+        extra_deck_card: bool_field(graph, node, CARD, "extraDeckCard"),
+        face_down: bool_field(graph, node, CARD, "faceDown"),
+        flip_card: bool_field(graph, node, CARD, "flipCard"),
+        hide_info: bool_field(graph, node, CARD, "hideInfo"),
+        image_number: int_field(graph, node, CARD, "imageNumber"),
+        in_viewer_only: bool_field(graph, node, CARD, "inViewerOnly"),
+        is_ability: bool_field(graph, node, CARD, "isAbility"),
+        is_double_faced_card: bool_field(graph, node, CARD, "isDoubleFacedCard"),
+        is_split_card: bool_field(graph, node, CARD, "isSplitCard"),
+        is_token: bool_field(graph, node, CARD, "isToken"),
+        mana_value: int_field(graph, node, CARD, "manaValue"),
+        original_is_copy: bool_field(graph, node, CARD, "originalIsCopy"),
+        paid: bool_field(graph, node, CARD, "paid"),
+        rotate: bool_field(graph, node, CARD, "rotate"),
+        transformable: bool_field(graph, node, CARD, "transformable"),
+        transformed: bool_field(graph, node, CARD, "transformed"),
+        alternate_name: string_field(graph, node, CARD, "alternateName"),
+        display_full_name: string_field(graph, node, CARD, "displayFullName"),
+        display_name: string_field(graph, node, CARD, "displayName"),
+        image_file_name: string_field(graph, node, CARD, "imageFileName"),
+        name: string_field(graph, node, CARD, "name"),
+        power: string_field(graph, node, CARD, "power"),
+        toughness: string_field(graph, node, CARD, "toughness"),
+        loyalty: string_field(graph, node, CARD, "loyalty"),
+        defense: string_field(graph, node, CARD, "defense"),
+        rules: reference_field(graph, node, CARD, "rules")
+            .and_then(|rules| project_string_list(graph, rules)),
+        card_types: reference_field(graph, node, CARD, "cardTypes")
+            .and_then(|types| project_enum_list(graph, types)),
+        super_types: reference_field(graph, node, CARD, "superTypes")
+            .and_then(|types| project_enum_list(graph, types)),
+        ability_type: enum_field(graph, node, CARD, "abilityType"),
+        zone: enum_field(graph, node, CARD, "zone"),
+        rarity: enum_field(graph, node, CARD, "rarity"),
+        color: reference_field(graph, node, CARD, "color"),
+        second_card_face: reference_field(graph, node, CARD, "secondCardFace"),
+        permanent,
+    })
+}
+
+fn project_enum_list(graph: &ObjectGraph, node: NodeId) -> Option<Vec<Option<String>>> {
+    collection_nodes(graph, node)?
+        .into_iter()
+        .map(|item| match item {
+            None => Some(None),
+            Some(node) => enum_node(graph, node).map(Some),
+        })
+        .collect()
+}
+
+fn enum_node(graph: &ObjectGraph, node: NodeId) -> Option<String> {
+    match graph.node(node)? {
+        ValueNode::Enum { constant, .. } | ValueNode::String(constant) => {
+            constant.try_to_string()
+        }
+        _ => None,
+    }
+}
+
 fn project_player_view(graph: &ObjectGraph, node: NodeId) -> Option<PlayerView> {
     const CLASS: &str = "mage.view.PlayerView";
     if class_name(graph, node).as_deref() != Some(CLASS) {
@@ -672,6 +859,8 @@ fn project_player_view(graph: &ObjectGraph, node: NodeId) -> Option<PlayerView> 
         mana_pool: reference_field(graph, node, CLASS, "manaPool"),
         sideboard: reference_field(graph, node, CLASS, "sideboard"),
         top_card: reference_field(graph, node, CLASS, "topCard"),
+        top_card_typed: reference_field(graph, node, CLASS, "topCard")
+            .and_then(|card| project_card_view(graph, card)),
         user_data: reference_field(graph, node, CLASS, "userData"),
     })
 }
@@ -946,6 +1135,16 @@ fn enum_field(
         ValueNode::String(value) => value.try_to_string(),
         _ => None,
     }
+}
+
+fn enum_field(
+    graph: &ObjectGraph,
+    node: NodeId,
+    expected_class: &str,
+    field_name: &str,
+) -> Option<String> {
+    let node = reference_field(graph, node, expected_class, field_name)?;
+    enum_node(graph, node)
 }
 
 fn int_field(
