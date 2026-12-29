@@ -29,7 +29,7 @@
       "build-phases": [
         "compile-sources",
         "frameworks",
-                "resources",
+        "resources",
         {
           "kind": "script",
           "name": "Build Card SQLite Database",
