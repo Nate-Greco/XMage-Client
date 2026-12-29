@@ -165,7 +165,7 @@ impl MageServerRpcSession {
             &self.session_id,
             &self.request_metadata,
         )?;
-        self.exchange(message)
+        self.exchange(message, Some(&self.session_id))
     }
 
     /// Invoke a JBoss internal method such as getSecondaryInvokerLocator or
@@ -185,7 +185,7 @@ impl MageServerRpcSession {
             subsystem,
             request_metadata,
         )?;
-        self.exchange(message)
+        self.exchange(message, request_session_id)
     }
 
     /// Send JBoss session control strings such as $PING$ and $DISCONNECT$.
@@ -202,7 +202,7 @@ impl MageServerRpcSession {
             subsystem,
             request_metadata,
         )?;
-        self.exchange(message)
+        self.exchange(message, request_session_id)
     }
 
     /// Ask the server for the secondary Bisocket locator. The raw response
@@ -239,7 +239,11 @@ impl MageServerRpcSession {
         self.call_string_argument("$PING$", Some(lease_session_id), None, &metadata)
     }
 
-    fn exchange(&mut self, message: RemotingMessage) -> Result<RpcResponse, RpcError> {
+    fn exchange(
+        &mut self,
+        message: RemotingMessage,
+        expected_session_id: Option<&str>,
+    ) -> Result<RpcResponse, RpcError> {
         message.send(&mut self.connection)?;
         match self.connection.receive_record()? {
             RemotingRecord::Closing { .. } => Err(RpcError::ServerClosed),
@@ -248,11 +252,12 @@ impl MageServerRpcSession {
             } => {
                 let envelope = decode_invocation_response(&decoded.graph, payload)?;
 
-                if let Some(actual) = envelope.session_id.as_deref()
-                    && actual != self.session_id
+                if let (Some(expected), Some(actual)) =
+                    (expected_session_id, envelope.session_id.as_deref())
+                    && actual != expected
                 {
                     return Err(RpcError::SessionIdMismatch {
-                        expected: self.session_id.clone(),
+                        expected: expected.to_owned(),
                         actual: actual.to_owned(),
                     });
                 }
