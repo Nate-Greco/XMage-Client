@@ -128,7 +128,9 @@ jobs:
             echo "Generated XMage schema is unchanged."
           else
             git commit -m "Generate XMage 1.4.64-V1 wire schema"
-            git push origin "HEAD:refs/heads/feat/rust-network-core"
+            git fetch origin "$GITHUB_REF_NAME"
+            git rebase "origin/$GITHUB_REF_NAME"
+            git push origin "HEAD:refs/heads/$GITHUB_REF_NAME"
           fi
 
       - name: Upload generated schema and static descriptors
