@@ -1844,6 +1844,7 @@ struct CardSearchWindowView: View {
       && $0.selectedSet == p.setCode
       && $0.selectedCardNumber == p.cardNumber
       && $0.isSideboard == model.isAddingToSideboard
+      && !$0.isCommander
   }) {
     model.selectedCards[i].quantity += 1
     model.quantityDrafts[model.selectedCards[i].id] = String(model.selectedCards[i].quantity)
