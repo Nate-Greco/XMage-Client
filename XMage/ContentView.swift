@@ -233,7 +233,7 @@ private enum ScryfallPrintingVerifier {
           if let actual, namesMatch(selectedCard.card.name, actual.name) {
             resolvedRecord = actual
           } else {
-            let cacheKey = "\(selectedCard.card.name.lowercased())|\(reference.setCode.lowercased())"
+            let cacheKey = "\(selectedCard.card.name.lowercased())|\(reference.setCode.lowercased())|\(reference.cardNumber.lowercased())"
 
             if let cached = resolvedByNameAndSet[cacheKey] {
               resolvedRecord = cached
@@ -1571,8 +1571,12 @@ private struct RemoteCardArtwork: View {
     }
     .frame(width: width, height: height)
     .task(id: url) {
+      // Never leave the previous card visible while a new printing loads.
+      image = nil
       didLoad = false
-      image = await CardArtworkResolver.downloadImage(at: url)
+      let loadedImage = await CardArtworkResolver.downloadImage(at: url)
+      guard !Task.isCancelled else { return }
+      image = loadedImage
       didLoad = true
     }
   }
@@ -2826,7 +2830,7 @@ struct DeckBuilderView: View {
   @State private var fileError: String?
   @State private var importErrorReport: String?
   @State private var deckDisplayMode: DeckCardDisplayMode = .text
-  @State private var hoveredPreviewCard: SelectedCard?
+  @State private var hoveredPreviewCardID: UUID?
   @State private var cardOptionsPopoverID: UUID?
 
   // MARK: Legality State
@@ -3288,7 +3292,8 @@ struct DeckBuilderView: View {
         .font(.headline)
         .frame(maxWidth: .infinity, alignment: .leading)
 
-      if let selectedCard = hoveredPreviewCard {
+      if let hoveredPreviewCardID,
+         let selectedCard = selectedCards.first(where: { $0.id == hoveredPreviewCardID }) {
         CardArtworkPreview(
           card: selectedCard.card,
           setCode: selectedCard.selectedSet,
@@ -3296,7 +3301,7 @@ struct DeckBuilderView: View {
           imageURL: selectedCard.requiresVerifiedArtwork ? nil : deckArtworkURL(for: selectedCard),
           remoteImageURL: selectedCard.verifiedArtworkURL
         )
-        .id("\(selectedCard.card.id):\(selectedCard.selectedSet):\(selectedCard.selectedCardNumber)")
+        .id("\(selectedCard.card.id):\(selectedCard.selectedSet):\(selectedCard.selectedCardNumber):\(selectedCard.verifiedArtworkURL?.absoluteString ?? "pending")")
       } else {
         VStack(spacing: 12) {
           Image(systemName: "rectangle.portrait")
@@ -3405,7 +3410,7 @@ struct DeckBuilderView: View {
         .stroke(Color.purple.opacity(0.3), lineWidth: 1)
     }
     .onHover { hovering in
-      if hovering { hoveredPreviewCard = selectedCard }
+      if hovering { hoveredPreviewCardID = selectedCard.id }
     }
   }
 
@@ -3526,7 +3531,7 @@ struct DeckBuilderView: View {
     .clipShape(RoundedRectangle(cornerRadius: 7))
     .contentShape(RoundedRectangle(cornerRadius: 7))
     .onHover { hovering in
-      if hovering { hoveredPreviewCard = item.selectedCard }
+      if hovering { hoveredPreviewCardID = item.selectedCard.id }
     }
     .accessibilityElement(children: .ignore)
     .accessibilityLabel("\(item.selectedCard.card.name), quantity \(item.quantity)")
@@ -3547,7 +3552,7 @@ struct DeckBuilderView: View {
     .clipShape(RoundedRectangle(cornerRadius: 7))
     .contentShape(RoundedRectangle(cornerRadius: 7))
     .onHover { hovering in
-      if hovering { hoveredPreviewCard = item.selectedCard }
+      if hovering { hoveredPreviewCardID = item.selectedCard.id }
     }
     .accessibilityElement(children: .ignore)
     .accessibilityLabel("\(item.selectedCard.card.name), quantity \(item.quantity)")
@@ -3561,7 +3566,7 @@ struct DeckBuilderView: View {
       .clipShape(RoundedRectangle(cornerRadius: 7))
       .contentShape(RoundedRectangle(cornerRadius: 7))
       .onHover { hovering in
-        if hovering { hoveredPreviewCard = item.selectedCard }
+        if hovering { hoveredPreviewCardID = item.selectedCard.id }
       }
       .accessibilityLabel(item.selectedCard.card.name)
   }
@@ -3724,7 +3729,7 @@ struct DeckBuilderView: View {
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
         .onHover { hovering in
-          if hovering { hoveredPreviewCard = selectedCard }
+          if hovering { hoveredPreviewCardID = selectedCard.id }
         }
 
       HStack(spacing: 6) {
