@@ -1036,9 +1036,9 @@ impl MageServerRpcSession {
             primary_config.decode_limits,
         )
         .map_err(|error| UserSessionStartError {
-            failure: UserSessionStartFailure::PrimaryConnection(Box::new(
-                RpcError::Connection(error),
-            )),
+            failure: UserSessionStartFailure::PrimaryConnection(Box::new(RpcError::Connection(
+                error,
+            ))),
             cleanup_error: None,
         })?;
 
