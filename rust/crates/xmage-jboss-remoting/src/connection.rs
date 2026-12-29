@@ -247,9 +247,7 @@ impl RemotingConnection {
                         // Prefer a shared slice for normal-sized buffers, but
                         // copy when a tiny record would otherwise pin a very
                         // large allocation for the lifetime of the callback.
-                        let retain_threshold = consumed
-                            .saturating_mul(4)
-                            .max(READ_CHUNK_SIZE);
+                        let retain_threshold = consumed.saturating_mul(4).max(READ_CHUNK_SIZE);
                         let raw = if self.input.capacity() > retain_threshold {
                             let raw = Bytes::copy_from_slice(&self.input[..consumed]);
                             self.input.advance(consumed);
