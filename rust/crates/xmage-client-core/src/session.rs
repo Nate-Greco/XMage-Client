@@ -734,8 +734,7 @@ impl MageServerRpcSession {
             }
         }
 
-        let (server_state_response, server_state) =
-            self.get_compatible_server_state(version)?;
+        let (server_state_response, server_state) = self.get_compatible_server_state(version)?;
         let user_data_response = self.connect_set_user_data(
             player_session_id,
             user_data,
