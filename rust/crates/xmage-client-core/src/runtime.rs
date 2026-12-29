@@ -1409,14 +1409,7 @@ mod tests {
         let mut tracked_expected = None;
         let mut deadline = None;
 
-        refresh_gap_deadline(
-            1,
-            1,
-            timeout,
-            start,
-            &mut tracked_expected,
-            &mut deadline,
-        );
+        refresh_gap_deadline(1, 1, timeout, start, &mut tracked_expected, &mut deadline);
         assert_eq!(tracked_expected, Some(1));
         assert_eq!(deadline, Some(start + timeout));
 
