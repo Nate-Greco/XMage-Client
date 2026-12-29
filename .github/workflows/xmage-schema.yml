@@ -103,13 +103,14 @@ jobs:
         run: |
           cargo run --manifest-path rust/Cargo.toml -p xmage-protocol \
             --bin xmage-schema-codegen -- \
-            "$RUNNER_TEMP/xmage-wire.json" "$RUNNER_TEMP/xmage-wire-generated.rs"
-          rustfmt --edition 2024 "$RUNNER_TEMP/xmage-wire-generated.rs"
+            "$RUNNER_TEMP/xmage-wire.json" "$RUNNER_TEMP/xmage-wire-1.4.64-V1.rs"
+          rustfmt --edition 2024 "$RUNNER_TEMP/xmage-wire-1.4.64-V1.rs"
           rustc --edition 2024 --crate-type lib \
-            "$RUNNER_TEMP/xmage-wire-generated.rs" \
+            "$RUNNER_TEMP/xmage-wire-1.4.64-V1.rs" \
             -o "$RUNNER_TEMP/libxmage_wire_generated.rlib"
-          sha256sum "$RUNNER_TEMP/xmage-wire-generated.rs" | cut -d ' ' -f 1 \
-            > "$RUNNER_TEMP/xmage-wire-generated.sha256"
+          (cd "$RUNNER_TEMP" && sha256sum xmage-wire-1.4.64-V1.rs | \
+            awk '{print $1 "  xmage-wire-1.4.64-V1.rs"}' \
+            > xmage-wire-1.4.64-V1.rs.sha256)
 
       - name: Upload generated schema and static descriptors
         uses: actions/upload-artifact@v4
