@@ -11,6 +11,7 @@ use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::time::Duration;
 
+use bytes::Bytes;
 use xmage_java_ser::{DecodeLimits, ObjectGraph, StreamItem};
 
 use crate::connection::{ConnectionError, RemotingConnection};
@@ -166,9 +167,11 @@ impl CallbackSocket {
 
     /// Receive one application callback together with its exact serialized
     /// record bytes. Standalone transport ACKs are answered and omitted.
-    pub fn receive_record_with_raw(&mut self) -> Result<(RemotingRecord, Vec<u8>), BisocketError> {
+    pub fn receive_record_with_raw_bytes(
+        &mut self,
+    ) -> Result<(RemotingRecord, Bytes), BisocketError> {
         loop {
-            let (record, raw) = self.connection.receive_callback_record_with_raw()?;
+            let (record, raw) = self.connection.receive_callback_record_with_raw_bytes()?;
             match record {
                 CallbackRecord::TransportAck { .. } => {
                     self.connection.send_transport_ack()?;
@@ -192,6 +195,13 @@ impl CallbackSocket {
                 }
             }
         }
+    }
+
+    /// Compatibility wrapper that copies the retained record into a Vec.
+    /// The client-core callback path uses the Bytes-returning variant.
+    pub fn receive_record_with_raw(&mut self) -> Result<(RemotingRecord, Vec<u8>), BisocketError> {
+        self.receive_record_with_raw_bytes()
+            .map(|(record, raw)| (record, raw.to_vec()))
     }
 
     /// Callback replies are uncommon (the stock server normally pushes oneway
