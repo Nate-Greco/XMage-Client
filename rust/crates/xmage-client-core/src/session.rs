@@ -11,9 +11,9 @@ use std::time::Duration;
 
 use xmage_java_ser::{ObjectGraph, ValueNode};
 use xmage_jboss_remoting::{
-    ConnectionError, InvocationBuilder, InvocationResponseView, InvokerLocatorView,
-    RemotingConnection, RemotingMessage, RemotingRecord, RpcArgument, WireError,
-    CALLBACK_SUBSYSTEM, decode_invocation_response, decode_invoker_locator,
+    CALLBACK_SUBSYSTEM, ConnectionError, InvocationBuilder, InvocationResponseView,
+    InvokerLocatorView, RemotingConnection, RemotingMessage, RemotingRecord, RpcArgument,
+    WireError, decode_invocation_response, decode_invoker_locator,
 };
 
 const DEFAULT_REQUEST_METADATA: &[(&str, &str)] = &[
@@ -258,13 +258,11 @@ impl MageServerRpcSession {
             callback_port,
             callback_session_id,
         )?;
-        let add_listener_response =
-            self.exchange(add_listener, Some(callback_session_id))?;
+        let add_listener_response = self.exchange(add_listener, Some(callback_session_id))?;
 
-        let open_stream = InvocationBuilder::new()
-            .build_callback_stream_open_request(callback_session_id)?;
-        let stream_open_response =
-            self.exchange(open_stream, Some(callback_session_id))?;
+        let open_stream =
+            InvocationBuilder::new().build_callback_stream_open_request(callback_session_id)?;
+        let stream_open_response = self.exchange(open_stream, Some(callback_session_id))?;
 
         Ok((add_listener_response, stream_open_response))
     }
