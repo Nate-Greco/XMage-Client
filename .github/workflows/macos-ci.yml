@@ -139,7 +139,7 @@ jobs:
               )
           PY
 
-      - name: Run card search filter unit tests
+      - name: Run card search and image storage unit tests
         run: swift test --package-path .
 
       - name: Upload unsigned macOS app
