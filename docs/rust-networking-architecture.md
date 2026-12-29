@@ -1,9 +1,10 @@
 # Rust networking core architecture
 
 Status: isolated Rust workspace, bounded Java Serialization v5 graph reader/writer,
-callback catalog/reorder buffer, pinned schema extraction/validation/codegen, and
-a persistent JBoss TCP connection are implemented. The full Bisocket session,
-client lifecycle, Swift FFI and live-server interoperability remain planned.
+callback catalog/reorder buffer, pinned schema extraction/validation/codegen,
+persistent TCP connection, and Bisocket control/callback socket primitives are
+implemented. RPC/session lifecycle, client event models, Swift FFI and live-server
+interoperability remain planned.
 
 ## Runtime shape
 
@@ -86,11 +87,17 @@ handles partial reads, retains trailing coalesced records in a bounded buffer,
 and sends the 254 close marker. Loopback tests cover header handshake, request/
 response exchange, split replies and multiple coalesced responses.
 
-This is one persistent socket abstraction, not yet the complete JBoss
-Remoting 2 Bisocket protocol. Connection invoker setup, RPC connection pools,
-secondary callback/control sockets, callback registration/acknowledgements,
-lease pings and reconnect remain outstanding. The primary RPC path and callback
-path are independent: callbacks can arrive while an RPC is in flight.
+The raw control socket now registers with the action-2 listener identity, reads
+server PING and CREATE_CALLBACK_SOCKET commands, and opens new action-4 callback
+sockets. Callback sockets perform their own Java stream handshake, recognize
+standalone transport-ACK blocks, echo ACKs, and then surface versioned callback
+records. Loopback tests exercise the command/role framing and ACK sequence.
+
+This still is not a complete JBoss Remoting 2 client session. Connection invoker
+setup, RPC invocation encoding/decoding, RPC connection pools, lease pings,
+callback dispatch into typed XMage events, and reconnect remain outstanding.
+The primary RPC path and callback path are independent: callbacks can arrive
+while an RPC is in flight.
 
 Use one writer owner per socket. Each request/response connection is serialized
 through its owner; do not concurrently write Java serialization records to one
