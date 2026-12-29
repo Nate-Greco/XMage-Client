@@ -1658,7 +1658,7 @@ private final class OpaqueQuickSearchDropdownView: NSView {
     // Paint the native view itself. This is deliberately not a SwiftUI
     // material or semantic window colour, so content behind it cannot show through.
     fillColor.setFill()
-    NSRectFill(dirtyRect)
+    NSBezierPath(rect: dirtyRect).fill()
 
     outlineColor.setStroke()
     let border = NSBezierPath(
