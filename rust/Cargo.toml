@@ -5,12 +5,14 @@ members = [
     "crates/xmage-java-ser",
     "crates/xmage-jboss-remoting",
     "crates/xmage-client-core",
+    "crates/xmage-ffi",
 ]
 default-members = [
     "crates/xmage-protocol",
     "crates/xmage-java-ser",
     "crates/xmage-jboss-remoting",
     "crates/xmage-client-core",
+    "crates/xmage-ffi",
 ]
 
 [workspace.package]
