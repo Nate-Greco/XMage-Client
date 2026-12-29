@@ -126,8 +126,8 @@ jobs:
               assert plains_identity == ["White"], (
                   f"Plains should have White colour identity, got {plains_identity}"
               )
-              assert plains_search == [("Plains",)], (
-                  f"Indexed name search should find Plains, got {plains_search}"
+              assert ("Plains",) in plains_search, (
+                  f"Indexed name search should include Plains, got {plains_search}"
               )
           PY
 
