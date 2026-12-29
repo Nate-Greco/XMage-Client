@@ -109,7 +109,11 @@ is inspected for clientLeasePeriod; the pinned XMage server config sets this to
 requests carry leasePingerId, timeStamp and ClientHolderKey[callbackSessionId],
 with the JBoss callback connection configuration. The lease API exposes a
 renewal_interval but intentionally leaves timer ownership to the application
-runtime; it does not spawn a background thread. The wire descriptor is pinned
+runtime; it does not spawn a background thread. Orderly shutdown is also
+explicit: removeListener on CALLBACK, close caller-owned control/callback
+sockets, send $DISCONNECT$ with the direct ClientHolderKey holder and timeout,
+then send a second $DISCONNECT$ with timeout only to release the invoker lease.
+The wire descriptor is pinned
 to org.jboss.remoting.ClientHolder from the server's jboss-remoting 2.5.4.SP5
 dependency. The raw control socket uses the action-2 listener identity, reads server PING and
 CREATE_CALLBACK_SOCKET commands, and opens action-4 callback sockets. Callback
@@ -129,10 +133,11 @@ queue; other over-limit callbacks are returned intact to the caller so it can
 stop reading and apply backpressure rather than lose an event.
 
 The primary RPC path and callback path are independent: callbacks can arrive
-while an RPC is in flight. The negotiated ClientHolder lease renewal request is implemented; scheduling
-the recurring timer remains application-owned. Connection pools, reconnect,
-full connectUser authentication orchestration and live-server verification
-remain outstanding.
+while an RPC is in flight. Negotiated ClientHolder renewal and the two-request orderly lease disconnect
+are implemented. Scheduling the recurring timer remains application-owned.
+The connectUser RPC is the next authentication boundary; full connection/login
+orchestration, connection pools, reconnect and live-server verification remain
+outstanding.
 
 Use one writer owner per socket. Each request/response connection is serialized
 through its owner; do not concurrently write Java serialization records to one
