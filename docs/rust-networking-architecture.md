@@ -102,7 +102,11 @@ validates response session IDs and retains the response graph for later DTO
 decoding. Its typed connect_user helper builds the six-argument connectUser
 call from the pinned catalog, constructs MageVersion in the same object graph,
 and keeps the player session ID distinct from the transport session ID. Boolean
-results can be read without converting the graph to JSON.
+results can be read without converting the graph to JSON. get_server_state
+decodes ServerState's version, test-mode/content-version fields and string
+arrays, while its game/player/tournament collection values remain NodeIds into
+the same response graph. get_compatible_server_state mirrors MageVersion's
+strict major/minor/release/releaseInfo check and deliberately ignores buildTime.
 
 The internal-call surface can request getSecondaryInvokerLocator, send the
 initial $PING$ callback-lease request, and renew that lease using the JBoss
