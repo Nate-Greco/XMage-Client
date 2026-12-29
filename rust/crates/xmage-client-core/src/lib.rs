@@ -8,6 +8,7 @@ pub mod callback;
 pub mod callback_decode;
 pub mod callback_dispatch;
 pub mod callback_order;
+pub mod callback_transport;
 pub mod session;
 
 pub use callback::CallbackEnvelope;
@@ -20,6 +21,9 @@ pub use callback_order::{
     CallbackReorderBuffer, GapDisposition, GapResult, OfferDisposition, OfferError, OfferResult,
     ReorderError, ReorderLimits,
 };
+pub use callback_transport::{
+    CallbackLeaseSchedule, CallbackTransport, CallbackTransportConfig, CallbackTransportError,
+};
 pub use xmage_java_ser as java_serialization;
 pub use xmage_jboss_remoting as jboss_remoting;
 pub use xmage_jboss_remoting::{
@@ -28,8 +32,9 @@ pub use xmage_jboss_remoting::{
 pub use xmage_protocol::{CallbackCategory, CallbackMethod, CallbackOrigin};
 
 pub use session::{
-    CallbackLease, ClientMageVersion, GameTypeOption, MageServerRpcSession, RpcError, RpcResponse,
-    ServerStateView, TournamentTypeOption, UserLoginRequest, UserLoginResult,
+    CallbackLease, CallbackTransportRegistration, ClientMageVersion, GameTypeOption,
+    MageServerRpcSession, RpcError, RpcResponse, ServerStateView, TournamentTypeOption,
+    UserLoginRequest, UserLoginResult,
 };
 
 pub use callback_decode::{
