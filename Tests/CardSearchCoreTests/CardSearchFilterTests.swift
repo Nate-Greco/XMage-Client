@@ -239,6 +239,7 @@ final class CardSearchFilterTests: XCTestCase {
     func testDCKParserRejectsMalformedEntries() {
         XCTAssertNil(DCKLineParser.parse("SB: [M21:123] Example Card"))
         XCTAssertNil(DCKLineParser.parse("3 M21 Example Card"))
+        XCTAssertNil(DCKLineParser.parse("1 [] Example Card"))
         XCTAssertNil(DCKLineParser.parse(""))
     }
 
