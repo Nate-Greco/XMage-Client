@@ -11,8 +11,9 @@ use std::time::Duration;
 
 use xmage_java_ser::{ObjectGraph, ValueNode};
 use xmage_jboss_remoting::{
-    ConnectionError, InvocationBuilder, InvocationResponseView, RemotingConnection, RemotingRecord,
-    RpcArgument, WireError, decode_invocation_response,
+    ConnectionError, InvocationBuilder, InvocationResponseView, InvokerLocatorView, RemotingConnection,
+    RemotingMessage, RemotingRecord, RpcArgument, WireError, decode_invocation_response,
+    decode_invoker_locator,
 };
 
 const DEFAULT_REQUEST_METADATA: &[(&str, &str)] = &[
@@ -164,8 +165,82 @@ impl MageServerRpcSession {
             &self.session_id,
             &self.request_metadata,
         )?;
-        message.send(&mut self.connection)?;
+        self.exchange(message)
+    }
 
+    /// Invoke a JBoss internal method such as getSecondaryInvokerLocator or
+    /// addListener. These are not methods on mage.interfaces.MageServer.
+    pub fn call_internal(
+        &mut self,
+        method_name: &str,
+        parameters: &[RpcArgument],
+        request_session_id: Option<&str>,
+        subsystem: Option<&str>,
+        request_metadata: &[(String, String)],
+    ) -> Result<RpcResponse, RpcError> {
+        let message = InvocationBuilder::new().build_internal_invocation_request(
+            method_name,
+            parameters,
+            request_session_id,
+            subsystem,
+            request_metadata,
+        )?;
+        self.exchange(message)
+    }
+
+    /// Send JBoss session control strings such as $PING$ and $DISCONNECT$.
+    pub fn call_string_argument(
+        &mut self,
+        argument: &str,
+        request_session_id: Option<&str>,
+        subsystem: Option<&str>,
+        request_metadata: &[(String, String)],
+    ) -> Result<RpcResponse, RpcError> {
+        let message = InvocationBuilder::new().build_string_argument_request(
+            argument,
+            request_session_id,
+            subsystem,
+            request_metadata,
+        )?;
+        self.exchange(message)
+    }
+
+    /// Ask the server for the secondary Bisocket locator. The raw response
+    /// graph is retained alongside the typed locator view.
+    pub fn discover_secondary_locator(
+        &mut self,
+    ) -> Result<(RpcResponse, InvokerLocatorView), RpcError> {
+        let response =
+            self.call_internal("getSecondaryInvokerLocator", &[], None, None, &[])?;
+        let result = response.result().ok_or_else(|| {
+            RpcError::Wire(WireError::MissingField {
+                class: "org.jboss.remoting.InvocationResponse".into(),
+                field: "result".into(),
+            })
+        })?;
+        let locator = decode_invoker_locator(&response.graph, result)?;
+        Ok((response, locator))
+    }
+
+    /// Begin the callback invoker lease using the stock client's $PING$ request
+    /// shape. Full ClientHolder lease renewals and scheduling are separate.
+    pub fn establish_callback_lease(
+        &mut self,
+        lease_session_id: &str,
+        lease_pinger_id: &str,
+        timestamp_ms: u128,
+    ) -> Result<RpcResponse, RpcError> {
+        let timestamp = timestamp_ms.to_string();
+        let metadata = vec![
+            ("leasePingerId".to_owned(), lease_pinger_id.to_owned()),
+            ("timeStamp".to_owned(), timestamp),
+            ("timeout".to_owned(), "30000".to_owned()),
+        ];
+        self.call_string_argument("$PING$", Some(lease_session_id), None, &metadata)
+    }
+
+    fn exchange(&mut self, message: RemotingMessage) -> Result<RpcResponse, RpcError> {
+        message.send(&mut self.connection)?;
         match self.connection.receive_record()? {
             RemotingRecord::Closing { .. } => Err(RpcError::ServerClosed),
             RemotingRecord::Message {
