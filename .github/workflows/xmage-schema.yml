@@ -105,7 +105,7 @@ jobs:
             --bin xmage-schema-codegen -- \
             "$RUNNER_TEMP/xmage-wire.json" "$RUNNER_TEMP/xmage-wire-1.4.64-V1.rs"
           rustfmt --edition 2024 "$RUNNER_TEMP/xmage-wire-1.4.64-V1.rs"
-          rustc --edition 2024 --crate-type lib \
+          rustc --edition 2024 --crate-name xmage_wire_generated --crate-type lib \
             "$RUNNER_TEMP/xmage-wire-1.4.64-V1.rs" \
             -o "$RUNNER_TEMP/libxmage_wire_generated.rlib"
           (cd "$RUNNER_TEMP" && sha256sum xmage-wire-1.4.64-V1.rs | \
