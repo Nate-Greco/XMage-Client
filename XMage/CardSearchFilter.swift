@@ -533,6 +533,29 @@ struct TinyLeadersDeckCard: Equatable {
     let colorIdentity: Set<String>?
     let isLeader: Bool
     let isSideboard: Bool
+    let requiresFaceManaValueCheck: Bool
+
+    init(
+        name: String,
+        quantity: Int,
+        typeLine: String,
+        rulesText: String,
+        manaValue: Int?,
+        colorIdentity: Set<String>?,
+        isLeader: Bool,
+        isSideboard: Bool,
+        requiresFaceManaValueCheck: Bool = false
+    ) {
+        self.name = name
+        self.quantity = quantity
+        self.typeLine = typeLine
+        self.rulesText = rulesText
+        self.manaValue = manaValue
+        self.colorIdentity = colorIdentity
+        self.isLeader = isLeader
+        self.isSideboard = isSideboard
+        self.requiresFaceManaValueCheck = requiresFaceManaValueCheck
+    }
 }
 
 struct TinyLeadersDeckValidationResult: Equatable {
@@ -626,6 +649,15 @@ enum TinyLeadersDeckValidator {
                 illegalNames.insert(name)
             }
 
+            if card.requiresFaceManaValueCheck {
+                isVerified = false
+                unverifiedNames.insert(name)
+                issues.append(
+                    "Both face mana values could not be verified for split or double-faced card \(card.name)."
+                )
+                continue
+            }
+
             guard let manaValue = card.manaValue else {
                 isVerified = false
                 unverifiedNames.insert(name)
@@ -637,6 +669,7 @@ enum TinyLeadersDeckValidator {
                 issues.append(
                     "\(card.name) has mana value \(manaValue), maximum 3 in Tiny Leaders."
                 )
+                illegalNames.insert(name)
             }
         }
 
@@ -694,6 +727,7 @@ enum TinyLeadersDeckValidator {
                     issues.append(
                         "\(card.name) has colour identity outside Tiny Leader \(leader.name)'s identity (\(incompatibleColors.sorted().joined(separator: ", ")))."
                     )
+                    illegalNames.insert(name)
                 }
             }
         }
