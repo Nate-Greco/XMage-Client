@@ -703,10 +703,7 @@ mod tests {
         let Some(ValueNode::Object { class_data }) = graph.node(root) else {
             panic!("expected object");
         };
-        assert_eq!(
-            class_data[0].fields,
-            [FieldValue::Reference(Some(root))]
-        );
+        assert_eq!(class_data[0].fields, [FieldValue::Reference(Some(root))]);
     }
 
     #[test]

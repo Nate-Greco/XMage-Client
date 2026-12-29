@@ -1,0 +1,11 @@
+[package]
+name = "xmage-jboss-remoting"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+xmage-java-ser.workspace = true
+
+[lib]
+path = "src/lib.rs"

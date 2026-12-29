@@ -45,6 +45,24 @@ enums and method signatures from the pinned jars, generate Rust types, and make
 schema drift a CI failure. Its checked-in schema is 1.4.63, so we must regenerate
 for 1.4.64-V1 rather than reuse it as if current.
 
+## First Rust implementation slice
+
+The target branch now contains an isolated Rust workspace with:
+- the release-pinned callback catalog (43 upstream enum values, 42 server-originated);
+- immutable callback envelopes retaining original serialized bytes beside an
+  optional JSON projection;
+- per-session callback ordering with count and retained-byte limits, explicit gap
+  advancement, and rejected-item preservation;
+- a bounded Java Serialization v5 reader plus an arena object graph that preserves
+  object identity, cycles, custom data, proxy descriptors, and arbitrary UTF-16
+  Java strings;
+- a JBoss Remoting version/reset/closing record codec.
+
+These are foundations, not a completed client. There is no Java Serialization
+writer, JBoss persistent socket/session implementation, generated XMage DTO schema,
+typed game/prompt model, Swift FFI, or live-server test yet. CI reports these Rust
+checks independently.
+
 ## Repository baseline
 
 The Git head used to create `feat/rust-network-core` contains the SwiftUI

@@ -3,11 +3,13 @@ resolver = "2"
 members = [
     "crates/xmage-protocol",
     "crates/xmage-java-ser",
+    "crates/xmage-jboss-remoting",
     "crates/xmage-client-core",
 ]
 default-members = [
     "crates/xmage-protocol",
     "crates/xmage-java-ser",
+    "crates/xmage-jboss-remoting",
     "crates/xmage-client-core",
 ]
 
@@ -21,3 +23,4 @@ bytes = "1"
 uuid = { version = "1", features = ["v4"] }
 xmage-protocol = { path = "crates/xmage-protocol" }
 xmage-java-ser = { path = "crates/xmage-java-ser" }
+xmage-jboss-remoting = { path = "crates/xmage-jboss-remoting" }

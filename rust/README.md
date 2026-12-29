@@ -12,8 +12,8 @@ typed callbacks and game-state events. Swift owns presentation and user input.
 |---|---|
 | `xmage-protocol` | Version-pinned callback catalog, Java DTO schema and protocol constants |
 | `xmage-java-ser` | Arena object graph, bounded Java Serialization v5 reader for core objects, arrays, handles and annotations |
+| `xmage-jboss-remoting` | Version/reset/closing frame codec; persistent sockets, RPC pools, callback channels and leases planned |
 | `xmage-client-core` | Callback envelopes and bounded callback ordering; session/RPC APIs planned |
-| `xmage-jboss-remoting` | Planned: JBoss Remoting 2 bisocket transport |
 | `xmage-ffi` | Planned: narrow Swift boundary; no UI or protocol logic |
 
 ## Build and test
