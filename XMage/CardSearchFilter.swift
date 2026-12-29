@@ -118,6 +118,23 @@ struct CardSearchFilter {
 }
 
 
+enum CommanderZoneRules {
+    static func normalizedQuantity(_ quantity: Int, isCommander: Bool) -> Int {
+        guard quantity > 0 else {
+            return 0
+        }
+        return isCommander ? 1 : quantity
+    }
+
+    static func belongsInMainDeck(isSideboard: Bool, isCommander: Bool) -> Bool {
+        !isSideboard && !isCommander
+    }
+
+    static func belongsInCommanderZone(isSideboard: Bool, isCommander: Bool) -> Bool {
+        !isSideboard && isCommander
+    }
+}
+
 struct CommanderDeckCard: Equatable {
     let name: String
     let quantity: Int

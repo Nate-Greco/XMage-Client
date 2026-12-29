@@ -149,7 +149,7 @@ struct SelectedCard: Identifiable {
   ) {
     self.id = UUID()
     self.card = card
-    self.quantity = quantity
+    self.quantity = CommanderZoneRules.normalizedQuantity(quantity, isCommander: !isSideboard && isCommander)
     self.selectedSet = selectedSet
     self.isSideboard = isSideboard
     self.isCommander = isSideboard ? false : isCommander
@@ -308,6 +308,7 @@ struct DeckLegalityReport {
   let constructionIssues: [String]
   let totalCards: Int
   let mainDeckCards: Int
+  let commanderCards: Int
   let sideboardCards: Int
   let formatSupportsCardLegality: Bool
   let constructionRulesImplemented: Bool
@@ -560,15 +561,16 @@ enum DeckLegalityChecker {
       entries.reduce(0) { $0 + $1.quantity }
     }
 
-    let mainDeckTotal = cards
-      .filter { !$0.isSideboard }
-      .reduce(0) { $0 + $1.quantity }
+    let mainDeckTotal = cards.filter {
+      CommanderZoneRules.belongsInMainDeck(isSideboard: $0.isSideboard, isCommander: $0.isCommander)
+    }.reduce(0) { $0 + $1.quantity }
 
-    let sideboardTotal = cards
-      .filter(\.isSideboard)
+    let commanderTotal = cards.filter { $0.isCommander && !$0.isSideboard }
       .reduce(0) { $0 + $1.quantity }
+    let mainDeckAndCommanderTotal = mainDeckTotal + commanderTotal
 
-    let totalCards = mainDeckTotal + sideboardTotal
+    let sideboardTotal = cards.filter(\.isSideboard).reduce(0) { $0 + $1.quantity }
+    let totalCards = mainDeckAndCommanderTotal + sideboardTotal
     var issues: [String] = []
 
     let commanderValidation: CommanderDeckValidationResult?
@@ -640,6 +642,7 @@ enum DeckLegalityChecker {
         constructionIssues: issues,
         totalCards: totalCards,
         mainDeckCards: mainDeckTotal,
+        commanderCards: commanderTotal,
         sideboardCards: sideboardTotal,
         formatSupportsCardLegality: false,
         constructionRulesImplemented: constructionRulesImplemented
@@ -705,9 +708,9 @@ enum DeckLegalityChecker {
     // Check minimum deck size for formats with a minimum-size rule.
 
     if let rule = format.constructionRule,
-       mainDeckTotal < rule.minimumCards {
+       mainDeckAndCommanderTotal < rule.minimumCards {
       issues.append(
-        "Main deck needs at least \(rule.minimumCards) cards. Currently: \(mainDeckTotal)."
+        "Main deck and Commander zone need at least \(rule.minimumCards) cards combined. Currently: \(mainDeckAndCommanderTotal)."
       )
     }
 
@@ -719,6 +722,7 @@ enum DeckLegalityChecker {
       constructionIssues: issues,
       totalCards: totalCards,
       mainDeckCards: mainDeckTotal,
+      commanderCards: commanderTotal,
       sideboardCards: sideboardTotal,
       formatSupportsCardLegality: true,
       constructionRulesImplemented: constructionRulesImplemented
@@ -1840,6 +1844,7 @@ struct CardSearchWindowView: View {
       && $0.selectedSet == p.setCode
       && $0.selectedCardNumber == p.cardNumber
       && $0.isSideboard == model.isAddingToSideboard
+      && !$0.isCommander
   }) {
     model.selectedCards[i].quantity += 1
     model.quantityDrafts[model.selectedCards[i].id] = String(model.selectedCards[i].quantity)
@@ -1954,7 +1959,24 @@ struct DeckBuilderView: View {
   }
 
   private var mainDeckTotal: Int {
-    selectedCards.filter { !$0.isSideboard }.reduce(0) { $0 + $1.quantity }
+    selectedCards.filter {
+      CommanderZoneRules.belongsInMainDeck(isSideboard: $0.isSideboard, isCommander: $0.isCommander)
+    }.reduce(0) { $0 + $1.quantity }
+  }
+
+  private var commanderCards: [SelectedCard] {
+    selectedCards.filter {
+      CommanderZoneRules.belongsInCommanderZone(
+        isSideboard: $0.isSideboard,
+        isCommander: $0.isCommander
+      )
+    }.sorted {
+      $0.card.name.localizedCaseInsensitiveCompare($1.card.name) == .orderedAscending
+    }
+  }
+
+  private var commanderTotal: Int {
+    commanderCards.reduce(0) { $0 + $1.quantity }
   }
 
   private var sideboardTotal: Int {
@@ -1965,7 +1987,7 @@ struct DeckBuilderView: View {
     isSideboard: Bool
   ) -> [(type: String, cards: [SelectedCard])] {
     let visibleCards = selectedCards.filter {
-      $0.isSideboard == isSideboard
+      $0.isSideboard == isSideboard && !$0.isCommander
     }
 
     let grouped = Dictionary(
@@ -2210,7 +2232,7 @@ struct DeckBuilderView: View {
 
             Spacer()
 
-            Text("\(mainDeckTotal) main • \(sideboardTotal) sideboard")
+            Text("\(commanderTotal) commander • \(mainDeckTotal) main • \(sideboardTotal) sideboard")
                 .font(.title3)
                 .foregroundStyle(.secondary)
         }
@@ -2315,6 +2337,10 @@ struct DeckBuilderView: View {
           .foregroundStyle(.secondary)
       }
 
+      if model.selectedFormat == .commander || !commanderCards.isEmpty {
+        commanderZone
+      }
+
       HStack(alignment: .top, spacing: 12) {
         deckZone(isSideboard: false)
         deckZone(isSideboard: true)
@@ -2328,6 +2354,83 @@ struct DeckBuilderView: View {
       maxHeight: .infinity,
       alignment: .topLeading
     )
+  }
+
+  private var commanderZone: some View {
+    VStack(alignment: .leading, spacing: 7) {
+      HStack(spacing: 8) {
+        Label("Commander", systemImage: "crown.fill")
+          .font(.headline)
+          .foregroundStyle(.purple)
+        Text("\(commanderCards.count)/2 selected")
+          .font(.caption)
+          .foregroundStyle(.secondary)
+        Spacer()
+        Text("\(commanderTotal) card")
+          .font(.caption)
+          .foregroundStyle(.secondary)
+      }
+
+      if commanderCards.isEmpty {
+        Text("Move a card from Main Deck into this section. Commander copies are fixed at one.")
+          .font(.caption)
+          .foregroundStyle(.secondary)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.vertical, 5)
+      } else {
+        ScrollView(.horizontal) {
+          HStack(spacing: 8) {
+            ForEach(commanderCards) { selectedCard in
+              commanderCardChip(selectedCard)
+            }
+          }
+          .padding(.vertical, 2)
+        }
+        .scrollIndicators(.visible)
+      }
+    }
+    .padding(.horizontal, 10)
+    .padding(.vertical, 8)
+    .background(Color.purple.opacity(0.08))
+    .clipShape(RoundedRectangle(cornerRadius: 9))
+    .overlay {
+      RoundedRectangle(cornerRadius: 9)
+        .stroke(Color.purple.opacity(0.25), lineWidth: 1)
+    }
+  }
+
+  private func commanderCardChip(_ selectedCard: SelectedCard) -> some View {
+    HStack(spacing: 8) {
+      VStack(alignment: .leading, spacing: 3) {
+        Text(selectedCard.card.name)
+          .font(.subheadline.weight(.semibold))
+          .lineLimit(1)
+        Text("\(selectedCard.selectedSet) • ×1")
+          .font(.caption2)
+          .foregroundStyle(.secondary)
+      }
+      .frame(maxWidth: 190, alignment: .leading)
+
+      Button {
+        moveCommanderToMainDeck(selectedCard)
+      } label: {
+        Label("Move to Main", systemImage: "arrow.uturn.backward")
+          .labelStyle(.iconOnly)
+      }
+      .buttonStyle(.bordered)
+      .controlSize(.small)
+      .help("Move this card back to Main Deck")
+
+      removeButton(for: selectedCard)
+    }
+    .padding(.horizontal, 9)
+    .padding(.vertical, 7)
+    .background(Color.purple.opacity(0.10))
+    .clipShape(RoundedRectangle(cornerRadius: 7))
+    .overlay {
+      RoundedRectangle(cornerRadius: 7)
+        .stroke(Color.purple.opacity(0.3), lineWidth: 1)
+    }
   }
 
   private func deckZone(isSideboard: Bool) -> some View {
@@ -2446,18 +2549,15 @@ struct DeckBuilderView: View {
 
       if model.selectedFormat == .commander {
         Button {
-          toggleCommander(selectedCard)
+          moveCardToCommanderZone(selectedCard)
         } label: {
-          Label(
-            selectedCard.isCommander ? "Remove Commander" : "Set as Commander",
-            systemImage: selectedCard.isCommander ? "crown.fill" : "crown"
-          )
+          Label("Move to Commander", systemImage: "crown")
         }
         .buttonStyle(.bordered)
         .controlSize(.small)
-        .tint(selectedCard.isCommander ? .purple : .accentColor)
+        .tint(.purple)
         .disabled(selectedCard.isSideboard)
-        .help("Designate this card as one of your Commander cards")
+        .help("Move this card out of Main Deck and into Commander as one copy")
       }
 
       HStack(spacing: 6) {
@@ -2568,14 +2668,44 @@ struct DeckBuilderView: View {
     }
   }
 
-  private func toggleCommander(_ selectedCard: SelectedCard) {
+  private func moveCardToCommanderZone(_ selectedCard: SelectedCard) {
     guard !selectedCard.isSideboard,
-          let index = selectedCards.firstIndex(where: { $0.id == selectedCard.id })
-    else {
+          let sourceIndex = selectedCards.firstIndex(where: { $0.id == selectedCard.id })
+    else { return }
+
+    let commanderName = selectedCards[sourceIndex].card.name
+      .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let commanderID = selectedCards[sourceIndex].id
+
+    // Remove any additional copies of this card, including other printings.
+    let duplicateIDs = selectedCards.compactMap { card -> UUID? in
+      guard card.id != commanderID,
+            card.card.name.trimmingCharacters(in: .whitespacesAndNewlines)
+              .lowercased() == commanderName else { return nil }
+      return card.id
+    }
+    let duplicateIDSet = Set(duplicateIDs)
+    for duplicateID in duplicateIDs {
+      quantityDrafts.removeValue(forKey: duplicateID)
+    }
+    selectedCards.removeAll { duplicateIDSet.contains($0.id) }
+
+    guard let index = selectedCards.firstIndex(where: { $0.id == commanderID }) else {
       return
     }
+    selectedCards[index].isSideboard = false
+    selectedCards[index].isCommander = true
+    selectedCards[index].quantity = 1
+    quantityDrafts[commanderID] = "1"
+  }
 
-    selectedCards[index].isCommander.toggle()
+  private func moveCommanderToMainDeck(_ selectedCard: SelectedCard) {
+    guard let index = selectedCards.firstIndex(where: { $0.id == selectedCard.id }),
+          selectedCards[index].isCommander else { return }
+    selectedCards[index].isCommander = false
+    selectedCards[index].isSideboard = false
+    selectedCards[index].quantity = 1
+    quantityDrafts[selectedCard.id] = "1"
   }
 
   private func removeButton(
@@ -2603,6 +2733,7 @@ struct DeckBuilderView: View {
     .textFieldStyle(.roundedBorder)
     .multilineTextAlignment(.center)
     .frame(width: 48)
+    .disabled(selectedCard.isCommander)
   }
 
   // MARK: Quantity Management
@@ -2637,7 +2768,11 @@ struct DeckBuilderView: View {
       return
     }
 
-    selectedCards[index].quantity -= 1
+    if selectedCards[index].isCommander {
+      selectedCards[index].quantity = 0
+    } else {
+      selectedCards[index].quantity -= 1
+    }
 
     if selectedCards[index].quantity <= 0 {
 
@@ -2658,11 +2793,9 @@ struct DeckBuilderView: View {
     _ selectedCard: SelectedCard
   ) {
 
-    guard let index = selectedCards.firstIndex(
-      where: { $0.id == selectedCard.id }
-    ) else {
-      return
-    }
+    guard !selectedCard.isCommander,
+          let index = selectedCards.firstIndex(where: { $0.id == selectedCard.id })
+    else { return }
 
     selectedCards[index].quantity += 1
 
@@ -2674,6 +2807,11 @@ struct DeckBuilderView: View {
     for selectedCard: SelectedCard,
     text: String
   ) {
+
+    guard !selectedCard.isCommander else {
+      quantityDrafts[selectedCard.id] = "1"
+      return
+    }
 
     quantityDrafts[selectedCard.id] = text
 
@@ -3056,7 +3194,7 @@ struct DeckBuilderView: View {
         .font(.caption)
         .foregroundStyle(.secondary)
 
-      Text("Main deck: \(report.mainDeckCards) • Sideboard: \(report.sideboardCards)")
+      Text("Commander: \(report.commanderCards) • Main deck: \(report.mainDeckCards) • Sideboard: \(report.sideboardCards)")
         .font(.caption2)
         .foregroundStyle(.secondary)
     }
@@ -3227,11 +3365,11 @@ struct DeckBuilderView: View {
       let importKey = "\(matchingCard.id)|\(rawReference)|\(isSideboard ? "SB" : "MAIN")|\(isCommander ? "CMDR" : "CARD")"
 
       if let existingIndex = importedCardIndices[importKey] {
-        importedCards[existingIndex].quantity += quantity
+        importedCards[existingIndex].quantity = isCommander ? 1 : importedCards[existingIndex].quantity + quantity
       } else {
         let selectedCard = SelectedCard(
           card: matchingCard,
-          quantity: quantity,
+          quantity: isCommander ? 1 : quantity,
           selectedSet: displaySet,
           selectedCardNumber: displayNumber,
           fileReference: rawReference,
@@ -3242,6 +3380,33 @@ struct DeckBuilderView: View {
         importedCardIndices[importKey] = importedCards.count
         importedCards.append(selectedCard)
       }
+    }
+
+    // Commander entries take precedence over same-name main-deck copies.
+    var commanderNames = Set<String>()
+    var duplicateCommanderIDs = Set<UUID>()
+    for card in importedCards where card.isCommander {
+      let name = card.card.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      if !commanderNames.insert(name).inserted {
+        duplicateCommanderIDs.insert(card.id)
+      }
+    }
+
+    let displacedIDs = Set(importedCards.compactMap { card -> UUID? in
+      let name = card.card.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      if duplicateCommanderIDs.contains(card.id) {
+        return card.id
+      }
+      if !card.isCommander && commanderNames.contains(name) {
+        return card.id
+      }
+      return nil
+    })
+    for id in displacedIDs { quantityDrafts.removeValue(forKey: id) }
+    importedCards.removeAll { displacedIDs.contains($0.id) }
+    for index in importedCards.indices where importedCards[index].isCommander {
+      importedCards[index].isSideboard = false
+      importedCards[index].quantity = 1
     }
 
     if importedCards.isEmpty {
@@ -3297,10 +3462,16 @@ struct DeckBuilderView: View {
   // MARK: Export
 
   private var exportDeckText: String {
-    let mainDeckLines = selectedCards
-      .filter { !$0.isSideboard }
+    let commanderLines = selectedCards
+      .filter { $0.isCommander && !$0.isSideboard }
       .map { selectedCard in
-        "\(selectedCard.isCommander ? "CMDR: " : "")\(selectedCard.quantity) [\(selectedCard.fileReference)] \(selectedCard.card.name)"
+        "CMDR: 1 [\(selectedCard.fileReference)] \(selectedCard.card.name)"
+      }
+
+    let mainDeckLines = selectedCards
+      .filter { !$0.isSideboard && !$0.isCommander }
+      .map { selectedCard in
+        "\(selectedCard.quantity) [\(selectedCard.fileReference)] \(selectedCard.card.name)"
       }
 
     let sideboardLines = selectedCards
@@ -3309,7 +3480,7 @@ struct DeckBuilderView: View {
         "SB: \(selectedCard.quantity) [\(selectedCard.fileReference)] \(selectedCard.card.name)"
       }
 
-    return (mainDeckLines + sideboardLines).joined(separator: "\n")
+    return (commanderLines + mainDeckLines + sideboardLines).joined(separator: "\n")
   }
 
   private func handleExport(

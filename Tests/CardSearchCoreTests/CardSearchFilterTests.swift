@@ -943,6 +943,58 @@ final class CardSearchFilterTests: XCTestCase {
         })
     }
 
+    func testCommanderZoneAlwaysNormalizesPositiveQuantityToOne() {
+        XCTAssertEqual(
+            CommanderZoneRules.normalizedQuantity(8, isCommander: true),
+            1
+        )
+        XCTAssertEqual(
+            CommanderZoneRules.normalizedQuantity(1, isCommander: true),
+            1
+        )
+        XCTAssertEqual(
+            CommanderZoneRules.normalizedQuantity(0, isCommander: true),
+            0
+        )
+    }
+
+    func testNormalDeckQuantityIsNotChangedByCommanderNormalization() {
+        XCTAssertEqual(
+            CommanderZoneRules.normalizedQuantity(8, isCommander: false),
+            8
+        )
+    }
+
+    func testCommanderZoneCardsAreExcludedFromMainDeckDisplay() {
+        XCTAssertFalse(
+            CommanderZoneRules.belongsInMainDeck(
+                isSideboard: false,
+                isCommander: true
+            )
+        )
+        XCTAssertTrue(
+            CommanderZoneRules.belongsInMainDeck(
+                isSideboard: false,
+                isCommander: false
+            )
+        )
+        XCTAssertFalse(
+            CommanderZoneRules.belongsInMainDeck(
+                isSideboard: true,
+                isCommander: false
+            )
+        )
+        XCTAssertTrue(
+            CommanderZoneRules.belongsInCommanderZone(isSideboard: false, isCommander: true)
+        )
+        XCTAssertFalse(
+            CommanderZoneRules.belongsInCommanderZone(isSideboard: false, isCommander: false)
+        )
+        XCTAssertFalse(
+            CommanderZoneRules.belongsInCommanderZone(isSideboard: true, isCommander: true)
+        )
+    }
+
     private func makeCommanderDeck() -> [CommanderDeckCard] {
         var deck = [
             CommanderDeckCard(
