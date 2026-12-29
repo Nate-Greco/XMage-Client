@@ -723,6 +723,124 @@ final class CardSearchFilterTests: XCTestCase {
         XCTAssertTrue(result.issues.contains { $0.contains("valid partner ability") })
     }
 
+    func testCommanderDeckRejectsBasicLandTypesOutsideIdentity() {
+        var deck = makeCommanderDeck()
+        deck[1] = CommanderDeckCard(
+            name: "Tropical Island",
+            quantity: 1,
+            typeLine: "Land — Forest Island",
+            rulesText: "",
+            colorIdentity: ["U"],
+            isCommander: false,
+            isSideboard: false
+        )
+
+        let result = CommanderDeckValidator.validate(deck)
+
+        XCTAssertTrue(result.issues.contains {
+            $0.contains("outside the commander identity")
+        })
+    }
+
+    func testLegendaryVehicleCanBeCommanderWithoutPowerToughnessBox() {
+        var deck = makeCommanderDeck()
+        deck[0] = CommanderDeckCard(
+            name: "Vehicle Commander",
+            quantity: 1,
+            typeLine: "Legendary Artifact — Vehicle",
+            rulesText: "",
+            colorIdentity: ["U"],
+            isCommander: true,
+            isSideboard: false
+        )
+
+        let result = CommanderDeckValidator.validate(deck)
+
+        XCTAssertFalse(result.issues.contains {
+            $0.contains("not a card that can be your commander")
+        })
+    }
+
+    func testLegendarySpacecraftNeedsPowerToughnessBoxToBeCommander() {
+        var deck = makeCommanderDeck()
+        deck[0] = CommanderDeckCard(
+            name: "Spacecraft Commander",
+            quantity: 1,
+            typeLine: "Legendary Artifact — Spacecraft",
+            rulesText: "",
+            colorIdentity: ["U"],
+            hasPowerToughness: false,
+            isCommander: true,
+            isSideboard: false
+        )
+
+        let result = CommanderDeckValidator.validate(deck)
+
+        XCTAssertTrue(result.issues.contains {
+            $0.contains("not a card that can be your commander")
+        })
+    }
+
+    func testLegendarySpacecraftWithPowerToughnessCanBeCommander() {
+        var deck = makeCommanderDeck()
+        deck[0] = CommanderDeckCard(
+            name: "Spacecraft Commander",
+            quantity: 1,
+            typeLine: "Legendary Artifact — Spacecraft",
+            rulesText: "",
+            colorIdentity: ["U"],
+            hasPowerToughness: true,
+            isCommander: true,
+            isSideboard: false
+        )
+
+        let result = CommanderDeckValidator.validate(deck)
+
+        XCTAssertFalse(result.issues.contains {
+            $0.contains("not a card that can be your commander")
+        })
+    }
+
+    func testDoctorCompanionRequiresTimeLordDoctorWithoutOtherSubtypes() {
+        var deck = [
+            CommanderDeckCard(
+                name: "The Doctor",
+                quantity: 1,
+                typeLine: "Legendary Creature — Time Lord Doctor Wizard",
+                rulesText: "",
+                colorIdentity: ["U"],
+                isCommander: true,
+                isSideboard: false
+            ),
+            CommanderDeckCard(
+                name: "Companion",
+                quantity: 1,
+                typeLine: "Creature — Human",
+                rulesText: "Doctor's companion",
+                colorIdentity: ["W"],
+                isCommander: true,
+                isSideboard: false
+            )
+        ]
+        deck.append(contentsOf: (1...98).map { index in
+            CommanderDeckCard(
+                name: "Doctor subtype test card \(index)",
+                quantity: 1,
+                typeLine: "Sorcery",
+                rulesText: "",
+                colorIdentity: ["U", "W"],
+                isCommander: false,
+                isSideboard: false
+            )
+        })
+
+        let result = CommanderDeckValidator.validate(deck)
+
+        XCTAssertTrue(result.issues.contains {
+            $0.contains("valid partner ability")
+        })
+    }
+
     private func makeCommanderDeck() -> [CommanderDeckCard] {
         var deck = [
             CommanderDeckCard(
