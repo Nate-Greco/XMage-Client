@@ -14,9 +14,8 @@ pub enum CodegenError {
 impl std::fmt::Display for CodegenError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::IncompleteSchema => formatter.write_str(
-                "refusing to generate code from a schema with extraction errors",
-            ),
+            Self::IncompleteSchema => formatter
+                .write_str("refusing to generate code from a schema with extraction errors"),
             Self::Schema(error) => write!(formatter, "{error}"),
         }
     }
@@ -164,7 +163,10 @@ pub fn generate_rust(schema: &WireSchema) -> Result<String, CodegenError> {
         ));
         output.push_str(&format!("        is_abstract: {},\n", class.is_abstract));
         output.push_str(&format!("        is_enum: {},\n", class.is_enum));
-        output.push_str(&format!("        externalizable: {},\n", class.externalizable));
+        output.push_str(&format!(
+            "        externalizable: {},\n",
+            class.externalizable
+        ));
         output.push_str(&format!("        is_array: {},\n", class.array));
         output.push_str(&format!(
             "        has_write_object: {},\n",
@@ -283,7 +285,10 @@ mod tests {
 
     #[test]
     fn string_literals_are_valid_rust_for_quotes_and_unicode() {
-        assert_eq!(string("quote: \" and emoji: 🪄"), "\"quote: \\\" and emoji: 🪄\"");
+        assert_eq!(
+            string("quote: \" and emoji: 🪄"),
+            "\"quote: \\\" and emoji: 🪄\""
+        );
         assert_eq!(optional_string(None), "None");
         assert_eq!(optional_string(Some("abc")), "\"abc\"");
     }
