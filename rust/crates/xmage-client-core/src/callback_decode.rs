@@ -170,7 +170,7 @@ impl DecodedClientCallback {
 pub fn decode_callback_invocation(
     graph: ObjectGraph,
     invocation_root: NodeId,
-    raw_record_bytes: Vec<u8>,
+    raw_record_bytes: impl Into<Bytes>,
     limits: DecodeLimits,
 ) -> Result<DecodedClientCallback, CallbackDecodeError> {
     let callback_node = find_client_callback(&graph, invocation_root, 0, limits.max_depth)?
@@ -230,7 +230,7 @@ pub fn decode_callback_invocation(
         method_name,
         message_id,
         object_id,
-        Bytes::from(raw_record_bytes),
+        raw_record_bytes.into(),
         None,
     );
 
@@ -252,7 +252,7 @@ pub fn receive_callback(
     socket: &mut CallbackSocket,
     limits: DecodeLimits,
 ) -> Result<DecodedClientCallback, CallbackReceiveError> {
-    let (record, raw_record_bytes) = socket.receive_record_with_raw()?;
+    let (record, raw_record_bytes) = socket.receive_record_with_raw_bytes()?;
     let RemotingRecord::Message {
         payload, decoded, ..
     } = record
