@@ -1,0 +1,85 @@
+import Foundation
+
+/// Builds a stable application key for one exact card printing. Card names are
+/// included as an additional identity check, not used as a substitute for the
+/// set and collector number.
+public enum CardImageIdentity {
+    public static func printingID(
+        cardName: String,
+        setCode: String,
+        collectorNumber: String
+    ) -> PrintingID {
+        let name = cardName
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        return PrintingID(
+            "xmage|\(setCode.lowercased())|\(collectorNumber.lowercased())|\(name)"
+        )
+    }
+}
+
+/// Application-facing composition of the Scryfall catalog, persistent file
+/// store, resolver, downloader, and image processor.
+public actor CardImageStorage {
+    private let catalog: SQLiteImageMetadataStore
+    private let repository: DefaultCardImageRepository
+
+    public init(
+        rootURL: URL,
+        downloader: any ImageDownloader = URLSessionImageDownloader(),
+        processor: any ImageProcessor = IdentityImageProcessor(),
+        maximumConcurrentPrefetches: Int = 4
+    ) throws {
+        try FileManager.default.createDirectory(
+            at: rootURL,
+            withIntermediateDirectories: true
+        )
+
+        let catalog = try SQLiteImageMetadataStore(
+            databaseURL: rootURL.appendingPathComponent("metadata.sqlite")
+        )
+        let diskStore = try FileSystemImageStore(
+            rootURL: rootURL.appendingPathComponent("Originals", isDirectory: true),
+            metadata: catalog
+        )
+
+        self.catalog = catalog
+        self.repository = DefaultCardImageRepository(
+            resolver: ImageResolver(
+                providers: [ScryfallImageProvider(catalog: catalog)]
+            ),
+            downloader: downloader,
+            diskStore: diskStore,
+            processor: processor,
+            maximumConcurrentPrefetches: maximumConcurrentPrefetches
+        )
+    }
+
+    public func image(
+        for printingID: PrintingID,
+        imageURL: URL,
+        faceIndex: Int = 0,
+        targetWidth: Int,
+        targetHeight: Int,
+        priority: ImagePriority = .browserVisible
+    ) async throws -> StoredImage {
+        let record = ScryfallImageRecord(
+            printingID: printingID,
+            faceIndex: faceIndex,
+            imageURIs: ScryfallImageURIs(normal: imageURL)
+        )
+        try await catalog.upsert([record])
+
+        let request = ImageRequest(
+            printingID: printingID,
+            faceIndex: faceIndex,
+            targetWidth: targetWidth,
+            targetHeight: targetHeight
+        )
+        return try await repository.image(for: request, priority: priority)
+    }
+
+    public func setPolicy(_ policy: ImageNetworkPolicy) async {
+        await repository.setPolicy(policy)
+    }
+}
