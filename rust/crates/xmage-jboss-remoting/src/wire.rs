@@ -28,7 +28,10 @@ pub enum WireError {
     UnknownClass(String),
     Graph(GraphError),
     UnknownServerMethod(String),
-    AmbiguousServerMethod { method: String, matches: usize },
+    AmbiguousServerMethod {
+        method: String,
+        matches: usize,
+    },
     InvalidArgumentCount {
         expected: usize,
         actual: usize,
@@ -287,11 +290,26 @@ impl InvocationBuilder {
         let build_time = self.add_string(build_time)?;
         let release_info = self.add_string(release_info)?;
         let fields = HashMap::from([
-            ("major".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(major))),
-            ("minor".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(minor))),
-            ("release".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(release))),
-            ("buildTime".to_owned(), FieldValue::Reference(Some(build_time))),
-            ("releaseInfo".to_owned(), FieldValue::Reference(Some(release_info))),
+            (
+                "major".to_owned(),
+                FieldValue::Primitive(PrimitiveValue::Int(major)),
+            ),
+            (
+                "minor".to_owned(),
+                FieldValue::Primitive(PrimitiveValue::Int(minor)),
+            ),
+            (
+                "release".to_owned(),
+                FieldValue::Primitive(PrimitiveValue::Int(release)),
+            ),
+            (
+                "buildTime".to_owned(),
+                FieldValue::Reference(Some(build_time)),
+            ),
+            (
+                "releaseInfo".to_owned(),
+                FieldValue::Reference(Some(release_info)),
+            ),
         ]);
         self.add_object(
             "mage.utils.MageVersion",
@@ -418,9 +436,7 @@ impl InvocationBuilder {
         // order. String.hashCode uses UTF-16 code units and the spread hash
         // (h ^ (h >>> 16)) before masking by capacity - 1.
         let mut ordered: Vec<_> = entries.iter().enumerate().collect();
-        ordered.sort_by_key(|(ordinal, (key, _))| {
-            (java_string_bucket(key, capacity), *ordinal)
-        });
+        ordered.sort_by_key(|(ordinal, (key, _))| (java_string_bucket(key, capacity), *ordinal));
         for (_, (key, value)) in ordered {
             custom_data.push(CustomData::Value(self.add_string(key.clone())?));
             custom_data.push(CustomData::Value(self.add_string(value.clone())?));
@@ -540,13 +556,10 @@ impl InvocationBuilder {
 
         if compatible.is_empty() {
             let method = same_arity[0];
-            if let Some((index, (argument, parameter))) = parameters
-                .iter()
-                .zip(method.params)
-                .enumerate()
-                .find(|(_, (argument, parameter))| {
-                    !argument.matches_java_type(parameter.java_type)
-                })
+            if let Some((index, (argument, parameter))) =
+                parameters.iter().zip(method.params).enumerate().find(
+                    |(_, (argument, parameter))| !argument.matches_java_type(parameter.java_type),
+                )
             {
                 return Err(WireError::ArgumentTypeMismatch {
                     index,
