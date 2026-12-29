@@ -211,4 +211,35 @@ final class CardSearchFilterTests: XCTestCase {
         ))
     }
 
+
+    func testDCKParserReadsMainDeckEntries() {
+        let parsed = DCKLineParser.parse("2 [M21:123] Example Card")
+
+        XCTAssertEqual(parsed, ParsedDCKLine(
+            quantity: 2,
+            setCode: "M21",
+            cardNumber: "123",
+            rawReference: "M21:123",
+            name: "Example Card",
+            isSideboard: false
+        ))
+    }
+
+    func testDCKParserReadsSideboardEntriesWithOrWithoutSpace() {
+        let spaced = DCKLineParser.parse("SB: 2 [M21:123] Example Card")
+        let compact = DCKLineParser.parse("sb:1 [M21:123] Example Card")
+
+        XCTAssertEqual(spaced?.isSideboard, true)
+        XCTAssertEqual(spaced?.quantity, 2)
+        XCTAssertEqual(compact?.isSideboard, true)
+        XCTAssertEqual(compact?.quantity, 1)
+        XCTAssertEqual(compact?.name, "Example Card")
+    }
+
+    func testDCKParserRejectsMalformedEntries() {
+        XCTAssertNil(DCKLineParser.parse("SB: [M21:123] Example Card"))
+        XCTAssertNil(DCKLineParser.parse("3 M21 Example Card"))
+        XCTAssertNil(DCKLineParser.parse(""))
+    }
+
 }
