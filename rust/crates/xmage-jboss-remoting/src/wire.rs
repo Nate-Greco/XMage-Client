@@ -1440,6 +1440,143 @@ pub fn decode_name_based_invocation(
 mod tests {
     use super::*;
 
+    fn string_map_entries(graph: &ObjectGraph, map_node: NodeId) -> Vec<(String, NodeId)> {
+        let Some(ValueNode::Object { class_data }) = graph.node(map_node) else {
+            panic!("expected HashMap object");
+        };
+        let map_data = class_data
+            .iter()
+            .find(|data| {
+                graph
+                    .class(data.class)
+                    .is_some_and(|descriptor| descriptor.name == HASH_MAP)
+            })
+            .expect("HashMap class data");
+        let mut values = map_data.custom_data.iter();
+        let mut entries = Vec::new();
+        while let Some(item) = values.next() {
+            let CustomData::Value(key_node) = item else {
+                continue;
+            };
+            let CustomData::Value(value_node) = values.next().expect("HashMap value") else {
+                panic!("HashMap value should be a value node");
+            };
+            let Some(ValueNode::String(key)) = graph.node(*key_node) else {
+                panic!("HashMap key should be a String");
+            };
+            entries.push((key.try_to_string().unwrap(), *value_node));
+        }
+        entries
+    }
+
+    #[test]
+    fn builds_stock_jboss_client_holder_lease_renewal_request() {
+        let config = vec![
+            ("maxNumThreadsOneway".into(), "10".into()),
+            ("generalizeSocketException".into(), "true".into()),
+            ("enableLease".into(), "true".into()),
+            ("useClientConnectionIdentity".into(), "true".into()),
+            ("writeTimeout".into(), "10000".into()),
+            ("validatorPingTimeout".into(), "3000".into()),
+            ("validatorPingPeriod".into(), "4000".into()),
+            ("numberOfCallRetries".into(), "1".into()),
+        ];
+        let message = InvocationBuilder::new()
+            .build_lease_ping_request(
+                "invoker-session",
+                "lease-pinger",
+                1_735_000_000_123,
+                "callback-session",
+                5_000,
+                &config,
+            )
+            .unwrap();
+        let decoded = xmage_java_ser::decode_stream(
+            &message.encode(DecodeLimits::default()).unwrap(),
+            DecodeLimits::default(),
+        )
+        .unwrap();
+        let request =
+            decode_invocation_request(&decoded.graph, decoded.graph.roots()[0]).unwrap();
+
+        assert_eq!(request.session_id.as_deref(), Some("invoker-session"));
+        assert!(request.subsystem.is_none());
+        assert!(request.return_payload.is_none());
+        let Some(ValueNode::String(argument)) =
+            decoded.graph.node(request.argument.expect("lease arg"))
+        else {
+            panic!("lease ping arg should be a direct Java String");
+        };
+        assert_eq!(argument.try_to_string().as_deref(), Some("$PING$"));
+
+        let payload_entries = string_map_entries(
+            &decoded.graph,
+            request.request_payload.expect("lease requestPayload"),
+        );
+        let payload = payload_entries
+            .iter()
+            .map(|(key, node)| (key.as_str(), *node))
+            .collect::<HashMap<_, _>>();
+        let pinger = payload["leasePingerId"];
+        let timestamp = payload["timeStamp"];
+        let holders = payload["ClientHolderKey"];
+
+        assert!(matches!(
+            decoded.graph.node(pinger),
+            Some(ValueNode::String(value))
+                if value.try_to_string().as_deref() == Some("lease-pinger")
+        ));
+        assert!(matches!(
+            decoded.graph.node(timestamp),
+            Some(ValueNode::String(value))
+                if value.try_to_string().as_deref() == Some("1735000000123")
+        ));
+
+        let holder_entries = string_map_entries(&decoded.graph, holders);
+        assert_eq!(holder_entries.len(), 1);
+        assert_eq!(holder_entries[0].0, "callback-session");
+        let holder_node = holder_entries[0].1;
+        let Some(ValueNode::Object { class_data }) = decoded.graph.node(holder_node) else {
+            panic!("ClientHolder should be a Java object");
+        };
+        let holder_data = class_data.last().unwrap();
+        let holder_descriptor = decoded.graph.class(holder_data.class).unwrap();
+        assert_eq!(holder_descriptor.name, CLIENT_HOLDER);
+        assert_eq!(holder_descriptor.serial_version_uid, -8790816357236262756);
+        assert_eq!(
+            holder_descriptor
+                .fields
+                .iter()
+                .map(|field| field.name.as_str())
+                .collect::<Vec<_>>(),
+            ["leasePeriod", "config", "sessionId"]
+        );
+        assert!(matches!(
+            holder_data.fields[0],
+            FieldValue::Primitive(PrimitiveValue::Long(5_000))
+        ));
+        let config_node = match holder_data.fields[1] {
+            FieldValue::Reference(Some(node)) => node,
+            _ => panic!("ClientHolder.config should reference a map"),
+        };
+        assert!(matches!(
+            holder_data.fields[2],
+            FieldValue::Reference(Some(node))
+                if matches!(decoded.graph.node(node), Some(ValueNode::String(value))
+                    if value.try_to_string().as_deref() == Some("callback-session"))
+        ));
+        let config_entries = string_map_entries(&decoded.graph, config_node);
+        assert_eq!(config_entries.len(), config.len());
+        for (key, value_node) in config_entries {
+            let expected = config.iter().find(|(entry_key, _)| entry_key == &key).unwrap();
+            assert!(matches!(
+                decoded.graph.node(value_node),
+                Some(ValueNode::String(value))
+                    if value.try_to_string().as_deref() == Some(expected.1.as_str())
+            ));
+        }
+    }
+
     #[test]
     fn builds_and_round_trips_a_mageserver_invocation_request() {
         let parameters = vec![
