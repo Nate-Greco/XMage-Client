@@ -44,14 +44,14 @@ jobs:
           pin = tomllib.loads(Path("rust/upstream-xmage.toml").read_text())
           distribution = pin["distribution"]
           with open(os.environ["GITHUB_ENV"], "a") as env:
-              env.write(f'XMAGE_RELEASE={pin["upstream"]["release"]}\\n')
-              env.write(f'XMAGE_ASSET_URL={distribution["asset_url"]}\\n')
-              env.write(f'XMAGE_ASSET_SHA256={distribution["sha256"]}\\n')
+              env.write(f'XMAGE_RELEASE={pin["upstream"]["release"]}\n')
+              env.write(f'XMAGE_ASSET_URL={distribution["asset_url"]}\n')
+              env.write(f'XMAGE_ASSET_SHA256={distribution["sha256"]}\n')
           PY
 
       - name: Download and verify exact XMage release
         run: |
-          curl --fail --location --retry 3 --silent --show-error \\
+          curl --fail --location --retry 3 --silent --show-error \
             "$XMAGE_ASSET_URL" -o "$RUNNER_TEMP/xmage-release.zip"
           echo "$XMAGE_ASSET_SHA256  $RUNNER_TEMP/xmage-release.zip" | sha256sum --check
           mkdir -p "$RUNNER_TEMP/xmage-release"
@@ -61,15 +61,15 @@ jobs:
       - name: Compile schema extractor
         run: |
           mkdir -p "$RUNNER_TEMP/xmage-schema-extractor"
-          javac --release 17 \\
-            -d "$RUNNER_TEMP/xmage-schema-extractor" \\
+          javac --release 17 \
+            -d "$RUNNER_TEMP/xmage-schema-extractor" \
             tools/schema-extract/src/main/java/xmage/schema/SchemaExtract.java
 
       - name: Extract version-pinned schema
         run: |
-          java -cp "$RUNNER_TEMP/xmage-schema-extractor" \\
-            xmage.schema.SchemaExtract \\
-            "$RUNNER_TEMP/xmage-release/xmage/mage-server/lib" \\
+          java -cp "$RUNNER_TEMP/xmage-schema-extractor" \
+            xmage.schema.SchemaExtract \
+            "$RUNNER_TEMP/xmage-release/xmage/mage-server/lib" \
             "$RUNNER_TEMP/xmage-wire.json"
           python3 - <<'PY'
           import json
