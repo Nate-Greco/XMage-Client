@@ -746,13 +746,15 @@ enum TinyLeadersDeckValidator {
         name: String,
         manaValue: Int?,
         colorIdentity: Set<String>?,
-        leaderColorIdentity: Set<String>?
+        leaderColorIdentity: Set<String>?,
+        requiresFaceManaValueCheck: Bool = false
     ) -> Bool? {
         let normalized = normalizedName(name)
         guard !bannedCards.contains(normalized) else {
             return false
         }
 
+        guard !requiresFaceManaValueCheck else { return nil }
         guard let manaValue else { return nil }
         guard manaValue <= 3 else { return false }
 
