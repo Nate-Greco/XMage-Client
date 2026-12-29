@@ -37,9 +37,12 @@ InvocationResponse, NameBasedInvocation and InternalInvocation objects.
 Primitive RPC arguments are boxed using the pinned JDK descriptors; method
 signatures are resolved from the generated MageServer catalog. The client core
 now owns a serialized single-socket MageServer RPC session, checks response
-session IDs, can request the secondary InvokerLocator, send the initial callback
-lease $PING$ request, register/open/remove a callback listener, and decode
-callback pushes. Callback listener registration/open/removal follows the stock
+session IDs, can request the secondary InvokerLocator, establish the initial callback
+lease $PING$, inspect the nested response for the server-negotiated
+clientLeasePeriod, and renew via the JBoss ClientHolderKey map; register/open/
+remove a callback listener; and decode callback pushes. CallbackLease exposes
+the server-derived renewal interval while leaving timer scheduling to the
+application runtime. Callback listener registration/open/removal follows the stock
 CALLBACK request flow. Callback decoding preserves exact raw JBoss record bytes,
 extracts method/message/object IDs, inflates GZIP-wrapped ZippedObjectImpl
 payloads under byte/ratio budgets, and sends an InvocationResponse only for
@@ -54,7 +57,7 @@ This is not yet a complete XMage connection/login flow. connectUser has a
 schema-driven request builder but is not integrated into authentication;
 secondary-locator discovery and the first lease request are primitives only.
 Mapping callback payloads into typed game, prompt, lobby and table application
-events, ClientHolder lease renewal/scheduling, connection pools, reconnect and
+events, automatic lease timer scheduling, connection pools, reconnect and
 live-server interoperability remain outstanding. The pinned 1.4.64-V1 schema
 is checked in and validated: 161 serializable classes, 70 MageServer methods,
 43 callback entries and zero extraction errors. Typed game/prompt models and
