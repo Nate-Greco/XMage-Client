@@ -147,27 +147,62 @@ impl WriterState {
     }
 
     fn write_utf(&mut self, value: &str) -> Result<(), JavaSerError> {
-        // Encode from str::encode_utf16 directly; avoid materializing a
-        // temporary Vec<u16> for every class/field descriptor string.
-        let bytes = encode_modified_utf8_iter(value.encode_utf16());
-        let length = u16::try_from(bytes.len())
-            .map_err(|_| JavaSerError::InvalidLength(bytes.len() as i64))?;
-        self.budget.charge_field_name_bytes(bytes.len())?;
+        // Count first for Java's required length prefix, then encode directly
+        // into the final output Vec instead of allocating a byte buffer.
+        let byte_len = modified_utf8_len(value.encode_utf16())?;
+        let length = u16::try_from(byte_len)
+            .map_err(|_| JavaSerError::InvalidLength(byte_len as i64))?;
+        self.budget.charge_field_name_bytes(byte_len)?;
         self.write_u16(length)?;
-        self.append(&bytes)
+        self.append_modified_utf8(value.encode_utf16(), byte_len)
     }
 
-    fn write_new_string_bytes(&mut self, bytes: &[u8]) -> Result<(), JavaSerError> {
-        if bytes.len() <= u16::MAX as usize {
+    fn write_new_string_units(
+        &mut self,
+        units: &[u16],
+        byte_len: usize,
+    ) -> Result<(), JavaSerError> {
+        if byte_len <= u16::MAX as usize {
             self.write_u8(TC_STRING)?;
-            self.write_u16(bytes.len() as u16)?;
+            self.write_u16(byte_len as u16)?;
         } else {
             self.write_u8(TC_LONGSTRING)?;
-            let length = u64::try_from(bytes.len())
-                .map_err(|_| JavaSerError::InvalidLength(bytes.len() as i64))?;
+            let length = u64::try_from(byte_len)
+                .map_err(|_| JavaSerError::InvalidLength(i64::MAX))?;
             self.append(&length.to_be_bytes())?;
         }
-        self.append(bytes)
+        self.append_modified_utf8(units.iter().copied(), byte_len)
+    }
+
+    fn append_modified_utf8(
+        &mut self,
+        units: impl Iterator<Item = u16>,
+        byte_len: usize,
+    ) -> Result<(), JavaSerError> {
+        let actual = self
+            .output
+            .len()
+            .checked_add(byte_len)
+            .ok_or(JavaSerError::InvalidLength(i64::MAX))?;
+        self.budget.check_message_bytes(actual)?;
+        self.output.reserve(byte_len);
+
+        for unit in units {
+            match unit {
+                0 => self.output.extend_from_slice(&[0xc0, 0x80]),
+                0x0001..=0x007f => self.output.push(unit as u8),
+                0x0080..=0x07ff => {
+                    self.output.push(0xc0 | (unit >> 6) as u8);
+                    self.output.push(0x80 | (unit & 0x3f) as u8);
+                }
+                _ => {
+                    self.output.push(0xe0 | (unit >> 12) as u8);
+                    self.output.push(0x80 | ((unit >> 6) & 0x3f) as u8);
+                    self.output.push(0x80 | (unit & 0x3f) as u8);
+                }
+            }
+        }
+        Ok(())
     }
 
     fn write_java_string_node(
@@ -175,10 +210,11 @@ impl WriterState {
         id: NodeId,
         value: &JavaString,
     ) -> Result<(), JavaSerError> {
-        let bytes = encode_modified_utf8(value.as_utf16_units());
-        self.budget.charge_string_bytes(bytes.len())?;
+        let units = value.as_utf16_units();
+        let byte_len = modified_utf8_len(units.iter().copied())?;
+        self.budget.charge_string_bytes(byte_len)?;
         self.budget.charge_node()?;
-        self.write_new_string_bytes(&bytes)?;
+        self.write_new_string_units(units, byte_len)?;
         let handle = self.assign_handle()?;
         self.node_handles.insert(id, handle);
         Ok(())
@@ -192,10 +228,10 @@ impl WriterState {
             return self.write_reference(handle);
         }
 
-        let bytes = encode_modified_utf8(key.as_utf16_units());
-        self.budget.charge_string_bytes(bytes.len())?;
+        let byte_len = modified_utf8_len(key.as_utf16_units().iter().copied())?;
+        self.budget.charge_string_bytes(byte_len)?;
         self.budget.charge_node()?;
-        self.write_new_string_bytes(&bytes)?;
+        self.write_new_string_units(key.as_utf16_units(), byte_len)?;
         let handle = self.assign_handle()?;
         self.metadata_string_handles.insert(key, handle);
         Ok(())
@@ -213,42 +249,31 @@ impl WriterState {
         }
         let key = value.clone();
 
-        let bytes = encode_modified_utf8(value.as_utf16_units());
-        self.budget.charge_string_bytes(bytes.len())?;
+        let byte_len = modified_utf8_len(value.as_utf16_units().iter().copied())?;
+        self.budget.charge_string_bytes(byte_len)?;
         self.budget.charge_node()?;
-        self.write_new_string_bytes(&bytes)?;
+        self.write_new_string_units(value.as_utf16_units(), byte_len)?;
         let handle = self.assign_handle()?;
         self.metadata_string_handles.insert(key, handle);
         Ok(())
     }
 }
 
-/// Java modified UTF-8 encodes UTF-16 code units, including NUL as C0 80.
-fn encode_modified_utf8(units: &[u16]) -> Vec<u8> {
-    encode_modified_utf8_iter(units.iter().copied())
-}
-
-fn encode_modified_utf8_iter(units: impl Iterator<Item = u16>) -> Vec<u8> {
-    // Reserve the iterator's lower-bound unit count. This avoids the extra
-    // UTF-16 Vec while keeping typical ASCII descriptor strings allocation-
-    // efficient; non-ASCII strings grow normally when their bytes need it.
-    let mut bytes = Vec::with_capacity(units.size_hint().0);
-    for unit in units {
-        match unit {
-            0 => bytes.extend_from_slice(&[0xc0, 0x80]),
-            0x0001..=0x007f => bytes.push(unit as u8),
-            0x0080..=0x07ff => {
-                bytes.push(0xc0 | (unit >> 6) as u8);
-                bytes.push(0x80 | (unit & 0x3f) as u8);
-            }
-            _ => {
-                bytes.push(0xe0 | (unit >> 12) as u8);
-                bytes.push(0x80 | ((unit >> 6) & 0x3f) as u8);
-                bytes.push(0x80 | (unit & 0x3f) as u8);
-            }
-        }
-    }
-    bytes
+/// Count bytes in Java modified UTF-8 without materializing the encoding.
+/// NUL is two bytes (C0 80); supplementary Unicode characters are already
+/// represented as two UTF-16 surrogate units and therefore use six bytes.
+fn modified_utf8_len(units: impl Iterator<Item = u16>) -> Result<usize, JavaSerError> {
+    units.try_fold(0usize, |length, unit| {
+        let width = match unit {
+            0 => 2,
+            0x0001..=0x007f => 1,
+            0x0080..=0x07ff => 2,
+            _ => 3,
+        };
+        length
+            .checked_add(width)
+            .ok_or(JavaSerError::InvalidLength(i64::MAX))
+    })
 }
 
 fn write_block_data(state: &mut WriterState, bytes: &[u8]) -> Result<(), JavaSerError> {
@@ -571,13 +596,19 @@ mod tests {
     }
 
     #[test]
-    fn string_iterator_writer_matches_utf16_slice_encoding() {
-        let text = "plain ascii   café 漢字 🧙";
+    fn modified_utf8_length_matches_null_and_multibyte_encoding() {
+        let text = "plain ascii \0 café 漢字 🧙";
         let units: Vec<_> = text.encode_utf16().collect();
-        assert_eq!(
-            encode_modified_utf8_iter(text.encode_utf16()),
-            encode_modified_utf8(&units)
-        );
+        let expected = units
+            .iter()
+            .map(|unit| match unit {
+                0 => 2,
+                1..=0x7f => 1,
+                0x80..=0x7ff => 2,
+                _ => 3,
+            })
+            .sum::<usize>();
+        assert_eq!(modified_utf8_len(text.encode_utf16()).unwrap(), expected);
     }
 
     #[test]
