@@ -1132,7 +1132,6 @@ mod tests {
                 Some("callback-session"),
                 Some(request_payload),
             );
-            builder.add_root(root).unwrap();
             let graph = builder.finish().unwrap();
             callback
                 .send_message(
