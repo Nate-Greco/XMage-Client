@@ -535,7 +535,7 @@ fn write_primitive(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::graph::GraphBuilder;
+    use crate::graph::{ClassDescriptor, GraphBuilder};
 
     fn descriptor(name: &str, fields: &[ClassField], flags: u8) -> ClassDescriptor {
         ClassDescriptor {
