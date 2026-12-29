@@ -130,8 +130,8 @@ enum CommanderZoneRules {
         !isSideboard && !isCommander
     }
 
-    static func belongsInCommanderZone(isCommander: Bool) -> Bool {
-        isCommander
+    static func belongsInCommanderZone(isSideboard: Bool, isCommander: Bool) -> Bool {
+        !isSideboard && isCommander
     }
 }
 
