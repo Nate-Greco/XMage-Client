@@ -18,6 +18,15 @@ let package = Package(
             path: "XMage",
             sources: ["CardSearchFilter.swift"]
         ),
+        .target(
+            name: "CardImageKit",
+            path: "XMage/CardImageKit"
+        ),
+        .testTarget(
+            name: "CardImageKitIntegrationTests",
+            dependencies: ["CardImageKit"],
+            path: "Tests/CardImageKitIntegrationTests"
+        ),
         .testTarget(
             name: "CardSearchCoreTests",
             dependencies: ["CardSearchCore"],
