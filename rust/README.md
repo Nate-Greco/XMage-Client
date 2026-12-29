@@ -77,7 +77,7 @@ establish_callback_transport: it identifies the action-2 control socket before
 registering addListener and opening the CALLBACK stream. CallbackTransport
 handles PING and CREATE_CALLBACK_SOCKET, replaces callback sockets on server
 requests, and feeds records into the bounded ordered dispatcher. Its
-\x60poll_once\x60 method checks the control and callback sockets without blocking for
+poll_once method checks the control and callback sockets without blocking for
 network data, so one owning event loop can service both channels. A requested
 action-4 socket is still connected and handshaken synchronously using bounded
 timeouts. The application must still schedule lease-renewal RPCs and callback
@@ -117,7 +117,7 @@ schemas for a different XMage release or a changed callback catalog.
 - No Java runtime or bridge is required at runtime.
 - No game rules engine is ported; XMage remains authoritative.
 - The hot path uses typed Rust values and immutable byte buffers. Callback
-  records are retained through shared \x60Bytes\x60 buffers where that does not pin
+  records are retained through shared Bytes buffers where that does not pin
   an oversized receive allocation; compressed Java byte arrays are inflated
   from borrowed graph storage. JSON is an optional diagnostic/interoperability
   projection, not the internal state model.
