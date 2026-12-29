@@ -29,6 +29,14 @@ pub enum RpcError {
     Wire(WireError),
     ServerClosed,
     InvalidServerState,
+    AuthenticationRejected,
+    InvalidBooleanResult {
+        operation: &'static str,
+    },
+    ServerException {
+        operation: &'static str,
+        response: Box<RpcResponse>,
+    },
     VersionMismatch {
         expected: Box<ClientMageVersion>,
         actual: Box<ClientMageVersion>,
@@ -47,6 +55,15 @@ impl fmt::Display for RpcError {
             Self::ServerClosed => formatter.write_str("XMage closed the RPC connection"),
             Self::InvalidServerState => {
                 formatter.write_str("XMage returned a missing or invalid ServerState")
+            }
+            Self::AuthenticationRejected => {
+                formatter.write_str("XMage rejected the login credentials or session")
+            }
+            Self::InvalidBooleanResult { operation } => {
+                write!(formatter, "XMage {operation} returned a non-Boolean result")
+            }
+            Self::ServerException { operation, .. } => {
+                write!(formatter, "XMage {operation} returned a server exception")
             }
             Self::VersionMismatch { expected, actual } => write!(
                 formatter,
@@ -88,6 +105,21 @@ impl From<WireError> for RpcError {
 pub struct RpcResponse {
     pub graph: ObjectGraph,
     pub envelope: InvocationResponseView,
+}
+
+/// Successful user login and the server metadata received during bootstrap.
+///
+/// The server-state response is retained because its complex collection fields
+/// are NodeIds into that response's object graph.
+#[derive(Clone, Debug)]
+pub struct UserLoginResult {
+    pub connect_user_response: RpcResponse,
+    pub server_state_response: RpcResponse,
+    pub server_state: ServerStateView,
+    pub user_data_response: RpcResponse,
+    /// XMage's stock client does not gate login on this Boolean, but exposing
+    /// it lets callers inspect the result of applying the preferences.
+    pub user_data_accepted: Option<bool>,
 }
 
 impl RpcResponse {
@@ -332,6 +364,19 @@ impl ClientMageVersion {
 }
 
 impl ClientMageVersion {
+    /// Match MageVersion.toString() for the pinned server, which includes the
+    /// build-time suffix when buildTime is non-empty.
+    pub fn user_data_version_string(&self) -> String {
+        let mut value = format!(
+            "{}.{}.{}-{}",
+            self.major, self.minor, self.release, self.release_info
+        );
+        if !self.build_time.is_empty() {
+            value.push_str(&format!(" (build: {})", self.build_time));
+        }
+        value
+    }
+
     /// Mirrors MageVersion.compareTo from the pinned server: numeric release
     /// fields and the strict release qualifier must match; buildTime is ignored.
     pub fn is_compatible_with(&self, server: &Self) -> bool {
@@ -638,10 +683,78 @@ impl MageServerRpcSession {
     /// typed view decodes version/content flags and string arrays.
     pub fn get_server_state(&mut self) -> Result<(RpcResponse, ServerStateView), RpcError> {
         let response = self.call("getServerState", &[])?;
+        if response.is_exception() {
+            return Err(RpcError::ServerException {
+                operation: "getServerState",
+                response: Box::new(response),
+            });
+        }
         let state = response
             .server_state()
             .ok_or(RpcError::InvalidServerState)?;
         Ok((response, state))
+    }
+
+    /// Perform the stock XMage user-login sequence on this serialized RPC
+    /// connection: connectUser, getServerState/version validation, then
+    /// connectSetUserData. Admin login and callback setup remain separate.
+    pub fn login_user(
+        &mut self,
+        username: &str,
+        password: &str,
+        player_session_id: &str,
+        restore_session_id: Option<&str>,
+        version: &ClientMageVersion,
+        user_id_str: Option<&str>,
+        user_data: &MageUserData,
+    ) -> Result<UserLoginResult, RpcError> {
+        let connect_user_response = self.connect_user(
+            username,
+            password,
+            player_session_id,
+            restore_session_id,
+            version,
+            user_id_str,
+        )?;
+        if connect_user_response.is_exception() {
+            return Err(RpcError::ServerException {
+                operation: "connectUser",
+                response: Box::new(connect_user_response),
+            });
+        }
+        match connect_user_response.result_boolean() {
+            Some(true) => {}
+            Some(false) => return Err(RpcError::AuthenticationRejected),
+            None => {
+                return Err(RpcError::InvalidBooleanResult {
+                    operation: "connectUser",
+                });
+            }
+        }
+
+        let (server_state_response, server_state) =
+            self.get_compatible_server_state(version)?;
+        let user_data_response = self.connect_set_user_data(
+            player_session_id,
+            user_data,
+            &version.user_data_version_string(),
+            user_id_str,
+        )?;
+        if user_data_response.is_exception() {
+            return Err(RpcError::ServerException {
+                operation: "connectSetUserData",
+                response: Box::new(user_data_response),
+            });
+        }
+        let user_data_accepted = user_data_response.result_boolean();
+
+        Ok(UserLoginResult {
+            connect_user_response,
+            server_state_response,
+            server_state,
+            user_data_response,
+            user_data_accepted,
+        })
     }
 
     /// Fetch ServerState and enforce the same release comparison used by the
@@ -1214,6 +1327,18 @@ mod tests {
     }
 
     #[test]
+    fn formats_the_client_version_like_the_pinned_mage_version() {
+        let with_build = ClientMageVersion::new(1, 4, 64, "2026-12-27", "V1");
+        assert_eq!(
+            with_build.user_data_version_string(),
+            "1.4.64-V1 (build: 2026-12-27)"
+        );
+
+        let without_build = ClientMageVersion::new(1, 4, 64, "", "V1");
+        assert_eq!(without_build.user_data_version_string(), "1.4.64-V1");
+    }
+
+    #[test]
     fn decodes_server_state_fields_and_version_compatibility() {
         let response = server_state_fixture();
         let state = response.server_state().unwrap();
@@ -1349,6 +1474,64 @@ mod tests {
         assert!(!response.is_exception());
         assert_eq!(response.result_boolean(), Some(true));
 
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn login_user_stops_after_connect_user_rejects_the_login() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut connection =
+                RemotingConnection::handshake(stream, Duration::from_secs(2), limits()).unwrap();
+            let request = connection.receive_record().unwrap();
+            let RemotingRecord::Message {
+                payload, decoded, ..
+            } = request
+            else {
+                panic!("expected connectUser InvocationRequest");
+            };
+            let request =
+                xmage_jboss_remoting::decode_invocation_request(&decoded.graph, payload).unwrap();
+            let invocation = xmage_jboss_remoting::decode_name_based_invocation(
+                &decoded.graph,
+                request.argument.unwrap(),
+            )
+            .unwrap();
+            assert_eq!(invocation.method_name, "connectUser");
+
+            let mut response_builder = InvocationBuilder::new();
+            let result = response_builder.add_boolean(false).unwrap();
+            response_builder
+                .build_response(Some("transport-session"), false, Some(result), None)
+                .unwrap()
+                .send(&mut connection)
+                .unwrap();
+        });
+
+        let connection = RemotingConnection::connect(
+            address,
+            Duration::from_secs(2),
+            Duration::from_secs(2),
+            limits(),
+        )
+        .unwrap();
+        let mut session = MageServerRpcSession::new(connection, "transport-session");
+        let version = ClientMageVersion::new(1, 4, 64, "client-build", "V1");
+        let error = session
+            .login_user(
+                "guest",
+                "bad-password",
+                "player-session",
+                None,
+                &version,
+                None,
+                &MageUserData::default(),
+            )
+            .unwrap_err();
+        assert!(matches!(error, RpcError::AuthenticationRejected));
         server.join().unwrap();
     }
 
