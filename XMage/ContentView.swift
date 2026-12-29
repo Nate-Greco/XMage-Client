@@ -637,7 +637,7 @@ enum DeckLegalityChecker {
     }
 
     let openDeckMainCount = cards
-      .filter { !$0.isSideboard }
+      .filter { !$0.isSideboard && !$0.isCommander }
       .reduce(0) { $0 + $1.quantity }
 
     if format == .freeform {
@@ -654,7 +654,8 @@ enum DeckLegalityChecker {
       ))
     }
 
-    if let sideboardLimit = format.sideboardLimit,
+    if format != .tinyLeaders,
+       let sideboardLimit = format.sideboardLimit,
        sideboardTotal > sideboardLimit {
       issues.append(
         "Sideboard has \(sideboardTotal) cards, maximum \(sideboardLimit)."
@@ -1561,7 +1562,8 @@ final class DeckAppModel: ObservableObject {
                     name: card.name,
                     manaValue: card.manaValue,
                     colorIdentity: identity,
-                    leaderColorIdentity: leaderIdentity
+                    leaderColorIdentity: leaderIdentity,
+                    requiresFaceManaValueCheck: card.requiresFaceManaValueCheck
                 ) ?? true
                 if tinyLeaderCompatible {
                     return true
