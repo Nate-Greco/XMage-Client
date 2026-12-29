@@ -21,6 +21,10 @@ pub struct ClassDescriptor {
     pub serial_version_uid: i64,
     pub flags: u8,
     pub fields: Vec<ClassField>,
+    /// Populated for TC_PROXYCLASSDESC; empty for ordinary descriptors.
+    pub proxy_interfaces: Vec<String>,
+    /// Class-level annotation objects and block-data records.
+    pub annotations: Vec<CustomData>,
     pub superclass: Option<ClassId>,
 }
 
@@ -48,6 +52,8 @@ pub enum CustomData {
     Block(Vec<u8>),
     /// A nested object, array, string, enum or class value.
     Value(NodeId),
+    /// Explicit null written inside a custom annotation block.
+    Null,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -246,6 +252,13 @@ fn validate_graph(graph: &ObjectGraph) -> Result<(), GraphError> {
         if let Some(parent) = descriptor.superclass {
             if !class_exists(parent) {
                 return Err(GraphError::InvalidClassId(parent));
+            }
+        }
+        for annotation in &descriptor.annotations {
+            if let CustomData::Value(id) = annotation {
+                if !node_exists(*id) {
+                    return Err(GraphError::InvalidNodeId(*id));
+                }
             }
         }
     }
