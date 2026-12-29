@@ -3263,7 +3263,6 @@ mod tests {
             .with_timeouts(Duration::from_secs(2), Duration::from_secs(2)),
         )
         .unwrap();
-        old_secondary_server.join().unwrap();
 
         let version = ClientMageVersion::new(1, 4, 64, "client-build", "V1");
         let preferences = MageUserData::default();
@@ -3306,6 +3305,7 @@ mod tests {
             .unwrap();
         assert!(!removed.is_exception());
 
+        old_secondary_server.join().unwrap();
         new_primary_server.join().unwrap();
         new_secondary_server.join().unwrap();
     }
