@@ -75,6 +75,57 @@ actor CardDatabase {
         return values
     }
 
+    func card(named name: String) throws -> CardDatabaseRecord? {
+        let statement = try prepare(
+            "SELECT id, raw_json FROM cards WHERE name = ? COLLATE NOCASE LIMIT 1"
+        )
+        defer { sqlite3_finalize(statement) }
+        try bind([.text(name)], to: statement)
+
+        let result = sqlite3_step(statement)
+        if result == SQLITE_DONE {
+            return nil
+        }
+        guard result == SQLITE_ROW else {
+            throw databaseError()
+        }
+
+        let cardID = textColumn(statement, index: 0)
+        let rawJSON = textColumn(statement, index: 1)
+        let printingStatement = try prepare(
+            """
+            SELECT set_code, card_number, rarity, is_night_card
+            FROM printings
+            WHERE card_id = ?
+            ORDER BY id
+            """
+        )
+        defer { sqlite3_finalize(printingStatement) }
+        try bind([.text(cardID)], to: printingStatement)
+
+        var printings: [CardPrinting] = []
+        while true {
+            let printingResult = sqlite3_step(printingStatement)
+            if printingResult == SQLITE_DONE {
+                break
+            }
+            guard printingResult == SQLITE_ROW else {
+                throw databaseError()
+            }
+
+            printings.append(
+                CardPrinting(
+                    setCode: textColumn(printingStatement, index: 0),
+                    cardNumber: textColumn(printingStatement, index: 1),
+                    rarity: textColumn(printingStatement, index: 2),
+                    isNightCard: sqlite3_column_int(printingStatement, 3) != 0
+                )
+            )
+        }
+
+        return CardDatabaseRecord(rawJSON: rawJSON, printings: printings)
+    }
+
     func countMatches(_ filter: CardDatabaseSearch) throws -> Int {
         let whereClause = makeWhereClause(filter)
         return try scalarInt(
