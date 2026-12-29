@@ -193,7 +193,7 @@ public final class SchemaExtract {
             jarDigests.put(name, sha256(jar));
             if (name.startsWith("mage-common-") || name.startsWith("mage-")) {
                 generatedFrom.add(name);
-                if (name.startsWith("mage-common-")) mageVersion = versionFromJar(name);
+                if (mageVersion == null) mageVersion = versionFromJar(name);
                 if (!name.startsWith("mage-player-ai-") && !name.startsWith("mage-sets-")) {
                     mageJars.add(jar);
                 }
@@ -230,8 +230,15 @@ public final class SchemaExtract {
     }
 
     private static String versionFromJar(String name) {
-        String prefix = "mage-common-";
-        return name.startsWith(prefix) && name.endsWith(".jar")
+        String prefix;
+        if (name.startsWith("mage-common-")) {
+            prefix = "mage-common-";
+        } else if (name.startsWith("mage-server-")) {
+            prefix = "mage-server-";
+        } else {
+            return null;
+        }
+        return name.endsWith(".jar")
             ? name.substring(prefix.length(), name.length() - 4) : null;
     }
 
