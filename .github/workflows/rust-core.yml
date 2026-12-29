@@ -5,10 +5,14 @@ on:
     branches: [main, "feat/rust-network-core"]
     paths:
       - "rust/**"
+      - "tools/schema-extract/**"
+      - "schema/**"
       - ".github/workflows/rust-core.yml"
   pull_request:
     paths:
       - "rust/**"
+      - "tools/schema-extract/**"
+      - "schema/**"
       - ".github/workflows/rust-core.yml"
 
 permissions:
