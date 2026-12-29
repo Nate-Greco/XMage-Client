@@ -1313,27 +1313,40 @@ private struct ManaCostPart: Identifiable {
   let isSymbol: Bool
 }
 
-private enum ManaSymbolResolver {
+private struct ManaSymbolBadge: View {
+  let symbol: String
 
-  static func imageURL(for token: String) -> URL? {
+  private var baseSymbol: String {
+    String(symbol.uppercased().split(separator: "/").first ?? Substring(symbol.uppercased()))
+  }
 
-    guard let resources = Bundle.main.resourceURL else {
-      return nil
+  private var backgroundColor: Color {
+    switch baseSymbol {
+    case "W": return Color(red: 0.94, green: 0.91, blue: 0.76)
+    case "U": return Color(red: 0.30, green: 0.55, blue: 0.82)
+    case "B": return Color(red: 0.25, green: 0.23, blue: 0.28)
+    case "R": return Color(red: 0.80, green: 0.30, blue: 0.25)
+    case "G": return Color(red: 0.25, green: 0.55, blue: 0.36)
+    case "C": return Color(red: 0.67, green: 0.69, blue: 0.70)
+    default: return Color(red: 0.82, green: 0.82, blue: 0.80)
     }
+  }
 
-    let filename = token.uppercased()
-      .replacingOccurrences(of: "/", with: "") + ".png"
+  private var foregroundColor: Color {
+    baseSymbol == "B" || baseSymbol == "U" || baseSymbol == "R" || baseSymbol == "G"
+      ? .white
+      : .black
+  }
 
-    let url = resources
-      .appendingPathComponent("Card_Images", isDirectory: true)
-      .appendingPathComponent("images", isDirectory: true)
-      .appendingPathComponent("symbols", isDirectory: true)
-      .appendingPathComponent("png", isDirectory: true)
-      .appendingPathComponent(filename)
-
-    return FileManager.default.fileExists(atPath: url.path)
-      ? url
-      : nil
+  var body: some View {
+    Text(symbol.uppercased())
+      .font(.system(size: 8, weight: .bold, design: .rounded))
+      .minimumScaleFactor(0.55)
+      .lineLimit(1)
+      .foregroundStyle(foregroundColor)
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .background(backgroundColor, in: Circle())
+      .overlay(Circle().stroke(Color.black.opacity(0.24), lineWidth: 0.6))
   }
 }
 
@@ -1417,20 +1430,8 @@ struct ManaCostView: View {
       ForEach(parts) { part in
 
         if part.isSymbol {
-
-          if let url = ManaSymbolResolver.imageURL(for: part.value),
-             let image = NSImage(contentsOf: url) {
-
-            Image(nsImage: image)
-              .resizable()
-              .interpolation(.high)
-              .aspectRatio(contentMode: .fit)
-              .frame(width: symbolSize, height: symbolSize)
-
-          } else {
-            Text("{\(part.value)}")
-          }
-
+          ManaSymbolBadge(symbol: part.value)
+            .frame(width: symbolSize, height: symbolSize)
         } else {
           Text(part.value)
         }
