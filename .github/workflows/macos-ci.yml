@@ -79,6 +79,7 @@ jobs:
               ).fetchone()
               plains_colours = []
               plains_identity = []
+              plains_search = []
               if plains:
                   plains_colours = [
                       row[0] for row in database.execute(
@@ -92,6 +93,21 @@ jobs:
                           (plains[0],),
                       )
                   ]
+                  plains_search = database.execute(
+                      """
+                      SELECT c.id
+                      FROM cards c
+                      WHERE c.id IN (
+                          SELECT card_id
+                          FROM card_name_trigrams
+                          WHERE trigram IN (?, ?, ?, ?)
+                          GROUP BY card_id
+                          HAVING COUNT(DISTINCT trigram) = 4
+                      )
+                      AND instr(c.name_folded, ?) > 0
+                      """,
+                      ("pla", "lai", "ain", "ins", "plains"),
+                  ).fetchall()
 
               print(f"SQLite integrity: {integrity}")
               print(f"Unique cards: {card_count:,}")
@@ -99,6 +115,7 @@ jobs:
               print(f"Schema version: {version}")
               print(f"Plains card colours: {plains_colours}")
               print(f"Plains colour identity: {plains_identity}")
+              print(f"Indexed Plains search: {plains_search}")
 
               assert integrity == "ok", integrity
               assert card_count > 0, "Card table is empty"
@@ -108,6 +125,9 @@ jobs:
               assert plains_colours == [], f"Plains should be colourless, got {plains_colours}"
               assert plains_identity == ["White"], (
                   f"Plains should have White colour identity, got {plains_identity}"
+              )
+              assert plains_search == [("Plains",)], (
+                  f"Indexed name search should find Plains, got {plains_search}"
               )
           PY
 
