@@ -89,6 +89,11 @@ pub struct DecodedPrefix {
 }
 
 pub fn decode_stream(bytes: &[u8], limits: DecodeLimits) -> Result<DecodedStream, JavaSerError> {
+    // This API consumes one complete in-memory stream, so reject oversized input
+    // before even parsing the four-byte stream header. Prefix decoding below
+    // instead accounts for bytes incrementally because its slice may contain
+    // subsequent messages on a persistent socket.
+    DecodeBudget::new(limits).check_message_bytes(bytes.len())?;
     let mut reader = ObjectStreamReader::new(bytes, limits)?;
     let mut items = Vec::new();
 
