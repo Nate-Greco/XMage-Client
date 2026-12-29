@@ -717,27 +717,30 @@ fn project_card_view(graph: &ObjectGraph, node: NodeId) -> Option<CardViewProjec
         return None;
     }
 
-    let permanent = has_class_data(graph, node, PERMANENT).then(|| {
-        PermanentViewProjection {
-            attached_controller_differs: bool_field(graph, node, PERMANENT, "attachedControllerDiffers"),
-            attached_to_permanent: bool_field(graph, node, PERMANENT, "attachedToPermanent"),
-            cloaked: bool_field(graph, node, PERMANENT, "cloaked"),
-            controlled: bool_field(graph, node, PERMANENT, "controlled"),
-            copy: bool_field(graph, node, PERMANENT, "copy"),
-            damage: int_field(graph, node, PERMANENT, "damage"),
-            disguised: bool_field(graph, node, PERMANENT, "disguised"),
-            flipped: bool_field(graph, node, PERMANENT, "flipped"),
-            manifested: bool_field(graph, node, PERMANENT, "manifested"),
-            morphed: bool_field(graph, node, PERMANENT, "morphed"),
-            mutated: bool_field(graph, node, PERMANENT, "mutated"),
-            phased_in: bool_field(graph, node, PERMANENT, "phasedIn"),
-            summoning_sickness: bool_field(graph, node, PERMANENT, "summoningSickness"),
-            tapped: bool_field(graph, node, PERMANENT, "tapped"),
-            attached_to: reference_field(graph, node, PERMANENT, "attachedTo"),
-            attachments: reference_field(graph, node, PERMANENT, "attachments"),
-            name_controller: string_field(graph, node, PERMANENT, "nameController"),
-            name_owner: string_field(graph, node, PERMANENT, "nameOwner"),
-        }
+    let permanent = has_class_data(graph, node, PERMANENT).then(|| PermanentViewProjection {
+        attached_controller_differs: bool_field(
+            graph,
+            node,
+            PERMANENT,
+            "attachedControllerDiffers",
+        ),
+        attached_to_permanent: bool_field(graph, node, PERMANENT, "attachedToPermanent"),
+        cloaked: bool_field(graph, node, PERMANENT, "cloaked"),
+        controlled: bool_field(graph, node, PERMANENT, "controlled"),
+        copy: bool_field(graph, node, PERMANENT, "copy"),
+        damage: int_field(graph, node, PERMANENT, "damage"),
+        disguised: bool_field(graph, node, PERMANENT, "disguised"),
+        flipped: bool_field(graph, node, PERMANENT, "flipped"),
+        manifested: bool_field(graph, node, PERMANENT, "manifested"),
+        morphed: bool_field(graph, node, PERMANENT, "morphed"),
+        mutated: bool_field(graph, node, PERMANENT, "mutated"),
+        phased_in: bool_field(graph, node, PERMANENT, "phasedIn"),
+        summoning_sickness: bool_field(graph, node, PERMANENT, "summoningSickness"),
+        tapped: bool_field(graph, node, PERMANENT, "tapped"),
+        attached_to: reference_field(graph, node, PERMANENT, "attachedTo"),
+        attachments: reference_field(graph, node, PERMANENT, "attachments"),
+        name_controller: string_field(graph, node, PERMANENT, "nameController"),
+        name_owner: string_field(graph, node, PERMANENT, "nameOwner"),
     });
 
     Some(CardViewProjection {
@@ -805,9 +808,7 @@ fn project_enum_list(graph: &ObjectGraph, node: NodeId) -> Option<Vec<Option<Str
 
 fn enum_node(graph: &ObjectGraph, node: NodeId) -> Option<String> {
     match graph.node(node)? {
-        ValueNode::Enum { constant, .. } | ValueNode::String(constant) => {
-            constant.try_to_string()
-        }
+        ValueNode::Enum { constant, .. } | ValueNode::String(constant) => constant.try_to_string(),
         _ => None,
     }
 }
@@ -1855,9 +1856,7 @@ mod tests {
             ],
         );
         base_descriptor.serial_version_uid = -7_153_408_484_438_866_000;
-        builder
-            .define_class(base_class, base_descriptor)
-            .unwrap();
+        builder.define_class(base_class, base_descriptor).unwrap();
 
         let mut card_descriptor = descriptor(
             "mage.view.CardView",

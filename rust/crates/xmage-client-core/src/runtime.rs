@@ -18,7 +18,6 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use xmage_jboss_remoting::{BisocketError, ConnectionError, InvocationBuilder, RpcArgument};
 
 use crate::callback_decode::{CallbackReceiveError, DecodedClientCallback};
-use crate::events::ClientEvent;
 use crate::callback_dispatch::{
     CallbackDispatchError, CallbackDispatchResult, CallbackGapResult, CallbackPollError,
 };
@@ -26,6 +25,7 @@ use crate::callback_order::ReorderError;
 use crate::callback_transport::{
     CallbackLeaseSchedule, CallbackTransportError, CallbackTransportPoll,
 };
+use crate::events::ClientEvent;
 use crate::session::{
     CallbackLease, CallbackTransportRegistration, ConnectedUserSession, MageServerRpcSession,
     RpcError, RpcResponse,
