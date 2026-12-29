@@ -82,6 +82,7 @@ jobs:
           assert len(schema["callbackMethods"]) == 43
           assert len(schema["mageServer"]) > 0
           assert schema["jarSha256"], "missing input JAR digests"
+          assert not schema["errors"], schema["errors"]
           print(
               f"XMage {schema['mageVersion']}: {schema['classCount']} serializable "
               f"classes, {len(schema['mageServer'])} MageServer methods, "
@@ -98,10 +99,25 @@ jobs:
           XMAGE_SCHEMA_PATH: ${{ runner.temp }}/xmage-wire.json
         run: cargo test --manifest-path rust/Cargo.toml -p xmage-protocol
 
-      - name: Upload generated schema and extraction report
+      - name: Generate and compile static Rust descriptors
+        run: |
+          cargo run --manifest-path rust/Cargo.toml -p xmage-protocol \
+            --bin xmage-schema-codegen -- \
+            "$RUNNER_TEMP/xmage-wire.json" "$RUNNER_TEMP/xmage-wire-generated.rs"
+          rustfmt --edition 2024 "$RUNNER_TEMP/xmage-wire-generated.rs"
+          rustc --edition 2024 --crate-type lib \
+            "$RUNNER_TEMP/xmage-wire-generated.rs" \
+            -o "$RUNNER_TEMP/libxmage_wire_generated.rlib"
+          sha256sum "$RUNNER_TEMP/xmage-wire-generated.rs" \
+            > "$RUNNER_TEMP/xmage-wire-generated.sha256"
+
+      - name: Upload generated schema and static descriptors
         uses: actions/upload-artifact@v4
         with:
           name: xmage-1.4.64-V1-wire-schema
-          path: ${{ runner.temp }}/xmage-wire.json
+          path: |
+            ${{ runner.temp }}/xmage-wire.json
+            ${{ runner.temp }}/xmage-wire-generated.rs
+            ${{ runner.temp }}/xmage-wire-generated.sha256
           if-no-files-found: error
           retention-days: 30
