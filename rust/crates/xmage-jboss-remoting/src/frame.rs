@@ -6,8 +6,8 @@
 //! peers may use versions 1 or 2. A closing record starts with 254.
 
 use xmage_java_ser::{
-    DecodeLimits, DecodedPrefix, DecodedStream, JavaSerError, NodeId, StreamItem, decode_prefix_items,
-    decode_stream,
+    DecodeLimits, DecodedPrefix, DecodedStream, JavaSerError, NodeId, StreamItem,
+    decode_prefix_items, decode_stream,
 };
 
 pub const REMOTING_VERSION_2_2: u8 = 22;
@@ -197,10 +197,8 @@ mod tests {
         let mut bytes = vec![
             0x77, 0x01, 0x16, // version 22
             0x79, // reset
-            0x74, 0x00, 0x01, b'x',
-            0x77, 0x01, 0x16, // next record is already buffered
-            0x79,
-            0x74, 0x00, 0x01, b'y',
+            0x74, 0x00, 0x01, b'x', 0x77, 0x01, 0x16, // next record is already buffered
+            0x79, 0x74, 0x00, 0x01, b'y',
         ];
 
         let RemotingRecord::Message {
