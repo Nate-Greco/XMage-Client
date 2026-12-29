@@ -13,7 +13,7 @@ use xmage_java_ser::{ObjectGraph, ValueNode};
 use xmage_jboss_remoting::{
     ConnectionError, InvocationBuilder, InvocationResponseView, InvokerLocatorView,
     RemotingConnection, RemotingMessage, RemotingRecord, RpcArgument, WireError,
-    decode_invocation_response, decode_invoker_locator,
+    CALLBACK_SUBSYSTEM, decode_invocation_response, decode_invoker_locator,
 };
 
 const DEFAULT_REQUEST_METADATA: &[(&str, &str)] = &[
@@ -237,6 +237,53 @@ impl MageServerRpcSession {
             ("timeout".to_owned(), "30000".to_owned()),
         ];
         self.call_string_argument("$PING$", Some(lease_session_id), None, &metadata)
+    }
+
+    /// Register the client callback listener after the caller has already
+    /// connected the raw action-2 Bisocket control socket using this listener ID.
+    ///
+    /// The method sends the stock addListener request with a callback InvokerLocator,
+    /// then the follow-up empty CALLBACK request that starts the Java object stream.
+    /// The control socket and callback sockets remain owned by the caller.
+    pub fn register_callback_listener(
+        &mut self,
+        listener_id: &str,
+        callback_host: &str,
+        callback_port: u16,
+        callback_session_id: &str,
+    ) -> Result<(RpcResponse, RpcResponse), RpcError> {
+        let add_listener = InvocationBuilder::new().build_add_listener_request(
+            listener_id,
+            callback_host,
+            callback_port,
+            callback_session_id,
+        )?;
+        let add_listener_response =
+            self.exchange(add_listener, Some(callback_session_id))?;
+
+        let open_stream = InvocationBuilder::new()
+            .build_callback_stream_open_request(callback_session_id)?;
+        let stream_open_response =
+            self.exchange(open_stream, Some(callback_session_id))?;
+
+        Ok((add_listener_response, stream_open_response))
+    }
+
+    /// Remove a previously registered callback listener. The caller is
+    /// responsible for closing its control and callback sockets afterwards.
+    pub fn remove_callback_listener(
+        &mut self,
+        listener_id: &str,
+        callback_session_id: &str,
+    ) -> Result<RpcResponse, RpcError> {
+        let metadata = vec![("listenerId".to_owned(), listener_id.to_owned())];
+        self.call_internal(
+            "removeListener",
+            &[],
+            Some(callback_session_id),
+            Some(CALLBACK_SUBSYSTEM),
+            &metadata,
+        )
     }
 
     fn exchange(
