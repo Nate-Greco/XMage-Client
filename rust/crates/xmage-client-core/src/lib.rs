@@ -23,6 +23,7 @@ pub use callback_order::{
 };
 pub use callback_transport::{
     CallbackLeaseSchedule, CallbackTransport, CallbackTransportConfig, CallbackTransportError,
+    CallbackTransportPoll,
 };
 pub use xmage_java_ser as java_serialization;
 pub use xmage_jboss_remoting as jboss_remoting;
@@ -40,5 +41,5 @@ pub use session::{
 
 pub use callback_decode::{
     CallbackDecodeError, CallbackReceiveError, DecodedClientCallback, decode_callback_invocation,
-    receive_callback,
+    receive_callback, try_receive_callback,
 };
