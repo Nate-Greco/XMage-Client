@@ -12,6 +12,26 @@ from pathlib import Path
 from typing import Iterator, Any
 
 CHUNK_SIZE = 1024 * 1024
+CARD_FIELDS = (
+    "NAME",
+    "SETCODE",
+    "CARDNUMBER",
+    "MANACOSTS",
+    "TYPES",
+    "SUBTYPES",
+    "SUPERTYPES",
+    "POWER",
+    "TOUGHNESS",
+    "STARTINGLOYALTY",
+    "STARTINGDEFENSE",
+    "RARITY",
+    "RULES",
+    "BLACK",
+    "BLUE",
+    "GREEN",
+    "RED",
+    "WHITE",
+)
 
 
 def normalized_text(value: str) -> str:
@@ -174,7 +194,16 @@ def build_database(source_path: Path, output_path: Path) -> None:
                     folded_name = normalized_text(name)
                     connection.execute(
                         "INSERT INTO cards (id, name, name_folded, raw_json) VALUES (?, ?, ?, ?)",
-                        (name, name, folded_name, json.dumps(raw, ensure_ascii=False, separators=(",", ":"))),
+                        (
+                            name,
+                            name,
+                            folded_name,
+                            json.dumps(
+                                {key: raw[key] for key in CARD_FIELDS if key in raw},
+                                ensure_ascii=False,
+                                separators=(",", ":"),
+                            ),
+                        ),
                     )
 
                     connection.executemany(
