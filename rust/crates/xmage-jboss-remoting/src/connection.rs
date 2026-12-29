@@ -5,13 +5,11 @@
 //! frames and retains trailing records already read from the socket.
 
 use std::io::{self, Read, Write};
-use std::net::{SocketAddr, Shutdown, TcpStream};
+use std::net::{Shutdown, SocketAddr, TcpStream};
 use std::time::Duration;
 
 use bytes::{Buf, BytesMut};
-use xmage_java_ser::{
-    DecodeLimits, JavaSerError, ObjectGraph, StreamItem, encode_stream,
-};
+use xmage_java_ser::{DecodeLimits, JavaSerError, ObjectGraph, StreamItem, encode_stream};
 
 use crate::frame::{
     FrameError, REMOTING_CLOSING, RemotingRecord, closing_block, decode_next_remoting_record,
@@ -42,7 +40,10 @@ impl std::fmt::Display for ConnectionError {
                 formatter.write_str("peer sent an invalid Java serialization stream header")
             }
             Self::MessageTooLarge { limit, actual } => {
-                write!(formatter, "remoting message exceeds {limit} bytes ({actual})")
+                write!(
+                    formatter,
+                    "remoting message exceeds {limit} bytes ({actual})"
+                )
             }
             Self::Closed => formatter.write_str("remoting connection is closed"),
         }
@@ -254,17 +255,17 @@ mod tests {
         let mut builder = GraphBuilder::new();
         let id = builder.reserve_node().unwrap();
         builder
-            .define_node(
-                id,
-                ValueNode::String(JavaString::from(text)),
-            )
+            .define_node(id, ValueNode::String(JavaString::from(text)))
             .unwrap();
         let graph = builder.finish().unwrap();
-        (graph, vec![
-            StreamItem::BlockData(vec![22]),
-            StreamItem::Reset,
-            StreamItem::Object(NodeId(0)),
-        ])
+        (
+            graph,
+            vec![
+                StreamItem::BlockData(vec![22]),
+                StreamItem::Reset,
+                StreamItem::Object(NodeId(0)),
+            ],
+        )
     }
 
     fn pair() -> (TcpStream, TcpStream) {
