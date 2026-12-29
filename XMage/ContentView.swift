@@ -1271,6 +1271,11 @@ struct DeckBuilderWindowHost: View {
             selectedCards: $model.selectedCards,
             deckName: $model.deckName,
             quantityDrafts: $model.quantityDrafts,
+            searchText: $model.searchText,
+            selectedSetFilter: $model.selectedSetFilter,
+            selectedCardTypes: $model.selectedCardTypes,
+            selectedRarities: $model.selectedRarities,
+            isFullSearchMode: $model.isFullSearchMode,
             cards: model.allCards
         )
         .background(InitialWindowSizer())
@@ -1555,10 +1560,16 @@ struct DeckBuilderView: View {
     @Binding var selectedCards: [SelectedCard]
     @Binding var deckName: String
     @Binding var quantityDrafts: [UUID: String]
+    @Binding var searchText: String
+    @Binding var selectedSetFilter: String
+    @Binding var selectedCardTypes: Set<String>
+    @Binding var selectedRarities: Set<String>
+    @Binding var isFullSearchMode: Bool
 
     let cards: [Card]
 
     @Environment(\.openWindow) private var openWindow
+    @FocusState private var isQuickSearchFocused: Bool
 
   @State private var showingImporter = false
   @State private var showingExporter = false
@@ -1591,6 +1602,31 @@ struct DeckBuilderView: View {
     selectedCards.reduce(0) {
       $0 + $1.quantity
     }
+  }
+
+  private var quickSearchResults: [Card] {
+    let filter = CardSearchFilter(
+      query: searchText,
+      selectedSet: selectedSetFilter == "All Sets" ? nil : selectedSetFilter,
+      selectedTypes: selectedCardTypes,
+      selectedRarities: selectedRarities
+    )
+
+    let matchingCards = cards.filter { card in
+      filter.matchesCard(
+        name: card.name,
+        types: card.types,
+        printings: card.printings.map {
+          CardSearchPrinting(
+            setCode: $0.setCode,
+            cardNumber: $0.cardNumber,
+            rarity: $0.rarity
+          )
+        }
+      )
+    }
+
+    return Array(matchingCards.prefix(8))
   }
 
   private var selectedCardGroups: [
@@ -1767,7 +1803,6 @@ struct DeckBuilderView: View {
      VStack(alignment:.leading,spacing:16) {
       titleView
       fileControls
-      HStack { Button { openWindow(id:"card-search") } label: { Label("Search Cards",systemImage:"magnifyingglass") }.buttonStyle(.borderedProminent); Spacer() }
       selectedSection.frame(maxWidth:.infinity,maxHeight:.infinity)
      }.frame(minWidth:650,maxWidth:.infinity,maxHeight:.infinity)
      formatPanel.frame(width:285).frame(maxHeight:.infinity)
@@ -1812,7 +1847,118 @@ struct DeckBuilderView: View {
       }
       .buttonStyle(.bordered)
 
-      Spacer()
+      Spacer(minLength: 12)
+
+      quickSearchBar
+    }
+  }
+
+  private var quickSearchBar: some View {
+    HStack(spacing: 8) {
+      Image(systemName: "magnifyingglass")
+        .foregroundStyle(.secondary)
+
+      TextField("Search cards...", text: $searchText)
+        .textFieldStyle(.plain)
+        .focused($isQuickSearchFocused)
+        .onSubmit {
+          openFullCardSearch()
+        }
+    }
+    .padding(.horizontal, 10)
+    .padding(.vertical, 8)
+    .frame(width: 320)
+    .background(Color.gray.opacity(0.12))
+    .clipShape(RoundedRectangle(cornerRadius: 8))
+    .overlay(alignment: .topLeading) {
+      if isQuickSearchFocused
+        && !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+
+        VStack(spacing: 0) {
+          if quickSearchResults.isEmpty {
+            Text("No matching cards")
+              .font(.callout)
+              .foregroundStyle(.secondary)
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .padding(.horizontal, 10)
+              .padding(.vertical, 9)
+          } else {
+            ForEach(quickSearchResults) { card in
+              Button {
+                addQuickSearchCard(card)
+              } label: {
+                Text(card.name)
+                  .font(.callout)
+                  .foregroundStyle(.primary)
+                  .frame(maxWidth: .infinity, alignment: .leading)
+                  .padding(.horizontal, 10)
+                  .padding(.vertical, 8)
+                  .contentShape(Rectangle())
+              }
+              .buttonStyle(.plain)
+
+              if card.id != quickSearchResults.last?.id {
+                Divider()
+              }
+            }
+          }
+        }
+        .padding(4)
+        .frame(width: 320)
+        .background(.regularMaterial)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .shadow(color: .black.opacity(0.18), radius: 12, y: 5)
+        .offset(y: 40)
+        .zIndex(20)
+      }
+    }
+    .zIndex(10)
+  }
+
+  private func openFullCardSearch() {
+    isQuickSearchFocused = false
+    isFullSearchMode = true
+    openWindow(id: "card-search")
+  }
+
+  private func addQuickSearchCard(_ card: Card) {
+    let filter = CardSearchFilter(
+      query: searchText,
+      selectedSet: selectedSetFilter == "All Sets" ? nil : selectedSetFilter,
+      selectedTypes: selectedCardTypes,
+      selectedRarities: selectedRarities
+    )
+
+    let matchingPrintings = filter.matchingPrintings(
+      card.printings.map {
+        CardSearchPrinting(
+          setCode: $0.setCode,
+          cardNumber: $0.cardNumber,
+          rarity: $0.rarity
+        )
+      }
+    )
+
+    guard let printing = matchingPrintings.first else {
+      return
+    }
+
+    if let index = selectedCards.firstIndex(where: {
+      $0.card.id == card.id
+        && $0.selectedSet == printing.setCode
+        && $0.selectedCardNumber == printing.cardNumber
+    }) {
+      selectedCards[index].quantity += 1
+      quantityDrafts[selectedCards[index].id] = String(selectedCards[index].quantity)
+    } else {
+      let selectedCard = SelectedCard(
+        card: card,
+        quantity: 1,
+        selectedSet: printing.setCode,
+        selectedCardNumber: printing.cardNumber
+      )
+      selectedCards.append(selectedCard)
+      quantityDrafts[selectedCard.id] = "1"
     }
   }
 
