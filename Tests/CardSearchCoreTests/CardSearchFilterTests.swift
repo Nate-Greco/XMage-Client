@@ -27,7 +27,7 @@ final class CardSearchFilterTests: XCTestCase {
         )
     }
 
-    func testOnlyCanonicalPMEIPritingIsSelectableForTargetCard() {
+    func testOnlyCanonicalPMEIPrintingIsSelectableForTargetCard() {
         XCTAssertTrue(CardPrintingVisibility.isSelectable(
             cardName: "Hulking Raptor",
             setCode: "PMEI",
