@@ -1240,7 +1240,10 @@ mod tests {
 
         let mismatch = InvocationBuilder::new().build_mage_server_call_from_catalog(
             "ping",
-            &[RpcArgument::Integer(5), RpcArgument::String("session".into())],
+            &[
+                RpcArgument::Integer(5),
+                RpcArgument::String("session".into()),
+            ],
             "session",
             &[],
         );
