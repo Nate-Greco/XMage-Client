@@ -203,7 +203,6 @@ mod tests {
     use super::*;
     use std::net::TcpListener;
     use std::thread;
-    use xmage_java_ser::JavaString;
     use xmage_jboss_remoting::InvocationBuilder;
 
     fn limits() -> xmage_java_ser::DecodeLimits {
