@@ -31,6 +31,8 @@ use crate::session::{
 };
 
 const RPC_QUEUE_CAPACITY: usize = 1;
+const RPC_CONTROL_QUEUE_CAPACITY: usize = 4;
+const RPC_PRIORITY_POLL_INTERVAL: Duration = Duration::from_millis(10);
 const RPC_QUEUE_BUSY_RETRY: Duration = Duration::from_millis(50);
 
 /// Retry and gap policy for one active user session.
@@ -335,83 +337,132 @@ fn server_response_result(operation: &'static str, response: RpcResponse) -> Res
     }
 }
 
-fn run_rpc_worker(mut session: MageServerRpcSession, commands: Receiver<RpcCommand>) {
-    while let Ok(command) = commands.recv() {
-        match command {
-            RpcCommand::Call {
-                method,
-                arguments,
-                reply,
-            } => {
-                let _ = reply.send(session.call(&method, &arguments));
+fn execute_rpc_command(session: &mut MageServerRpcSession, command: RpcCommand) -> bool {
+    match command {
+        RpcCommand::Call {
+            method,
+            arguments,
+            reply,
+        } => {
+            let _ = reply.send(session.call(&method, &arguments));
+        }
+        RpcCommand::CallWithBuilder {
+            builder,
+            method,
+            arguments,
+            reply,
+        } => {
+            let _ = reply.send(session.call_with_builder(builder, &method, &arguments));
+        }
+        RpcCommand::RenewLease {
+            lease,
+            timestamp_ms,
+            reply,
+        } => {
+            let result = session
+                .renew_callback_lease(&lease, timestamp_ms)
+                .and_then(|response| server_response_result("$PING$", response));
+            let _ = reply.send(result);
+        }
+        RpcCommand::RemoveListener {
+            listener_id,
+            callback_session_id,
+            reply,
+        } => {
+            let result = session
+                .remove_callback_listener(&listener_id, &callback_session_id)
+                .and_then(|response| server_response_result("removeListener", response));
+            let _ = reply.send(result);
+        }
+        RpcCommand::RegisterListener {
+            listener_id,
+            callback_host,
+            callback_port,
+            callback_session_id,
+            reply,
+        } => {
+            let result = session
+                .register_callback_listener(
+                    &listener_id,
+                    &callback_host,
+                    callback_port,
+                    &callback_session_id,
+                )
+                .map(|(add_listener_response, stream_open_response)| {
+                    CallbackTransportRegistration {
+                        add_listener_response,
+                        stream_open_response,
+                    }
+                });
+            let _ = reply.send(result);
+        }
+        RpcCommand::DisconnectLease { lease, reply } => {
+            let result = session.disconnect_callback_lease(&lease).and_then(
+                |(holder, lease_response)| {
+                    server_response_result("ClientHolder disconnect", holder)?;
+                    server_response_result("$DISCONNECT$", lease_response)
+                },
+            );
+            let _ = reply.send(result);
+        }
+        RpcCommand::Close { reply } => {
+            let _ = reply.send(session.close());
+            return false;
+        }
+    }
+    true
+}
+
+/// One serialized primary RPC worker. Runtime control operations are checked
+/// before ordinary app calls, so a queued app request cannot jump ahead of a
+/// lease renewal or recovery operation. An already-running RPC is not
+/// preemptible; the RPC socket's configured I/O timeout bounds that interval.
+fn run_rpc_worker(
+    mut session: MageServerRpcSession,
+    control_commands: Receiver<RpcCommand>,
+    application_commands: Receiver<RpcCommand>,
+) {
+    let mut control_open = true;
+    let mut application_open = true;
+
+    loop {
+        if control_open {
+            match control_commands.try_recv() {
+                Ok(command) => {
+                    if !execute_rpc_command(&mut session, command) {
+                        break;
+                    }
+                    continue;
+                }
+                Err(TryRecvError::Disconnected) => control_open = false,
+                Err(TryRecvError::Empty) => {}
             }
-            RpcCommand::CallWithBuilder {
-                builder,
-                method,
-                arguments,
-                reply,
-            } => {
-                let _ = reply.send(session.call_with_builder(builder, &method, &arguments));
+        }
+
+        if application_open {
+            match application_commands.recv_timeout(RPC_PRIORITY_POLL_INTERVAL) {
+                Ok(command) => {
+                    if !execute_rpc_command(&mut session, command) {
+                        break;
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => application_open = false,
             }
-            RpcCommand::RenewLease {
-                lease,
-                timestamp_ms,
-                reply,
-            } => {
-                let result = session
-                    .renew_callback_lease(&lease, timestamp_ms)
-                    .and_then(|response| server_response_result("$PING$", response));
-                let _ = reply.send(result);
+        } else if control_open {
+            match control_commands.recv() {
+                Ok(command) => {
+                    if !execute_rpc_command(&mut session, command) {
+                        break;
+                    }
+                }
+                Err(_) => break,
             }
-            RpcCommand::RemoveListener {
-                listener_id,
-                callback_session_id,
-                reply,
-            } => {
-                let result = session
-                    .remove_callback_listener(&listener_id, &callback_session_id)
-                    .and_then(|response| server_response_result("removeListener", response));
-                let _ = reply.send(result);
-            }
-            RpcCommand::RegisterListener {
-                listener_id,
-                callback_host,
-                callback_port,
-                callback_session_id,
-                reply,
-            } => {
-                let result = session
-                    .register_callback_listener(
-                        &listener_id,
-                        &callback_host,
-                        callback_port,
-                        &callback_session_id,
-                    )
-                    .map(|(add_listener_response, stream_open_response)| {
-                        CallbackTransportRegistration {
-                            add_listener_response,
-                            stream_open_response,
-                        }
-                    });
-                let _ = reply.send(result);
-            }
-            RpcCommand::DisconnectLease { lease, reply } => {
-                let result = session.disconnect_callback_lease(&lease).and_then(
-                    |(holder, lease_response)| {
-                        server_response_result("ClientHolder disconnect", holder)?;
-                        server_response_result("$DISCONNECT$", lease_response)
-                    },
-                );
-                let _ = reply.send(result);
-            }
-            RpcCommand::Close { reply } => {
-                let _ = reply.send(session.close());
-                break;
-            }
+        } else {
+            break;
         }
     }
 }
-
 /// One active XMage session.
 ///
 /// Move the MageServerRpcSession and ConnectedUserSession into this type after
@@ -424,6 +475,7 @@ pub struct SessionRuntime {
     config: SessionRuntimeConfig,
     lifecycle: SessionRuntimeLifecycle,
     rpc_commands: SyncSender<RpcCommand>,
+    rpc_control_commands: SyncSender<RpcCommand>,
     rpc_worker: Option<JoinHandle<()>>,
     renewal_in_flight: Option<Receiver<Result<(), RpcError>>>,
     renewal_attempts: u32,
@@ -445,9 +497,10 @@ impl SessionRuntime {
         }
 
         let (command_tx, command_rx) = mpsc::sync_channel(RPC_QUEUE_CAPACITY);
+        let (control_tx, control_rx) = mpsc::sync_channel(RPC_CONTROL_QUEUE_CAPACITY);
         let worker = thread::Builder::new()
             .name("xmage-mageserver-rpc".to_owned())
-            .spawn(move || run_rpc_worker(primary_rpc, command_rx))
+            .spawn(move || run_rpc_worker(primary_rpc, control_rx, command_rx))
             .map_err(SessionRuntimeStartError::WorkerSpawn)?;
 
         Ok(Self {
@@ -457,6 +510,7 @@ impl SessionRuntime {
             config,
             lifecycle: SessionRuntimeLifecycle::Active,
             rpc_commands: command_tx,
+            rpc_control_commands: control_tx,
             rpc_worker: Some(worker),
             renewal_in_flight: None,
             renewal_attempts: 0,
@@ -842,7 +896,7 @@ impl SessionRuntime {
             timestamp_ms: unix_timestamp_ms,
             reply,
         };
-        match self.rpc_commands.try_send(command) {
+        match self.rpc_control_commands.try_send(command) {
             Ok(()) => {
                 self.renewal_in_flight = Some(receiver);
                 Ok(Some(LeaseRenewalEvent::Started))
@@ -969,7 +1023,7 @@ impl SessionRuntime {
         callback_session_id: &str,
     ) -> Result<(), SessionRuntimeError> {
         let (reply, receiver) = mpsc::channel();
-        self.rpc_commands
+        self.rpc_control_commands
             .send(RpcCommand::RemoveListener {
                 listener_id: listener_id.to_owned(),
                 callback_session_id: callback_session_id.to_owned(),
@@ -996,7 +1050,7 @@ impl SessionRuntime {
         callback_session_id: String,
     ) -> Result<CallbackTransportRegistration, SessionRuntimeError> {
         let (reply, receiver) = mpsc::channel();
-        self.rpc_commands
+        self.rpc_control_commands
             .send(RpcCommand::RegisterListener {
                 listener_id,
                 callback_host,
@@ -1022,7 +1076,7 @@ impl SessionRuntime {
         build: impl FnOnce(mpsc::Sender<Result<(), RpcError>>) -> RpcCommand,
     ) -> Result<(), String> {
         let (reply, receiver) = mpsc::channel();
-        self.rpc_commands
+        self.rpc_control_commands
             .send(build(reply))
             .map_err(|_| "RPC worker stopped before accepting cleanup request".to_owned())?;
         receiver
