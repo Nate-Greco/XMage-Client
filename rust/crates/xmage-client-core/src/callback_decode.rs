@@ -42,9 +42,9 @@ pub enum CallbackDecodeError {
 impl std::fmt::Display for CallbackDecodeError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::MissingCallbackObject => formatter.write_str(
-                "JBoss callback request does not contain a ClientCallback",
-            ),
+            Self::MissingCallbackObject => {
+                formatter.write_str("JBoss callback request does not contain a ClientCallback")
+            }
             Self::WrongClass { expected, actual } => {
                 write!(formatter, "expected Java object {expected}, got {actual}")
             }
@@ -57,9 +57,7 @@ impl std::fmt::Display for CallbackDecodeError {
             Self::InvalidCallbackMethod => {
                 formatter.write_str("ClientCallback.method is not a ClientCallbackMethod enum")
             }
-            Self::InvalidUuid => {
-                formatter.write_str("ClientCallback.objectId is not a valid UUID")
-            }
+            Self::InvalidUuid => formatter.write_str("ClientCallback.objectId is not a valid UUID"),
             Self::InvalidByteArray => {
                 formatter.write_str("ZippedObjectImpl.data is not a Java byte array")
             }
@@ -67,7 +65,10 @@ impl std::fmt::Display for CallbackDecodeError {
                 write!(formatter, "invalid GZIP callback payload: {message}")
             }
             Self::DecompressionBudget(error) => {
-                write!(formatter, "callback decompression budget exceeded: {error:?}")
+                write!(
+                    formatter,
+                    "callback decompression budget exceeded: {error:?}"
+                )
             }
             Self::Serialization(error) => {
                 write!(formatter, "callback Java serialization: {error:?}")
@@ -204,8 +205,7 @@ fn find_client_callback(
     }
 
     if has_class_data(graph, class_data, INVOCATION_REQUEST) {
-        let Some(argument) = reference_field(graph, class_data, INVOCATION_REQUEST, "arg")?
-        else {
+        let Some(argument) = reference_field(graph, class_data, INVOCATION_REQUEST, "arg")? else {
             return Ok(None);
         };
         return find_client_callback(graph, argument, depth + 1, max_depth);
@@ -350,10 +350,7 @@ fn decode_uuid(graph: &ObjectGraph, node: NodeId) -> Result<Uuid, CallbackDecode
     Ok(Uuid::from_u128((most << 64) | least))
 }
 
-fn zipped_object_bytes(
-    graph: &ObjectGraph,
-    node: NodeId,
-) -> Result<Vec<u8>, CallbackDecodeError> {
+fn zipped_object_bytes(graph: &ObjectGraph, node: NodeId) -> Result<Vec<u8>, CallbackDecodeError> {
     let Some(ValueNode::Object { class_data }) = graph.node(node) else {
         return Err(CallbackDecodeError::InvalidByteArray);
     };
@@ -366,7 +363,11 @@ fn zipped_object_bytes(
     else {
         return Err(CallbackDecodeError::InvalidByteArray);
     };
-    if graph.class(*class).map(|descriptor| descriptor.name.as_str()) != Some(BYTE_ARRAY) {
+    if graph
+        .class(*class)
+        .map(|descriptor| descriptor.name.as_str())
+        != Some(BYTE_ARRAY)
+    {
         return Err(CallbackDecodeError::InvalidByteArray);
     }
 
@@ -384,15 +385,11 @@ fn decompress_callback_payload(
     compressed: &[u8],
     limits: DecodeLimits,
 ) -> Result<Vec<u8>, CallbackDecodeError> {
-    let read_limit = limits
-        .max_decompressed_bytes
-        .checked_add(1)
-        .ok_or(CallbackDecodeError::DecompressionBudget(
-            DecodeError::ArithmeticOverflow,
-        ))?;
+    let read_limit = limits.max_decompressed_bytes.checked_add(1).ok_or(
+        CallbackDecodeError::DecompressionBudget(DecodeError::ArithmeticOverflow),
+    )?;
     let decoder = GzDecoder::new(compressed);
-    let mut decompressed =
-        Vec::with_capacity(limits.max_decompressed_bytes.min(1024 * 1024));
+    let mut decompressed = Vec::with_capacity(limits.max_decompressed_bytes.min(1024 * 1024));
     let mut bounded: Take<GzDecoder<&[u8]>> = decoder.take(read_limit as u64);
     bounded
         .read_to_end(&mut decompressed)
@@ -418,8 +415,8 @@ fn decompress_callback_payload(
 mod tests {
     use super::*;
 
-    use flate2::write::GzEncoder;
     use flate2::Compression;
+    use flate2::write::GzEncoder;
     use std::io::Write;
     use xmage_java_ser::{
         ClassDescriptor, ClassField, GraphBuilder, JavaString, StreamItem, encode_stream,
@@ -461,12 +458,36 @@ mod tests {
             builder,
             INVOCATION_REQUEST,
             vec![
-                ClassField { name: "arg".into(), type_code: b'L', signature: Some("Ljava/lang/Object;".into()) },
-                ClassField { name: "locator".into(), type_code: b'L', signature: Some("Lorg/jboss/remoting/InvokerLocator;".into()) },
-                ClassField { name: "requestPayload".into(), type_code: b'L', signature: Some("Ljava/util/Map;".into()) },
-                ClassField { name: "returnPayload".into(), type_code: b'L', signature: Some("Ljava/util/Map;".into()) },
-                ClassField { name: "sessionId".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
-                ClassField { name: "subsystem".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                ClassField {
+                    name: "arg".into(),
+                    type_code: b'L',
+                    signature: Some("Ljava/lang/Object;".into()),
+                },
+                ClassField {
+                    name: "locator".into(),
+                    type_code: b'L',
+                    signature: Some("Lorg/jboss/remoting/InvokerLocator;".into()),
+                },
+                ClassField {
+                    name: "requestPayload".into(),
+                    type_code: b'L',
+                    signature: Some("Ljava/util/Map;".into()),
+                },
+                ClassField {
+                    name: "returnPayload".into(),
+                    type_code: b'L',
+                    signature: Some("Ljava/util/Map;".into()),
+                },
+                ClassField {
+                    name: "sessionId".into(),
+                    type_code: b'L',
+                    signature: Some("Ljava/lang/String;".into()),
+                },
+                ClassField {
+                    name: "subsystem".into(),
+                    type_code: b'L',
+                    signature: Some("Ljava/lang/String;".into()),
+                },
             ],
             0x02,
             None,
@@ -483,8 +504,16 @@ mod tests {
             builder,
             UUID_CLASS,
             vec![
-                ClassField { name: "leastSigBits".into(), type_code: b'J', signature: None },
-                ClassField { name: "mostSigBits".into(), type_code: b'J', signature: None },
+                ClassField {
+                    name: "leastSigBits".into(),
+                    type_code: b'J',
+                    signature: None,
+                },
+                ClassField {
+                    name: "mostSigBits".into(),
+                    type_code: b'J',
+                    signature: None,
+                },
             ],
             0x02,
             None,
@@ -493,10 +522,26 @@ mod tests {
             builder,
             CLIENT_CALLBACK,
             vec![
-                ClassField { name: "messageId".into(), type_code: b'I', signature: None },
-                ClassField { name: "data".into(), type_code: b'L', signature: Some("Ljava/lang/Object;".into()) },
-                ClassField { name: "method".into(), type_code: b'L', signature: Some("Lmage/interfaces/callback/ClientCallbackMethod;".into()) },
-                ClassField { name: "objectId".into(), type_code: b'L', signature: Some("Ljava/util/UUID;".into()) },
+                ClassField {
+                    name: "messageId".into(),
+                    type_code: b'I',
+                    signature: None,
+                },
+                ClassField {
+                    name: "data".into(),
+                    type_code: b'L',
+                    signature: Some("Ljava/lang/Object;".into()),
+                },
+                ClassField {
+                    name: "method".into(),
+                    type_code: b'L',
+                    signature: Some("Lmage/interfaces/callback/ClientCallbackMethod;".into()),
+                },
+                ClassField {
+                    name: "objectId".into(),
+                    type_code: b'L',
+                    signature: Some("Ljava/util/UUID;".into()),
+                },
             ],
             0x02,
             None,
@@ -626,13 +671,8 @@ mod tests {
         let graph = builder.finish().unwrap();
         let raw = vec![0x77, 0x01, 0x16, 0x79, 0x73];
 
-        let decoded = decode_callback_invocation(
-            &graph,
-            root,
-            raw.clone(),
-            DecodeLimits::default(),
-        )
-        .unwrap();
+        let decoded =
+            decode_callback_invocation(&graph, root, raw.clone(), DecodeLimits::default()).unwrap();
 
         assert_eq!(decoded.envelope.method_name(), "GAME_SELECT");
         assert_eq!(decoded.envelope.message_id(), 73);
