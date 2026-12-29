@@ -62,7 +62,9 @@ The target branch now contains an isolated Rust workspace with:
 - a JBoss Remoting version/reset/closing record codec;
 - a JDK reflection-based schema extractor with pinned-JAR SHA-256 output;
 - a Rust schema metadata model that validates release pins, class descriptors,
-  Java field codes, callback catalog parity and MageServer signatures.
+  Java field codes, callback catalog parity and MageServer signatures;
+- a deterministic code generator for static Rust class, field, RPC and callback
+  descriptor tables, compiled in the pinned-release CI workflow.
 
 These are foundations, not a completed client. The serializer fixture suite is verified in CI: JDK fixture reproducibility,
 Rust formatting, Clippy with warnings denied, and all workspace tests pass. The JBoss
