@@ -717,7 +717,7 @@ impl InvocationBuilder {
     }
 
     fn finish_invocation_request(
-        &mut self,
+        mut self,
         argument: NodeId,
         session_id: Option<&str>,
         subsystem: Option<&str>,
