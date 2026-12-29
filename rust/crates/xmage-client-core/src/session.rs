@@ -9,7 +9,7 @@ use std::fmt;
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use xmage_java_ser::{CustomData, FieldValue, NodeId, ObjectGraph, PrimitiveValue, ValueNode};
+use xmage_java_ser::{ArrayElements, CustomData, FieldValue, NodeId, ObjectGraph, PrimitiveValue, ValueNode};
 use xmage_jboss_remoting::{
     CALLBACK_SUBSYSTEM, ConnectionError, InvocationBuilder, InvocationResponseView,
     InvokerLocatorView, RemotingConnection, RemotingMessage, RemotingRecord, RpcArgument,
@@ -26,6 +26,11 @@ pub enum RpcError {
     Connection(ConnectionError),
     Wire(WireError),
     ServerClosed,
+    InvalidServerState,
+    VersionMismatch {
+        expected: ClientMageVersion,
+        actual: ClientMageVersion,
+    },
     SessionIdMismatch { expected: String, actual: String },
 }
 
@@ -35,6 +40,21 @@ impl fmt::Display for RpcError {
             Self::Connection(error) => write!(formatter, "{error}"),
             Self::Wire(error) => write!(formatter, "{error}"),
             Self::ServerClosed => formatter.write_str("XMage closed the RPC connection"),
+            Self::InvalidServerState => {
+                formatter.write_str("XMage returned a missing or invalid ServerState")
+            }
+            Self::VersionMismatch { expected, actual } => write!(
+                formatter,
+                "XMage version mismatch: client {}.{}.{}-{}, server {}.{}.{}-{}",
+                expected.major,
+                expected.minor,
+                expected.release,
+                expected.release_info,
+                actual.major,
+                actual.minor,
+                actual.release,
+                actual.release_info
+            ),
             Self::SessionIdMismatch { expected, actual } => write!(
                 formatter,
                 "XMage response belongs to session {actual}, expected {expected}"
@@ -91,6 +111,13 @@ impl RpcResponse {
     pub fn result_boolean(&self) -> Option<bool> {
         let node = self.result()?;
         boxed_java_boolean(&self.graph, node)
+    }
+
+    /// Decode the scalar ServerState view while retaining this response's
+    /// complete graph for richer metadata such as GameTypeView lists.
+    pub fn server_state(&self) -> Option<ServerStateView> {
+        let node = self.result()?;
+        decode_server_state(&self.graph, node)
     }
 
     /// Read JBoss's negotiated clientLeasePeriod from the nested response
@@ -299,6 +326,163 @@ impl ClientMageVersion {
     }
 }
 
+impl ClientMageVersion {
+    /// Mirrors MageVersion.compareTo from the pinned server: numeric release
+    /// fields and the strict release qualifier must match; buildTime is ignored.
+    pub fn is_compatible_with(&self, server: &Self) -> bool {
+        self.major == server.major
+            && self.minor == server.minor
+            && self.release == server.release
+            && self.release_info == server.release_info
+    }
+}
+
+/// Typed scalar portion of mage.interfaces.ServerState. The complex Java
+/// collection values remain NodeIds into the associated RpcResponse.graph,
+/// avoiding DTO copies and preserving all unrecognized server metadata.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ServerStateView {
+    pub cards_content_version: i64,
+    pub expansions_content_version: i64,
+    pub test_mode: bool,
+    pub deck_types: Vec<String>,
+    pub draft_cubes: Vec<String>,
+    pub game_types: Option<NodeId>,
+    pub player_types: Option<NodeId>,
+    pub tournament_types: Option<NodeId>,
+    pub version: ClientMageVersion,
+}
+
+fn object_field<'a>(
+    graph: &'a ObjectGraph,
+    node: NodeId,
+    class_name: &str,
+    field_name: &str,
+) -> Option<&'a FieldValue> {
+    let ValueNode::Object { class_data } = graph.node(node)? else {
+        return None;
+    };
+    for data in class_data.iter().rev() {
+        let descriptor = graph.class(data.class)?;
+        if descriptor.name != class_name {
+            continue;
+        }
+        let index = descriptor.fields.iter().position(|field| field.name == field_name)?;
+        return data.fields.get(index);
+    }
+    None
+}
+
+fn reference_field(
+    graph: &ObjectGraph,
+    node: NodeId,
+    class_name: &str,
+    field_name: &str,
+) -> Option<NodeId> {
+    match object_field(graph, node, class_name, field_name)? {
+        FieldValue::Reference(value) => *value,
+        FieldValue::Primitive(_) => None,
+    }
+}
+
+fn primitive_long(
+    graph: &ObjectGraph,
+    node: NodeId,
+    class_name: &str,
+    field_name: &str,
+) -> Option<i64> {
+    match object_field(graph, node, class_name, field_name)? {
+        FieldValue::Primitive(PrimitiveValue::Long(value)) => Some(*value),
+        _ => None,
+    }
+}
+
+fn primitive_bool(
+    graph: &ObjectGraph,
+    node: NodeId,
+    class_name: &str,
+    field_name: &str,
+) -> Option<bool> {
+    match object_field(graph, node, class_name, field_name)? {
+        FieldValue::Primitive(PrimitiveValue::Boolean(value)) => Some(*value),
+        _ => None,
+    }
+}
+
+fn primitive_int(
+    graph: &ObjectGraph,
+    node: NodeId,
+    class_name: &str,
+    field_name: &str,
+) -> Option<i32> {
+    match object_field(graph, node, class_name, field_name)? {
+        FieldValue::Primitive(PrimitiveValue::Int(value)) => Some(*value),
+        _ => None,
+    }
+}
+
+fn string_field(
+    graph: &ObjectGraph,
+    node: NodeId,
+    class_name: &str,
+    field_name: &str,
+) -> Option<String> {
+    let value_node = reference_field(graph, node, class_name, field_name)?;
+    match graph.node(value_node)? {
+        ValueNode::String(value) => value.try_to_string(),
+        _ => None,
+    }
+}
+
+fn string_array(graph: &ObjectGraph, node: NodeId) -> Option<Vec<String>> {
+    let ValueNode::Array {
+        elements: ArrayElements::References(values),
+        ..
+    } = graph.node(node)?
+    else {
+        return None;
+    };
+    values
+        .iter()
+        .map(|value| {
+            let node = (*value)?;
+            match graph.node(node)? {
+                ValueNode::String(value) => value.try_to_string(),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+fn decode_mage_version(graph: &ObjectGraph, node: NodeId) -> Option<ClientMageVersion> {
+    const CLASS: &str = "mage.utils.MageVersion";
+    Some(ClientMageVersion {
+        major: primitive_int(graph, node, CLASS, "major")?,
+        minor: primitive_int(graph, node, CLASS, "minor")?,
+        release: primitive_int(graph, node, CLASS, "release")?,
+        build_time: string_field(graph, node, CLASS, "buildTime")?,
+        release_info: string_field(graph, node, CLASS, "releaseInfo")?,
+    })
+}
+
+fn decode_server_state(graph: &ObjectGraph, node: NodeId) -> Option<ServerStateView> {
+    const CLASS: &str = "mage.interfaces.ServerState";
+    let deck_types_node = reference_field(graph, node, CLASS, "deckTypes")?;
+    let draft_cubes_node = reference_field(graph, node, CLASS, "draftCubes")?;
+    let version_node = reference_field(graph, node, CLASS, "version")?;
+    Some(ServerStateView {
+        cards_content_version: primitive_long(graph, node, CLASS, "cardsContentVersion")?,
+        expansions_content_version: primitive_long(graph, node, CLASS, "expansionsContentVersion")?,
+        test_mode: primitive_bool(graph, node, CLASS, "testMode")?,
+        deck_types: string_array(graph, deck_types_node)?,
+        draft_cubes: string_array(graph, draft_cubes_node)?,
+        game_types: reference_field(graph, node, CLASS, "gameTypes") ,
+        player_types: reference_field(graph, node, CLASS, "playerTypes"),
+        tournament_types: reference_field(graph, node, CLASS, "tournamentTypes"),
+        version: decode_mage_version(graph, version_node)?,
+    })
+}
+
 /// One primary MageServer request/response socket.
 ///
 /// All calls require a mutable borrow, guaranteeing that only one RPC is in
@@ -416,6 +600,31 @@ impl MageServerRpcSession {
             }),
         ];
         self.call_with_builder(builder, "connectUser", &parameters)
+    }
+
+    /// Fetch the server's compatibility and lobby metadata after connectUser.
+    /// Complex list DTOs remain available in the returned response graph; the
+    /// typed view decodes version/content flags and string arrays.
+    pub fn get_server_state(&mut self) -> Result<(RpcResponse, ServerStateView), RpcError> {
+        let response = self.call("getServerState", &[])?;
+        let state = response.server_state().ok_or(RpcError::InvalidServerState)?;
+        Ok((response, state))
+    }
+
+    /// Fetch ServerState and enforce the same release comparison used by the
+    /// stock MageVersion.compareTo implementation.
+    pub fn get_compatible_server_state(
+        &mut self,
+        client_version: &ClientMageVersion,
+    ) -> Result<(RpcResponse, ServerStateView), RpcError> {
+        let (response, state) = self.get_server_state()?;
+        if !client_version.is_compatible_with(&state.version) {
+            return Err(RpcError::VersionMismatch {
+                expected: client_version.clone(),
+                actual: state.version.clone(),
+            });
+        }
+        Ok((response, state))
     }
 
     /// Invoke a JBoss internal method such as getSecondaryInvokerLocator or
