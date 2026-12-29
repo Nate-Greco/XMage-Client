@@ -262,7 +262,7 @@ impl WriterState {
 /// Count bytes in Java modified UTF-8 without materializing the encoding.
 /// NUL is two bytes (C0 80); supplementary Unicode characters are already
 /// represented as two UTF-16 surrogate units and therefore use six bytes.
-fn modified_utf8_len(units: impl Iterator<Item = u16>) -> Result<usize, JavaSerError> {
+fn modified_utf8_len(mut units: impl Iterator<Item = u16>) -> Result<usize, JavaSerError> {
     units.try_fold(0usize, |length, unit| {
         let width = match unit {
             0 => 2,
