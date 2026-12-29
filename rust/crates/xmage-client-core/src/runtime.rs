@@ -19,8 +19,7 @@ use xmage_jboss_remoting::{BisocketError, ConnectionError, InvocationBuilder, Rp
 
 use crate::callback_decode::{CallbackReceiveError, DecodedClientCallback};
 use crate::callback_dispatch::{
-    CallbackDispatchError, CallbackDispatchErrorKind, CallbackDispatchResult, CallbackGapResult,
-    CallbackPollError,
+    CallbackDispatchError, CallbackDispatchResult, CallbackGapResult, CallbackPollError,
 };
 use crate::callback_order::ReorderError;
 use crate::callback_transport::{
@@ -1144,23 +1143,6 @@ fn refresh_gap_deadline(
     }
 }
 
-fn refresh_gap_deadline(
-    pending_callbacks: usize,
-    expected_message_id: i64,
-    timeout: Duration,
-    now: Instant,
-    tracked_expected: &mut Option<i64>,
-    deadline: &mut Option<Instant>,
-) {
-    if pending_callbacks == 0 {
-        *tracked_expected = None;
-        *deadline = None;
-    } else if *tracked_expected != Some(expected_message_id) || deadline.is_none() {
-        *tracked_expected = Some(expected_message_id);
-        *deadline = Some(now.checked_add(timeout).unwrap_or(now));
-    }
-}
-
 fn callback_error_is_backpressure(error: &CallbackTransportError) -> bool {
     matches!(
         error,
@@ -1235,6 +1217,7 @@ mod tests {
     use xmage_java_ser::ObjectGraph;
 
     use crate::callback::CallbackEnvelope;
+    use crate::callback_dispatch::CallbackDispatchErrorKind;
 
     fn test_callback(message_id: i32) -> DecodedClientCallback {
         DecodedClientCallback {
