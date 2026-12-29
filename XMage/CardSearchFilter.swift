@@ -269,22 +269,22 @@ enum CommanderDeckValidator {
         )
 
         if !hasUnsupportedCommanderRule {
-        for entries in groupedCards.values {
-            guard let first = entries.first else {
-                continue
-            }
+            for entries in groupedCards.values {
+                guard let first = entries.first else {
+                    continue
+                }
 
-            let quantity = entries.reduce(0) { $0 + $1.quantity }
-            guard quantity > 1,
-                  !isBasicLand(first.typeLine),
-                  !allowsAnyNumberOfCopies(first.rulesText) else {
-                continue
-            }
+                let quantity = entries.reduce(0) { $0 + $1.quantity }
+                guard quantity > 1,
+                      !isBasicLand(first.typeLine),
+                      !allowsAnyNumberOfCopies(first.rulesText) else {
+                    continue
+                }
 
-            issues.append(
-                "\(first.name): \(quantity) copies, but Commander is singleton."
-            )
-        }
+                issues.append(
+                    "\(first.name): \(quantity) copies, but Commander is singleton."
+                )
+            }
         }
 
         if !hasUnsupportedCommanderRule
