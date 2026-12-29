@@ -4,9 +4,10 @@ Status: isolated Rust workspace, bounded Java Serialization v5 graph reader/writ
 pinned schema extraction/validation/codegen, persistent TCP and Bisocket
 control/callback primitives, schema-driven JBoss invocation envelopes, an
 established-session MageServer RPC client, callback listener lifecycle and
-lossless decoding, bounded message-ordered callback dispatch, and negotiated
-JBoss ClientHolder lease renewal are implemented. Full login/authentication
-orchestration, caller-owned lease timer scheduling, reconnect, typed game/prompt
+lossless decoding, bounded message-ordered callback dispatch, negotiated
+JBoss ClientHolder lease renewal, and the stock user login RPC sequence
+(connectUser -> ServerState version gate -> connectSetUserData) are implemented.
+Admin login, caller-owned lease timer scheduling, reconnect, typed game/prompt
 models, Swift FFI and live-server interoperability remain planned.
 
 ## Runtime shape
@@ -132,10 +133,16 @@ CREATE_CALLBACK_SOCKET commands, and opens action-4 callback sockets. Callback
 sockets perform their own Java stream handshake, recognize standalone
 transport-ACK blocks, echo ACKs, and surface versioned callback records.
 
-This is still not a complete JBoss Remoting 2 client session. The connectUser
-RPC helper is implemented, but higher-level authentication/bootstrap
-orchestration is not yet integrated. MageServerRpcSession can register, open and remove the
-callback listener using the stock CALLBACK requests. receive_callback extracts
+This is still not a complete JBoss Remoting 2 client session. The
+login_user helper sequences the stock user flow on one serialized RPC session:
+connectUser, getServerState and strict MageVersion compatibility validation,
+then connectSetUserData with the typed UserData DTO. Successful results retain
+all three RPC responses and the ServerState graph backing its NodeIds; the
+preference-update Boolean is exposed without changing the stock client's
+login decision. Admin login and integration of authentication with callback
+bootstrap/recovery remain future work. MageServerRpcSession can register, open
+and remove the callback listener using the stock CALLBACK requests.
+receive_callback extracts
 the nested ClientCallback value, preserves its exact raw JBoss record, decodes
 plain or bounded GZIP-wrapped payloads, and sends the required InvocationResponse
 for non-oneway requests. CallbackDispatcher restores messageId order and bounds
