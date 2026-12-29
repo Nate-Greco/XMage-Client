@@ -188,6 +188,76 @@ pub struct TableClientMessageView {
 pub struct DraftClientMessageView {
     pub draft_pick_view: Option<NodeId>,
     pub draft_view: Option<NodeId>,
+    pub draft_pick_view_typed: Option<DraftPickView>,
+    pub draft_view_typed: Option<DraftView>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct DraftView {
+    pub booster_num: Option<i32>,
+    pub card_num: Option<i32>,
+    pub is_cube: Option<bool>,
+    pub players: Option<Vec<Option<String>>>,
+    pub set_codes: Option<Vec<Option<String>>>,
+    pub set_names: Option<Vec<Option<String>>>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct DraftPickView {
+    pub picking: Option<bool>,
+    pub timeout: Option<i32>,
+    pub booster: Option<NodeId>,
+    pub pick_suggests: Option<NodeId>,
+    pub picks: Option<NodeId>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct PlayerView {
+    pub buffer_time_left: Option<i32>,
+    pub controlled: Option<bool>,
+    pub hand_count: Option<i32>,
+    pub has_left: Option<bool>,
+    pub has_priority: Option<bool>,
+    pub initiative: Option<bool>,
+    pub is_active: Option<bool>,
+    pub is_human: Option<bool>,
+    pub library_count: Option<i32>,
+    pub life: Option<i32>,
+    pub monarch: Option<bool>,
+    pub passed_all_turns: Option<bool>,
+    pub passed_turn: Option<bool>,
+    pub passed_until_end_of_turn: Option<bool>,
+    pub passed_until_end_step_before_my_turn: Option<bool>,
+    pub passed_until_next_main: Option<bool>,
+    pub passed_until_stack_resolved: Option<bool>,
+    pub priority_time_left_secs: Option<i32>,
+    pub priority_time_saved_time_ms: Option<i64>,
+    pub states_saved_size: Option<i32>,
+    pub timer_active: Option<bool>,
+    pub wins: Option<i32>,
+    pub wins_needed: Option<i32>,
+    pub name: Option<String>,
+    pub player_id: Option<NodeId>,
+    pub attachments: Option<NodeId>,
+    pub battlefield: Option<NodeId>,
+    pub command_list: Option<NodeId>,
+    pub counters: Option<NodeId>,
+    pub designation_names: Option<NodeId>,
+    pub exile: Option<NodeId>,
+    pub graveyard: Option<NodeId>,
+    pub helper_cards: Option<NodeId>,
+    pub mana_pool: Option<NodeId>,
+    pub sideboard: Option<NodeId>,
+    pub top_card: Option<NodeId>,
+    pub user_data: Option<NodeId>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct MultiAmountMessageView {
+    pub default_value: Option<i32>,
+    pub max: Option<i32>,
+    pub min: Option<i32>,
+    pub message: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -213,6 +283,7 @@ pub struct GameSnapshotView {
     pub opponent_hands: Option<NodeId>,
     pub phase: Option<String>,
     pub players: Option<NodeId>,
+    pub player_views: Option<Vec<Option<PlayerView>>>,
     pub priority_player_name: Option<String>,
     pub revealed: Option<NodeId>,
     pub stack: Option<NodeId>,
@@ -231,6 +302,7 @@ pub struct GameClientMessageView {
     pub game_view: Option<NodeId>,
     pub message: Option<String>,
     pub messages: Option<NodeId>,
+    pub multi_amount_messages: Option<Vec<Option<MultiAmountMessageView>>>,
     pub options: Option<NodeId>,
     pub targets: Option<NodeId>,
 }
@@ -510,10 +582,157 @@ fn project_draft_message(graph: &ObjectGraph, node: NodeId) -> Option<DraftClien
     if class_name(graph, node).as_deref() != Some(CLASS) {
         return None;
     }
+    let draft_pick_view = reference_field(graph, node, CLASS, "draftPickView");
+    let draft_view = reference_field(graph, node, CLASS, "draftView");
     Some(DraftClientMessageView {
-        draft_pick_view: reference_field(graph, node, CLASS, "draftPickView"),
-        draft_view: reference_field(graph, node, CLASS, "draftView"),
+        draft_pick_view,
+        draft_view,
+        draft_pick_view_typed: draft_pick_view
+            .and_then(|node| project_draft_pick_view(graph, node)),
+        draft_view_typed: draft_view.and_then(|node| project_draft_view(graph, node)),
     })
+}
+
+fn project_draft_view(graph: &ObjectGraph, node: NodeId) -> Option<DraftView> {
+    const CLASS: &str = "mage.view.DraftView";
+    if class_name(graph, node).as_deref() != Some(CLASS) {
+        return None;
+    }
+    Some(DraftView {
+        booster_num: int_field(graph, node, CLASS, "boosterNum"),
+        card_num: int_field(graph, node, CLASS, "cardNum"),
+        is_cube: bool_field(graph, node, CLASS, "isCube"),
+        players: reference_field(graph, node, CLASS, "players")
+            .and_then(|players| project_string_list(graph, players)),
+        set_codes: reference_field(graph, node, CLASS, "setCodes")
+            .and_then(|codes| project_string_list(graph, codes)),
+        set_names: reference_field(graph, node, CLASS, "setNames")
+            .and_then(|names| project_string_list(graph, names)),
+    })
+}
+
+fn project_draft_pick_view(graph: &ObjectGraph, node: NodeId) -> Option<DraftPickView> {
+    const CLASS: &str = "mage.view.DraftPickView";
+    if class_name(graph, node).as_deref() != Some(CLASS) {
+        return None;
+    }
+    Some(DraftPickView {
+        picking: bool_field(graph, node, CLASS, "picking"),
+        timeout: int_field(graph, node, CLASS, "timeout"),
+        booster: reference_field(graph, node, CLASS, "booster"),
+        pick_suggests: reference_field(graph, node, CLASS, "pickSuggests"),
+        picks: reference_field(graph, node, CLASS, "picks"),
+    })
+}
+
+fn project_player_view(graph: &ObjectGraph, node: NodeId) -> Option<PlayerView> {
+    const CLASS: &str = "mage.view.PlayerView";
+    if class_name(graph, node).as_deref() != Some(CLASS) {
+        return None;
+    }
+    Some(PlayerView {
+        buffer_time_left: int_field(graph, node, CLASS, "bufferTimeLeft"),
+        controlled: bool_field(graph, node, CLASS, "controlled"),
+        hand_count: int_field(graph, node, CLASS, "handCount"),
+        has_left: bool_field(graph, node, CLASS, "hasLeft"),
+        has_priority: bool_field(graph, node, CLASS, "hasPriority"),
+        initiative: bool_field(graph, node, CLASS, "initiative"),
+        is_active: bool_field(graph, node, CLASS, "isActive"),
+        is_human: bool_field(graph, node, CLASS, "isHuman"),
+        library_count: int_field(graph, node, CLASS, "libraryCount"),
+        life: int_field(graph, node, CLASS, "life"),
+        monarch: bool_field(graph, node, CLASS, "monarch"),
+        passed_all_turns: bool_field(graph, node, CLASS, "passedAllTurns"),
+        passed_turn: bool_field(graph, node, CLASS, "passedTurn"),
+        passed_until_end_of_turn: bool_field(graph, node, CLASS, "passedUntilEndOfTurn"),
+        passed_until_end_step_before_my_turn: bool_field(
+            graph,
+            node,
+            CLASS,
+            "passedUntilEndStepBeforeMyTurn",
+        ),
+        passed_until_next_main: bool_field(graph, node, CLASS, "passedUntilNextMain"),
+        passed_until_stack_resolved: bool_field(graph, node, CLASS, "passedUntilStackResolved"),
+        priority_time_left_secs: int_field(graph, node, CLASS, "priorityTimeLeftSecs"),
+        priority_time_saved_time_ms: long_field(graph, node, CLASS, "priorityTimeSavedTimeMs"),
+        states_saved_size: int_field(graph, node, CLASS, "statesSavedSize"),
+        timer_active: bool_field(graph, node, CLASS, "timerActive"),
+        wins: int_field(graph, node, CLASS, "wins"),
+        wins_needed: int_field(graph, node, CLASS, "winsNeeded"),
+        name: string_field(graph, node, CLASS, "name"),
+        player_id: reference_field(graph, node, CLASS, "playerId"),
+        attachments: reference_field(graph, node, CLASS, "attachments"),
+        battlefield: reference_field(graph, node, CLASS, "battlefield"),
+        command_list: reference_field(graph, node, CLASS, "commandList"),
+        counters: reference_field(graph, node, CLASS, "counters"),
+        designation_names: reference_field(graph, node, CLASS, "designationNames"),
+        exile: reference_field(graph, node, CLASS, "exile"),
+        graveyard: reference_field(graph, node, CLASS, "graveyard"),
+        helper_cards: reference_field(graph, node, CLASS, "helperCards"),
+        mana_pool: reference_field(graph, node, CLASS, "manaPool"),
+        sideboard: reference_field(graph, node, CLASS, "sideboard"),
+        top_card: reference_field(graph, node, CLASS, "topCard"),
+        user_data: reference_field(graph, node, CLASS, "userData"),
+    })
+}
+
+fn project_multi_amount_message(
+    graph: &ObjectGraph,
+    node: NodeId,
+) -> Option<MultiAmountMessageView> {
+    const CLASS: &str = "mage.util.MultiAmountMessage";
+    if class_name(graph, node).as_deref() != Some(CLASS) {
+        return None;
+    }
+    Some(MultiAmountMessageView {
+        default_value: int_field(graph, node, CLASS, "defaultValue"),
+        max: int_field(graph, node, CLASS, "max"),
+        min: int_field(graph, node, CLASS, "min"),
+        message: string_field(graph, node, CLASS, "message"),
+    })
+}
+
+fn project_collection<T>(
+    graph: &ObjectGraph,
+    node: NodeId,
+    project: impl Fn(&ObjectGraph, NodeId) -> Option<T>,
+) -> Option<Vec<Option<T>>> {
+    collection_nodes(graph, node)?
+        .into_iter()
+        .map(|item| match item {
+            None => Some(None),
+            Some(node) => project(graph, node).map(Some),
+        })
+        .collect()
+}
+
+fn collection_nodes(graph: &ObjectGraph, node: NodeId) -> Option<Vec<Option<NodeId>>> {
+    match graph.node(node)? {
+        ValueNode::Array {
+            elements: ArrayElements::References(values),
+            ..
+        } => Some(values.clone()),
+        ValueNode::Object { class_data } => {
+            let data = class_data.iter().find(|data| {
+                graph.class(data.class).is_some_and(|descriptor| {
+                    matches!(
+                        descriptor.name.as_str(),
+                        "java.util.ArrayList" | "java.util.LinkedList" | "java.util.Vector"
+                    )
+                })
+            })?;
+            let mut values = Vec::new();
+            for item in &data.custom_data {
+                match item {
+                    CustomData::Value(value) => values.push(Some(*value)),
+                    CustomData::Null => values.push(None),
+                    CustomData::Block(_) => {}
+                }
+            }
+            Some(values)
+        }
+        _ => None,
+    }
 }
 
 fn project_game_snapshot(graph: &ObjectGraph, node: NodeId) -> Option<GameSnapshotView> {
@@ -543,6 +762,8 @@ fn project_game_snapshot(graph: &ObjectGraph, node: NodeId) -> Option<GameSnapsh
         opponent_hands: reference_field(graph, node, CLASS, "opponentHands"),
         phase: enum_field(graph, node, CLASS, "phase"),
         players: reference_field(graph, node, CLASS, "players"),
+        player_views: reference_field(graph, node, CLASS, "players")
+            .and_then(|players| project_collection(graph, players, project_player_view)),
         priority_player_name: string_field(graph, node, CLASS, "priorityPlayerName"),
         revealed: reference_field(graph, node, CLASS, "revealed"),
         stack: reference_field(graph, node, CLASS, "stack"),
@@ -566,6 +787,9 @@ fn project_game_message(graph: &ObjectGraph, node: NodeId) -> Option<GameClientM
         game_view: reference_field(graph, node, CLASS, "gameView"),
         message: string_field(graph, node, CLASS, "message"),
         messages: reference_field(graph, node, CLASS, "messages"),
+        multi_amount_messages: reference_field(graph, node, CLASS, "messages").and_then(
+            |messages| project_collection(graph, messages, project_multi_amount_message),
+        ),
         options: reference_field(graph, node, CLASS, "options"),
         targets: reference_field(graph, node, CLASS, "targets"),
     })
@@ -630,42 +854,11 @@ fn project_game_end(graph: &ObjectGraph, node: NodeId) -> Option<GameEndView> {
 }
 
 fn project_string_list(graph: &ObjectGraph, node: NodeId) -> Option<Vec<Option<String>>> {
-    let nodes = match graph.node(node)? {
-        ValueNode::Array {
-            elements: ArrayElements::References(values),
-            ..
-        } => values.clone(),
-        ValueNode::Object { class_data } => {
-            let data = class_data.iter().find(|data| {
-                graph.class(data.class).is_some_and(|descriptor| {
-                    matches!(
-                        descriptor.name.as_str(),
-                        "java.util.ArrayList" | "java.util.LinkedList" | "java.util.Vector"
-                    )
-                })
-            })?;
-            let mut values = Vec::new();
-            for item in &data.custom_data {
-                match item {
-                    CustomData::Value(value) => values.push(Some(*value)),
-                    CustomData::Null => values.push(None),
-                    CustomData::Block(_) => {}
-                }
-            }
-            values
-        }
-        _ => return None,
-    };
-    nodes
+    collection_nodes(graph, node)?
         .into_iter()
-        .map(|value| {
-            let Some(node) = value else {
-                return Some(None);
-            };
-            match graph.node(node)? {
-                ValueNode::String(value) => value.try_to_string().map(Some),
-                _ => None,
-            }
+        .map(|item| match item {
+            None => Some(None),
+            Some(node) => string_node(graph, node).map(Some),
         })
         .collect()
 }
@@ -776,6 +969,18 @@ fn bool_field(
 ) -> Option<bool> {
     match field_value(graph, node, expected_class, field_name)? {
         FieldValue::Primitive(PrimitiveValue::Boolean(value)) => Some(*value),
+        _ => None,
+    }
+}
+
+fn long_field(
+    graph: &ObjectGraph,
+    node: NodeId,
+    expected_class: &str,
+    field_name: &str,
+) -> Option<i64> {
+    match field_value(graph, node, expected_class, field_name)? {
+        FieldValue::Primitive(PrimitiveValue::Long(value)) => Some(*value),
         _ => None,
     }
 }
