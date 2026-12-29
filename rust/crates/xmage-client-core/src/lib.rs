@@ -8,6 +8,7 @@ pub mod callback;
 pub mod callback_decode;
 pub mod callback_dispatch;
 pub mod callback_order;
+pub mod events;
 pub mod callback_transport;
 pub mod runtime;
 pub mod session;
@@ -30,6 +31,12 @@ pub use runtime::{
     LeaseRenewalEvent, RpcCallHandle, RuntimeRpcFailureClass, SessionRuntime, SessionRuntimeConfig,
     SessionRuntimeError, SessionRuntimeLifecycle, SessionRuntimePoll, SessionRuntimeShutdownError,
     SessionRuntimeShutdownIssue, SessionRuntimeStartError, classify_rpc_failure,
+};
+pub use events::{
+    AbilityPickerView, ChatMessageView, ClientEvent, ClientEventKind, ClientLocalEventKind,
+    DraftClientMessageView, GameClientMessageView, GameEndView, GameSnapshotView,
+    MessageEventKind, PromptEventKind, TableChangeEventKind, TableClientMessageView,
+    TypedCallbackPayload, UpdateEventKind, UserRequestMessageView, classify_callback,
 };
 pub use xmage_java_ser as java_serialization;
 pub use xmage_jboss_remoting as jboss_remoting;
