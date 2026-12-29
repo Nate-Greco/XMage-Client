@@ -174,10 +174,11 @@ impl<T> CallbackReorderBuffer<T> {
                 });
             }
 
-            if retained_bytes > self
-                .limits
-                .max_pending_bytes
-                .saturating_sub(self.pending_bytes)
+            if retained_bytes
+                > self
+                    .limits
+                    .max_pending_bytes
+                    .saturating_sub(self.pending_bytes)
             {
                 return Err(OfferError {
                     kind: ReorderError::ByteBudgetExceeded {
