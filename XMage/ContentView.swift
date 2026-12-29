@@ -1853,8 +1853,7 @@ struct DeckBuilderView: View {
           } message: {
             Text(fileError ?? "An unknown error occurred.")
           }
-          .alert(
-            "Import Completed with Errors",
+          .sheet(
             isPresented: Binding(
               get: { importErrorReport != nil },
               set: {
@@ -1864,11 +1863,24 @@ struct DeckBuilderView: View {
               }
             )
           ) {
-            Button("OK") {
-              importErrorReport = nil
+            NavigationStack {
+              ScrollView {
+                Text(importErrorReport ?? "")
+                  .font(.system(.body, design: .monospaced))
+                  .frame(maxWidth: .infinity, alignment: .leading)
+                  .textSelection(.enabled)
+                  .padding()
+              }
+              .navigationTitle("Import Report")
+              .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                  Button("Done") {
+                    importErrorReport = nil
+                  }
+                }
+              }
             }
-          } message: {
-            Text(importErrorReport ?? "")
+            .frame(minWidth: 520, minHeight: 420)
           }
       }
       .task(id: legalityTaskKey) {
@@ -1879,14 +1891,21 @@ struct DeckBuilderView: View {
   // MARK: Main Content Layout
 
   private var mainContent: some View {
-    HStack(alignment:.top,spacing:16) {
-     VStack(alignment:.leading,spacing:16) {
-      titleView
-      fileControls
-      selectedSection.frame(maxWidth:.infinity,maxHeight:.infinity)
-     }.frame(minWidth:650,maxWidth:.infinity,maxHeight:.infinity)
-     formatPanel.frame(width:285).frame(maxHeight:.infinity)
-    }.padding(20)
+    HStack(alignment: .top, spacing: 16) {
+      VStack(alignment: .leading, spacing: 16) {
+        titleView
+        fileControls
+        selectedSection
+          .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+      }
+      .frame(minWidth: 0, idealWidth: 650, maxWidth: .infinity, maxHeight: .infinity)
+
+      formatPanel
+        .frame(width: 285)
+        .frame(minHeight: 0, maxHeight: .infinity)
+    }
+    .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+    .padding(20)
   }
 
     // MARK: Header
@@ -2047,11 +2066,14 @@ struct DeckBuilderView: View {
           .frame(maxWidth: .infinity, alignment: .topLeading)
           .padding(.bottom, 4)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
+        .scrollIndicators(.visible)
       }
     }
     .frame(
+      minWidth: 0,
       maxWidth: .infinity,
+      minHeight: 0,
       maxHeight: .infinity,
       alignment: .topLeading
     )
@@ -2332,19 +2354,25 @@ struct DeckBuilderView: View {
         .foregroundStyle(.secondary)
 
       ScrollView {
-
         VStack(spacing: 4) {
-
           ForEach(MTGFormatOption.allCases) { format in
             formatRow(format)
           }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
       }
-      .frame(maxHeight: .infinity)
+      .frame(minHeight: 100, maxHeight: .infinity)
+      .scrollIndicators(.visible)
 
       Divider()
 
-      legalityDetails
+      ScrollView {
+        legalityDetails
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.trailing, 4)
+      }
+      .frame(minHeight: 0, maxHeight: .infinity)
+      .scrollIndicators(.visible)
     }
     .padding(14)
     .background(Color.gray.opacity(0.07))
@@ -2669,6 +2697,7 @@ struct DeckBuilderView: View {
   ) async {
 
     var importedCards: [SelectedCard] = []
+    var importedCardIndices: [String: Int] = [:]
     var errors: [String] = []
 
     var cardLookup: [String: Card] = [:]
@@ -2756,17 +2785,11 @@ struct DeckBuilderView: View {
       let displaySet = matchedPrinting?.setCode ?? setCode
       let displayNumber = matchedPrinting?.cardNumber ?? cardNumber ?? "1"
 
-      if let existingIndex = importedCards.firstIndex(
-        where: {
-          $0.card.id == matchingCard.id
-            && $0.fileReference == rawReference
-        }
-      ) {
+      let importKey = "\(matchingCard.id)|\(rawReference)"
 
+      if let existingIndex = importedCardIndices[importKey] {
         importedCards[existingIndex].quantity += quantity
-
       } else {
-
         let selectedCard = SelectedCard(
           card: matchingCard,
           quantity: quantity,
@@ -2775,6 +2798,7 @@ struct DeckBuilderView: View {
           fileReference: rawReference
         )
 
+        importedCardIndices[importKey] = importedCards.count
         importedCards.append(selectedCard)
       }
     }
