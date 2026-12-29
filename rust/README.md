@@ -12,7 +12,7 @@ typed callbacks and game-state events. Swift owns presentation and user input.
 |---|---|
 | xmage-protocol | Version-pinned callback catalog, Java DTO schema and protocol constants |
 | xmage-java-ser | Arena object graph, bounded Java Serialization v5 reader/writer, identity and cycle preservation |
-| xmage-jboss-remoting | Version/reset/closing record codec and persistent TCP socket; Bisocket control/callback channels, pools and leases planned |
+| xmage-jboss-remoting | Persistent TCP socket, Bisocket control/callback sockets, record framing and transport ACKs; RPC pools and leases planned |
 | xmage-client-core | Callback envelopes and bounded callback ordering; session/RPC APIs planned |
 | xmage-ffi | Planned: narrow Swift boundary; no UI or protocol logic |
 
@@ -30,11 +30,13 @@ primitive wrappers, modified UTF-8, arrays, collections, maps, enums, UUIDs,
 inheritance, shared references and cycles. Unsupported stream forms (including
 TC_EXCEPTION and legacy non-block Externalizable) remain explicit gaps.
 
-The JBoss crate implements versioned record framing and a persistent TCP
-connection with Java ObjectStream header handshake, bounded buffering, split/
-coalesced record handling and loopback tests. It is not yet a full Bisocket
-session: control/callback sockets, request pools and lease pings remain
-outstanding. The pinned 1.4.64-V1 schema is checked in and validated: 161
+The JBoss crate implements versioned record framing, a persistent primary TCP
+connection, the raw Bisocket control socket, callback socket identification,
+Java ObjectStream handshakes and transport-ACK exchange. Loopback tests cover
+control PING/CREATE_CALLBACK_SOCKET commands, callback ACKs, split/coalesced
+records and closing markers. It is not yet a full session: login/RPC invocation,
+connection pools, session leases, reconnect and live-server callback delivery
+remain outstanding. The pinned 1.4.64-V1 schema is checked in and validated: 161
 serializable classes, 70 MageServer methods, 43 callback entries, and zero
 extraction errors. The Rust code generator emits static descriptor tables and
 CI compiles those tables as a standalone library. Typed game/prompt models,
