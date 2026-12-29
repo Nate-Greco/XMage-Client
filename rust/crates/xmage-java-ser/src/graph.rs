@@ -46,7 +46,7 @@ pub enum FieldValue {
     Reference(Option<NodeId>),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CustomData {
     /// Bytes emitted through ObjectOutputStream block-data mode.
     Block(Vec<u8>),
