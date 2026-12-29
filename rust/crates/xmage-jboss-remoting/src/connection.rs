@@ -315,8 +315,7 @@ mod tests {
 
             let mut received_request = vec![0u8; request_body.len()];
             server.read_exact(&mut received_request).unwrap();
-            let request_record =
-                decode_next_remoting_record(&received_request, limits()).unwrap();
+            let request_record = decode_next_remoting_record(&received_request, limits()).unwrap();
             assert!(matches!(
                 request_record,
                 RemotingRecord::Message { version: 22, .. }
