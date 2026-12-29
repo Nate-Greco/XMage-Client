@@ -2332,6 +2332,8 @@ struct DeckBuilderView: View {
   @State private var fileError: String?
   @State private var importErrorReport: String?
   @State private var deckDisplayMode: DeckCardDisplayMode = .text
+  @State private var hoveredPreviewCard: SelectedCard?
+  @State private var cardOptionsPopoverID: UUID?
 
   // MARK: Legality State
 
@@ -2758,18 +2760,23 @@ struct DeckBuilderView: View {
         commanderZone
       }
 
-      ScrollView {
-        LazyVStack(alignment: .leading, spacing: 14) {
-          deckZone(isSideboard: false)
+      HStack(alignment: .top, spacing: 12) {
+        ScrollView {
+          LazyVStack(alignment: .leading, spacing: 14) {
+            deckZone(isSideboard: false)
 
-          if sideboardTotal > 0 {
-            deckZone(isSideboard: true)
+            if sideboardTotal > 0 {
+              deckZone(isSideboard: true)
+            }
           }
+          .frame(maxWidth: .infinity, alignment: .topLeading)
+          .padding(.bottom, 4)
         }
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-        .padding(.bottom, 4)
+        .scrollIndicators(.visible)
+        .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+
+        cardHoverPreviewPanel
       }
-      .scrollIndicators(.visible)
       .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
     }
     .frame(
@@ -2779,6 +2786,45 @@ struct DeckBuilderView: View {
       maxHeight: .infinity,
       alignment: .topLeading
     )
+  }
+
+  private var cardHoverPreviewPanel: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text("Card Preview")
+        .font(.headline)
+        .frame(maxWidth: .infinity, alignment: .leading)
+
+      if let selectedCard = hoveredPreviewCard {
+        CardArtworkPreview(
+          card: selectedCard.card,
+          setCode: selectedCard.selectedSet,
+          cardNumber: selectedCard.selectedCardNumber,
+          imageURL: deckArtworkURL(for: selectedCard)
+        )
+      } else {
+        VStack(spacing: 12) {
+          Image(systemName: "rectangle.portrait")
+            .font(.system(size: 38))
+            .foregroundStyle(.tertiary)
+          Text("Hover over a card to preview its artwork here.")
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+        }
+        .frame(width: 260, height: 365)
+        .background(Color.gray.opacity(0.07))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .padding(12)
+      }
+    }
+    .padding(10)
+    .frame(width: 306, alignment: .topLeading)
+    .background(Color.gray.opacity(0.06))
+    .clipShape(RoundedRectangle(cornerRadius: 10))
+    .overlay {
+      RoundedRectangle(cornerRadius: 10)
+        .stroke(Color.gray.opacity(0.14), lineWidth: 1)
+    }
   }
 
   private var commanderZone: some View {
@@ -2862,11 +2908,25 @@ struct DeckBuilderView: View {
       RoundedRectangle(cornerRadius: 7)
         .stroke(Color.purple.opacity(0.3), lineWidth: 1)
     }
+    .onHover { hovering in
+      if hovering { hoveredPreviewCard = selectedCard }
+    }
   }
 
   private let deckImageColumns = [
     GridItem(.adaptive(minimum: 100, maximum: 145), spacing: 10)
   ]
+
+  private let stackCardWidth: CGFloat = 148
+  private let stackTitleStripHeight: CGFloat = 30
+
+  private var stackCardHeight: CGFloat {
+    stackCardWidth * 7.0 / 5.0
+  }
+
+  private var stackOverlapSpacing: CGFloat {
+    stackTitleStripHeight - stackCardHeight
+  }
 
   private func displayItems(for cards: [SelectedCard]) -> [DeckCardDisplayItem] {
     let grouped = Dictionary(
@@ -2906,20 +2966,23 @@ struct DeckBuilderView: View {
     .clipShape(RoundedRectangle(cornerRadius: 6))
   }
 
-  private func deckArtwork(for selectedCard: SelectedCard) -> some View {
-    let imageURL = CardArtworkResolver.imageURL(
+  private func deckArtworkURL(for selectedCard: SelectedCard) -> URL? {
+    CardArtworkResolver.imageURL(
       cardName: selectedCard.card.name,
       setCode: selectedCard.selectedSet,
       cardNumber: selectedCard.selectedCardNumber
     )
+  }
 
-    return Group {
-      if let imageURL, let image = NSImage(contentsOf: imageURL) {
+  private func deckArtwork(for selectedCard: SelectedCard) -> some View {
+    Group {
+      if let imageURL = deckArtworkURL(for: selectedCard),
+         let image = NSImage(contentsOf: imageURL) {
         Image(nsImage: image)
           .resizable()
           .interpolation(.high)
           .aspectRatio(contentMode: .fit)
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .frame(maxWidth: .infinity)
       } else {
         ZStack(alignment: .topLeading) {
           RoundedRectangle(cornerRadius: 7)
@@ -2936,74 +2999,70 @@ struct DeckBuilderView: View {
           }
           .padding(8)
         }
-        .aspectRatio(5.0 / 7.0, contentMode: .fit)
       }
     }
+    .aspectRatio(5.0 / 7.0, contentMode: .fit)
     .clipShape(RoundedRectangle(cornerRadius: 7))
+  }
+
+  private func cardQuantityBadge(_ quantity: Int) -> some View {
+    Text("×\(quantity)")
+      .font(.caption.weight(.bold).monospacedDigit())
+      .foregroundStyle(.white)
+      .padding(.horizontal, 7)
+      .padding(.vertical, 4)
+      .background(.black.opacity(0.82), in: Capsule())
+      .padding(6)
   }
 
   private func imageGridCard(_ item: DeckCardDisplayItem) -> some View {
-    ZStack(alignment: .bottomTrailing) {
+    ZStack(alignment: .topTrailing) {
       deckArtwork(for: item.selectedCard)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-      Text("×\(item.quantity)")
-        .font(.caption.weight(.bold).monospacedDigit())
-        .foregroundStyle(.white)
-        .padding(.horizontal, 7)
-        .padding(.vertical, 4)
-        .background(.black.opacity(0.78), in: Capsule())
-        .padding(6)
+      cardQuantityBadge(item.quantity)
     }
     .frame(maxWidth: .infinity)
-    .frame(height: 184)
+    .aspectRatio(5.0 / 7.0, contentMode: .fit)
     .clipShape(RoundedRectangle(cornerRadius: 7))
-    .accessibilityElement(children: .ignore)
-    .accessibilityLabel("\(item.selectedCard.card.name), quantity \(item.quantity)")
-  }
-
-  private func verticalCardStack(
-    for item: DeckCardDisplayItem,
-    copyLimit: Int?
-  ) -> some View {
-    let visibleCopies = copyLimit.map { min(item.quantity, $0) } ?? item.quantity
-    let cardWidth: CGFloat = 112
-    let cardHeight: CGFloat = 156
-    let titleStripHeight: CGFloat = 24
-
-    return VStack(alignment: .leading, spacing: 4) {
-      ZStack(alignment: .topLeading) {
-        ForEach(0..<max(0, visibleCopies), id: \.self) { index in
-          deckArtwork(for: item.selectedCard)
-            .frame(width: cardWidth, height: cardHeight)
-            .offset(y: CGFloat(index) * titleStripHeight)
-            .zIndex(Double(index))
-        }
-      }
-      .frame(
-        width: cardWidth,
-        height: CGFloat(max(1, visibleCopies)) * titleStripHeight,
-        alignment: .topLeading
-      )
-      .clipped()
-
-      if copyLimit != nil {
-        Text("×\(item.quantity)")
-          .font(.caption2.weight(.semibold).monospacedDigit())
-          .foregroundStyle(.secondary)
-      }
+    .contentShape(RoundedRectangle(cornerRadius: 7))
+    .onHover { hovering in
+      if hovering { hoveredPreviewCard = item.selectedCard }
     }
-    .frame(maxWidth: .infinity, alignment: .topLeading)
     .accessibilityElement(children: .ignore)
     .accessibilityLabel("\(item.selectedCard.card.name), quantity \(item.quantity)")
   }
 
+  // One face per distinct card name, with quantity shown on that face.
+  // Neighboring cards of the same type overlap vertically, exposing each
+  // title strip and quantity badge while keeping the final face complete.
   private func imageStackCard(_ item: DeckCardDisplayItem) -> some View {
-    verticalCardStack(for: item, copyLimit: 5)
+    ZStack(alignment: .topTrailing) {
+      deckArtwork(for: item.selectedCard)
+      cardQuantityBadge(item.quantity)
+    }
+    .frame(width: stackCardWidth)
+    .aspectRatio(5.0 / 7.0, contentMode: .fit)
+    .clipShape(RoundedRectangle(cornerRadius: 7))
+    .contentShape(RoundedRectangle(cornerRadius: 7))
+    .onHover { hovering in
+      if hovering { hoveredPreviewCard = item.selectedCard }
+    }
+    .zIndex(1)
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel("\(item.selectedCard.card.name), quantity \(item.quantity)")
   }
 
-  private func splitImageStackCard(_ item: DeckCardDisplayItem) -> some View {
-    verticalCardStack(for: item, copyLimit: nil)
+  // Split mode expands each grouped item back into its physical copies.
+  // Every card is shown at full size, without a quantity badge.
+  private func splitImageCard(_ item: DeckCardDisplayItem) -> some View {
+    deckArtwork(for: item.selectedCard)
+      .frame(maxWidth: .infinity)
+      .aspectRatio(5.0 / 7.0, contentMode: .fit)
+      .clipShape(RoundedRectangle(cornerRadius: 7))
+      .contentShape(RoundedRectangle(cornerRadius: 7))
+      .onHover { hovering in
+        if hovering { hoveredPreviewCard = item.selectedCard }
+      }
+      .accessibilityLabel(item.selectedCard.card.name)
   }
 
   private func textDeckZone(
@@ -3049,14 +3108,21 @@ struct DeckBuilderView: View {
         VStack(alignment: .leading, spacing: 8) {
           deckTypeHeader(group)
 
-          LazyVGrid(columns: deckImageColumns, alignment: .leading, spacing: 12) {
-            ForEach(displayItems(for: group.cards)) { item in
-              if splitCopies {
-                splitImageStackCard(item)
-              } else {
+          if splitCopies {
+            LazyVGrid(columns: deckImageColumns, alignment: .leading, spacing: 12) {
+              ForEach(displayItems(for: group.cards)) { item in
+                ForEach(0..<max(0, item.quantity), id: \.self) { _ in
+                  splitImageCard(item)
+                }
+              }
+            }
+          } else {
+            LazyVStack(alignment: .leading, spacing: stackOverlapSpacing) {
+              ForEach(displayItems(for: group.cards)) { item in
                 imageStackCard(item)
               }
             }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
           }
         }
       }
@@ -3148,15 +3214,9 @@ struct DeckBuilderView: View {
         .lineLimit(2)
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .modifier(
-          CardArtworkHoverModifier(
-            card: selectedCard.card,
-            printing: selectedCard.card.printings.first(where: {
-              $0.setCode == selectedCard.selectedSet
-                && $0.cardNumber == selectedCard.selectedCardNumber
-            })
-          )
-        )
+        .onHover { hovering in
+          if hovering { hoveredPreviewCard = selectedCard }
+        }
 
       HStack(spacing: 6) {
         removeButton(for: selectedCard)
@@ -3172,7 +3232,7 @@ struct DeckBuilderView: View {
         .buttonStyle(.plain)
         .disabled(selectedCard.isCommander)
 
-        cardOptionsMenu(for: selectedCard)
+        cardOptionsButton(for: selectedCard)
       }
       .fixedSize()
     }
@@ -3192,17 +3252,52 @@ struct DeckBuilderView: View {
     .clipShape(RoundedRectangle(cornerRadius: 8))
   }
 
-  private func cardOptionsMenu(
+  private func cardOptionsButton(
     for selectedCard: SelectedCard
   ) -> some View {
-    Menu {
-      Section("Printing: \(selectedCard.selectedSet) #\(selectedCard.selectedCardNumber)") {
+    let isPresented = Binding<Bool>(
+      get: { cardOptionsPopoverID == selectedCard.id },
+      set: { presented in
+        if presented {
+          cardOptionsPopoverID = selectedCard.id
+        } else if cardOptionsPopoverID == selectedCard.id {
+          cardOptionsPopoverID = nil
+        }
+      }
+    )
+
+    return Button {
+      cardOptionsPopoverID = selectedCard.id
+    } label: {
+      Image(systemName: "ellipsis")
+        .font(.system(size: 15, weight: .semibold))
+        .foregroundStyle(.secondary)
+        .frame(width: 28, height: 28)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .popover(isPresented: isPresented, arrowEdge: .trailing) {
+      cardOptionsPopover(for: selectedCard)
+    }
+    .help("More card options")
+    .accessibilityLabel("More options for \(selectedCard.card.name)")
+  }
+
+  private func cardOptionsPopover(
+    for selectedCard: SelectedCard
+  ) -> some View {
+    VStack(alignment: .leading, spacing: 11) {
+      Text("Card Options")
+        .font(.headline)
+
+      Menu {
         ForEach(selectedCard.card.printings) { printing in
           let isSelected = printing.setCode == selectedCard.selectedSet
             && printing.cardNumber == selectedCard.selectedCardNumber
 
           Button {
             changePrinting(for: selectedCard, to: printing)
+            cardOptionsPopoverID = nil
           } label: {
             Label(
               "\(printing.setCode) (#\(printing.cardNumber))",
@@ -3210,40 +3305,55 @@ struct DeckBuilderView: View {
             )
           }
         }
+      } label: {
+        HStack(spacing: 8) {
+          Image(systemName: "rectangle.portrait")
+          VStack(alignment: .leading, spacing: 2) {
+            Text("Set / Printing")
+              .font(.subheadline.weight(.medium))
+            Text("\(selectedCard.selectedSet) (#\(selectedCard.selectedCardNumber))")
+              .font(.caption)
+              .foregroundStyle(.secondary)
+          }
+          Spacer(minLength: 6)
+          Image(systemName: "chevron.down")
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
       }
+      .menuStyle(.borderedButton)
 
-      Section("Deck") {
+      Button {
+        moveCardToOtherSection(selectedCard)
+        cardOptionsPopoverID = nil
+      } label: {
+        Label(
+          selectedCard.isSideboard ? "Move to Main Deck" : "Move to Sideboard",
+          systemImage: "arrow.left.arrow.right"
+        )
+        .frame(maxWidth: .infinity, alignment: .leading)
+      }
+      .buttonStyle(.bordered)
+
+      if !selectedCard.isSideboard
+          && (model.selectedFormat == .commander || model.selectedFormat == .tinyLeaders) {
         Button {
-          moveCardToOtherSection(selectedCard)
+          moveCardToCommanderZone(selectedCard)
+          cardOptionsPopoverID = nil
         } label: {
           Label(
-            selectedCard.isSideboard ? "Move to Main Deck" : "Move to Sideboard",
-            systemImage: "arrow.left.arrow.right"
+            model.selectedFormat == .tinyLeaders ? "Move to Tiny Leader" : "Move to Commander",
+            systemImage: "crown"
           )
+          .frame(maxWidth: .infinity, alignment: .leading)
         }
-
-        if !selectedCard.isSideboard
-            && (model.selectedFormat == .commander || model.selectedFormat == .tinyLeaders) {
-          Button {
-            moveCardToCommanderZone(selectedCard)
-          } label: {
-            Label(
-              model.selectedFormat == .tinyLeaders ? "Move to Tiny Leader" : "Move to Commander",
-              systemImage: "crown"
-            )
-          }
-        }
+        .buttonStyle(.bordered)
       }
-    } label: {
-      Image(systemName: "chevron.down")
-        .font(.system(size: 13, weight: .semibold))
-        .foregroundStyle(.secondary)
-        .frame(width: 26, height: 28)
-        .contentShape(Rectangle())
     }
-    .menuStyle(.borderlessButton)
-    .help("More card options")
-    .accessibilityLabel("More options for \(selectedCard.card.name)")
+    .padding(14)
+    .frame(width: 270, alignment: .leading)
   }
 
   private func moveCardToOtherSection(_ selectedCard: SelectedCard) {
