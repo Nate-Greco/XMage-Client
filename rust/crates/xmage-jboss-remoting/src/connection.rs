@@ -51,6 +51,12 @@ impl std::fmt::Display for ConnectionError {
 
 impl std::error::Error for ConnectionError {}
 
+impl ConnectionError {
+    pub fn is_closed(&self) -> bool {
+        matches!(self, Self::Closed)
+    }
+}
+
 impl From<io::Error> for ConnectionError {
     fn from(error: io::Error) -> Self {
         if matches!(
@@ -290,9 +296,14 @@ mod tests {
     fn sends_and_receives_records_over_one_persistent_socket() {
         let (client, mut server) = pair();
         let (out_graph, out_items) = message("request");
+        let request = encode_stream(&out_graph, &out_items, limits()).unwrap();
+        let request_body = request[STREAM_HEADER.len()..].to_vec();
         let (in_graph, in_items) = message("response");
         let response = encode_stream(&in_graph, &in_items, limits()).unwrap();
         let response_body = response[STREAM_HEADER.len()..].to_vec();
+        let (second_graph, second_items) = message("second");
+        let second_response = encode_stream(&second_graph, &second_items, limits()).unwrap();
+        let second_body = second_response[STREAM_HEADER.len()..].to_vec();
 
         let server_thread = thread::spawn(move || {
             let mut client_header = [0u8; 4];
@@ -301,19 +312,22 @@ mod tests {
             server.write_all(&STREAM_HEADER).unwrap();
             server.flush().unwrap();
 
-            let mut request_header = [0u8; 3];
-            server.read_exact(&mut request_header).unwrap();
-            assert_eq!(request_header, [0x77, 0x01, 22]);
+            let mut received_request = vec![0u8; request_body.len()];
+            server.read_exact(&mut received_request).unwrap();
+            let request_record =
+                decode_next_remoting_record(&received_request, limits()).unwrap();
+            assert!(matches!(
+                request_record,
+                RemotingRecord::Message { version: 22, .. }
+            ));
 
-            // The reset and string are read as the same serialized object stream.
-            let request_record = decode_next_remoting_record(
-                &[request_header.as_slice(), &[0x79, 0x74, 0x00, 0x07, b'r', b'e', b'q', b'u', b'e', b's', b't']].concat(),
-                limits(),
-            )
-            .unwrap();
-            assert!(matches!(request_record, RemotingRecord::Message { .. }));
-
-            server.write_all(&response_body).unwrap();
+            // Split the first reply to exercise incremental reads; coalesce the
+            // next reply in the same write to exercise retained trailing bytes.
+            server.write_all(&response_body[..3]).unwrap();
+            server.flush().unwrap();
+            thread::sleep(Duration::from_millis(10));
+            server.write_all(&response_body[3..]).unwrap();
+            server.write_all(&second_body).unwrap();
             server.flush().unwrap();
         });
 
@@ -334,6 +348,19 @@ mod tests {
         assert!(matches!(
             decoded.graph.node(payload),
             Some(ValueNode::String(value)) if value.try_to_string().as_deref() == Some("response")
+        ));
+
+        let RemotingRecord::Message {
+            payload: second_payload,
+            decoded: second_decoded,
+            ..
+        } = connection.receive_record().unwrap()
+        else {
+            panic!("expected second response record");
+        };
+        assert!(matches!(
+            second_decoded.graph.node(second_payload),
+            Some(ValueNode::String(value)) if value.try_to_string().as_deref() == Some("second")
         ));
 
         server_thread.join().unwrap();
