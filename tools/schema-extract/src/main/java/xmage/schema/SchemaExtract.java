@@ -145,8 +145,9 @@ public final class SchemaExtract {
     }
 
     public static void main(String[] args) throws Exception {
-        if (args.length != 2) {
-            System.err.println("usage: java -jar xmage-schema-extract.jar <server-lib-directory> <output.json>");
+        if (args.length < 2 || args.length > 3) {
+            System.err.println(
+                "usage: java -jar xmage-schema-extract.jar <server-lib-directory> <output.json> [pinned-xmage-version]");
             System.exit(2);
         }
         File libDirectory = new File(args[0]);
@@ -162,7 +163,8 @@ public final class SchemaExtract {
         try (URLClassLoader classLoader =
                  new URLClassLoader(urls, ClassLoader.getPlatformClassLoader())) {
             SchemaExtract extractor = new SchemaExtract(classLoader);
-            Map<String, Object> schema = extractor.extract(jars);
+            String pinnedVersion = args.length == 3 ? args[2] : null;
+            Map<String, Object> schema = extractor.extract(jars, pinnedVersion);
 
             File output = new File(args[1]);
             File parent = output.getAbsoluteFile().getParentFile();
@@ -182,10 +184,10 @@ public final class SchemaExtract {
         }
     }
 
-    private Map<String, Object> extract(File[] jars) throws Exception {
+    private Map<String, Object> extract(File[] jars, String pinnedVersion) throws Exception {
         List<String> generatedFrom = new ArrayList<>();
         Map<String, String> jarDigests = new TreeMap<>();
-        String mageVersion = null;
+        String mageVersion = pinnedVersion;
         List<File> mageJars = new ArrayList<>();
 
         for (File jar : jars) {
