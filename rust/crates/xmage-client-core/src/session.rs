@@ -18,7 +18,9 @@ use xmage_jboss_remoting::{
     RpcArgument, WireError, decode_invocation_response, decode_invoker_locator,
 };
 
-use crate::callback_transport::{CallbackTransport, CallbackTransportConfig};
+use crate::callback_transport::{
+    CallbackTransport, CallbackTransportConfig, CallbackTransportError,
+};
 
 const DEFAULT_REQUEST_METADATA: &[(&str, &str)] = &[
     ("writeTimeout", "10000"),
@@ -137,6 +139,55 @@ pub struct CallbackTransportRegistration {
     pub add_listener_response: RpcResponse,
     pub stream_open_response: RpcResponse,
 }
+
+/// Callback transport and login state after stock-order XMage startup.
+pub struct ConnectedUserSession {
+    pub callback_transport: CallbackTransport,
+    pub callback_registration: CallbackTransportRegistration,
+    pub login: UserLoginResult,
+}
+
+/// Stage at which combined callback setup and user login failed.
+#[derive(Debug)]
+pub enum UserSessionStartFailure {
+    CallbackSessionIdMismatch,
+    CallbackRegistration(Box<RpcError>),
+    CallbackSocket(Box<CallbackTransportError>),
+    Login(Box<RpcError>),
+}
+
+/// Startup failure with optional server-side listener cleanup failure.
+#[derive(Debug)]
+pub struct UserSessionStartError {
+    pub failure: UserSessionStartFailure,
+    pub cleanup_error: Option<Box<RpcError>>,
+}
+
+impl fmt::Display for UserSessionStartError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.failure {
+            UserSessionStartFailure::CallbackSessionIdMismatch => formatter.write_str(
+                "callback transport session ID must match the XMage player session ID",
+            ),
+            UserSessionStartFailure::CallbackRegistration(error) => {
+                write!(formatter, "callback listener registration failed: {error}")
+            }
+            UserSessionStartFailure::CallbackSocket(error) => {
+                write!(formatter, "callback socket startup failed: {error}")
+            }
+            UserSessionStartFailure::Login(error) => {
+                write!(formatter, "XMage user login failed: {error}")
+            }
+        }?;
+        if let Some(cleanup) = &self.cleanup_error {
+            write!(formatter, "; callback listener cleanup also failed: {cleanup}")?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for UserSessionStartError {}
+
 
 /// Borrowed inputs for the stock XMage user-login sequence.
 #[derive(Clone, Debug)]
@@ -849,6 +900,66 @@ impl MageServerRpcSession {
             .server_state()
             .ok_or(RpcError::InvalidServerState)?;
         Ok((response, state))
+    }
+
+    /// Start a stock-order XMage user session on an established primary RPC
+    /// connection. Callback registration and callback-socket creation happen
+    /// before connectUser, matching the Java SessionImpl startup lifecycle.
+    ///
+    /// callback_session_id must equal UserLoginRequest.player_session_id:
+    /// SessionImpl passes the JBoss callback Client session ID to all three
+    /// MageServer login calls. The method waits for CREATE_CALLBACK_SOCKET,
+    /// then performs the login sequence. If login fails, it removes the
+    /// registered listener and closes the caller-owned Bisocket sockets.
+    pub fn login_user_with_callback_transport(
+        &mut self,
+        config: CallbackTransportConfig,
+        request: UserLoginRequest<'_>,
+    ) -> Result<ConnectedUserSession, UserSessionStartError> {
+        if config.callback_session_id != request.player_session_id {
+            return Err(UserSessionStartError {
+                failure: UserSessionStartFailure::CallbackSessionIdMismatch,
+                cleanup_error: None,
+            });
+        }
+
+        let (mut callback_transport, callback_registration) = self
+            .establish_callback_transport(config)
+            .map_err(|error| UserSessionStartError {
+                failure: UserSessionStartFailure::CallbackRegistration(Box::new(error)),
+                cleanup_error: None,
+            })?;
+
+        while !callback_transport.has_callback_socket() {
+            if let Err(error) = callback_transport.receive_control_command() {
+                let cleanup_error = self
+                    .close_callback_transport(callback_transport)
+                    .err()
+                    .map(Box::new);
+                return Err(UserSessionStartError {
+                    failure: UserSessionStartFailure::CallbackSocket(Box::new(error)),
+                    cleanup_error,
+                });
+            }
+        }
+
+        match self.login_user(request) {
+            Ok(login) => Ok(ConnectedUserSession {
+                callback_transport,
+                callback_registration,
+                login,
+            }),
+            Err(error) => {
+                let cleanup_error = self
+                    .close_callback_transport(callback_transport)
+                    .err()
+                    .map(Box::new);
+                Err(UserSessionStartError {
+                    failure: UserSessionStartFailure::Login(Box::new(error)),
+                    cleanup_error,
+                })
+            }
+        }
     }
 
     /// Perform the stock XMage user-login sequence on this serialized RPC
