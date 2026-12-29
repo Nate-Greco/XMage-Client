@@ -2758,10 +2758,18 @@ struct DeckBuilderView: View {
         commanderZone
       }
 
-      HStack(alignment: .top, spacing: 12) {
-        deckZone(isSideboard: false)
-        deckZone(isSideboard: true)
+      ScrollView {
+        LazyVStack(alignment: .leading, spacing: 14) {
+          deckZone(isSideboard: false)
+
+          if sideboardTotal > 0 {
+            deckZone(isSideboard: true)
+          }
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .padding(.bottom, 4)
       }
+      .scrollIndicators(.visible)
       .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
     }
     .frame(
@@ -2911,20 +2919,20 @@ struct DeckBuilderView: View {
           .resizable()
           .interpolation(.high)
           .aspectRatio(contentMode: .fit)
-          .frame(maxWidth: .infinity)
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
       } else {
-        ZStack {
+        ZStack(alignment: .topLeading) {
           RoundedRectangle(cornerRadius: 7)
             .fill(Color.gray.opacity(0.15))
-          VStack(spacing: 6) {
-            Image(systemName: "rectangle.portrait")
-              .font(.largeTitle)
+          VStack(alignment: .leading, spacing: 5) {
             Text(selectedCard.card.name)
               .font(.caption.weight(.semibold))
-              .multilineTextAlignment(.center)
+              .lineLimit(2)
+              .multilineTextAlignment(.leading)
             Text("Artwork unavailable")
               .font(.caption2)
               .foregroundStyle(.secondary)
+            Spacer(minLength: 0)
           }
           .padding(8)
         }
@@ -2935,153 +2943,125 @@ struct DeckBuilderView: View {
   }
 
   private func imageGridCard(_ item: DeckCardDisplayItem) -> some View {
-    VStack(alignment: .leading, spacing: 5) {
-      ZStack(alignment: .topTrailing) {
-        deckArtwork(for: item.selectedCard)
-        Text("×\(item.quantity)")
-          .font(.caption.weight(.bold).monospacedDigit())
-          .foregroundStyle(.white)
-          .padding(.horizontal, 7)
-          .padding(.vertical, 4)
-          .background(.black.opacity(0.78), in: Capsule())
-          .padding(6)
-      }
+    ZStack(alignment: .bottomTrailing) {
+      deckArtwork(for: item.selectedCard)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-      Text(item.selectedCard.card.name)
-        .font(.caption.weight(.semibold))
-        .lineLimit(2)
-        .frame(maxWidth: .infinity, alignment: .leading)
+      Text("×\(item.quantity)")
+        .font(.caption.weight(.bold).monospacedDigit())
+        .foregroundStyle(.white)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 4)
+        .background(.black.opacity(0.78), in: Capsule())
+        .padding(6)
     }
-    .frame(maxWidth: .infinity, alignment: .topLeading)
+    .frame(maxWidth: .infinity)
+    .frame(height: 184)
+    .clipShape(RoundedRectangle(cornerRadius: 7))
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel("\(item.selectedCard.card.name), quantity \(item.quantity)")
   }
 
-  private func imageStackCard(_ item: DeckCardDisplayItem) -> some View {
-    VStack(alignment: .leading, spacing: 5) {
+  private func verticalCardStack(
+    for item: DeckCardDisplayItem,
+    copyLimit: Int?
+  ) -> some View {
+    let visibleCopies = copyLimit.map { min(item.quantity, $0) } ?? item.quantity
+    let cardWidth: CGFloat = 112
+    let cardHeight: CGFloat = 156
+    let titleStripHeight: CGFloat = 24
+
+    return VStack(alignment: .leading, spacing: 4) {
       ZStack(alignment: .topLeading) {
-        ForEach(0..<min(item.quantity, 5), id: \.self) { index in
+        ForEach(0..<max(0, visibleCopies), id: \.self) { index in
           deckArtwork(for: item.selectedCard)
-            .frame(width: 112)
-            .offset(x: CGFloat(index * 5), y: CGFloat(index * 5))
+            .frame(width: cardWidth, height: cardHeight)
+            .offset(y: CGFloat(index) * titleStripHeight)
             .zIndex(Double(index))
         }
       }
-      .frame(width: 136, height: 176, alignment: .topLeading)
-      .overlay(alignment: .topTrailing) {
-        Text("×\(item.quantity)")
-          .font(.caption.weight(.bold).monospacedDigit())
-          .foregroundStyle(.white)
-          .padding(.horizontal, 7)
-          .padding(.vertical, 4)
-          .background(.black.opacity(0.78), in: Capsule())
-          .padding(3)
-      }
+      .frame(
+        width: cardWidth,
+        height: CGFloat(max(1, visibleCopies)) * titleStripHeight,
+        alignment: .topLeading
+      )
+      .clipped()
 
-      Text(item.selectedCard.card.name)
-        .font(.caption.weight(.semibold))
-        .lineLimit(2)
-        .frame(maxWidth: 136, alignment: .leading)
+      if copyLimit != nil {
+        Text("×\(item.quantity)")
+          .font(.caption2.weight(.semibold).monospacedDigit())
+          .foregroundStyle(.secondary)
+      }
     }
     .frame(maxWidth: .infinity, alignment: .topLeading)
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel("\(item.selectedCard.card.name), quantity \(item.quantity)")
   }
 
-  private func splitImageStackRow(_ item: DeckCardDisplayItem) -> some View {
-    HStack(alignment: .top, spacing: 12) {
-      Text(item.selectedCard.card.name)
-        .font(.subheadline.weight(.semibold))
-        .lineLimit(3)
-        .frame(width: 118, alignment: .leading)
-        .padding(.top, 4)
+  private func imageStackCard(_ item: DeckCardDisplayItem) -> some View {
+    verticalCardStack(for: item, copyLimit: 5)
+  }
 
-      ScrollView(.horizontal) {
-        LazyHStack(spacing: -72) {
-          ForEach(0..<max(0, item.quantity), id: \.self) { _ in
-            deckArtwork(for: item.selectedCard)
-              .frame(width: 104)
-              .accessibilityLabel(item.selectedCard.card.name)
-          }
-        }
-        .padding(.trailing, 78)
-      }
-      .frame(height: 148)
-      .scrollIndicators(.visible)
-    }
-    .padding(7)
-    .background(Color.gray.opacity(0.05))
-    .clipShape(RoundedRectangle(cornerRadius: 8))
+  private func splitImageStackCard(_ item: DeckCardDisplayItem) -> some View {
+    verticalCardStack(for: item, copyLimit: nil)
   }
 
   private func textDeckZone(
     _ groups: [(type: String, cards: [SelectedCard])]
   ) -> some View {
-    ScrollView {
-      LazyVStack(alignment: .leading, spacing: 12) {
-        ForEach(groups, id: \.type) { group in
-          VStack(alignment: .leading, spacing: 7) {
-            deckTypeHeader(group)
-            ForEach(group.cards) { selectedCard in
-              selectedCardRow(selectedCard)
-            }
+    LazyVStack(alignment: .leading, spacing: 12) {
+      ForEach(groups, id: \.type) { group in
+        VStack(alignment: .leading, spacing: 7) {
+          deckTypeHeader(group)
+          ForEach(group.cards) { selectedCard in
+            selectedCardRow(selectedCard)
           }
         }
       }
-      .frame(maxWidth: .infinity, alignment: .topLeading)
-      .padding(.bottom, 4)
     }
-    .scrollIndicators(.visible)
+    .frame(maxWidth: .infinity, alignment: .topLeading)
   }
 
   private func imageGridDeckZone(
     _ groups: [(type: String, cards: [SelectedCard])]
   ) -> some View {
-    ScrollView {
-      LazyVStack(alignment: .leading, spacing: 14) {
-        ForEach(groups, id: \.type) { group in
-          VStack(alignment: .leading, spacing: 8) {
-            deckTypeHeader(group)
-            LazyVGrid(columns: deckImageColumns, alignment: .leading, spacing: 10) {
-              ForEach(displayItems(for: group.cards)) { item in
-                imageGridCard(item)
-              }
+    LazyVStack(alignment: .leading, spacing: 14) {
+      ForEach(groups, id: \.type) { group in
+        VStack(alignment: .leading, spacing: 8) {
+          deckTypeHeader(group)
+          LazyVGrid(columns: deckImageColumns, alignment: .leading, spacing: 10) {
+            ForEach(displayItems(for: group.cards)) { item in
+              imageGridCard(item)
             }
           }
         }
       }
-      .frame(maxWidth: .infinity, alignment: .topLeading)
-      .padding(.bottom, 4)
     }
-    .scrollIndicators(.visible)
+    .frame(maxWidth: .infinity, alignment: .topLeading)
   }
 
   private func imageStacksDeckZone(
     _ groups: [(type: String, cards: [SelectedCard])],
     splitCopies: Bool
   ) -> some View {
-    ScrollView {
-      LazyVStack(alignment: .leading, spacing: 14) {
-        ForEach(groups, id: \.type) { group in
-          VStack(alignment: .leading, spacing: 8) {
-            deckTypeHeader(group)
+    LazyVStack(alignment: .leading, spacing: 14) {
+      ForEach(groups, id: \.type) { group in
+        VStack(alignment: .leading, spacing: 8) {
+          deckTypeHeader(group)
 
-            if splitCopies {
-              LazyVStack(alignment: .leading, spacing: 8) {
-                ForEach(displayItems(for: group.cards)) { item in
-                  splitImageStackRow(item)
-                }
-              }
-            } else {
-              LazyVGrid(columns: deckImageColumns, alignment: .leading, spacing: 12) {
-                ForEach(displayItems(for: group.cards)) { item in
-                  imageStackCard(item)
-                }
+          LazyVGrid(columns: deckImageColumns, alignment: .leading, spacing: 12) {
+            ForEach(displayItems(for: group.cards)) { item in
+              if splitCopies {
+                splitImageStackCard(item)
+              } else {
+                imageStackCard(item)
               }
             }
           }
         }
       }
-      .frame(maxWidth: .infinity, alignment: .topLeading)
-      .padding(.bottom, 4)
     }
-    .scrollIndicators(.visible)
+    .frame(maxWidth: .infinity, alignment: .topLeading)
   }
 
   private func deckZone(isSideboard: Bool) -> some View {
@@ -3090,26 +3070,26 @@ struct DeckBuilderView: View {
 
     return VStack(alignment: .leading, spacing: 8) {
       HStack {
-        VStack(alignment: .leading, spacing: 2) {
-          Text(isSideboard ? "Sideboard" : "Main Deck")
-            .font(.headline)
-          Text("\(cardCount) cards")
-            .font(.caption)
-            .foregroundStyle(.secondary)
-        }
+        Text(isSideboard ? "Sideboard" : "Main Deck")
+          .font(.headline)
 
         Spacer(minLength: 4)
+
+        Text("\(cardCount) cards")
+          .font(.caption)
+          .foregroundStyle(.secondary)
       }
 
       Divider()
 
       if groups.isEmpty {
         ContentUnavailableView(
-          isSideboard ? "Sideboard is empty" : "Main deck is empty",
+          "Main deck is empty",
           systemImage: "rectangle.stack",
           description: Text("Use Add to search for cards.")
         )
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 18)
       } else {
         switch deckDisplayMode {
         case .text:
@@ -3124,7 +3104,7 @@ struct DeckBuilderView: View {
       }
     }
     .padding(10)
-    .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
+    .frame(maxWidth: .infinity, alignment: .topLeading)
     .background(Color.gray.opacity(0.06))
     .clipShape(RoundedRectangle(cornerRadius: 10))
   }
@@ -3162,11 +3142,12 @@ struct DeckBuilderView: View {
   ) -> some View {
     let highlight = legalityHighlight(for: selectedCard)
 
-    return VStack(alignment: .leading, spacing: 8) {
+    return HStack(alignment: .center, spacing: 10) {
       Text(selectedCard.card.name)
         .font(.subheadline.weight(.semibold))
         .lineLimit(2)
         .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .modifier(
           CardArtworkHoverModifier(
             card: selectedCard.card,
@@ -3177,41 +3158,7 @@ struct DeckBuilderView: View {
           )
         )
 
-      setMenu(for: selectedCard)
-        .frame(maxWidth: .infinity, alignment: .leading)
-
-      if model.selectedFormat == .commander || model.selectedFormat == .tinyLeaders {
-        Button {
-          moveCardToCommanderZone(selectedCard)
-        } label: {
-          Label(
-            model.selectedFormat == .tinyLeaders ? "Move to Tiny Leader" : "Move to Commander",
-            systemImage: "crown"
-          )
-        }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
-        .tint(.purple)
-        .disabled(selectedCard.isSideboard)
-        .help("Move this card out of Main Deck and into Commander as one copy")
-      }
-
       HStack(spacing: 6) {
-        Button {
-          moveCardToOtherSection(selectedCard)
-        } label: {
-          Label(
-            selectedCard.isSideboard ? "Move to Main" : "Move to Sideboard",
-            systemImage: "arrow.left.arrow.right"
-          )
-        }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
-        .lineLimit(1)
-        .help(selectedCard.isSideboard ? "Move to Main Deck" : "Move to Sideboard")
-
-        Spacer(minLength: 2)
-
         removeButton(for: selectedCard)
         quantityField(for: selectedCard)
 
@@ -3223,7 +3170,11 @@ struct DeckBuilderView: View {
             .foregroundStyle(.green)
         }
         .buttonStyle(.plain)
+        .disabled(selectedCard.isCommander)
+
+        cardOptionsMenu(for: selectedCard)
       }
+      .fixedSize()
     }
     .padding(9)
     .background(
@@ -3241,39 +3192,58 @@ struct DeckBuilderView: View {
     .clipShape(RoundedRectangle(cornerRadius: 8))
   }
 
-  private func setMenu(
+  private func cardOptionsMenu(
     for selectedCard: SelectedCard
   ) -> some View {
-
     Menu {
+      Section("Printing: \(selectedCard.selectedSet) #\(selectedCard.selectedCardNumber)") {
+        ForEach(selectedCard.card.printings) { printing in
+          let isSelected = printing.setCode == selectedCard.selectedSet
+            && printing.cardNumber == selectedCard.selectedCardNumber
 
-      ForEach(selectedCard.card.printings) { printing in
-
-        Button(
-          "\(printing.setCode) (#\(printing.cardNumber))"
-        ) {
-          changePrinting(
-            for: selectedCard,
-            to: printing
-          )
+          Button {
+            changePrinting(for: selectedCard, to: printing)
+          } label: {
+            Label(
+              "\(printing.setCode) (#\(printing.cardNumber))",
+              systemImage: isSelected ? "checkmark" : "rectangle.portrait"
+            )
+          }
         }
       }
 
-    } label: {
+      Section("Deck") {
+        Button {
+          moveCardToOtherSection(selectedCard)
+        } label: {
+          Label(
+            selectedCard.isSideboard ? "Move to Main Deck" : "Move to Sideboard",
+            systemImage: "arrow.left.arrow.right"
+          )
+        }
 
-      HStack {
-        Text(
-          "\(selectedCard.selectedSet) (#\(selectedCard.selectedCardNumber))"
-        )
+        if !selectedCard.isSideboard
+            && (model.selectedFormat == .commander || model.selectedFormat == .tinyLeaders) {
+          Button {
+            moveCardToCommanderZone(selectedCard)
+          } label: {
+            Label(
+              model.selectedFormat == .tinyLeaders ? "Move to Tiny Leader" : "Move to Commander",
+              systemImage: "crown"
+            )
+          }
+        }
       }
-      .foregroundStyle(.primary)
-      .padding(.horizontal, 10)
-      .padding(.vertical, 6)
-      .background(Color.gray.opacity(0.15))
-      .clipShape(RoundedRectangle(cornerRadius: 6))
+    } label: {
+      Image(systemName: "chevron.down")
+        .font(.system(size: 13, weight: .semibold))
+        .foregroundStyle(.secondary)
+        .frame(width: 26, height: 28)
+        .contentShape(Rectangle())
     }
     .menuStyle(.borderlessButton)
-    .frame(width: 190)
+    .help("More card options")
+    .accessibilityLabel("More options for \(selectedCard.card.name)")
   }
 
   private func moveCardToOtherSection(_ selectedCard: SelectedCard) {
