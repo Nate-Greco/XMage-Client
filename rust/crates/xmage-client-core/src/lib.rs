@@ -6,10 +6,15 @@
 
 pub mod callback;
 pub mod callback_decode;
+pub mod callback_dispatch;
 pub mod callback_order;
 pub mod session;
 
 pub use callback::CallbackEnvelope;
+pub use callback_dispatch::{
+    CallbackDispatchDisposition, CallbackDispatchError, CallbackDispatchErrorKind,
+    CallbackDispatchLimits, CallbackDispatchResult, CallbackDispatcher, CallbackGapResult,
+};
 pub use callback_order::{
     CallbackReorderBuffer, GapDisposition, GapResult, OfferDisposition, OfferError, OfferResult,
     ReorderError, ReorderLimits,
