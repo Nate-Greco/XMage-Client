@@ -17,13 +17,13 @@ use std::sync::mpsc::{
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use xmage_jboss_remoting::{BisocketError, InvocationBuilder, RpcArgument};
+use xmage_jboss_remoting::{BisocketError, ConnectionError, InvocationBuilder, RpcArgument};
 
 use crate::callback_decode::CallbackReceiveError;
-use crate::callback_dispatch::{CallbackDispatchResult, CallbackPollError};
+use crate::callback_dispatch::{CallbackDispatchResult, CallbackGapResult, CallbackPollError};
 use crate::callback_order::ReorderError;
 use crate::callback_transport::{
-    CallbackGapResult, CallbackLeaseSchedule, CallbackTransportError, CallbackTransportPoll,
+    CallbackLeaseSchedule, CallbackTransportError, CallbackTransportPoll,
 };
 use crate::session::{
     CallbackLease, CallbackTransportRegistration, ConnectedUserSession, MageServerRpcSession,
@@ -100,10 +100,10 @@ pub enum RuntimeRpcFailureClass {
 pub fn classify_rpc_failure(error: &RpcError) -> RuntimeRpcFailureClass {
     match error {
         RpcError::ServerClosed => RuntimeRpcFailureClass::ReconnectRequired,
-        RpcError::Connection(crate::session::ConnectionError::Closed) => {
+        RpcError::Connection(ConnectionError::Closed) => {
             RuntimeRpcFailureClass::ReconnectRequired
         }
-        RpcError::Connection(crate::session::ConnectionError::Io(error)) => match error.kind() {
+        RpcError::Connection(ConnectionError::Io(error)) => match error.kind() {
             io::ErrorKind::TimedOut
             | io::ErrorKind::WouldBlock
             | io::ErrorKind::Interrupted => RuntimeRpcFailureClass::Transient,
@@ -180,6 +180,7 @@ pub enum SessionRuntimeError {
     Rpc(RpcError),
     RpcQueueFull,
     RpcWorkerStopped,
+    RpcWorkerRequest(String),
 }
 
 impl std::fmt::Display for SessionRuntimeError {
@@ -199,6 +200,7 @@ impl std::fmt::Display for SessionRuntimeError {
             Self::Rpc(error) => write!(formatter, "MageServer RPC: {error}"),
             Self::RpcQueueFull => formatter.write_str("the serialized MageServer RPC queue is busy"),
             Self::RpcWorkerStopped => formatter.write_str("the MageServer RPC worker has stopped"),
+            Self::RpcWorkerRequest(message) => write!(formatter, "MageServer RPC worker request: {message}"),
         }
     }
 }
@@ -545,6 +547,9 @@ impl SessionRuntime {
 
         let mut result = SessionRuntimePoll::default();
         result.lease_renewal = self.complete_renewal_if_ready(now)?;
+        if self.lifecycle != SessionRuntimeLifecycle::Active {
+            return Ok(result);
+        }
 
         let callback_result = {
             let connected = self.connected.as_mut().expect("runtime owns connected session");
@@ -662,23 +667,33 @@ impl SessionRuntime {
             }
         }
 
-        if let Some(connected) = self.connected.as_mut() {
-            if connected.callback_transport.listener_registered() {
-                let listener_id = connected.callback_transport.listener_id().to_owned();
-                let callback_session_id =
-                    connected.callback_transport.callback_session_id().to_owned();
-                if let Err(message) = self.wait_unit_command(|reply| RpcCommand::RemoveListener {
-                    listener_id,
-                    callback_session_id,
-                    reply,
-                }) {
-                    issues.push(SessionRuntimeShutdownIssue {
-                        operation: "removeListener",
-                        message,
-                    });
-                }
+        let listener_to_remove = self.connected.as_ref().and_then(|connected| {
+            connected
+                .callback_transport
+                .listener_registered()
+                .then(|| {
+                    (
+                        connected.callback_transport.listener_id().to_owned(),
+                        connected.callback_transport.callback_session_id().to_owned(),
+                    )
+                })
+        });
+        if let Some((listener_id, callback_session_id)) = listener_to_remove {
+            if let Err(message) = self.wait_unit_command(|reply| RpcCommand::RemoveListener {
+                listener_id,
+                callback_session_id,
+                reply,
+            }) {
+                issues.push(SessionRuntimeShutdownIssue {
+                    operation: "removeListener",
+                    message,
+                });
+            }
+            if let Some(connected) = self.connected.as_mut() {
                 connected.callback_transport.set_listener_registered(false);
             }
+        }
+        if let Some(connected) = self.connected.as_mut() {
             connected.callback_transport.shutdown();
         }
 
@@ -881,7 +896,7 @@ impl SessionRuntime {
             callback_session_id,
             reply,
         })
-        .map_err(|_| SessionRuntimeError::RpcWorkerStopped)
+        .map_err(SessionRuntimeError::RpcWorkerRequest)
     }
 
     fn request_register_listener(
@@ -933,8 +948,12 @@ impl SessionRuntime {
                 Ok(())
             }
             Ok(Err(error)) => {
-                let _ = self.handle_renewal_error(Instant::now(), error);
-                Err(SessionRuntimeError::InvalidLifecycle(self.lifecycle))
+                let event = self.handle_renewal_error(Instant::now(), error);
+                if matches!(event, LeaseRenewalEvent::RetryScheduled { .. }) {
+                    Ok(())
+                } else {
+                    Err(SessionRuntimeError::InvalidLifecycle(self.lifecycle))
+                }
             }
             Err(_) => {
                 self.lifecycle = SessionRuntimeLifecycle::Failed;
@@ -1013,7 +1032,7 @@ mod tests {
 
     #[test]
     fn primary_rpc_failures_are_classified_without_unsafe_replay() {
-        let transient = RpcError::Connection(crate::session::ConnectionError::Io(
+        let transient = RpcError::Connection(ConnectionError::Io(
             io::Error::new(io::ErrorKind::TimedOut, "test timeout"),
         ));
         assert_eq!(
