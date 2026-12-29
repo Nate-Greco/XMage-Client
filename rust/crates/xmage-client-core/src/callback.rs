@@ -81,6 +81,13 @@ impl CallbackEnvelope {
     pub fn projected_payload_json(&self) -> Option<&Bytes> {
         self.projected_payload_json.as_ref()
     }
+
+    /// Bytes retained by this envelope, for callback queue backpressure.
+    pub fn retained_bytes(&self) -> usize {
+        self.raw_serialized_callback
+            .len()
+            .saturating_add(self.projected_payload_json.as_ref().map_or(0, Bytes::len))
+    }
 }
 
 #[cfg(test)]

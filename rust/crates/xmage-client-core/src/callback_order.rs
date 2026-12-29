@@ -13,6 +13,8 @@ pub struct ReorderLimits {
     pub max_pending: usize,
     /// Reject a callback this far ahead of the next expected ID.
     pub max_gap: u32,
+    /// Maximum retained payload bytes held while waiting for a gap.
+    pub max_pending_bytes: usize,
 }
 
 impl Default for ReorderLimits {
@@ -20,6 +22,7 @@ impl Default for ReorderLimits {
         Self {
             max_pending: 256,
             max_gap: 512,
+            max_pending_bytes: 32 * 1024 * 1024,
         }
     }
 }
@@ -74,6 +77,12 @@ pub enum ReorderError {
     /// Buffer is full. The caller must apply backpressure or reconnect; it must
     /// not discard a prompt or table transition to make room.
     BufferFull { capacity: usize },
+    /// The retained payload byte budget would be exceeded.
+    ByteBudgetExceeded {
+        limit: usize,
+        pending: usize,
+        incoming: usize,
+    },
 }
 
 /// A single authenticated session's callback ordering state.
@@ -83,7 +92,8 @@ pub enum ReorderError {
 pub struct CallbackReorderBuffer<T> {
     next_expected: i64,
     limits: ReorderLimits,
-    pending: BTreeMap<i32, T>,
+    pending: BTreeMap<i32, (usize, T)>,
+    pending_bytes: usize,
 }
 
 impl<T> CallbackReorderBuffer<T> {
@@ -92,6 +102,7 @@ impl<T> CallbackReorderBuffer<T> {
             next_expected: i64::from(first_message_id),
             limits,
             pending: BTreeMap::new(),
+            pending_bytes: 0,
         }
     }
 
@@ -107,8 +118,25 @@ impl<T> CallbackReorderBuffer<T> {
         self.pending.is_empty()
     }
 
-    /// Offer one callback. Only out-of-order callbacks enter the BTreeMap.
+    pub fn pending_bytes(&self) -> usize {
+        self.pending_bytes
+    }
+
+    /// Offer one callback when its retained size is not relevant to the caller.
+    /// Prefer offer_sized for raw wire callbacks.
     pub fn offer(&mut self, message_id: i32, callback: T) -> Result<OfferResult<T>, OfferError<T>> {
+        self.offer_sized(message_id, callback, 0)
+    }
+
+    /// Offer one callback while accounting its retained serialized and projected
+    /// payload bytes. In-order callbacks are delivered immediately and do not
+    /// consume the pending budget.
+    pub fn offer_sized(
+        &mut self,
+        message_id: i32,
+        callback: T,
+        retained_bytes: usize,
+    ) -> Result<OfferResult<T>, OfferError<T>> {
         let received = i64::from(message_id);
 
         if received < self.next_expected {
@@ -146,7 +174,23 @@ impl<T> CallbackReorderBuffer<T> {
                 });
             }
 
-            self.pending.insert(message_id, callback);
+            if retained_bytes > self
+                .limits
+                .max_pending_bytes
+                .saturating_sub(self.pending_bytes)
+            {
+                return Err(OfferError {
+                    kind: ReorderError::ByteBudgetExceeded {
+                        limit: self.limits.max_pending_bytes,
+                        pending: self.pending_bytes,
+                        incoming: retained_bytes,
+                    },
+                    callback,
+                });
+            }
+
+            self.pending.insert(message_id, (retained_bytes, callback));
+            self.pending_bytes += retained_bytes;
             return Ok(OfferResult {
                 disposition: OfferDisposition::Buffered {
                     missing_id: self.next_expected,
@@ -213,9 +257,10 @@ impl<T> CallbackReorderBuffer<T> {
             let Ok(next_id) = i32::try_from(self.next_expected) else {
                 break;
             };
-            let Some(callback) = self.pending.remove(&next_id) else {
+            let Some((retained_bytes, callback)) = self.pending.remove(&next_id) else {
                 break;
             };
+            self.pending_bytes -= retained_bytes;
             delivered.push(callback);
             self.advance_expected();
         }
@@ -232,6 +277,7 @@ mod tests {
             ReorderLimits {
                 max_pending: 2,
                 max_gap: 4,
+                max_pending_bytes: 1024,
             },
         )
     }
@@ -305,6 +351,36 @@ mod tests {
             })
         );
         assert_eq!(order.pending_len(), 2);
+    }
+
+    #[test]
+    fn byte_budget_rejects_without_losing_callback_and_releases_on_drain() {
+        let mut order = CallbackReorderBuffer::new(
+            1,
+            ReorderLimits {
+                max_pending: 4,
+                max_gap: 8,
+                max_pending_bytes: 4,
+            },
+        );
+
+        order.offer_sized(3, 30, 3).unwrap();
+        assert_eq!(order.pending_bytes(), 3);
+        assert_eq!(
+            order.offer_sized(4, 40, 2),
+            Err(OfferError {
+                kind: ReorderError::ByteBudgetExceeded {
+                    limit: 4,
+                    pending: 3,
+                    incoming: 2,
+                },
+                callback: 40,
+            })
+        );
+
+        assert_eq!(order.offer_sized(1, 10, 0).unwrap().delivered, [10]);
+        assert_eq!(order.offer_sized(2, 20, 1).unwrap().delivered, [20, 30]);
+        assert_eq!(order.pending_bytes(), 0);
     }
 
     #[test]

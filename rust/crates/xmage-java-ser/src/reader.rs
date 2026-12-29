@@ -740,7 +740,6 @@ mod tests {
         );
     }
 
-
     #[test]
     fn preserves_unpaired_surrogate_units_in_java_strings() {
         let value = decode_modified_utf8(&[0xed, 0xa0, 0x80]).unwrap();
