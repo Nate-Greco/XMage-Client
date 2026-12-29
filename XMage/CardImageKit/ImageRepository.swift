@@ -98,8 +98,8 @@ public actor DefaultCardImageRepository: CardImageRepository {
             }
             return try await processor.prepare(original, for: request)
         } catch {
-            if inFlight[sourceID]?.token == token {
-                inFlight[sourceID] = nil
+            if inFlight[flightKey]?.token == token {
+                inFlight[flightKey] = nil
             }
             throw error
         }
@@ -137,7 +137,7 @@ public actor DefaultCardImageRepository: CardImageRepository {
 
     public func availability(for request: ImageRequest) async -> ImageAvailability {
         do {
-            let candidates = try await resolver.candidates(for: request)
+            let candidates = try await resolver.candidates(for: request, policy: policy)
             for candidate in candidates {
                 if let image = try await diskStore.existingAsset(
                     for: candidate.id,
