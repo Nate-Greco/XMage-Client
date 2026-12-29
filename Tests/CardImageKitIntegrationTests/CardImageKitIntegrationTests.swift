@@ -319,6 +319,35 @@ final class CardImageKitTests: XCTestCase {
         XCTAssertEqual(downloadCount, 1)
     }
 
+    func testChangedImageURLInvalidatesCachedSourceForSamePrinting() async throws {
+        let root = try temporaryDirectory()
+        let downloader = CountingDownloader(data: try onePixelPNG())
+        let storage = try CardImageStorage(rootURL: root, downloader: downloader)
+        let printing = CardImageIdentity.printingID(
+            cardName: "Test Creature",
+            setCode: "TST",
+            collectorNumber: "1"
+        )
+        let oldURL = URL(string: "https://img.example/old-artwork.jpg")!
+        let correctedURL = URL(string: "https://img.example/corrected-artwork.jpg")!
+
+        _ = try await storage.image(
+            for: printing,
+            imageURL: oldURL,
+            targetWidth: 400,
+            targetHeight: 560
+        )
+        _ = try await storage.image(
+            for: printing,
+            imageURL: correctedURL,
+            targetWidth: 400,
+            targetHeight: 560
+        )
+
+        let downloadCount = await downloader.downloadCount
+        XCTAssertEqual(downloadCount, 2)
+    }
+
     func testCardImageIdentitySeparatesDifferentCollectorNumbers() {
         let firstPrinting = CardImageIdentity.printingID(
             cardName: "Test Creature",
