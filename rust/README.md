@@ -32,14 +32,17 @@ TC_EXCEPTION and legacy non-block Externalizable) remain explicit gaps.
 
 The JBoss crate currently implements a tested record codec, not a full Bisocket
 session: socket pools, control/callback sockets, lease pings and reconnect remain
-outstanding. The generated XMage DTO schema, typed game/prompt model, Swift FFI,
-and live-server interoperability are also not complete.
+outstanding. The pinned schema extractor and Rust-side schema validator are in place, but the
+actual schema has not yet been generated from the 1.4.64-V1 server jars. Typed
+game/prompt models, the full Bisocket session, Swift FFI and live-server
+interoperability remain outstanding.
 
 ## Upstream pin
 
-See rust/upstream-xmage.toml. Schema generation must use the exact pinned XMage
-release jars. Do not generate descriptors from an arbitrary local XMage checkout
-and silently use them for another release.
+See rust/upstream-xmage.toml. The extractor uses JDK ObjectStreamClass and
+reflection, records each input JAR SHA-256, and emits the Java serialization
+class graph, MageServer signatures and callback metadata. xmage-protocol rejects
+schemas for a different XMage release or a changed callback catalog.
 
 ## Design constraints
 
