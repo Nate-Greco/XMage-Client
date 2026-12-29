@@ -298,6 +298,37 @@ impl InvocationBuilder {
 
     /// Add XMage's version DTO using the exact pinned descriptor. This is
     /// required by MageServer.connectUser and can be passed as RpcArgument::Existing.
+    /// Build the serializable JBoss InvokerLocator DTO using the pinned schema.
+    /// Unspecified optional locator fields are left null.
+    pub fn add_invoker_locator(
+        &mut self,
+        protocol: &str,
+        host: &str,
+        port: i32,
+        path: &str,
+        parameters: &[(String, String)],
+    ) -> Result<NodeId, WireError> {
+        let protocol = self.add_string(protocol)?;
+        let host = self.add_string(host)?;
+        let path = self.add_string(path)?;
+        let parameters = self.add_hash_map(parameters)?;
+        let fields = HashMap::from([
+            ("protocol".to_owned(), FieldValue::Reference(Some(protocol))),
+            ("host".to_owned(), FieldValue::Reference(Some(host))),
+            ("port".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(port))),
+            ("path".to_owned(), FieldValue::Reference(Some(path))),
+            ("parameters".to_owned(), FieldValue::Reference(Some(parameters))),
+        ]);
+        self.add_object(
+            INVOKER_LOCATOR,
+            vec![ClassValues {
+                name: INVOKER_LOCATOR.into(),
+                fields,
+                custom_data: vec![],
+            }],
+        )
+    }
+
     pub fn add_mage_version(
         &mut self,
         major: i32,
@@ -1288,6 +1319,28 @@ mod tests {
             reference_field(&decoded.graph, class_data, REMOTE_INVOCATION, "params"),
             Ok(None)
         );
+    }
+
+    #[test]
+    fn builds_and_decodes_invoker_locator_from_pinned_descriptor() {
+        let mut builder = InvocationBuilder::new();
+        let locator = builder
+            .add_invoker_locator(
+                "bisocket",
+                "127.0.0.1",
+                4447,
+                "/",
+                &[("serverBindAddress".into(), "127.0.0.1".into())],
+            )
+            .unwrap();
+        let graph = builder.graph.finish().unwrap();
+
+        let view = decode_invoker_locator(&graph, locator).unwrap();
+        assert_eq!(view.protocol.as_deref(), Some("bisocket"));
+        assert_eq!(view.host.as_deref(), Some("127.0.0.1"));
+        assert_eq!(view.port, 4447);
+        assert_eq!(view.path.as_deref(), Some("/"));
+        assert!(view.parameters.is_some());
     }
 
     #[test]
