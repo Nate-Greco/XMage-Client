@@ -1590,22 +1590,6 @@ struct DeckBuilderView: View {
     let cards: [Card]
 
     @Environment(\.openWindow) private var openWindow
-    @Environment(\.colorScheme) private var colorScheme
-    @FocusState private var isQuickSearchFocused: Bool
-
-    // Use explicit sRGB colours rather than semantic window colours or materials.
-    // The search suggestions must fully cover whatever is behind the dropdown.
-    private var quickSearchDropdownBackground: Color {
-      colorScheme == .dark
-        ? Color(red: 0.14, green: 0.14, blue: 0.15)
-        : Color(red: 1.0, green: 1.0, blue: 1.0)
-    }
-
-    private var quickSearchDropdownBorder: Color {
-      colorScheme == .dark
-        ? Color.white.opacity(0.18)
-        : Color.black.opacity(0.14)
-    }
 
   @State private var showingImporter = false
   @State private var showingExporter = false
@@ -1777,6 +1761,35 @@ struct DeckBuilderView: View {
           )
           .background(Color.white)
           .navigationTitle(deckName)
+          .searchable(
+            text: $searchText,
+            placement: .toolbar,
+            prompt: "Search cards..."
+          )
+          .searchSuggestions {
+            if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+              if quickSearchResults.isEmpty {
+                Text("No matching cards")
+                  .foregroundStyle(.secondary)
+              } else {
+                ForEach(quickSearchResults) { card in
+                  Button {
+                    addQuickSearchCard(card)
+                  } label: {
+                    HStack {
+                      Text(card.name)
+                      Spacer()
+                      Image(systemName: "plus")
+                        .foregroundStyle(.secondary)
+                    }
+                  }
+                }
+              }
+            }
+          }
+          .onSubmit(of: .search) {
+            openFullCardSearch()
+          }
           .fileImporter(
             isPresented: $showingImporter,
             allowedContentTypes: DeckDocument.readableContentTypes,
@@ -1884,83 +1897,10 @@ struct DeckBuilderView: View {
       .buttonStyle(.bordered)
 
       Spacer(minLength: 12)
-
-      quickSearchBar
     }
-  }
-
-  private var quickSearchBar: some View {
-    HStack(spacing: 8) {
-      Image(systemName: "magnifyingglass")
-        .foregroundStyle(.secondary)
-
-      TextField("Search cards...", text: $searchText)
-        .textFieldStyle(.plain)
-        .focused($isQuickSearchFocused)
-        .onSubmit {
-          openFullCardSearch()
-        }
-    }
-    .padding(.horizontal, 10)
-    .padding(.vertical, 8)
-    .frame(width: 320)
-    .background(Color.gray.opacity(0.12))
-    .clipShape(RoundedRectangle(cornerRadius: 8))
-    .overlay(alignment: .topLeading) {
-      if isQuickSearchFocused
-        && !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-
-        VStack(spacing: 0) {
-          if quickSearchResults.isEmpty {
-            Text("No matching cards")
-              .font(.callout)
-              .foregroundStyle(.secondary)
-              .frame(maxWidth: .infinity, alignment: .leading)
-              .padding(.horizontal, 10)
-              .padding(.vertical, 9)
-          } else {
-            ForEach(quickSearchResults) { card in
-              Button {
-                addQuickSearchCard(card)
-              } label: {
-                Text(card.name)
-                  .font(.callout)
-                  .foregroundStyle(.primary)
-                  .frame(maxWidth: .infinity, alignment: .leading)
-                  .padding(.horizontal, 10)
-                  .padding(.vertical, 8)
-                  .contentShape(Rectangle())
-              }
-              .buttonStyle(.plain)
-
-              if card.id != quickSearchResults.last?.id {
-                Divider()
-              }
-            }
-          }
-        }
-        .padding(4)
-        .frame(width: 320)
-        .background {
-          RoundedRectangle(cornerRadius: 8, style: .continuous)
-            .fill(quickSearchDropdownBackground)
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay {
-          RoundedRectangle(cornerRadius: 8, style: .continuous)
-            .strokeBorder(quickSearchDropdownBorder, lineWidth: 0.75)
-        }
-        .compositingGroup()
-        .shadow(color: .black.opacity(0.24), radius: 12, y: 5)
-        .offset(y: 40)
-        .zIndex(20)
-      }
-    }
-    .zIndex(10)
   }
 
   private func openFullCardSearch() {
-    isQuickSearchFocused = false
     isFullSearchMode = true
     openWindow(id: "card-search")
   }
@@ -2006,7 +1946,6 @@ struct DeckBuilderView: View {
       quantityDrafts[selectedCard.id] = "1"
     }
 
-    isQuickSearchFocused = true
   }
 
   // MARK: Selected Cards  // MARK: Selected Cards
