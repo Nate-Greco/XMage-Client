@@ -34,23 +34,19 @@ jobs:
         with:
           workspaces: rust
 
-      - name: Read pinned release asset
+      - name: Download and verify exact XMage release
         run: |
-          python3 - <<'PY'
-          import os
+          eval "$(python3 - <<'PY'
+          import shlex
           import tomllib
           from pathlib import Path
 
           pin = tomllib.loads(Path("rust/upstream-xmage.toml").read_text())
           distribution = pin["distribution"]
-          with open(os.environ["GITHUB_ENV"], "a") as env:
-              env.write(f'XMAGE_RELEASE={pin["upstream"]["release"]}\n')
-              env.write(f'XMAGE_ASSET_URL={distribution["asset_url"]}\n')
-              env.write(f'XMAGE_ASSET_SHA256={distribution["sha256"]}\n')
+          print("export XMAGE_ASSET_URL=" + shlex.quote(distribution["asset_url"]))
+          print("export XMAGE_ASSET_SHA256=" + shlex.quote(distribution["sha256"]))
           PY
-
-      - name: Download and verify exact XMage release
-        run: |
+          )"
           curl --fail --location --retry 3 --silent --show-error \
             "$XMAGE_ASSET_URL" -o "$RUNNER_TEMP/xmage-release.zip"
           echo "$XMAGE_ASSET_SHA256  $RUNNER_TEMP/xmage-release.zip" | sha256sum --check
