@@ -254,10 +254,7 @@ impl<T> CallbackReorderBuffer<T> {
     }
 
     fn drain_contiguous(&mut self, delivered: &mut Vec<T>) {
-        loop {
-            let Ok(next_id) = i32::try_from(self.next_expected) else {
-                break;
-            };
+        while let Ok(next_id) = i32::try_from(self.next_expected) {
             let Some((retained_bytes, callback)) = self.pending.remove(&next_id) else {
                 break;
             };
