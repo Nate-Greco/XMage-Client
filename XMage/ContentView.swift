@@ -111,6 +111,7 @@ struct Card: Identifiable {
   let rulesText: String
   let statsLine: String?
   let types: [String]
+  let colors: [String]
   var printings: [CardPrinting]
 
   var sets: [String] {
@@ -674,6 +675,15 @@ enum CardDatabaseLoader {
           .components(separatedBy: "@@@")
           .filter { !$0.isEmpty }
 
+        let colors = [
+          ("White", sample.white == true),
+          ("Blue", sample.blue == true),
+          ("Black", sample.black == true),
+          ("Red", sample.red == true),
+          ("Green", sample.green == true)
+        ]
+        .compactMap { $0.1 ? $0.0 : nil }
+
         let subs = (sample.subtypes ?? "")
           .components(separatedBy: "@@@")
           .filter { !$0.isEmpty }
@@ -731,6 +741,7 @@ enum CardDatabaseLoader {
           rulesText: rulesText,
           statsLine: statsLine,
           types: types,
+          colors: colors,
           printings: entry.printings
         )
       }
@@ -1180,6 +1191,7 @@ final class DeckAppModel: ObservableObject {
     @Published var selectedSetFilter = "All Sets"
     @Published var selectedCardTypes: Set<String> = []
     @Published var selectedRarities: Set<String> = []
+    @Published var selectedColors: Set<String> = []
     @Published var isFullSearchMode = false
 }
 
@@ -1275,6 +1287,7 @@ struct DeckBuilderWindowHost: View {
             selectedSetFilter: $model.selectedSetFilter,
             selectedCardTypes: $model.selectedCardTypes,
             selectedRarities: $model.selectedRarities,
+            selectedColors: $model.selectedColors,
             isFullSearchMode: $model.isFullSearchMode,
             cards: model.allCards
         )
@@ -1309,6 +1322,7 @@ private final class SearchWindowFrameView: NSView {
 struct CardSearchWindowView: View {
  @ObservedObject var model: DeckAppModel
  @Environment(\.dismiss) private var dismiss
+ private let colors = ["White", "Blue", "Black", "Red", "Green", "Colorless"]
  private let types = ["Creature","Instant","Sorcery","Artifact","Enchantment","Planeswalker","Land","Battle","Tribal","Kindred"]
  private let rarities = ["Common","Uncommon","Rare","Mythic Rare","Special"]
  private let columns = [GridItem(.adaptive(minimum: 175, maximum: 220), spacing: 16)]
@@ -1320,7 +1334,8 @@ struct CardSearchWindowView: View {
    query: model.searchText,
    selectedSet: model.selectedSetFilter == "All Sets" ? nil : model.selectedSetFilter,
    selectedTypes: model.selectedCardTypes,
-   selectedRarities: model.selectedRarities
+   selectedRarities: model.selectedRarities,
+   selectedColors: model.selectedColors
   )
  }
  private func printings(_ card: Card) -> [CardPrinting] {
@@ -1334,6 +1349,7 @@ struct CardSearchWindowView: View {
    searchFilter.matchesCard(
     name: card.name,
     types: card.types,
+    colors: card.colors,
     printings: card.printings.map {
      CardSearchPrinting(setCode: $0.setCode, cardNumber: $0.cardNumber, rarity: $0.rarity)
     }
@@ -1346,13 +1362,17 @@ struct CardSearchWindowView: View {
  private func rarityBinding(_ r: String) -> Binding<Bool> {
   Binding(get: { model.selectedRarities.contains(r) }, set: { v in if v { model.selectedRarities.insert(r) } else { model.selectedRarities.remove(r) } })
  }
+ private func colorBinding(_ color: String) -> Binding<Bool> {
+  Binding(get: { model.selectedColors.contains(color) }, set: { v in if v { model.selectedColors.insert(color) } else { model.selectedColors.remove(color) } })
+ }
  private var filters: some View {
   Menu {
+   Section("Colors") { ForEach(colors,id:\.self) { Toggle($0,isOn:colorBinding($0)).toggleStyle(.checkbox) } }
    Section("Card Types") { ForEach(types,id:\.self) { Toggle($0,isOn:typeBinding($0)).toggleStyle(.checkbox) } }
    Section("Rarity") { ForEach(rarities,id:\.self) { Toggle($0,isOn:rarityBinding($0)).toggleStyle(.checkbox) } }
    Divider()
-   Button("Clear Filters") { model.selectedCardTypes.removeAll(); model.selectedRarities.removeAll() }
-  } label: { Label("Filters (\(model.selectedCardTypes.count + model.selectedRarities.count))",systemImage:"line.3.horizontal.decrease.circle") }
+   Button("Clear Filters") { model.selectedColors.removeAll(); model.selectedCardTypes.removeAll(); model.selectedRarities.removeAll() }
+  } label: { Label("Filters (\(model.selectedColors.count + model.selectedCardTypes.count + model.selectedRarities.count))",systemImage:"line.3.horizontal.decrease.circle") }
  }
  var body: some View {
   VStack(spacing:0) {
@@ -1564,6 +1584,7 @@ struct DeckBuilderView: View {
     @Binding var selectedSetFilter: String
     @Binding var selectedCardTypes: Set<String>
     @Binding var selectedRarities: Set<String>
+    @Binding var selectedColors: Set<String>
     @Binding var isFullSearchMode: Bool
 
     let cards: [Card]
@@ -1609,13 +1630,15 @@ struct DeckBuilderView: View {
       query: searchText,
       selectedSet: selectedSetFilter == "All Sets" ? nil : selectedSetFilter,
       selectedTypes: selectedCardTypes,
-      selectedRarities: selectedRarities
+      selectedRarities: selectedRarities,
+      selectedColors: selectedColors
     )
 
     return Array(cards.lazy.filter { card in
       filter.matchesCard(
         name: card.name,
         types: card.types,
+        colors: card.colors,
         printings: card.printings.map {
           CardSearchPrinting(
             setCode: $0.setCode,
@@ -1903,8 +1926,12 @@ struct DeckBuilderView: View {
         }
         .padding(4)
         .frame(width: 320)
-        .background(.regularMaterial)
+        .background(Color(nsColor: .windowBackgroundColor))
         .clipShape(RoundedRectangle(cornerRadius: 8))
+        .overlay {
+          RoundedRectangle(cornerRadius: 8)
+            .stroke(Color(nsColor: .separatorColor), lineWidth: 0.5)
+        }
         .shadow(color: .black.opacity(0.18), radius: 12, y: 5)
         .offset(y: 40)
         .zIndex(20)
@@ -1924,7 +1951,8 @@ struct DeckBuilderView: View {
       query: searchText,
       selectedSet: selectedSetFilter == "All Sets" ? nil : selectedSetFilter,
       selectedTypes: selectedCardTypes,
-      selectedRarities: selectedRarities
+      selectedRarities: selectedRarities,
+      selectedColors: selectedColors
     )
 
     let matchingPrintings = filter.matchingPrintings(
