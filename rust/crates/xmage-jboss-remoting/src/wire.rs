@@ -1490,8 +1490,7 @@ mod tests {
             DecodeLimits::default(),
         )
         .unwrap();
-        let request =
-            decode_invocation_request(&decoded.graph, decoded.graph.roots()[0]).unwrap();
+        let request = decode_invocation_request(&decoded.graph, decoded.graph.roots()[0]).unwrap();
 
         assert_eq!(request.session_id.as_deref(), Some("invoker-session"));
         assert!(request.subsystem.is_none());
@@ -1562,7 +1561,10 @@ mod tests {
         let config_entries = string_map_entries(&decoded.graph, config_node);
         assert_eq!(config_entries.len(), config.len());
         for (key, value_node) in config_entries {
-            let expected = config.iter().find(|(entry_key, _)| entry_key == &key).unwrap();
+            let expected = config
+                .iter()
+                .find(|(entry_key, _)| entry_key == &key)
+                .unwrap();
             assert!(matches!(
                 decoded.graph.node(value_node),
                 Some(ValueNode::String(value))
