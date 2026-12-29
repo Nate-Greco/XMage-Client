@@ -3039,6 +3039,14 @@ struct DeckBuilderView: View {
       symbol = "exclamationmark.triangle.fill"
       explanation = "One or more cards exceed the format's copy limit."
 
+    } else if model.selectedFormat == .commander
+                && !report.constructionRulesImplemented {
+
+      color = .secondary
+      title = "Unverified"
+      symbol = "questionmark.circle"
+      explanation = "One or more card colour identities could not be checked."
+
     } else if !report.constructionIssues.isEmpty {
 
       color = .orange
