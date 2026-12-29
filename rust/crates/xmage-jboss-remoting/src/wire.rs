@@ -27,6 +27,8 @@ const STRING_ARRAY: &str = "[Ljava.lang.String;";
 pub enum WireError {
     UnknownClass(String),
     Graph(GraphError),
+    UnknownServerMethod(String),
+    AmbiguousServerMethod { method: String, matches: usize },
     InvalidArgumentCount {
         expected: usize,
         actual: usize,
@@ -60,6 +62,13 @@ impl fmt::Display for WireError {
         match self {
             Self::UnknownClass(name) => write!(f, "class {name} is not in the pinned XMage schema"),
             Self::Graph(error) => write!(f, "invalid Java object graph: {error:?}"),
+            Self::UnknownServerMethod(method) => {
+                write!(f, "MageServer method {method} is not in the pinned schema")
+            }
+            Self::AmbiguousServerMethod { method, matches } => write!(
+                f,
+                "MageServer method {method} has {matches} compatible overloads; provide an explicit signature"
+            ),
             Self::InvalidArgumentCount { expected, actual } => {
                 write!(
                     f,
@@ -111,6 +120,17 @@ pub enum RpcArgument {
 }
 
 impl RpcArgument {
+    fn matches_java_type(&self, java_type: &str) -> bool {
+        match self {
+            Self::Null | Self::Existing(_) => true,
+            Self::String(_) => java_type == "java.lang.String",
+            Self::Boolean(_) => matches!(java_type, "boolean" | "java.lang.Boolean"),
+            Self::Integer(_) => matches!(java_type, "int" | "java.lang.Integer"),
+            Self::Long(_) => matches!(java_type, "long" | "java.lang.Long"),
+            Self::Uuid(_) => java_type == "java.util.UUID",
+        }
+    }
+
     fn kind(&self) -> &'static str {
         match self {
             Self::Null => "null",
@@ -254,6 +274,35 @@ impl InvocationBuilder {
         )
     }
 
+    /// Add XMage's version DTO using the exact pinned descriptor. This is
+    /// required by MageServer.connectUser and can be passed as RpcArgument::Existing.
+    pub fn add_mage_version(
+        &mut self,
+        major: i32,
+        minor: i32,
+        release: i32,
+        build_time: &str,
+        release_info: &str,
+    ) -> Result<NodeId, WireError> {
+        let build_time = self.add_string(build_time)?;
+        let release_info = self.add_string(release_info)?;
+        let fields = HashMap::from([
+            ("major".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(major))),
+            ("minor".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(minor))),
+            ("release".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(release))),
+            ("buildTime".to_owned(), FieldValue::Reference(Some(build_time))),
+            ("releaseInfo".to_owned(), FieldValue::Reference(Some(release_info))),
+        ]);
+        self.add_object(
+            "mage.utils.MageVersion",
+            vec![ClassValues {
+                name: "mage.utils.MageVersion".into(),
+                fields,
+                custom_data: vec![],
+            }],
+        )
+    }
+
     pub fn add_uuid(&mut self, value: u128) -> Result<NodeId, WireError> {
         let fields = HashMap::from([
             (
@@ -339,8 +388,11 @@ impl InvocationBuilder {
     }
 
     fn add_hash_map(&mut self, entries: &[(String, String)]) -> Result<NodeId, WireError> {
+        // HashMap.capacity() reports the lazy default capacity (16) even before
+        // its first insert. Its threshold field, however, remains zero until
+        // the table is allocated by the first put.
         let capacity = if entries.is_empty() {
-            0usize
+            16usize
         } else {
             entries
                 .len()
@@ -350,18 +402,26 @@ impl InvocationBuilder {
                 .checked_next_power_of_two()
                 .unwrap_or(usize::MAX)
         };
-        let capacity = i32::try_from(capacity).unwrap_or(i32::MAX);
-        let threshold = if capacity == 0 {
+        let capacity_i32 = i32::try_from(capacity).unwrap_or(i32::MAX);
+        let threshold = if entries.is_empty() {
             0
         } else {
-            ((capacity as f32) * 0.75) as i32
+            ((capacity_i32 as f32) * 0.75) as i32
         };
 
         let mut block = Vec::with_capacity(8);
-        block.extend_from_slice(&capacity.to_be_bytes());
+        block.extend_from_slice(&capacity_i32.to_be_bytes());
         block.extend_from_slice(&(i32::try_from(entries.len()).unwrap_or(i32::MAX)).to_be_bytes());
         let mut custom_data = vec![CustomData::Block(block)];
-        for (key, value) in entries {
+
+        // Java HashMap writes entries by ascending bucket index, not insertion
+        // order. String.hashCode uses UTF-16 code units and the spread hash
+        // (h ^ (h >>> 16)) before masking by capacity - 1.
+        let mut ordered: Vec<_> = entries.iter().enumerate().collect();
+        ordered.sort_by_key(|(ordinal, (key, _))| {
+            (java_string_bucket(key, capacity), *ordinal)
+        });
+        for (_, (key, value)) in ordered {
             custom_data.push(CustomData::Value(self.add_string(key.clone())?));
             custom_data.push(CustomData::Value(self.add_string(value.clone())?));
         }
@@ -433,6 +493,88 @@ impl InvocationBuilder {
                     custom_data: vec![],
                 },
             ],
+        )
+    }
+
+    /// Resolve the Java parameter types from the checked-in MageServer schema
+    /// and build the invocation. An overloaded method that is still ambiguous
+    /// for these argument values must use build_mage_server_call with an
+    /// explicitly selected signature.
+    pub fn build_mage_server_call_from_catalog(
+        self,
+        method_name: &str,
+        parameters: &[RpcArgument],
+        session_id: &str,
+        request_metadata: &[(String, String)],
+    ) -> Result<RemotingMessage, WireError> {
+        let candidates: Vec<_> = xmage_protocol::generated::MAGE_SERVER_METHODS
+            .iter()
+            .filter(|method| method.name == method_name)
+            .collect();
+        if candidates.is_empty() {
+            return Err(WireError::UnknownServerMethod(method_name.to_owned()));
+        }
+
+        let same_arity: Vec<_> = candidates
+            .iter()
+            .copied()
+            .filter(|method| method.params.len() == parameters.len())
+            .collect();
+        if same_arity.is_empty() {
+            return Err(WireError::InvalidArgumentCount {
+                expected: candidates[0].params.len(),
+                actual: parameters.len(),
+            });
+        }
+
+        let compatible: Vec<_> = same_arity
+            .iter()
+            .copied()
+            .filter(|method| {
+                parameters
+                    .iter()
+                    .zip(method.params)
+                    .all(|(argument, parameter)| argument.matches_java_type(parameter.java_type))
+            })
+            .collect();
+
+        if compatible.is_empty() {
+            let method = same_arity[0];
+            if let Some((index, (argument, parameter))) = parameters
+                .iter()
+                .zip(method.params)
+                .enumerate()
+                .find(|(_, (argument, parameter))| {
+                    !argument.matches_java_type(parameter.java_type)
+                })
+            {
+                return Err(WireError::ArgumentTypeMismatch {
+                    index,
+                    expected: parameter.java_type.to_owned(),
+                    actual: argument.kind(),
+                });
+            }
+        }
+
+        if compatible.len() > 1 {
+            return Err(WireError::AmbiguousServerMethod {
+                method: method_name.to_owned(),
+                matches: compatible.len(),
+            });
+        }
+
+        let signature: Vec<String> = compatible[0]
+            .params
+            .iter()
+            .map(|parameter| parameter.java_type.to_owned())
+            .collect();
+
+        self.build_mage_server_call(
+            method_name,
+            parameters,
+            &signature,
+            session_id,
+            request_metadata,
         )
     }
 
@@ -618,6 +760,14 @@ impl InvocationBuilder {
         )?;
         Ok(class_id)
     }
+}
+
+fn java_string_bucket(value: &str, capacity: usize) -> usize {
+    let hash = value.encode_utf16().fold(0_u32, |hash, unit| {
+        hash.wrapping_mul(31).wrapping_add(u32::from(unit))
+    });
+    let spread = hash ^ (hash >> 16);
+    (spread as usize) & capacity.saturating_sub(1)
 }
 
 fn default_field_value(type_code: u8) -> FieldValue {
