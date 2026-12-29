@@ -470,6 +470,7 @@ mod tests {
         let (control_ready_tx, control_ready_rx) = mpsc::channel();
         let (create_tx, create_rx) = mpsc::channel();
         let (create_written_tx, create_written_rx) = mpsc::channel();
+        let (close_callback_tx, close_callback_rx) = mpsc::channel();
 
         let server = thread::spawn(move || {
             let (mut control, _) = listener.accept().unwrap();
@@ -488,6 +489,7 @@ mod tests {
             assert_eq!(header, [0xac, 0xed, 0x00, 0x05]);
             callback.write_all(&header).unwrap();
             callback.flush().unwrap();
+            close_callback_rx.recv().unwrap();
         });
 
         let mut transport = CallbackTransport::connect(
@@ -517,6 +519,7 @@ mod tests {
         assert_eq!(created.callback, None);
         assert!(transport.has_callback_socket());
 
+        close_callback_tx.send(()).unwrap();
         transport.shutdown();
         server.join().unwrap();
     }
