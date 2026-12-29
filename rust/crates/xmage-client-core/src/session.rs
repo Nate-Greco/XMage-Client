@@ -2852,17 +2852,17 @@ mod tests {
                     .unwrap();
                     connection.send_serialized_stream(&serialized).unwrap();
                 } else {
+                    let mut response_builder = InvocationBuilder::new();
                     let result = if matches!(expected, "connectUser" | "connectSetUserData") {
-                        let mut builder = InvocationBuilder::new();
-                        let value = builder.add_boolean(true).unwrap();
-                        Some(value)
+                        Some(response_builder.add_boolean(true).unwrap())
                     } else {
                         None
                     };
-                    let response = InvocationBuilder::new()
+                    response_builder
                         .build_response(Some("callback-session"), false, result, None)
+                        .unwrap()
+                        .send(&mut connection)
                         .unwrap();
-                    response.send(&mut connection).unwrap();
                 }
 
                 if expected == "open-stream" {
