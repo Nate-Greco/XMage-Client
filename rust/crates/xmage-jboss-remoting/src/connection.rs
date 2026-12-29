@@ -11,7 +11,10 @@ use std::time::Duration;
 use bytes::{Buf, BytesMut};
 use xmage_java_ser::{DecodeLimits, JavaSerError, ObjectGraph, StreamItem, encode_stream};
 
-use crate::frame::{FrameError, RemotingRecord, closing_block, decode_next_remoting_record};
+use crate::frame::{
+    CallbackRecord, FrameError, RemotingRecord, closing_block, decode_next_callback_record,
+    decode_next_remoting_record,
+};
 
 const STREAM_HEADER: [u8; 4] = [0xac, 0xed, 0x00, 0x05];
 const READ_CHUNK_SIZE: usize = 8 * 1024;
@@ -221,6 +224,49 @@ impl RemotingConnection {
             }
             self.input.extend_from_slice(&chunk[..read]);
         }
+    }
+
+    /// Read one callback-channel record, including standalone transport ACKs.
+    pub fn receive_callback_record(&mut self) -> Result<CallbackRecord, ConnectionError> {
+        loop {
+            if !self.input.is_empty() {
+                match decode_next_callback_record(&self.input, self.limits) {
+                    Ok(record) => {
+                        let consumed = match &record {
+                            CallbackRecord::TransportAck { bytes_consumed }
+                            | CallbackRecord::Closing { bytes_consumed } => *bytes_consumed,
+                            CallbackRecord::Message { decoded, .. } => decoded.bytes_consumed,
+                        };
+                        self.input.advance(consumed);
+                        return Ok(record);
+                    }
+                    Err(FrameError::Serialization(JavaSerError::UnexpectedEof)) => {}
+                    Err(error) => return Err(ConnectionError::Frame(error)),
+                }
+            }
+
+            let mut chunk = [0u8; READ_CHUNK_SIZE];
+            let read = self.stream.read(&mut chunk)?;
+            if read == 0 {
+                return Err(ConnectionError::Closed);
+            }
+
+            let new_len = self.input.len().saturating_add(read);
+            if new_len > self.max_buffered_bytes {
+                return Err(ConnectionError::MessageTooLarge {
+                    limit: self.max_buffered_bytes,
+                    actual: new_len,
+                });
+            }
+            self.input.extend_from_slice(&chunk[..read]);
+        }
+    }
+
+    /// Send the matching JBoss transport acknowledgement on a callback socket.
+    pub fn send_transport_ack(&mut self) -> Result<(), ConnectionError> {
+        self.stream.write_all(&[0x77, 0x01, 0x01])?;
+        self.stream.flush()?;
+        Ok(())
     }
 
     /// Write JBoss's pooled-connection closing marker before shutting down.
