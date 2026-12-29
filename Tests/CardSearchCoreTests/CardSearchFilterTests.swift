@@ -8,6 +8,25 @@ final class CardSearchFilterTests: XCTestCase {
         CardSearchPrinting(setCode: "DOM", cardNumber: "12", rarity: "Common")
     ]
 
+    func testManuallyHiddenSetIsNotSelectableForTargetCard() {
+        XCTAssertFalse(CardPrintingVisibility.isSelectable(
+            cardName: "Hulking Raptor",
+            setCode: "PMEI"
+        ))
+        XCTAssertFalse(CardPrintingVisibility.isSelectable(
+            cardName: "hulking raptor",
+            setCode: "pmei"
+        ))
+        XCTAssertTrue(CardPrintingVisibility.isSelectable(
+            cardName: "Hulking Raptor",
+            setCode: "TST"
+        ))
+        XCTAssertTrue(CardPrintingVisibility.isSelectable(
+            cardName: "Another Creature",
+            setCode: "PMEI"
+        ))
+    }
+
     func testCompatibilityIncludesLegalAndRestrictedCards() {
         XCTAssertTrue(CardSearchFilter.isCompatible(legality: "legal"))
         XCTAssertTrue(CardSearchFilter.isCompatible(legality: "restricted"))

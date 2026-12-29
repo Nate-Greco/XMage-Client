@@ -6,6 +6,20 @@ struct CardSearchPrinting: Equatable {
     let rarity: String
 }
 
+enum CardPrintingVisibility {
+    static func isSelectable(cardName: String, setCode: String) -> Bool {
+        let normalizedName = cardName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedSet = setCode.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // Manually suppressed printing group. Keep it hidden even when a
+        // verifier or imported deck appends printings to the in-memory Card.
+        return !(
+            normalizedName.caseInsensitiveCompare("Hulking Raptor") == .orderedSame
+                && normalizedSet.caseInsensitiveCompare("PMEI") == .orderedSame
+        )
+    }
+}
+
 struct CardSearchFilter {
     let query: String
     let selectedSet: String?

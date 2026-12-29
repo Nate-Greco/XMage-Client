@@ -388,10 +388,16 @@ struct Card: Identifiable {
   let colors: [String]
   var printings: [CardPrinting]
 
+  var selectablePrintings: [CardPrinting] {
+    printings.filter {
+      CardPrintingVisibility.isSelectable(cardName: name, setCode: $0.setCode)
+    }
+  }
+
   var sets: [String] {
     var seen = Set<String>()
 
-    return printings.compactMap { printing in
+    return selectablePrintings.compactMap { printing in
       guard !seen.contains(printing.setCode) else {
         return nil
       }
@@ -2146,10 +2152,11 @@ struct CardSearchWindowView: View {
   )
  }
  private func printings(_ card: Card) -> [CardPrinting] {
-  let matchedIDs = Set(searchFilter.matchingPrintings(card.printings.map {
+  let availablePrintings = card.selectablePrintings
+  let matchedIDs = Set(searchFilter.matchingPrintings(availablePrintings.map {
    CardSearchPrinting(setCode: $0.setCode, cardNumber: $0.cardNumber, rarity: $0.rarity)
   }).map { "\($0.setCode):\($0.cardNumber)" })
-  return card.printings.filter { matchedIDs.contains("\($0.setCode):\($0.cardNumber)") }
+  return availablePrintings.filter { matchedIDs.contains("\($0.setCode):\($0.cardNumber)") }
  }
  private var results: [Card] {
   model.isFullSearchMode ? model.fullSearchResults : model.quickSearchResults
@@ -3103,7 +3110,7 @@ struct DeckBuilderView: View {
     )
 
     let matchingPrintings = filter.matchingPrintings(
-      card.printings.map {
+      card.selectablePrintings.map {
         CardSearchPrinting(
           setCode: $0.setCode,
           cardNumber: $0.cardNumber,
@@ -3727,7 +3734,7 @@ struct DeckBuilderView: View {
         .font(.headline)
 
       Menu {
-        ForEach(selectedCard.card.printings) { printing in
+        ForEach(selectedCard.card.selectablePrintings) { printing in
           let isSelected = printing.setCode == selectedCard.selectedSet
             && printing.cardNumber == selectedCard.selectedCardNumber
 
@@ -4011,7 +4018,11 @@ struct DeckBuilderView: View {
     for selectedCard: SelectedCard,
     to printing: CardPrinting
   ) {
-    guard let index = selectedCards.firstIndex(
+    guard CardPrintingVisibility.isSelectable(
+      cardName: selectedCard.card.name,
+      setCode: printing.setCode
+    ),
+    let index = selectedCards.firstIndex(
       where: { $0.id == selectedCard.id }
     ) else {
       return
