@@ -50,6 +50,17 @@ public actor SQLiteImageMetadataStore: ImageMetadataStore, ScryfallImageCatalogW
                 pinned_at REAL NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS scryfall_printing_index (
+                set_code TEXT NOT NULL COLLATE NOCASE,
+                collector_number TEXT NOT NULL COLLATE NOCASE,
+                card_name TEXT NOT NULL COLLATE NOCASE,
+                printing_id TEXT NOT NULL,
+                PRIMARY KEY(set_code, collector_number, card_name, printing_id)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_scryfall_printing_lookup
+                ON scryfall_printing_index(set_code, collector_number, card_name);
+
             CREATE TABLE IF NOT EXISTS scryfall_image_records (
                 printing_id TEXT NOT NULL,
                 face_index INTEGER NOT NULL,
@@ -221,8 +232,49 @@ public actor SQLiteImageMetadataStore: ImageMetadataStore, ScryfallImageCatalogW
                 try bindOptional(record.artCropURI?.absoluteString, to: statement, at: 7)
                 try bindOptional(record.borderCropURI?.absoluteString, to: statement, at: 8)
                 try stepDone(statement)
+
+                if let setCode = record.setCode,
+                   let collectorNumber = record.collectorNumber,
+                   let cardName = record.cardName {
+                    let indexStatement = try prepare("""
+                        INSERT OR IGNORE INTO scryfall_printing_index(
+                            set_code, collector_number, card_name, printing_id
+                        ) VALUES(?1, ?2, ?3, ?4);
+                        """)
+                    defer { sqlite3_finalize(indexStatement) }
+                    try bind(setCode, to: indexStatement, at: 1)
+                    try bind(collectorNumber, to: indexStatement, at: 2)
+                    try bind(cardName, to: indexStatement, at: 3)
+                    try bind(record.printingID.rawValue, to: indexStatement, at: 4)
+                    try stepDone(indexStatement)
+                }
             }
         }
+    }
+
+    public func printingID(
+        setCode: String,
+        collectorNumber: String,
+        cardName: String
+    ) throws -> PrintingID? {
+        let statement = try prepare("""
+            SELECT printing_id
+            FROM scryfall_printing_index
+            WHERE set_code = ?1 COLLATE NOCASE
+              AND collector_number = ?2 COLLATE NOCASE
+              AND card_name = ?3 COLLATE NOCASE
+            GROUP BY printing_id
+            LIMIT 2;
+            """)
+        defer { sqlite3_finalize(statement) }
+        try bind(setCode, to: statement, at: 1)
+        try bind(collectorNumber, to: statement, at: 2)
+        try bind(cardName, to: statement, at: 3)
+        guard sqlite3_step(statement) == SQLITE_ROW,
+              let value = sqlite3_column_text(statement, 0) else { return nil }
+        let identifier = String(cString: value)
+        guard sqlite3_step(statement) == SQLITE_DONE else { return nil }
+        return PrintingID(identifier)
     }
 
     public func imageRecord(
