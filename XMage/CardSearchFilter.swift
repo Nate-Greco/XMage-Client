@@ -325,13 +325,15 @@ enum CommanderDeckValidator {
         }
 
         let remainder = text[range.upperBound...]
-        let name = remainder
+        guard let rawName = remainder
             .split(whereSeparator: { $0 == "." || $0 == "\n" || $0 == "\r" })
-            .first
-            .map(String.init)?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .first else {
+            return nil
+        }
 
-        return name?.isEmpty == false ? name : nil
+        let name = String(rawName)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? nil : name
     }
 
     private static func areLegalPartners(
