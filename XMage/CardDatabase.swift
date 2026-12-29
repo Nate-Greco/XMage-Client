@@ -609,6 +609,9 @@ enum CardDatabaseLoader {
             name: raw.name,
             manaCost: formattedMana,
             manaValue: raw.manaValue,
+            requiresFaceManaValueCheck: raw.splitCard == true
+                || raw.doubleFaced == true
+                || raw.doubleFacedCard == true,
             typeLine: typeLine,
             rulesText: rulesText,
             statsLine: statsLine,
