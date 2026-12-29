@@ -23,6 +23,11 @@ Do not mark the client release-ready until every required item is checked.
   connect/handshake timeouts.
 - [x] Loopback coverage for startup, callback socket replacement, nonblocking
   dual-channel polling, partial callback records, recovery and primary reconnect.
+- [x] SessionRuntime with a serialized primary-RPC worker, separate bounded
+  app/control queues, lease renewal scheduling, callback gap deadlines,
+  callback backpressure retry, recovery, and orderly shutdown.
+- [x] Priority worker test proving queued runtime control work is serviced ahead
+  of queued application RPCs after the current in-flight request completes.
 - [x] CI validation for schema extraction, JDK fixtures, formatting, Clippy and
   Rust workspace tests.
 
@@ -30,19 +35,20 @@ Do not mark the client release-ready until every required item is checked.
 
 ### Runtime ownership and lifecycle
 
-- [ ] Add an application-owned scheduler/runtime that drives poll_once,
-  renew_callback_lease, callback gap deadlines and reconnect policy, and
-  coordinates those operations with primary RPC ownership. The dual-channel
-  poll primitive is implemented, but timer and RPC scheduling are still
-  application responsibilities.
-- [ ] Define cancellation and shutdown semantics for login, logout, server
+- [x] Add SessionRuntime to coordinate dual-channel callback polling, serialized
+  primary RPC ownership, lease renewal, callback gap deadlines and callback
+  transport recovery.
+- [x] Add bounded app/control RPC queues and prioritize lease/control/shutdown
+  work over queued application calls.
+- [x] Retain rejected callbacks intact under backpressure and preserve message
+  ordering state through callback-channel recovery.
+- [x] Add terminal-vs-reconnect error classification; ambiguous RPC I/O timeouts
+  require reconnect rather than unsafe replay.
+- [x] Add deterministic deadline-policy tests and loopback worker-priority tests.
+- [ ] Wire runtime cancellation and shutdown into Swift login, logout, server
   disconnect, app backgrounding and process termination.
-- [ ] Add bounded retry/backoff policy and terminal-vs-transient error
-  classification for primary and callback reconnect.
-- [ ] Ensure rejected callbacks remain retained under backpressure and that
-  reconnect does not silently reset the message ordering cursor.
-- [ ] Add deterministic tests using a controllable clock and fault-injecting
-  loopback peers.
+- [ ] Add bounded retry/backoff policy for callback-channel reconnect and an
+  app-level policy for primary reconnect with fresh user credentials.
 
 ### Typed application events
 
