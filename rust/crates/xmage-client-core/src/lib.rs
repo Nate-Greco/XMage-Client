@@ -33,9 +33,9 @@ pub use xmage_protocol::{CallbackCategory, CallbackMethod, CallbackOrigin};
 
 pub use session::{
     CallbackLease, CallbackTransportRegistration, ClientMageVersion, ConnectedUserSession,
-    GameTypeOption, MageServerRpcSession, RpcError, RpcResponse, ServerStateView,
-    TournamentTypeOption, UserLoginRequest, UserLoginResult, UserSessionStartError,
-    UserSessionStartFailure,
+    GameTypeOption, MageServerConnectionConfig, MageServerRpcSession, RpcError, RpcResponse,
+    ServerStateView, TournamentTypeOption, UserLoginRequest, UserLoginResult,
+    UserSessionStartError, UserSessionStartFailure,
 };
 
 pub use callback_decode::{
