@@ -28,8 +28,8 @@ pub use xmage_jboss_remoting::{
 pub use xmage_protocol::{CallbackCategory, CallbackMethod, CallbackOrigin};
 
 pub use session::{
-    CallbackLease, ClientMageVersion, MageServerRpcSession, RpcError, RpcResponse, ServerStateView,
-    UserLoginRequest, UserLoginResult,
+    CallbackLease, ClientMageVersion, GameTypeOption, MageServerRpcSession, RpcError, RpcResponse,
+    ServerStateView, TournamentTypeOption, UserLoginRequest, UserLoginResult,
 };
 
 pub use callback_decode::{
