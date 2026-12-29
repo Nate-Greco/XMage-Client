@@ -113,6 +113,107 @@ impl From<GraphError> for WireError {
 /// An argument to a MageServer Java method. Primitive parameters are boxed in
 /// the Object[] carried by NameBasedInvocation.
 #[derive(Clone, Debug, Eq, PartialEq)]
+/// Per-turn or per-opponent priority-step settings carried in UserData.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SkipPriorityStepsSettings {
+    pub upkeep: bool,
+    pub draw: bool,
+    pub main1: bool,
+    pub before_combat: bool,
+    pub end_of_combat: bool,
+    pub main2: bool,
+    pub end_of_turn: bool,
+}
+
+impl Default for SkipPriorityStepsSettings {
+    fn default() -> Self {
+        Self {
+            upkeep: false,
+            draw: false,
+            main1: true,
+            before_combat: false,
+            end_of_combat: false,
+            main2: true,
+            end_of_turn: false,
+        }
+    }
+}
+
+/// Compound priority settings matching mage.players.net.UserSkipPrioritySteps.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UserSkipPriorityStepsSettings {
+    pub stop_on_declare_attackers: bool,
+    pub stop_on_declare_blockers_with_zero_permanents: bool,
+    pub stop_on_declare_blockers_with_any_permanents: bool,
+    pub stop_on_all_main_phases: bool,
+    pub stop_on_all_end_phases: bool,
+    pub stop_on_stack_new_objects: bool,
+    pub opponent_turn: SkipPriorityStepsSettings,
+    pub your_turn: SkipPriorityStepsSettings,
+}
+
+impl Default for UserSkipPriorityStepsSettings {
+    fn default() -> Self {
+        Self {
+            stop_on_declare_attackers: true,
+            stop_on_declare_blockers_with_zero_permanents: false,
+            stop_on_declare_blockers_with_any_permanents: true,
+            stop_on_all_main_phases: true,
+            stop_on_all_end_phases: true,
+            stop_on_stack_new_objects: true,
+            opponent_turn: SkipPriorityStepsSettings::default(),
+            your_turn: SkipPriorityStepsSettings::default(),
+        }
+    }
+}
+
+/// Serializable user preferences sent through MageServer.connectSetUserData.
+///
+/// Defaults reproduce UserData.getDefaultUserDataView() in the pinned
+/// XMage 1.4.64-V1 source. Server-owned history/rating/request-tracking fields
+/// are filled with their constructor defaults by the builder.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MageUserData {
+    pub avatar_id: i32,
+    pub allow_request_show_hand_cards: bool,
+    pub confirm_empty_mana_pool: bool,
+    pub user_skip_priority_steps: UserSkipPriorityStepsSettings,
+    pub flag_name: String,
+    pub ask_move_to_grave_order: bool,
+    pub mana_pool_automatic: bool,
+    pub mana_pool_automatic_restricted: bool,
+    pub pass_priority_cast: bool,
+    pub pass_priority_activation: bool,
+    pub auto_order_trigger: bool,
+    pub auto_target_level: i32,
+    pub use_same_settings_for_replacement_effects: bool,
+    pub use_first_mana_ability: bool,
+    /// Java UserData.userIdStr (distinct from connectSetUserData's userIdStr).
+    pub user_id_str: String,
+}
+
+impl Default for MageUserData {
+    fn default() -> Self {
+        Self {
+            avatar_id: 0,
+            allow_request_show_hand_cards: false,
+            confirm_empty_mana_pool: true,
+            user_skip_priority_steps: UserSkipPriorityStepsSettings::default(),
+            flag_name: "world.png".to_owned(),
+            ask_move_to_grave_order: false,
+            mana_pool_automatic: true,
+            mana_pool_automatic_restricted: true,
+            pass_priority_cast: false,
+            pass_priority_activation: false,
+            auto_order_trigger: true,
+            auto_target_level: 1,
+            use_same_settings_for_replacement_effects: true,
+            use_first_mana_ability: false,
+            user_id_str: String::new(),
+        }
+    }
+}
+
 pub enum RpcArgument {
     Null,
     String(String),
@@ -372,6 +473,103 @@ impl InvocationBuilder {
             "mage.utils.MageVersion",
             vec![ClassValues {
                 name: "mage.utils.MageVersion".into(),
+                fields,
+                custom_data: vec![],
+            }],
+        )
+    }
+
+    fn add_skip_priority_steps(
+        &mut self,
+        settings: &SkipPriorityStepsSettings,
+    ) -> Result<NodeId, WireError> {
+        let fields = HashMap::from([
+            ("upkeep".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(settings.upkeep))),
+            ("draw".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(settings.draw))),
+            ("main1".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(settings.main1))),
+            ("beforeCombat".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(settings.before_combat))),
+            ("endOfCombat".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(settings.end_of_combat))),
+            ("main2".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(settings.main2))),
+            ("endOfTurn".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(settings.end_of_turn))),
+        ]);
+        self.add_object(
+            "mage.players.net.SkipPrioritySteps",
+            vec![ClassValues {
+                name: "mage.players.net.SkipPrioritySteps".into(),
+                fields,
+                custom_data: vec![],
+            }],
+        )
+    }
+
+    fn add_user_skip_priority_steps(
+        &mut self,
+        settings: &UserSkipPriorityStepsSettings,
+    ) -> Result<NodeId, WireError> {
+        let opponent_turn = self.add_skip_priority_steps(&settings.opponent_turn)?;
+        let your_turn = self.add_skip_priority_steps(&settings.your_turn)?;
+        let fields = HashMap::from([
+            ("stopOnDeclareAttackers".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(settings.stop_on_declare_attackers))),
+            ("stopOnDeclareBlockersWithZeroPermanents".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(settings.stop_on_declare_blockers_with_zero_permanents))),
+            ("stopOnDeclareBlockersWithAnyPermanents".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(settings.stop_on_declare_blockers_with_any_permanents))),
+            ("stopOnAllMainPhases".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(settings.stop_on_all_main_phases))),
+            ("stopOnAllEndPhases".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(settings.stop_on_all_end_phases))),
+            ("stopOnStackNewObjects".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(settings.stop_on_stack_new_objects))),
+            ("opponentTurn".to_owned(), FieldValue::Reference(Some(opponent_turn))),
+            ("yourTurn".to_owned(), FieldValue::Reference(Some(your_turn))),
+        ]);
+        self.add_object(
+            "mage.players.net.UserSkipPrioritySteps",
+            vec![ClassValues {
+                name: "mage.players.net.UserSkipPrioritySteps".into(),
+                fields,
+                custom_data: vec![],
+            }],
+        )
+    }
+
+    /// Add a UserData object using the exact pinned schema descriptors and
+    /// constructor defaults used by the stock client. No SUIDs or field order
+    /// are copied into this builder by hand.
+    pub fn add_user_data(&mut self, settings: &MageUserData) -> Result<NodeId, WireError> {
+        let user_skip_priority_steps =
+            self.add_user_skip_priority_steps(&settings.user_skip_priority_steps)?;
+        let flag_name = self.add_string(settings.flag_name.clone())?;
+        let empty_match_history = self.add_string(String::new())?;
+        let empty_tourney_history = self.add_string(String::new())?;
+        let user_id_str = self.add_string(settings.user_id_str.clone())?;
+        let requested_hand_players_list = self.add_hash_map(&[])?;
+
+        let fields = HashMap::from([
+            ("allowRequestShowHandCards".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(settings.allow_request_show_hand_cards))),
+            ("askMoveToGraveOrder".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(settings.ask_move_to_grave_order))),
+            ("autoOrderTrigger".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(settings.auto_order_trigger))),
+            ("autoTargetLevel".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(settings.auto_target_level))),
+            ("avatarId".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(settings.avatar_id))),
+            ("confirmEmptyManaPool".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(settings.confirm_empty_mana_pool))),
+            ("constructedRating".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(0))),
+            ("generalRating".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(0))),
+            ("groupId".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(2))),
+            ("limitedRating".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(0))),
+            ("manaPoolAutomatic".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(settings.mana_pool_automatic))),
+            ("manaPoolAutomaticRestricted".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(settings.mana_pool_automatic_restricted))),
+            ("matchQuitRatio".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(0))),
+            ("passPriorityActivation".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(settings.pass_priority_activation))),
+            ("passPriorityCast".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(settings.pass_priority_cast))),
+            ("tourneyQuitRatio".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(0))),
+            ("useFirstManaAbility".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(settings.use_first_mana_ability))),
+            ("useSameSettingsForReplacementEffects".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(settings.use_same_settings_for_replacement_effects))),
+            ("flagName".to_owned(), FieldValue::Reference(Some(flag_name))),
+            ("matchHistory".to_owned(), FieldValue::Reference(Some(empty_match_history))),
+            ("requestedHandPlayersList".to_owned(), FieldValue::Reference(Some(requested_hand_players_list))),
+            ("tourneyHistory".to_owned(), FieldValue::Reference(Some(empty_tourney_history))),
+            ("userIdStr".to_owned(), FieldValue::Reference(Some(user_id_str))),
+            ("userSkipPrioritySteps".to_owned(), FieldValue::Reference(Some(user_skip_priority_steps))),
+        ]);
+        self.add_object(
+            "mage.players.net.UserData",
+            vec![ClassValues {
+                name: "mage.players.net.UserData".into(),
                 fields,
                 custom_data: vec![],
             }],
