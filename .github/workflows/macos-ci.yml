@@ -39,6 +39,9 @@ jobs:
           xcodebuild -version
           xcodebuild -list -project XMage.xcodeproj
 
+      - name: Test SQLite database builder
+        run: python3 scripts/test_build_card_database.py
+
       - name: Build macOS app
         run: |
           set -o pipefail
@@ -50,6 +53,35 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             CODE_SIGNING_ALLOWED=NO \
             build | tee "$RUNNER_TEMP/xmage-build.log"
+
+      - name: Verify bundled SQLite database
+        run: |
+          python3 - <<'PY'
+          import sqlite3
+          from pathlib import Path
+
+          database_path = Path(
+              "$RUNNER_TEMP/DerivedData/Build/Products/Debug/XMage.app/Contents/Resources/cards.sqlite"
+          )
+          if not database_path.is_file():
+              raise SystemExit(f"Bundled database not found: {database_path}")
+
+          with sqlite3.connect(f"file:{database_path}?mode=ro", uri=True) as database:
+              integrity = database.execute("PRAGMA integrity_check").fetchone()[0]
+              card_count = database.execute("SELECT COUNT(*) FROM cards").fetchone()[0]
+              printing_count = database.execute("SELECT COUNT(*) FROM printings").fetchone()[0]
+              version = database.execute("PRAGMA user_version").fetchone()[0]
+
+              print(f"SQLite integrity: {integrity}")
+              print(f"Unique cards: {card_count:,}")
+              print(f"Printings: {printing_count:,}")
+              print(f"Schema version: {version}")
+
+              assert integrity == "ok", integrity
+              assert card_count > 0, "Card table is empty"
+              assert printing_count >= card_count, "Printing table is unexpectedly small"
+              assert version == 1, f"Unsupported schema version: {version}"
+          PY
 
       - name: Run card search filter unit tests
         run: swift test --package-path .
