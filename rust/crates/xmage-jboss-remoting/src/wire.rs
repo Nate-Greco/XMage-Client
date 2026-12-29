@@ -1460,7 +1460,10 @@ mod tests {
         .unwrap();
         let request = decode_invocation_request(&decoded.graph, decoded.graph.roots()[0]).unwrap();
         assert_eq!(request.session_id.as_deref(), Some("callback-session"));
-        assert_eq!(request.subsystem.as_deref(), Some(crate::CALLBACK_SUBSYSTEM));
+        assert_eq!(
+            request.subsystem.as_deref(),
+            Some(crate::CALLBACK_SUBSYSTEM)
+        );
 
         let invocation =
             decode_internal_invocation(&decoded.graph, request.argument.unwrap()).unwrap();
@@ -1494,7 +1497,10 @@ mod tests {
         .unwrap();
         let request = decode_invocation_request(&decoded.graph, decoded.graph.roots()[0]).unwrap();
         assert_eq!(request.session_id.as_deref(), Some("callback-session"));
-        assert_eq!(request.subsystem.as_deref(), Some(crate::CALLBACK_SUBSYSTEM));
+        assert_eq!(
+            request.subsystem.as_deref(),
+            Some(crate::CALLBACK_SUBSYSTEM)
+        );
         assert!(request.argument.is_none());
         assert!(request.locator.is_none());
     }
