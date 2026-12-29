@@ -10,8 +10,11 @@ use bytes::Bytes;
 use flate2::read::GzDecoder;
 use uuid::Uuid;
 use xmage_java_ser::{
-    ArrayElements, ClassData, DecodeError, DecodeLimits, FieldValue, JavaSerError, NodeId,
-    ObjectGraph, PrimitiveValue, ValueNode, decode_stream,
+    ArrayElements, ClassData, CustomData, DecodeError, DecodeLimits, FieldValue, JavaSerError,
+    NodeId, ObjectGraph, PrimitiveValue, ValueNode, decode_stream,
+};
+use xmage_jboss_remoting::{
+    BisocketError, CallbackSocket, InvocationBuilder, RemotingRecord, WireError,
 };
 use xmage_protocol::CallbackMethod;
 
@@ -88,6 +91,45 @@ impl From<JavaSerError> for CallbackDecodeError {
 /// Decoded callback. The envelope owns the original JBoss record bytes;
 /// payload_graph owns the callback data graph, which may be a separately
 /// decoded GZIP/ObjectOutputStream stream.
+#[derive(Debug)]
+pub enum CallbackReceiveError {
+    Socket(BisocketError),
+    Decode(CallbackDecodeError),
+    Wire(WireError),
+    Closed,
+}
+
+impl std::fmt::Display for CallbackReceiveError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Socket(error) => write!(formatter, "{error}"),
+            Self::Decode(error) => write!(formatter, "{error}"),
+            Self::Wire(error) => write!(formatter, "{error}"),
+            Self::Closed => formatter.write_str("XMage closed the callback socket"),
+        }
+    }
+}
+
+impl std::error::Error for CallbackReceiveError {}
+
+impl From<BisocketError> for CallbackReceiveError {
+    fn from(value: BisocketError) -> Self {
+        Self::Socket(value)
+    }
+}
+
+impl From<CallbackDecodeError> for CallbackReceiveError {
+    fn from(value: CallbackDecodeError) -> Self {
+        Self::Decode(value)
+    }
+}
+
+impl From<WireError> for CallbackReceiveError {
+    fn from(value: WireError) -> Self {
+        Self::Wire(value)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct DecodedClientCallback {
     pub envelope: CallbackEnvelope,
@@ -187,6 +229,128 @@ pub fn decode_callback_invocation(
 
 /// Mirrors the stock callback object traversal: follow InvocationRequest.arg,
 /// or recurse through RemoteInvocation.params until ClientCallback is found.
+/// Receive and decode one application callback from an already-open callback
+/// socket. Transport ACKs are handled by CallbackSocket. Non-oneway callback
+/// requests receive the InvocationResponse required by JBoss Remoting.
+pub fn receive_callback(
+    socket: &mut CallbackSocket,
+    limits: DecodeLimits,
+) -> Result<DecodedClientCallback, CallbackReceiveError> {
+    let (record, raw_record_bytes) = socket.receive_record_with_raw()?;
+    let RemotingRecord::Message {
+        payload, decoded, ..
+    } = record
+    else {
+        return Err(CallbackReceiveError::Closed);
+    };
+
+    let request_class_data =
+        require_object_class(&decoded.graph, payload, INVOCATION_REQUEST)?;
+    let session_id = string_reference(
+        &decoded.graph,
+        reference_field(
+            &decoded.graph,
+            request_class_data,
+            INVOCATION_REQUEST,
+            "sessionId",
+        )?,
+    )?;
+    let oneway = request_payload_flag(
+        &decoded.graph,
+        request_class_data,
+        "oneway",
+    )?
+    .is_some_and(|value| value.eq_ignore_ascii_case("true") || value == "1");
+
+    let callback = decode_callback_invocation(
+        &decoded.graph,
+        payload,
+        raw_record_bytes,
+        limits,
+    )?;
+
+    if !oneway {
+        let response = InvocationBuilder::new().build_response(
+            session_id.as_deref(),
+            false,
+            None,
+            None,
+        )?;
+        socket.send_message(&response.graph, &response.stream_items())?;
+    }
+
+    Ok(callback)
+}
+
+fn string_reference(
+    graph: &ObjectGraph,
+    node: Option<NodeId>,
+) -> Result<Option<String>, CallbackDecodeError> {
+    let Some(node) = node else {
+        return Ok(None);
+    };
+    match graph.node(node) {
+        Some(ValueNode::String(value)) => value
+            .try_to_string()
+            .map(Some)
+            .ok_or(CallbackDecodeError::WrongFieldType {
+                class: "java.lang.String".into(),
+                field: "value".into(),
+            }),
+        _ => Err(CallbackDecodeError::WrongFieldType {
+            class: "java.lang.String".into(),
+            field: "value".into(),
+        }),
+    }
+}
+
+fn request_payload_flag(
+    graph: &ObjectGraph,
+    request_class_data: &[ClassData],
+    name: &str,
+) -> Result<Option<String>, CallbackDecodeError> {
+    let Some(payload) = reference_field(
+        graph,
+        request_class_data,
+        INVOCATION_REQUEST,
+        "requestPayload",
+    )? else {
+        return Ok(None);
+    };
+    let Some(ValueNode::Object { class_data }) = graph.node(payload) else {
+        return Err(CallbackDecodeError::WrongFieldType {
+            class: INVOCATION_REQUEST.into(),
+            field: "requestPayload".into(),
+        });
+    };
+
+    for data in class_data {
+        if graph
+            .class(data.class)
+            .is_none_or(|descriptor| descriptor.name != "java.util.HashMap")
+        {
+            continue;
+        }
+        let values: Vec<Option<NodeId>> = data
+            .custom_data
+            .iter()
+            .filter_map(|item| match item {
+                CustomData::Value(node) => Some(Some(*node)),
+                CustomData::Null => Some(None),
+                CustomData::Block(_) => None,
+            })
+            .collect();
+
+        for pair in values.chunks_exact(2) {
+            if string_reference(graph, pair[0])?.as_deref() == Some(name) {
+                return string_reference(graph, pair[1]);
+            }
+        }
+        return Ok(None);
+    }
+    Ok(None)
+}
+
 fn find_client_callback(
     graph: &ObjectGraph,
     node: NodeId,
