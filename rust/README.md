@@ -56,8 +56,8 @@ Loopback tests cover these request/reply paths, control PING/CREATE_CALLBACK_SOC
 commands, ACKs, split/coalesced records and closing markers.
 
 This is not yet a complete XMage connection/login flow. The typed connectUser
-RPC is implemented, but the full post-auth login sequence and
-connectSetUserData are not yet orchestrated;
+RPC is implemented, but the full post-auth login sequence is not yet orchestrated (the three RPC calls
+are separate explicit session methods, not a single lifecycle operation);
 secondary-locator discovery and lease requests are available as explicit
 session APIs, including renewal and orderly disconnect.
 Mapping callback payloads into typed game, prompt, lobby and table application
