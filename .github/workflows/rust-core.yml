@@ -24,6 +24,10 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+      - name: Compile XMage schema extractor
+        run: |
+          javac --release 17 -d "$RUNNER_TEMP/schema-extractor" tools/schema-extract/src/main/java/xmage/schema/SchemaExtract.java
+          sh -n tools/schema-extract/run.sh
       - name: Verify JDK serialization golden fixtures
         run: |
           mkdir -p "$RUNNER_TEMP/xmage-fixtures"
