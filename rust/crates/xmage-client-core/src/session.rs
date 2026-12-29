@@ -944,6 +944,13 @@ impl MageServerRpcSession {
             }
         }
 
+        // SessionImpl uses the callback client's JBoss session ID for all
+        // subsequent MageServer calls. Save the previous ID so failed login
+        // plus listener cleanup can roll the primary session back cleanly.
+        let previous_session_id = std::mem::replace(
+            &mut self.session_id,
+            request.player_session_id.to_owned(),
+        );
         match self.login_user(request) {
             Ok(login) => Ok(ConnectedUserSession {
                 callback_transport,
@@ -955,6 +962,7 @@ impl MageServerRpcSession {
                     .close_callback_transport(callback_transport)
                     .err()
                     .map(Box::new);
+                self.session_id = previous_session_id;
                 Err(UserSessionStartError {
                     failure: UserSessionStartFailure::Login(Box::new(error)),
                     cleanup_error,
@@ -1492,7 +1500,7 @@ mod tests {
         server.join().unwrap();
     }
 
-    fn server_state_fixture() -> RpcResponse {
+    fn server_state_fixture(session_id: &str) -> RpcResponse {
         use xmage_java_ser::{ClassData, ClassDescriptor, ClassField, GraphBuilder, JavaString};
 
         fn define_class(
@@ -1970,7 +1978,7 @@ mod tests {
         builder
             .define_node(
                 response_session,
-                ValueNode::String(JavaString::from("transport-session")),
+                ValueNode::String(JavaString::from(session_id)),
             )
             .unwrap();
         let invocation_response_node = builder.reserve_node().unwrap();
@@ -2211,7 +2219,7 @@ mod tests {
                 }
 
                 if expected == "getServerState" {
-                    let state = server_state_fixture();
+                    let state = server_state_fixture("transport-session");
                     let root = *state
                         .graph
                         .roots()
@@ -2862,11 +2870,7 @@ mod tests {
                     };
                     let response = InvocationBuilder::new()
                         .build_response(
-                            Some(if callback_request {
-                                "callback-session"
-                            } else {
-                                "transport-session"
-                            }),
+                            Some("callback-session"),
                             false,
                             result,
                             None,
