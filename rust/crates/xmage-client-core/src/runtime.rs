@@ -18,6 +18,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use xmage_jboss_remoting::{BisocketError, ConnectionError, InvocationBuilder, RpcArgument};
 
 use crate::callback_decode::{CallbackReceiveError, DecodedClientCallback};
+use crate::events::ClientEvent;
 use crate::callback_dispatch::{
     CallbackDispatchError, CallbackDispatchResult, CallbackGapResult, CallbackPollError,
 };
@@ -580,6 +581,25 @@ impl SessionRuntime {
         self.connected
             .as_mut()
             .and_then(|connected| connected.callback_transport.pop_ready())
+    }
+
+    /// Pop one callback and project its stable fields into a typed application
+    /// event. The ClientEvent retains the original callback bytes and graph.
+    pub fn pop_ready_event(&mut self) -> Option<ClientEvent> {
+        self.pop_ready_callback().map(ClientEvent::from_callback)
+    }
+
+    /// Drain at most max_events ready callbacks as typed application events.
+    /// The upper bound lets the UI cap work per frame and avoid starving input.
+    pub fn drain_ready_events(&mut self, max_events: usize) -> Vec<ClientEvent> {
+        let mut events = Vec::with_capacity(max_events.min(self.ready_callbacks()));
+        for _ in 0..max_events {
+            let Some(event) = self.pop_ready_event() else {
+                break;
+            };
+            events.push(event);
+        }
+        events
     }
 
     /// Retry a callback returned intact by a dispatch backpressure error.
