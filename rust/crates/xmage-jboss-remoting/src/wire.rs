@@ -700,7 +700,64 @@ impl InvocationBuilder {
         request_metadata: &[(String, String)],
     ) -> Result<RemotingMessage, WireError> {
         let argument = self.add_internal_invocation(method_name, parameters)?;
-        self.finish_invocation_request(argument, session_id, subsystem, request_metadata)
+        self.finish_invocation_request(Some(argument), session_id, subsystem, request_metadata, None)
+    }
+
+    /// Build the stock addListener request for a Bisocket callback endpoint.
+    /// The caller supplies a callback endpoint that is already listening (or is
+    /// managed by a higher-level callback server).
+    pub fn build_add_listener_request(
+        mut self,
+        listener_id: &str,
+        callback_host: &str,
+        callback_port: u16,
+        callback_session_id: &str,
+    ) -> Result<RemotingMessage, WireError> {
+        let port_string = callback_port.to_string();
+        let locator_parameters = vec![
+            ("callbackServerHost".to_owned(), callback_host.to_owned()),
+            ("callbackServerPort".to_owned(), port_string.clone()),
+            ("callbackServerProtocol".to_owned(), "bisocket".to_owned()),
+            ("isCallbackServer".to_owned(), "true".to_owned()),
+        ];
+        let locator = self.add_invoker_locator(
+            "bisocket",
+            callback_host,
+            i32::from(callback_port),
+            "/callback",
+            &locator_parameters,
+        )?;
+        let argument = self.add_internal_invocation("addListener", &[])?;
+        let request_metadata = vec![
+            ("listenerId".to_owned(), listener_id.to_owned()),
+            ("isCallbackServer".to_owned(), "true".to_owned()),
+            ("callbackServerPort".to_owned(), port_string),
+            ("callbackServerProtocol".to_owned(), "bisocket".to_owned()),
+            ("callbackServerHost".to_owned(), callback_host.to_owned()),
+        ];
+        self.finish_invocation_request(
+            Some(argument),
+            Some(callback_session_id),
+            Some("CALLBACK"),
+            &request_metadata,
+            Some(locator),
+        )
+    }
+
+    /// The second CALLBACK-subsystem request in the JBoss addListener sequence
+    /// has no arg, no locator and empty request metadata; it asks JBoss to start
+    /// the callback object stream after listener registration.
+    pub fn build_callback_stream_open_request(
+        self,
+        callback_session_id: &str,
+    ) -> Result<RemotingMessage, WireError> {
+        self.finish_invocation_request(
+            None,
+            Some(callback_session_id),
+            Some("CALLBACK"),
+            &[],
+            None,
+        )
     }
 
     /// Build a JBoss invocation request whose arg is a direct Java String, for
@@ -713,15 +770,16 @@ impl InvocationBuilder {
         request_metadata: &[(String, String)],
     ) -> Result<RemotingMessage, WireError> {
         let argument = self.add_string(argument)?;
-        self.finish_invocation_request(argument, session_id, subsystem, request_metadata)
+        self.finish_invocation_request(Some(argument), session_id, subsystem, request_metadata, None)
     }
 
     fn finish_invocation_request(
         mut self,
-        argument: NodeId,
+        argument: Option<NodeId>,
         session_id: Option<&str>,
         subsystem: Option<&str>,
         request_metadata: &[(String, String)],
+        locator: Option<NodeId>,
     ) -> Result<RemotingMessage, WireError> {
         let request_payload = self.add_hash_map(request_metadata)?;
         let return_payload = self.add_hash_map(&[])?;
@@ -1367,6 +1425,71 @@ mod tests {
             decode_internal_invocation(&decoded.graph, request.argument.unwrap()).unwrap();
         assert_eq!(invocation.method_name, "getSecondaryInvokerLocator");
         assert!(invocation.parameters.is_empty());
+    }
+
+    #[test]
+    fn builds_stock_add_listener_request_with_callback_locator_and_metadata() {
+        let message = InvocationBuilder::new()
+            .build_add_listener_request(
+                "listener-123",
+                "192.0.2.10",
+                45678,
+                "callback-session",
+            )
+            .unwrap();
+        let decoded = xmage_java_ser::decode_stream(
+            &message.encode(DecodeLimits::default()).unwrap(),
+            DecodeLimits::default(),
+        )
+        .unwrap();
+        let request =
+            decode_invocation_request(&decoded.graph, decoded.graph.roots()[0]).unwrap();
+        assert_eq!(request.session_id.as_deref(), Some("callback-session"));
+        assert_eq!(request.subsystem.as_deref(), Some("CALLBACK"));
+
+        let invocation = decode_internal_invocation(
+            &decoded.graph,
+            request.argument.unwrap(),
+        )
+        .unwrap();
+        assert_eq!(invocation.method_name, "addListener");
+        assert!(invocation.parameters.is_empty());
+
+        let locator = decode_invoker_locator(
+            &decoded.graph,
+            request.locator.unwrap(),
+        )
+        .unwrap();
+        assert_eq!(locator.protocol.as_deref(), Some("bisocket"));
+        assert_eq!(locator.host.as_deref(), Some("192.0.2.10"));
+        assert_eq!(locator.port, 45678);
+        assert_eq!(locator.path.as_deref(), Some("/callback"));
+        assert!(locator.parameters.is_some());
+
+        let Some(ValueNode::Object { class_data }) =
+            decoded.graph.node(request.request_payload.unwrap())
+        else {
+            panic!("addListener requestPayload should be a HashMap");
+        };
+        assert_eq!(class_data.last().unwrap().custom_data.len(), 11);
+    }
+
+    #[test]
+    fn builds_empty_callback_stream_open_request_after_add_listener() {
+        let message = InvocationBuilder::new()
+            .build_callback_stream_open_request("callback-session")
+            .unwrap();
+        let decoded = xmage_java_ser::decode_stream(
+            &message.encode(DecodeLimits::default()).unwrap(),
+            DecodeLimits::default(),
+        )
+        .unwrap();
+        let request =
+            decode_invocation_request(&decoded.graph, decoded.graph.roots()[0]).unwrap();
+        assert_eq!(request.session_id.as_deref(), Some("callback-session"));
+        assert_eq!(request.subsystem.as_deref(), Some("CALLBACK"));
+        assert!(request.argument.is_none());
+        assert!(request.locator.is_none());
     }
 
     #[test]
