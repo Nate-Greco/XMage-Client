@@ -1192,12 +1192,9 @@ mod tests {
 
             let (mut callback_stream, _) = listener.accept().unwrap();
             assert_eq!(read_bisocket_action(&mut callback_stream), 4);
-            let mut callback = RemotingConnection::handshake(
-                callback_stream,
-                Duration::from_secs(2),
-                limits,
-            )
-            .unwrap();
+            let mut callback =
+                RemotingConnection::handshake(callback_stream, Duration::from_secs(2), limits)
+                    .unwrap();
 
             let mut builder = GraphBuilder::new();
             let classes = classes(&mut builder);
