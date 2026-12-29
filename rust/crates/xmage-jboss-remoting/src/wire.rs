@@ -21,6 +21,7 @@ const INVOKER_LOCATOR: &str = "org.jboss.remoting.InvokerLocator";
 const REMOTE_INVOCATION: &str = "org.jboss.remoting.invocation.RemoteInvocation";
 const NAME_BASED_INVOCATION: &str = "org.jboss.remoting.invocation.NameBasedInvocation";
 const HASH_MAP: &str = "java.util.HashMap";
+const CLIENT_HOLDER: &str = "org.jboss.remoting.ClientHolder";
 const OBJECT_ARRAY: &str = "[Ljava.lang.Object;";
 const STRING_ARRAY: &str = "[Ljava.lang.String;";
 
@@ -462,9 +463,20 @@ impl InvocationBuilder {
     }
 
     fn add_hash_map(&mut self, entries: &[(String, String)]) -> Result<NodeId, WireError> {
-        // HashMap.capacity() reports the lazy default capacity (16) even before
-        // its first insert. Its threshold field, however, remains zero until
-        // the table is allocated by the first put.
+        let mut values = Vec::with_capacity(entries.len());
+        for (key, value) in entries {
+            values.push((key.clone(), self.add_string(value.clone())?));
+        }
+        self.add_hash_map_nodes(&values)
+    }
+
+    /// Add a Java HashMap whose values are already-built object nodes. Java's
+    /// HashMap.writeObject iterates buckets rather than caller insertion order,
+    /// so keys are sorted with the same UTF-16 hash/bucket rule as add_hash_map.
+    fn add_hash_map_nodes(
+        &mut self,
+        entries: &[(String, NodeId)],
+    ) -> Result<NodeId, WireError> {
         let capacity = if entries.is_empty() {
             16usize
         } else {
@@ -488,14 +500,11 @@ impl InvocationBuilder {
         block.extend_from_slice(&(i32::try_from(entries.len()).unwrap_or(i32::MAX)).to_be_bytes());
         let mut custom_data = vec![CustomData::Block(block)];
 
-        // Java HashMap writes entries by ascending bucket index, not insertion
-        // order. String.hashCode uses UTF-16 code units and the spread hash
-        // (h ^ (h >>> 16)) before masking by capacity - 1.
         let mut ordered: Vec<_> = entries.iter().enumerate().collect();
         ordered.sort_by_key(|(ordinal, (key, _))| (java_string_bucket(key, capacity), *ordinal));
         for (_, (key, value)) in ordered {
             custom_data.push(CustomData::Value(self.add_string(key.clone())?));
-            custom_data.push(CustomData::Value(self.add_string(value.clone())?));
+            custom_data.push(CustomData::Value(*value));
         }
 
         let fields = HashMap::from([
@@ -515,6 +524,63 @@ impl InvocationBuilder {
                 fields,
                 custom_data,
             }],
+        )
+    }
+
+    /// Build the periodic JBoss lease renewal request. This is distinct from
+    /// the initial $PING$ bootstrap: renewal includes ClientHolderKey[CSID]
+    /// and leaves InvocationRequest.returnPayload null, matching JBoss 2.5.4.SP5.
+    pub fn build_lease_ping_request(
+        mut self,
+        lease_session_id: &str,
+        lease_pinger_id: &str,
+        timestamp_ms: u128,
+        callback_session_id: &str,
+        lease_period_ms: i64,
+        callback_config: &[(String, String)],
+    ) -> Result<RemotingMessage, WireError> {
+        let config = self.add_hash_map(callback_config)?;
+        let callback_session = self.add_string(callback_session_id)?;
+        let holder_fields = HashMap::from([
+            (
+                "leasePeriod".to_owned(),
+                FieldValue::Primitive(PrimitiveValue::Long(lease_period_ms)),
+            ),
+            (
+                "config".to_owned(),
+                FieldValue::Reference(Some(config)),
+            ),
+            (
+                "sessionId".to_owned(),
+                FieldValue::Reference(Some(callback_session)),
+            ),
+        ]);
+        let holder = self.add_object(
+            CLIENT_HOLDER,
+            vec![ClassValues {
+                name: CLIENT_HOLDER.into(),
+                fields: holder_fields,
+                custom_data: vec![],
+            }],
+        )?;
+
+        let holders = self.add_hash_map_nodes(&[(callback_session_id.to_owned(), holder)])?;
+        let pinger = self.add_string(lease_pinger_id)?;
+        let timestamp = self.add_string(timestamp_ms.to_string())?;
+        let request_payload = self.add_hash_map_nodes(&[
+            ("leasePingerId".to_owned(), pinger),
+            ("timeStamp".to_owned(), timestamp),
+            ("ClientHolderKey".to_owned(), holders),
+        ])?;
+        let argument = self.add_string("$PING$")?;
+
+        self.finish_invocation_request(
+            Some(argument),
+            Some(lease_session_id),
+            None,
+            Some(request_payload),
+            None,
+            None,
         )
     }
 
@@ -990,6 +1056,40 @@ impl InvocationBuilder {
         if let Some(class_id) = self.class_ids.get(name) {
             return Ok(*class_id);
         }
+        if name == CLIENT_HOLDER {
+            let class_id = self.graph.reserve_class()?;
+            self.class_ids.insert(name.to_owned(), class_id);
+            self.graph.define_class(
+                class_id,
+                ClassDescriptor {
+                    name: CLIENT_HOLDER.to_owned(),
+                    serial_version_uid: -8790816357236262756,
+                    flags: 0x02,
+                    fields: vec![
+                        ClassField {
+                            name: "leasePeriod".into(),
+                            type_code: b'J',
+                            signature: None,
+                        },
+                        ClassField {
+                            name: "config".into(),
+                            type_code: b'L',
+                            signature: Some("Ljava/util/Map;".into()),
+                        },
+                        ClassField {
+                            name: "sessionId".into(),
+                            type_code: b'L',
+                            signature: Some("Ljava/lang/String;".into()),
+                        },
+                    ],
+                    proxy_interfaces: vec![],
+                    annotations: vec![],
+                    superclass: None,
+                },
+            )?;
+            return Ok(class_id);
+        }
+
         let schema = xmage_protocol::generated::JAVA_CLASSES
             .iter()
             .find(|class| class.name == name)
