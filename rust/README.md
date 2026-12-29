@@ -63,12 +63,17 @@ the server accepted the preference update. MageVersion's wire version string
 includes the pinned server's build-time suffix when present. ServerState also
 projects GameTypeView and TournamentTypeView choices into typed values and
 preserves PlayerType enum names without rejecting unknown future values.
-Secondary-locator discovery, callback-listener lifecycle and lease renewal
-remain explicit session APIs rather than one automatic connection manager.
+The callback bootstrap is now coordinated by
+establish_callback_transport: it identifies the action-2 control socket before
+registering addListener and opening the CALLBACK stream. CallbackTransport
+handles PING and CREATE_CALLBACK_SOCKET, replaces callback sockets on server
+requests, and feeds records into the bounded ordered dispatcher. Closing through
+close_callback_transport sends removeListener before local socket shutdown.
+CallbackLeaseSchedule exposes monotonic renewal deadlines and retry deferral for
+an application-owned timer; the core does not spawn a background thread.
 Mapping callback payloads into typed live game, prompt, lobby and table
-application events, admin login, automatic lease timer scheduling, connection
-pools, reconnect and live-server interoperability remain outstanding. The pinned
-1.4.64-V1 schema
+application events, admin login, full control-socket recovery, connection pools
+and live-server interoperability remain outstanding. The pinned 1.4.64-V1 schema
 is checked in and validated: 161 serializable classes, 70 MageServer methods,
 43 callback entries and zero extraction errors. Typed live game/prompt models
 and Swift FFI remain outstanding.
