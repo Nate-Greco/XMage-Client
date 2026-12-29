@@ -133,27 +133,53 @@ private enum ScryfallPrintingVerifier {
     let data: [PrintingRecord]
   }
 
+  private struct ImageURIs: Decodable {
+    let normal: URL?
+  }
+
+  private struct CardFace: Decodable {
+    let imageURIs: ImageURIs?
+
+    enum CodingKeys: String, CodingKey {
+      case imageURIs = "image_uris"
+    }
+  }
+
   private struct PrintingRecord: Decodable {
     let name: String
     let set: String
     let collectorNumber: String
     let rarity: String?
+    let imageURIs: ImageURIs?
+    let cardFaces: [CardFace]?
 
     enum CodingKeys: String, CodingKey {
       case name
       case set
       case collectorNumber = "collector_number"
       case rarity
+      case imageURIs = "image_uris"
+      case cardFaces = "card_faces"
     }
 
     var referenceKey: String {
       "\(set.lowercased())|\(collectorNumber.lowercased())"
     }
+
+    var normalImageURL: URL? {
+      imageURIs?.normal ?? cardFaces?.first?.imageURIs?.normal
+    }
   }
 
-  static func corrections(
+  struct VerifiedPrinting {
+    let printing: CardPrinting
+    let imageURL: URL?
+    let correctedReference: Bool
+  }
+
+  static func verifiedPrintings(
     for selectedCards: [SelectedCard]
-  ) async -> [UUID: CardPrinting] {
+  ) async -> [UUID: VerifiedPrinting] {
 
     let references = Array(
       Set(
@@ -173,8 +199,8 @@ private enum ScryfallPrintingVerifier {
       return [:]
     }
 
-    var corrections: [UUID: CardPrinting] = [:]
-    var correctedByNameAndSet: [String: PrintingRecord] = [:]
+    var verified: [UUID: VerifiedPrinting] = [:]
+    var resolvedByNameAndSet: [String: PrintingRecord] = [:]
 
     for start in stride(from: 0, to: references.count, by: 75) {
       let end = min(start + 75, references.count)
@@ -190,50 +216,66 @@ private enum ScryfallPrintingVerifier {
       )
 
       for reference in batch {
-        guard let actual = actualByReference[reference.key] else {
+        let referencedCards = selectedCards.filter {
+          $0.selectedSet.caseInsensitiveCompare(reference.setCode) == .orderedSame
+            && $0.selectedCardNumber.caseInsensitiveCompare(reference.cardNumber) == .orderedSame
+        }
+
+        guard !referencedCards.isEmpty else {
           continue
         }
 
-        let affectedCards = selectedCards.filter {
-          $0.selectedSet.caseInsensitiveCompare(reference.setCode) == .orderedSame
-            && $0.selectedCardNumber.caseInsensitiveCompare(reference.cardNumber) == .orderedSame
-            && !namesMatch($0.card.name, actual.name)
-        }
+        let actual = actualByReference[reference.key]
 
-        for selectedCard in affectedCards {
-          let cacheKey = "\(selectedCard.card.name.lowercased())|\(reference.setCode.lowercased())"
+        for selectedCard in referencedCards {
+          let resolvedRecord: PrintingRecord
 
-          let correctedRecord: PrintingRecord
-          if let cached = correctedByNameAndSet[cacheKey] {
-            correctedRecord = cached
+          if let actual, namesMatch(selectedCard.card.name, actual.name) {
+            resolvedRecord = actual
           } else {
-            guard let found = await findPrinting(
-              cardName: selectedCard.card.name,
-              preferredSet: reference.setCode
-            ) else {
-              continue
-            }
+            let cacheKey = "\(selectedCard.card.name.lowercased())|\(reference.setCode.lowercased())"
 
-            correctedByNameAndSet[cacheKey] = found
-            correctedRecord = found
+            if let cached = resolvedByNameAndSet[cacheKey] {
+              resolvedRecord = cached
+            } else {
+              guard let found = await findPrinting(
+                cardName: selectedCard.card.name,
+                preferredSet: reference.setCode
+              ) else {
+                continue
+              }
+
+              resolvedByNameAndSet[cacheKey] = found
+              resolvedRecord = found
+            }
           }
 
           let existingPrinting = selectedCard.card.printings.first {
-            $0.setCode.caseInsensitiveCompare(correctedRecord.set) == .orderedSame
-              && $0.cardNumber.caseInsensitiveCompare(correctedRecord.collectorNumber) == .orderedSame
+            $0.setCode.caseInsensitiveCompare(resolvedRecord.set) == .orderedSame
+              && $0.cardNumber.caseInsensitiveCompare(resolvedRecord.collectorNumber) == .orderedSame
           }
 
-          corrections[selectedCard.id] = CardPrinting(
-            setCode: correctedRecord.set.uppercased(),
-            cardNumber: correctedRecord.collectorNumber,
-            rarity: correctedRecord.rarity ?? existingPrinting?.rarity ?? "rare",
+          let resolvedPrinting = CardPrinting(
+            setCode: resolvedRecord.set.uppercased(),
+            cardNumber: resolvedRecord.collectorNumber,
+            rarity: resolvedRecord.rarity ?? existingPrinting?.rarity ?? "rare",
             isNightCard: existingPrinting?.isNightCard ?? false
+          )
+
+          let changedReference =
+            resolvedPrinting.setCode.caseInsensitiveCompare(reference.setCode) != .orderedSame
+            || resolvedPrinting.cardNumber.caseInsensitiveCompare(reference.cardNumber) != .orderedSame
+
+          verified[selectedCard.id] = VerifiedPrinting(
+            printing: resolvedPrinting,
+            imageURL: resolvedRecord.normalImageURL,
+            correctedReference: changedReference
           )
         }
       }
     }
 
-    return corrections
+    return verified
   }
 
   private static func fetchCollection(
@@ -368,6 +410,8 @@ struct SelectedCard: Identifiable {
   var selectedSet: String
   var selectedCardNumber: String
   var fileReference: String
+  var verifiedArtworkURL: URL?
+  var requiresVerifiedArtwork: Bool
   var isSideboard: Bool
   var isCommander: Bool
 
@@ -377,6 +421,8 @@ struct SelectedCard: Identifiable {
     selectedSet: String,
     selectedCardNumber: String? = nil,
     fileReference: String? = nil,
+    verifiedArtworkURL: URL? = nil,
+    requiresVerifiedArtwork: Bool = false,
     isSideboard: Bool = false,
     isCommander: Bool = false
   ) {
@@ -395,6 +441,8 @@ struct SelectedCard: Identifiable {
 
     self.selectedCardNumber = resolvedNumber
     self.fileReference = fileReference ?? "\(selectedSet):\(resolvedNumber)"
+    self.verifiedArtworkURL = verifiedArtworkURL
+    self.requiresVerifiedArtwork = requiresVerifiedArtwork
   }
 }
 
@@ -1339,6 +1387,27 @@ enum CardArtworkResolver {
     imageCache.setObject(image, forKey: key)
     return image
   }
+
+  static func downloadImage(at url: URL) async -> NSImage? {
+    let key = url as NSURL
+    if let cached = imageCache.object(forKey: key) {
+      return cached
+    }
+
+    do {
+      let (data, response) = try await URLSession.shared.data(from: url)
+      guard let httpResponse = response as? HTTPURLResponse,
+            (200..<300).contains(httpResponse.statusCode),
+            let image = NSImage(data: data) else {
+        return nil
+      }
+
+      imageCache.setObject(image, forKey: key)
+      return image
+    } catch {
+      return nil
+    }
+  }
 }
 
 private struct ManaCostPart: Identifiable {
@@ -1474,6 +1543,52 @@ struct ManaCostView: View {
   }
 }
 
+private struct RemoteCardArtwork: View {
+  let url: URL
+  var width: CGFloat? = nil
+  var height: CGFloat? = nil
+
+  @State private var image: NSImage?
+  @State private var didLoad = false
+
+  var body: some View {
+    Group {
+      if let image {
+        Image(nsImage: image)
+          .resizable()
+          .interpolation(.high)
+          .aspectRatio(contentMode: .fit)
+      } else if didLoad {
+        unavailableView
+      } else {
+        ZStack {
+          RoundedRectangle(cornerRadius: 7)
+            .fill(Color.gray.opacity(0.12))
+          ProgressView()
+        }
+        .aspectRatio(5.0 / 7.0, contentMode: .fit)
+      }
+    }
+    .frame(width: width, height: height)
+    .task(id: url) {
+      didLoad = false
+      image = await CardArtworkResolver.downloadImage(at: url)
+      didLoad = true
+    }
+  }
+
+  private var unavailableView: some View {
+    ZStack {
+      RoundedRectangle(cornerRadius: 7)
+        .fill(Color.gray.opacity(0.12))
+      Text("Artwork unavailable")
+        .font(.caption2)
+        .foregroundStyle(.secondary)
+    }
+    .aspectRatio(5.0 / 7.0, contentMode: .fit)
+  }
+}
+
 struct CardArtworkHoverModifier: ViewModifier {
 
   let card: Card
@@ -1507,7 +1622,8 @@ struct CardArtworkHoverModifier: ViewModifier {
           card: card,
           setCode: printing?.setCode,
           cardNumber: printing?.cardNumber,
-          imageURL: artworkURL
+          imageURL: artworkURL,
+          remoteImageURL: nil
         )
       }
   }
@@ -1519,13 +1635,22 @@ struct CardArtworkPreview: View {
   let setCode: String?
   let cardNumber: String?
   let imageURL: URL?
+  let remoteImageURL: URL?
 
   var body: some View {
 
     VStack(spacing: 10) {
 
-      if let imageURL,
-         let image = CardArtworkResolver.image(at: imageURL) {
+      if let remoteImageURL {
+        RemoteCardArtwork(
+          url: remoteImageURL,
+          width: 260,
+          height: 365
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+
+      } else if let imageURL,
+                let image = CardArtworkResolver.image(at: imageURL) {
 
         Image(nsImage: image)
           .resizable()
@@ -3168,7 +3293,8 @@ struct DeckBuilderView: View {
           card: selectedCard.card,
           setCode: selectedCard.selectedSet,
           cardNumber: selectedCard.selectedCardNumber,
-          imageURL: deckArtworkURL(for: selectedCard)
+          imageURL: selectedCard.requiresVerifiedArtwork ? nil : deckArtworkURL(for: selectedCard),
+          remoteImageURL: selectedCard.verifiedArtworkURL
         )
         .id("\(selectedCard.card.id):\(selectedCard.selectedSet):\(selectedCard.selectedCardNumber)")
       } else {
@@ -3346,8 +3472,11 @@ struct DeckBuilderView: View {
 
   private func deckArtwork(for selectedCard: SelectedCard) -> some View {
     Group {
-      if let imageURL = deckArtworkURL(for: selectedCard),
-         let image = CardArtworkResolver.image(at: imageURL) {
+      if let remoteURL = selectedCard.verifiedArtworkURL {
+        RemoteCardArtwork(url: remoteURL)
+      } else if !selectedCard.requiresVerifiedArtwork,
+                let imageURL = deckArtworkURL(for: selectedCard),
+                let image = CardArtworkResolver.image(at: imageURL) {
         Image(nsImage: image)
           .resizable()
           .interpolation(.high)
@@ -3362,7 +3491,9 @@ struct DeckBuilderView: View {
               .font(.caption.weight(.semibold))
               .lineLimit(2)
               .multilineTextAlignment(.leading)
-            Text("Artwork unavailable")
+            Text(selectedCard.requiresVerifiedArtwork
+              ? "Verified artwork unavailable"
+              : "Artwork unavailable")
               .font(.caption2)
               .foregroundStyle(.secondary)
             Spacer(minLength: 0)
@@ -4460,20 +4591,17 @@ struct DeckBuilderView: View {
         }
       }
 
-      let matchedPrinting =
-        matchingCard.printings.first(where: {
+      // Preserve the exact DCK printing reference until Scryfall verifies it.
+      // Falling back to a different database printing here can hide a bad
+      // set/collector-number pair before the identity check runs.
+      let matchedPrinting = cardNumber == nil
+        ? matchingCard.printings.first(where: {
+            $0.setCode.caseInsensitiveCompare(setCode) == .orderedSame
+          }) ?? matchingCard.printings.first
+        : nil
 
-          $0.setCode.caseInsensitiveCompare(setCode) == .orderedSame
-            && (cardNumber == nil || $0.cardNumber == cardNumber)
-
-        })
-        ?? matchingCard.printings.first(where: {
-          $0.setCode.caseInsensitiveCompare(setCode) == .orderedSame
-        })
-        ?? matchingCard.printings.first
-
-      let displaySet = matchedPrinting?.setCode ?? setCode
-      let displayNumber = matchedPrinting?.cardNumber ?? cardNumber ?? "1"
+      let displaySet = setCode
+      let displayNumber = cardNumber ?? matchedPrinting?.cardNumber ?? "1"
 
       let importKey = "\(matchingCard.id)|\(rawReference)|\(isSideboard ? "SB" : "MAIN")|\(isCommander ? "CMDR" : "CARD")"
 
@@ -4486,6 +4614,7 @@ struct DeckBuilderView: View {
           selectedSet: displaySet,
           selectedCardNumber: displayNumber,
           fileReference: rawReference,
+          requiresVerifiedArtwork: true,
           isSideboard: isSideboard,
           isCommander: isCommander
         )
@@ -4495,49 +4624,57 @@ struct DeckBuilderView: View {
       }
     }
 
-    let printingCorrections = await ScryfallPrintingVerifier.corrections(
+    let printingVerifications = await ScryfallPrintingVerifier.verifiedPrintings(
       for: importedCards
     )
     var printingCorrectionMessages: [String] = []
+    var artworkVerificationWarnings: [String] = []
 
     for index in importedCards.indices {
-      guard let correctedPrinting = printingCorrections[importedCards[index].id] else {
+      guard let verification = printingVerifications[importedCards[index].id] else {
+        artworkVerificationWarnings.append(importedCards[index].card.name)
         continue
       }
 
       let previousSet = importedCards[index].selectedSet
       let previousNumber = importedCards[index].selectedCardNumber
+      let correctedPrinting = verification.printing
 
-      guard correctedPrinting.setCode.caseInsensitiveCompare(previousSet) != .orderedSame
-          || correctedPrinting.cardNumber.caseInsensitiveCompare(previousNumber) != .orderedSame
-      else {
-        continue
-      }
+      importedCards[index].verifiedArtworkURL = verification.imageURL
 
-      var correctedCard = importedCards[index].card
-      correctedCard.printings.removeAll {
-        $0.setCode.caseInsensitiveCompare(previousSet) == .orderedSame
-          && $0.cardNumber.caseInsensitiveCompare(previousNumber) == .orderedSame
-      }
+      if verification.correctedReference {
+        var correctedCard = importedCards[index].card
+        correctedCard.printings.removeAll {
+          $0.setCode.caseInsensitiveCompare(previousSet) == .orderedSame
+            && $0.cardNumber.caseInsensitiveCompare(previousNumber) == .orderedSame
+        }
 
-      if let existingIndex = correctedCard.printings.firstIndex(where: {
+        if let existingIndex = correctedCard.printings.firstIndex(where: {
+          $0.setCode.caseInsensitiveCompare(correctedPrinting.setCode) == .orderedSame
+            && $0.cardNumber.caseInsensitiveCompare(correctedPrinting.cardNumber) == .orderedSame
+        }) {
+          correctedCard.printings[existingIndex] = correctedPrinting
+        } else {
+          correctedCard.printings.append(correctedPrinting)
+        }
+
+        importedCards[index].card = correctedCard
+        importedCards[index].selectedSet = correctedPrinting.setCode
+        importedCards[index].selectedCardNumber = correctedPrinting.cardNumber
+        importedCards[index].fileReference =
+          "\(correctedPrinting.setCode):\(correctedPrinting.cardNumber)"
+
+        printingCorrectionMessages.append(
+          "\(previousSet):\(previousNumber) \(correctedCard.name) → \(correctedPrinting.setCode):\(correctedPrinting.cardNumber)"
+        )
+      } else if !importedCards[index].card.printings.contains(where: {
         $0.setCode.caseInsensitiveCompare(correctedPrinting.setCode) == .orderedSame
           && $0.cardNumber.caseInsensitiveCompare(correctedPrinting.cardNumber) == .orderedSame
       }) {
-        correctedCard.printings[existingIndex] = correctedPrinting
-      } else {
-        correctedCard.printings.append(correctedPrinting)
+        var verifiedCard = importedCards[index].card
+        verifiedCard.printings.append(correctedPrinting)
+        importedCards[index].card = verifiedCard
       }
-
-      importedCards[index].card = correctedCard
-      importedCards[index].selectedSet = correctedPrinting.setCode
-      importedCards[index].selectedCardNumber = correctedPrinting.cardNumber
-      importedCards[index].fileReference =
-        "\(correctedPrinting.setCode):\(correctedPrinting.cardNumber)"
-
-      printingCorrectionMessages.append(
-        "\(previousSet):\(previousNumber) \(correctedCard.name) → \(correctedPrinting.setCode):\(correctedPrinting.cardNumber)"
-      )
     }
 
     // Commander entries take precedence over same-name main-deck copies.
@@ -4594,7 +4731,7 @@ struct DeckBuilderView: View {
       quantityDrafts[card.id] = String(card.quantity)
     }
 
-    if !errors.isEmpty || !printingCorrectionMessages.isEmpty {
+    if !errors.isEmpty || !printingCorrectionMessages.isEmpty || !artworkVerificationWarnings.isEmpty {
       var report = "Successfully imported \(importedCards.count) card entries."
 
       if !printingCorrectionMessages.isEmpty {
@@ -4603,6 +4740,16 @@ struct DeckBuilderView: View {
         
         Corrected mismatched printing references using Scryfall:
         \(printingCorrectionMessages.joined(separator: "\n"))
+        """
+      }
+
+      if !artworkVerificationWarnings.isEmpty {
+        report += """
+
+        
+        Scryfall could not verify artwork for:
+        \(Array(Set(artworkVerificationWarnings)).sorted().joined(separator: "\n"))
+        These cards are shown without local artwork to avoid displaying the wrong card.
         """
       }
 
