@@ -173,6 +173,12 @@ def build_database(source_path: Path, output_path: Path) -> None:
                 card_id TEXT NOT NULL,
                 PRIMARY KEY (trigram, card_id)
             ) WITHOUT ROWID;
+
+            CREATE TABLE card_mana_colors (
+                card_id TEXT NOT NULL,
+                color TEXT NOT NULL COLLATE NOCASE,
+                PRIMARY KEY (card_id, color)
+            ) WITHOUT ROWID;
             """
         )
 
@@ -209,6 +215,23 @@ def build_database(source_path: Path, output_path: Path) -> None:
                     connection.executemany(
                         "INSERT OR IGNORE INTO card_types (card_id, type) VALUES (?, ?)",
                         ((name, card_type) for card_type in split_xmage_values(raw.get("TYPES"))),
+                    )
+
+                    basic_land_mana_colors = {
+                        "plains": "White",
+                        "island": "Blue",
+                        "swamp": "Black",
+                        "mountain": "Red",
+                        "forest": "Green",
+                    }
+                    produced_colors = {
+                        basic_land_mana_colors[subtype.casefold()]
+                        for subtype in split_xmage_values(raw.get("SUBTYPES"))
+                        if subtype.casefold() in basic_land_mana_colors
+                    }
+                    connection.executemany(
+                        "INSERT OR IGNORE INTO card_mana_colors (card_id, color) VALUES (?, ?)",
+                        ((name, color) for color in sorted(produced_colors)),
                     )
 
                     colors = [
@@ -260,7 +283,8 @@ def build_database(source_path: Path, output_path: Path) -> None:
             CREATE INDEX idx_printings_rarity ON printings(rarity_normalized, card_id);
             CREATE INDEX idx_card_types_type ON card_types(type, card_id);
             CREATE INDEX idx_card_colors_color ON card_colors(color, card_id);
-            PRAGMA user_version = 1;
+            CREATE INDEX idx_card_mana_colors_color ON card_mana_colors(color, card_id);
+            PRAGMA user_version = 2;
             """
         )
         connection.execute("PRAGMA optimize")
