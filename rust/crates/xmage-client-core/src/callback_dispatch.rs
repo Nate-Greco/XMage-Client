@@ -12,7 +12,9 @@ use std::fmt;
 use xmage_java_ser::DecodeLimits;
 use xmage_jboss_remoting::CallbackSocket;
 
-use crate::callback_decode::{CallbackReceiveError, DecodedClientCallback, receive_callback};
+use crate::callback_decode::{
+    CallbackReceiveError, DecodedClientCallback, receive_callback, try_receive_callback,
+};
 use crate::callback_order::{CallbackReorderBuffer, GapDisposition, ReorderError, ReorderLimits};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -177,6 +179,23 @@ impl CallbackDispatcher {
         let callback =
             receive_callback(socket, decode_limits).map_err(CallbackPollError::Receive)?;
         self.offer(callback).map_err(CallbackPollError::Dispatch)
+    }
+
+    /// Nonblocking counterpart to receive_one. Returns None when no complete
+    /// callback record is currently available.
+    pub fn try_receive_one(
+        &mut self,
+        socket: &mut CallbackSocket,
+        decode_limits: DecodeLimits,
+    ) -> Result<Option<CallbackDispatchResult>, CallbackPollError> {
+        let Some(callback) =
+            try_receive_callback(socket, decode_limits).map_err(CallbackPollError::Receive)?
+        else {
+            return Ok(None);
+        };
+        self.offer(callback)
+            .map(Some)
+            .map_err(CallbackPollError::Dispatch)
     }
 
     /// Insert one decoded callback, preserving message order and applying
