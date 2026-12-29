@@ -2111,14 +2111,6 @@ struct DeckBuilderView: View {
 
         Spacer(minLength: 4)
 
-        Button {
-          isAddingToSideboard = isSideboard
-          openFullCardSearch()
-        } label: {
-          Label("Add", systemImage: "plus")
-        }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
       }
 
       Divider()
