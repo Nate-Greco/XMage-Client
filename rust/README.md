@@ -37,10 +37,14 @@ InvocationResponse, NameBasedInvocation and InternalInvocation objects.
 Primitive RPC arguments are boxed using the pinned JDK descriptors; method
 signatures are resolved from the generated MageServer catalog. The client core
 now owns a serialized single-socket MageServer RPC session, checks response
-session IDs, can request the secondary InvokerLocator, and can send the initial
-callback lease $PING$ request. Loopback tests cover these request/response
-paths, control PING/CREATE_CALLBACK_SOCKET commands, ACKs, split/coalesced
-records and closing markers.
+session IDs, can request the secondary InvokerLocator, send the initial callback
+lease $PING$ request, register/open/remove a callback listener, and decode
+callback pushes. Callback decoding preserves exact raw JBoss record bytes,
+extracts method/message/object IDs, inflates GZIP-wrapped ZippedObjectImpl
+payloads under byte/ratio budgets, and sends an InvocationResponse only for
+non-oneway callback requests. Loopback tests cover these request/reply paths,
+control PING/CREATE_CALLBACK_SOCKET commands, ACKs, split/coalesced records
+and closing markers.
 
 This is not yet a complete XMage connection/login flow. connectUser has a
 schema-driven request builder but is not integrated into authentication;
