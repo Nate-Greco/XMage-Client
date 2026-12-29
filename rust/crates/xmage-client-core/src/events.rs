@@ -1836,6 +1836,102 @@ mod tests {
     }
 
     #[test]
+    fn projects_card_view_fields_across_java_class_hierarchy() {
+        let mut builder = GraphBuilder::new();
+        let base_class = builder.reserve_class().unwrap();
+        let mut base_descriptor = descriptor(
+            "mage.view.SimpleCardView",
+            &[
+                ClassField {
+                    name: "gameObject".into(),
+                    type_code: b'Z',
+                    signature: None,
+                },
+                ClassField {
+                    name: "cardNumber".into(),
+                    type_code: b'L',
+                    signature: Some("Ljava/lang/String;".into()),
+                },
+            ],
+        );
+        base_descriptor.serial_version_uid = -7_153_408_484_438_866_000;
+        builder
+            .define_class(base_class, base_descriptor)
+            .unwrap();
+
+        let mut card_descriptor = descriptor(
+            "mage.view.CardView",
+            &[
+                ClassField {
+                    name: "name".into(),
+                    type_code: b'L',
+                    signature: Some("Ljava/lang/String;".into()),
+                },
+                ClassField {
+                    name: "manaValue".into(),
+                    type_code: b'I',
+                    signature: None,
+                },
+                ClassField {
+                    name: "canAttack".into(),
+                    type_code: b'Z',
+                    signature: None,
+                },
+                ClassField {
+                    name: "zone".into(),
+                    type_code: b'L',
+                    signature: Some("Lmage/constants/Zone;".into()),
+                },
+            ],
+        );
+        card_descriptor.superclass = Some(base_class);
+        let card_class = builder.add_class(card_descriptor).unwrap();
+
+        let card_number = add_string(&mut builder, "001");
+        let name = add_string(&mut builder, "Skyknight");
+        let zone = add_string(&mut builder, "BATTLEFIELD");
+        let card_node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                card_node,
+                ValueNode::Object {
+                    class_data: vec![
+                        ClassData {
+                            class: base_class,
+                            fields: vec![
+                                FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                                FieldValue::Reference(Some(card_number)),
+                            ],
+                            custom_data: vec![],
+                        },
+                        ClassData {
+                            class: card_class,
+                            fields: vec![
+                                FieldValue::Reference(Some(name)),
+                                FieldValue::Primitive(PrimitiveValue::Int(3)),
+                                FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                                FieldValue::Reference(Some(zone)),
+                            ],
+                            custom_data: vec![],
+                        },
+                    ],
+                },
+            )
+            .unwrap();
+
+        let graph = builder.finish().unwrap();
+        let view = project_card_view(&graph, card_node).unwrap();
+        assert_eq!(view.class_name.as_deref(), Some("mage.view.CardView"));
+        assert_eq!(view.game_object, Some(true));
+        assert_eq!(view.card_number.as_deref(), Some("001"));
+        assert_eq!(view.name.as_deref(), Some("Skyknight"));
+        assert_eq!(view.mana_value, Some(3));
+        assert_eq!(view.can_attack, Some(true));
+        assert_eq!(view.zone.as_deref(), Some("BATTLEFIELD"));
+        assert_eq!(view.permanent, None);
+    }
+
+    #[test]
     fn mismatched_known_payload_is_preserved_as_opaque_not_discarded() {
         let mut builder = GraphBuilder::new();
         let node = add_string(&mut builder, "wrong-shape");
