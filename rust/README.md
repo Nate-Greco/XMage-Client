@@ -12,8 +12,8 @@ typed callbacks and game-state events. Swift owns presentation and user input.
 |---|---|
 | xmage-protocol | Version-pinned callback catalog, Java DTO schema and protocol constants |
 | xmage-java-ser | Arena object graph, bounded Java Serialization v5 reader/writer, identity and cycle preservation |
-| xmage-jboss-remoting | Persistent TCP socket, Bisocket control/callback sockets, record framing and transport ACKs; RPC pools and leases planned |
-| xmage-client-core | Callback envelopes and bounded callback ordering; session/RPC APIs planned |
+| xmage-jboss-remoting | Persistent TCP socket, Bisocket control/callback primitives, schema-driven JBoss invocation builder, request/response decoding and transport ACKs |
+| xmage-client-core | Callback envelopes, bounded ordering and a single-socket MageServer RPC session with internal-call/lease bootstrap primitives |
 | xmage-ffi | Planned: narrow Swift boundary; no UI or protocol logic |
 
 ## Build and test
@@ -31,16 +31,26 @@ inheritance, shared references and cycles. Unsupported stream forms (including
 TC_EXCEPTION and legacy non-block Externalizable) remain explicit gaps.
 
 The JBoss crate implements versioned record framing, a persistent primary TCP
-connection, the raw Bisocket control socket, callback socket identification,
-Java ObjectStream handshakes and transport-ACK exchange. Loopback tests cover
-control PING/CREATE_CALLBACK_SOCKET commands, callback ACKs, split/coalesced
-records and closing markers. It is not yet a full session: login/RPC invocation,
-connection pools, session leases, reconnect and live-server callback delivery
-remain outstanding. The pinned 1.4.64-V1 schema is checked in and validated: 161
-serializable classes, 70 MageServer methods, 43 callback entries, and zero
-extraction errors. The Rust code generator emits static descriptor tables and
-CI compiles those tables as a standalone library. Typed game/prompt models,
-Swift FFI and live-server interoperability remain outstanding.
+connection, raw Bisocket control/callback primitives, Java ObjectStream
+handshakes, transport ACKs, and schema-driven InvocationRequest,
+InvocationResponse, NameBasedInvocation and InternalInvocation objects.
+Primitive RPC arguments are boxed using the pinned JDK descriptors; method
+signatures are resolved from the generated MageServer catalog. The client core
+now owns a serialized single-socket MageServer RPC session, checks response
+session IDs, can request the secondary InvokerLocator, and can send the initial
+callback lease $PING$ request. Loopback tests cover these request/response
+paths, control PING/CREATE_CALLBACK_SOCKET commands, ACKs, split/coalesced
+records and closing markers.
+
+This is not yet a complete XMage connection/login flow. connectUser has a
+schema-driven request builder but is not integrated into authentication;
+secondary-locator discovery and the first lease request are primitives only.
+Listener registration with its callback locator, callback event delivery into
+typed application events, ClientHolder lease renewal, connection pools,
+reconnect and live-server interoperability remain outstanding. The pinned
+1.4.64-V1 schema is checked in and validated: 161 serializable classes, 70
+MageServer methods, 43 callback entries and zero extraction errors. Typed
+game/prompt models and Swift FFI remain outstanding.
 
 ## Upstream pin
 
