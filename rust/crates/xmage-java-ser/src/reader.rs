@@ -659,6 +659,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn prefix_decode_leaves_following_persistent_stream_bytes_unconsumed() {
+        let bytes = [
+            0x77, 0x01, 0x16, // version 22
+            0x79, // reset
+            0x74, 0x00, 0x01, b'x',
+            0x77, 0x01, 0x16, // next message prefix
+        ];
+        let prefix = decode_prefix_items(&bytes, DecodeLimits::default(), 3).unwrap();
+        assert_eq!(prefix.bytes_consumed, 8);
+        assert_eq!(prefix.items.len(), 3);
+        assert_eq!(prefix.graph.roots(), &[NodeId(0)]);
+        assert_eq!(&bytes[prefix.bytes_consumed..], &[0x77, 0x01, 0x16]);
+    }
+
+    #[test]
     fn reads_jdk_string_stream() {
         let bytes = [
             0xac, 0xed, 0x00, 0x05, 0x74, 0x00, 0x05, b'h', b'e', b'l', b'l', b'o',

@@ -11,6 +11,7 @@
 mod graph;
 mod limits;
 mod reader;
+mod writer;
 
 pub use graph::{
     ArrayElements, ClassData, ClassDescriptor, ClassField, ClassId, CustomData, FieldValue,
@@ -21,6 +22,7 @@ pub use reader::{
     DecodedPrefix, DecodedStream, JavaSerError, StreamItem, decode_objects, decode_prefix_items,
     decode_stream,
 };
+pub use writer::{encode_objects, encode_stream};
 
 pub const STREAM_MAGIC: u16 = 0xaced;
 pub const STREAM_VERSION: u16 = 5;
