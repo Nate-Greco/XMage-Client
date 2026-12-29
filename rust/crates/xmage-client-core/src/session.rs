@@ -94,6 +94,14 @@ impl fmt::Display for RpcError {
 
 impl std::error::Error for RpcError {}
 
+/// How an RPC response's JBoss session ID should be validated.
+#[derive(Clone, Copy)]
+enum ExpectedSessionId<'a> {
+    None,
+    Current,
+    Explicit(&'a str),
+}
+
 impl From<ConnectionError> for RpcError {
     fn from(value: ConnectionError) -> Self {
         Self::Connection(value)
@@ -858,8 +866,9 @@ impl MageServerRpcSession {
             &self.session_id,
             &self.request_metadata,
         )?;
-        let expected_session_id = self.session_id.clone();
-        self.exchange(message, Some(&expected_session_id))
+        // Validate against the existing session string in-place. Cloning the
+        // UUID-sized ID here used to allocate once for every ordinary RPC.
+        self.exchange(message, ExpectedSessionId::Current)
     }
 
     /// Invoke the pinned MageServer.connectUser method. transport_session_id is the JBoss InvocationRequest session stored by this RPC connection;
@@ -1139,7 +1148,10 @@ impl MageServerRpcSession {
             subsystem,
             request_metadata,
         )?;
-        self.exchange(message, request_session_id)
+        self.exchange(
+            message,
+            request_session_id.map_or(ExpectedSessionId::None, ExpectedSessionId::Explicit),
+        )
     }
 
     /// Send JBoss session control strings such as $PING$ and $DISCONNECT$.
@@ -1156,7 +1168,10 @@ impl MageServerRpcSession {
             subsystem,
             request_metadata,
         )?;
-        self.exchange(message, request_session_id)
+        self.exchange(
+            message,
+            request_session_id.map_or(ExpectedSessionId::None, ExpectedSessionId::Explicit),
+        )
     }
 
     /// Ask the server for the secondary Bisocket locator. The raw response
@@ -1208,7 +1223,7 @@ impl MageServerRpcSession {
             lease.lease_period_ms(),
             lease.callback_config(),
         )?;
-        self.exchange(message, Some(lease.lease_session_id()))
+        self.exchange(message, ExpectedSessionId::Explicit(lease.lease_session_id()))
     }
 
     /// Orderly server-side lease shutdown. Remove the callback listener first,
@@ -1224,11 +1239,17 @@ impl MageServerRpcSession {
             lease.lease_period_ms(),
             lease.callback_config(),
         )?;
-        let holder_response = self.exchange(detach, Some(lease.lease_session_id()))?;
+        let holder_response = self.exchange(
+            detach,
+            ExpectedSessionId::Explicit(lease.lease_session_id()),
+        )?;
 
         let disconnect =
             InvocationBuilder::new().build_lease_disconnect_request(lease.lease_session_id())?;
-        let lease_response = self.exchange(disconnect, Some(lease.lease_session_id()))?;
+        let lease_response = self.exchange(
+            disconnect,
+            ExpectedSessionId::Explicit(lease.lease_session_id()),
+        )?;
 
         Ok((holder_response, lease_response))
     }
@@ -1355,7 +1376,10 @@ impl MageServerRpcSession {
             callback_port,
             callback_session_id,
         )?;
-        let add_listener_response = self.exchange(add_listener, Some(callback_session_id))?;
+        let add_listener_response = self.exchange(
+            add_listener,
+            ExpectedSessionId::Explicit(callback_session_id),
+        )?;
         if add_listener_response.is_exception() {
             return Err(RpcError::ServerException {
                 operation: "addListener",
@@ -1365,7 +1389,10 @@ impl MageServerRpcSession {
 
         let open_stream =
             InvocationBuilder::new().build_callback_stream_open_request(callback_session_id)?;
-        let stream_open_response = self.exchange(open_stream, Some(callback_session_id))?;
+        let stream_open_response = self.exchange(
+            open_stream,
+            ExpectedSessionId::Explicit(callback_session_id),
+        )?;
         if stream_open_response.is_exception() {
             let _ = self.remove_callback_listener(listener_id, callback_session_id);
             return Err(RpcError::ServerException {
@@ -1397,7 +1424,7 @@ impl MageServerRpcSession {
     fn exchange(
         &mut self,
         message: RemotingMessage,
-        expected_session_id: Option<&str>,
+        expected_session_id: ExpectedSessionId<'_>,
     ) -> Result<RpcResponse, RpcError> {
         message.send(&mut self.connection)?;
         match self.connection.receive_record()? {
@@ -1407,6 +1434,11 @@ impl MageServerRpcSession {
             } => {
                 let envelope = decode_invocation_response(&decoded.graph, payload)?;
 
+                let expected_session_id = match expected_session_id {
+                    ExpectedSessionId::None => None,
+                    ExpectedSessionId::Current => Some(self.session_id.as_str()),
+                    ExpectedSessionId::Explicit(value) => Some(value),
+                };
                 if let (Some(expected), Some(actual)) =
                     (expected_session_id, envelope.session_id.as_deref())
                     && actual != expected
