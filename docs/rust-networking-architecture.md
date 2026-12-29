@@ -2,9 +2,10 @@
 
 Status: isolated Rust workspace, bounded Java Serialization v5 graph reader/writer,
 callback catalog/reorder buffer, pinned schema extraction/validation/codegen,
-persistent TCP connection, and Bisocket control/callback socket primitives are
-implemented. RPC/session lifecycle, client event models, Swift FFI and live-server
-interoperability remain planned.
+persistent TCP and Bisocket control/callback primitives, schema-driven JBoss
+invocation envelopes, and a single-socket MageServer RPC session are implemented.
+Full login, callback listener registration/dispatch, lease renewal, reconnect,
+typed game/prompt models, Swift FFI and live-server interoperability remain planned.
 
 ## Runtime shape
 
@@ -76,26 +77,38 @@ Unknown classes/fields must remain in the decoded graph. Missing optional fields
 are defaults only when the pinned Java schema or observed fixtures justify that
 default; do not silently default required protocol fields.
 
-### JBoss Remoting 2 bisocket
+### JBoss Remoting 2 bisocket and invocation layer
 
-xmage-jboss-remoting owns TCP framing, version markers, request/response
-objects, callback/control sockets, lease pings and connection-pool lifecycle.
-The crate validates version-prefixed Java object-stream records and consumes one
-record at a time from a persistent stream body. Its RemotingConnection exchanges
-the Java ObjectStream header, owns a TCP socket, sends object-stream bodies,
-handles partial reads, retains trailing coalesced records in a bounded buffer,
-and sends the 254 close marker. Loopback tests cover header handshake, request/
-response exchange, split replies and multiple coalesced responses.
+xmage-jboss-remoting owns TCP framing, version markers, request/response objects,
+callback/control sockets, and invocation serialization. The crate validates
+version-prefixed Java object-stream records and consumes one record at a time
+from a persistent stream body. RemotingConnection exchanges the Java
+ObjectStream header, owns a TCP socket, sends object-stream bodies, handles
+partial reads, retains trailing coalesced records in a bounded buffer, and
+sends the 254 close marker.
 
-The raw control socket now registers with the action-2 listener identity, reads
-server PING and CREATE_CALLBACK_SOCKET commands, and opens new action-4 callback
-sockets. Callback sockets perform their own Java stream handshake, recognize
-standalone transport-ACK blocks, echo ACKs, and then surface versioned callback
-records. Loopback tests exercise the command/role framing and ACK sequence.
+The invocation builder creates InvocationRequest/Response, RemoteInvocation,
+NameBasedInvocation and InternalInvocation from the pinned generated class
+descriptors. MageServer method argument signatures come from the 70-method
+catalog; primitive arguments are boxed as Java wrapper objects. It handles the
+stock no-argument null params convention, Java HashMap custom data, direct
+string control arguments and InvokerLocator DTO decoding. The client-core
+MageServerRpcSession serializes calls over one established primary connection,
+validates response session IDs and retains the response graph for later DTO
+decoding.
 
-This still is not a complete JBoss Remoting 2 client session. Connection invoker
-setup, RPC invocation encoding/decoding, RPC connection pools, lease pings,
-callback dispatch into typed XMage events, and reconnect remain outstanding.
+The internal-call surface can request getSecondaryInvokerLocator and send the
+initial $PING$ callback-lease request with its own session ID and metadata. The
+raw control socket uses the action-2 listener identity, reads server PING and
+CREATE_CALLBACK_SOCKET commands, and opens action-4 callback sockets. Callback
+sockets perform their own Java stream handshake, recognize standalone
+transport-ACK blocks, echo ACKs, and surface versioned callback records.
+
+This is still not a complete JBoss Remoting 2 client session. connectUser is
+buildable from the generated schema but authentication/bootstrap orchestration
+is not yet integrated. Listener registration with a callback InvokerLocator,
+callback processing/response handling, ClientHolder lease renewal and scheduling,
+connection pools, reconnect and live-server verification remain outstanding.
 The primary RPC path and callback path are independent: callbacks can arrive
 while an RPC is in flight.
 
