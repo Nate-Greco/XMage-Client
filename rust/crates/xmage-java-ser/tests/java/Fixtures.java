@@ -18,13 +18,14 @@ import java.util.concurrent.TimeUnit;
 /**
  * Emits Java Object Serialization golden fixtures.
  *
- * Run from rust/crates/xmage-java-ser:
- *   javac tests/java/Fixtures.java
- *   java -cp tests/java Fixtures tests/data/generated
+ * Run from the repository root:
+ *   javac -d /tmp/xmage-fixtures rust/crates/xmage-java-ser/tests/java/Fixtures.java
+ *   java -cp /tmp/xmage-fixtures Fixtures /tmp/xmage-fixtures > /tmp/golden.hex
+ *   diff -u rust/crates/xmage-java-ser/tests/data/golden.hex /tmp/golden.hex
  *
- * Convert the resulting .ser files to lowercase hex lines for golden.hex.
- * Keep explicit serialVersionUID values on the custom fixture classes so the
- * generated stream descriptors remain deterministic across JDK releases.
+ * Also writes raw .ser files into the output directory. The checked-in hex
+ * corpus is reviewable text and avoids binary-file handling in GitHub tooling.
+ * Explicit serialVersionUID values keep custom fixture descriptors stable.
  */
 public final class Fixtures {
     private static class Parent implements Serializable {
@@ -101,6 +102,17 @@ public final class Fixtures {
         return values;
     }
 
+    private static String toHex(byte[] bytes) {
+        char[] digits = "0123456789abcdef".toCharArray();
+        StringBuilder encoded = new StringBuilder(bytes.length * 2);
+        for (byte value : bytes) {
+            int unsigned = value & 0xff;
+            encoded.append(digits[unsigned >>> 4]);
+            encoded.append(digits[unsigned & 0x0f]);
+        }
+        return encoded.toString();
+    }
+
     public static void main(String[] args) throws Exception {
         if (args.length != 1) {
             throw new IllegalArgumentException("usage: Fixtures <output-directory>");
@@ -109,15 +121,25 @@ public final class Fixtures {
         Path directory = Paths.get(args[0]);
         Files.createDirectories(directory);
 
+        StringBuilder golden = new StringBuilder();
         int count = 0;
         for (Map.Entry<String, Object> entry : fixtures().entrySet()) {
             ByteArrayOutputStream buffer = new ByteArrayOutputStream();
             try (ObjectOutputStream output = new ObjectOutputStream(buffer)) {
                 output.writeObject(entry.getValue());
             }
-            Files.write(directory.resolve(entry.getKey() + ".ser"), buffer.toByteArray());
+
+            byte[] serialized = buffer.toByteArray();
+            Files.write(directory.resolve(entry.getKey() + ".ser"), serialized);
+            golden
+                .append(entry.getKey())
+                .append('=')
+                .append(toHex(serialized))
+                .append('\n');
             count++;
         }
-        System.out.println("Generated " + count + " JDK serialization fixtures in " + directory);
+
+        System.out.print(golden);
+        System.err.println("Generated " + count + " JDK serialization fixtures in " + directory);
     }
 }
