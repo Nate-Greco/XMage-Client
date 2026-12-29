@@ -18,7 +18,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use xmage_jboss_remoting::{BisocketError, ConnectionError, InvocationBuilder, RpcArgument};
 
 use crate::callback_decode::CallbackReceiveError;
-use crate::callback_dispatch::{CallbackDispatchResult, CallbackGapResult, CallbackPollError};
+use crate::callback_dispatch::{CallbackGapResult, CallbackPollError};
 use crate::callback_order::ReorderError;
 use crate::callback_transport::{
     CallbackLeaseSchedule, CallbackTransportError, CallbackTransportPoll,
@@ -164,7 +164,7 @@ pub enum LeaseRenewalEvent {
 
 /// Results from one runtime poll. Application callbacks remain available through
 /// pop_ready_callback so the UI can drain them at its own pace.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct SessionRuntimePoll {
     pub callback_transport: CallbackTransportPoll,
     pub skipped_gap: Option<CallbackGapResult>,
