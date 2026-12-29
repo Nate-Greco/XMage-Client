@@ -290,7 +290,7 @@ final class CardSearchFilterTests: XCTestCase {
         let result = CommanderDeckValidator.validate(makeCommanderDeck())
 
         XCTAssertTrue(result.issues.isEmpty, result.issues.joined(separator: "\n"))
-        XCTAssertTrue(result.colorIdentityVerified)
+        XCTAssertTrue(result.constructionRulesVerified)
     }
 
     func testCommanderDeckRequiresExactlyOneHundredMainDeckCards() {
@@ -572,7 +572,7 @@ final class CardSearchFilterTests: XCTestCase {
 
         let result = CommanderDeckValidator.validate(deck)
 
-        XCTAssertFalse(result.colorIdentityVerified)
+        XCTAssertFalse(result.constructionRulesVerified)
         XCTAssertTrue(result.issues.contains { $0.contains("could not be verified") })
     }
 
@@ -838,6 +838,58 @@ final class CardSearchFilterTests: XCTestCase {
 
         XCTAssertTrue(result.issues.contains {
             $0.contains("valid partner ability")
+        })
+    }
+
+    func testRulebreakerCommanderAllowsAnyColorIdentity() {
+        var deck = makeCommanderDeck()
+        let commander = deck[0]
+        deck[0] = CommanderDeckCard(
+            name: "Rulebreaker Commander",
+            quantity: 1,
+            typeLine: commander.typeLine,
+            rulesText: "Rulebreaker — A deck with this commander can include cards of any color identity and any basic land cards.",
+            colorIdentity: ["W"],
+            isCommander: true,
+            isSideboard: false
+        )
+        let offColour = deck[1]
+        deck[1] = CommanderDeckCard(
+            name: offColour.name,
+            quantity: offColour.quantity,
+            typeLine: offColour.typeLine,
+            rulesText: offColour.rulesText,
+            colorIdentity: ["U", "B"],
+            isCommander: false,
+            isSideboard: false
+        )
+
+        let result = CommanderDeckValidator.validate(deck)
+
+        XCTAssertFalse(result.issues.contains {
+            $0.contains("outside the commander identity")
+        })
+        XCTAssertTrue(result.constructionRulesVerified)
+    }
+
+    func testUnknownCommanderDeckConstructionOverrideIsUnverified() {
+        var deck = makeCommanderDeck()
+        let commander = deck[0]
+        deck[0] = CommanderDeckCard(
+            name: "Unknown Rule Commander",
+            quantity: 1,
+            typeLine: commander.typeLine,
+            rulesText: "A deck with this commander has an unusual deckbuilding restriction.",
+            colorIdentity: commander.colorIdentity,
+            isCommander: true,
+            isSideboard: false
+        )
+
+        let result = CommanderDeckValidator.validate(deck)
+
+        XCTAssertFalse(result.constructionRulesVerified)
+        XCTAssertTrue(result.issues.contains {
+            $0.contains("not implemented")
         })
     }
 
