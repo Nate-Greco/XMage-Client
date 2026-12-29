@@ -210,6 +210,12 @@ pub struct InvokerLocatorView {
     pub parameters: Option<NodeId>,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct InternalInvocationView {
+    pub method_name: String,
+    pub parameters: Vec<Option<NodeId>>,
+}
+
 #[derive(Default)]
 struct ClassValues {
     name: String,
@@ -1082,6 +1088,35 @@ pub fn decode_invocation_response(
     })
 }
 
+pub fn decode_internal_invocation(
+    graph: &ObjectGraph,
+    root: NodeId,
+) -> Result<InternalInvocationView, WireError> {
+    let (data, name) = class_data_for(graph, root)?;
+    if name != "org.jboss.remoting.invocation.InternalInvocation" {
+        return Err(WireError::WrongRootType {
+            expected: "org.jboss.remoting.invocation.InternalInvocation".into(),
+            actual: name,
+        });
+    }
+    let method_name = string_node(
+        graph,
+        reference_field(graph, data, REMOTE_INVOCATION, "methodName")?,
+    )?
+    .ok_or_else(|| WireError::MissingField {
+        class: REMOTE_INVOCATION.into(),
+        field: "methodName".into(),
+    })?;
+    let parameters = reference_array(
+        graph,
+        reference_field(graph, data, REMOTE_INVOCATION, "params")?,
+    )?;
+    Ok(InternalInvocationView {
+        method_name,
+        parameters,
+    })
+}
+
 pub fn decode_invoker_locator(
     graph: &ObjectGraph,
     root: NodeId,
@@ -1232,6 +1267,65 @@ mod tests {
             reference_field(&decoded.graph, class_data, REMOTE_INVOCATION, "params"),
             Ok(None)
         );
+    }
+
+    #[test]
+    fn builds_internal_secondary_locator_request_with_null_params() {
+        let message = InvocationBuilder::new()
+            .build_internal_invocation_request(
+                "getSecondaryInvokerLocator",
+                &[],
+                None,
+                None,
+                &[],
+            )
+            .unwrap();
+        let decoded = xmage_java_ser::decode_stream(
+            &message.encode(DecodeLimits::default()).unwrap(),
+            DecodeLimits::default(),
+        )
+        .unwrap();
+        let request =
+            decode_invocation_request(&decoded.graph, decoded.graph.roots()[0]).unwrap();
+        assert!(request.session_id.is_none());
+        assert!(request.subsystem.is_none());
+
+        let invocation = decode_internal_invocation(
+            &decoded.graph,
+            request.argument.unwrap(),
+        )
+        .unwrap();
+        assert_eq!(invocation.method_name, "getSecondaryInvokerLocator");
+        assert!(invocation.parameters.is_empty());
+    }
+
+    #[test]
+    fn builds_direct_string_ping_request_for_lease_bootstrap() {
+        let message = InvocationBuilder::new()
+            .build_string_argument_request(
+                "$PING$",
+                Some("lease-session"),
+                None,
+                &[
+                    ("leasePingerId".into(), "lease-id".into()),
+                    ("timeStamp".into(), "123456789".into()),
+                    ("timeout".into(), "30000".into()),
+                ],
+            )
+            .unwrap();
+        let decoded = xmage_java_ser::decode_stream(
+            &message.encode(DecodeLimits::default()).unwrap(),
+            DecodeLimits::default(),
+        )
+        .unwrap();
+        let request =
+            decode_invocation_request(&decoded.graph, decoded.graph.roots()[0]).unwrap();
+        assert_eq!(request.session_id.as_deref(), Some("lease-session"));
+        assert!(request.subsystem.is_none());
+        let Some(ValueNode::String(argument)) = decoded.graph.node(request.argument.unwrap()) else {
+            panic!("lease bootstrap arg should be the direct Java String $PING$");
+        };
+        assert_eq!(argument, &JavaString::from("$PING$"));
     }
 
     #[test]
