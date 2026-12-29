@@ -2778,7 +2778,14 @@ mod tests {
             let mut connection =
                 RemotingConnection::handshake(stream, Duration::from_secs(2), limits()).unwrap();
 
-            for expected in ["addListener", "open-stream", "removeListener"] {
+            for expected in [
+                "addListener",
+                "open-stream",
+                "connectUser",
+                "getServerState",
+                "connectSetUserData",
+                "removeListener",
+            ] {
                 let record = connection.receive_record().unwrap();
                 let RemotingRecord::Message {
                     payload, decoded, ..
@@ -2789,14 +2796,34 @@ mod tests {
                 let request =
                     xmage_jboss_remoting::decode_invocation_request(&decoded.graph, payload)
                         .unwrap();
-                assert_eq!(request.session_id.as_deref(), Some("callback-session"));
-                assert_eq!(request.subsystem.as_deref(), Some(CALLBACK_SUBSYSTEM));
+                let callback_request = matches!(
+                    expected,
+                    "addListener" | "open-stream" | "removeListener"
+                );
+                assert_eq!(
+                    request.session_id.as_deref(),
+                    Some(if callback_request {
+                        "callback-session"
+                    } else {
+                        "transport-session"
+                    })
+                );
 
-                if expected == "open-stream" {
-                    assert!(request.argument.is_none());
-                    assert!(request.locator.is_none());
+                if callback_request {
+                    assert_eq!(request.subsystem.as_deref(), Some(CALLBACK_SUBSYSTEM));
+                    if expected == "open-stream" {
+                        assert!(request.argument.is_none());
+                        assert!(request.locator.is_none());
+                    } else {
+                        let invocation = xmage_jboss_remoting::decode_internal_invocation(
+                            &decoded.graph,
+                            request.argument.unwrap(),
+                        )
+                        .unwrap();
+                        assert_eq!(invocation.method_name, expected);
+                    }
                 } else {
-                    let invocation = xmage_jboss_remoting::decode_internal_invocation(
+                    let invocation = xmage_jboss_remoting::decode_name_based_invocation(
                         &decoded.graph,
                         request.argument.unwrap(),
                     )
@@ -2804,10 +2831,42 @@ mod tests {
                     assert_eq!(invocation.method_name, expected);
                 }
 
-                let response = InvocationBuilder::new()
-                    .build_response(Some("callback-session"), false, None, None)
+                if expected == "getServerState" {
+                    let state = server_state_fixture();
+                    let root = *state.graph.roots().first().expect("ServerState response root");
+                    let serialized = xmage_java_ser::encode_stream(
+                        &state.graph,
+                        &[
+                            xmage_java_ser::StreamItem::BlockData(vec![22]),
+                            xmage_java_ser::StreamItem::Reset,
+                            xmage_java_ser::StreamItem::Object(root),
+                        ],
+                        limits(),
+                    )
                     .unwrap();
-                response.send(&mut connection).unwrap();
+                    connection.send_serialized_stream(&serialized).unwrap();
+                } else {
+                    let result = if matches!(expected, "connectUser" | "connectSetUserData") {
+                        let mut builder = InvocationBuilder::new();
+                        let value = builder.add_boolean(true).unwrap();
+                        Some(value)
+                    } else {
+                        None
+                    };
+                    let response = InvocationBuilder::new()
+                        .build_response(
+                            Some(if callback_request {
+                                "callback-session"
+                            } else {
+                                "transport-session"
+                            }),
+                            false,
+                            result,
+                            None,
+                        )
+                        .unwrap();
+                    response.send(&mut connection).unwrap();
+                }
 
                 if expected == "open-stream" {
                     registered_tx.send(()).unwrap();
@@ -2855,6 +2914,35 @@ mod tests {
         .unwrap();
         let mut session = MageServerRpcSession::new(primary, "transport-session");
 
+        let version = ClientMageVersion::new(1, 4, 64, "client-build", "V1");
+        let preferences = MageUserData::default();
+
+        let mismatched = crate::callback_transport::CallbackTransportConfig::new(
+            secondary_address,
+            "listener-mismatch",
+            "127.0.0.1",
+            45678,
+            "wrong-callback-session",
+        );
+        let mismatch = session
+            .login_user_with_callback_transport(
+                mismatched,
+                UserLoginRequest {
+                    username: "guest",
+                    password: "password",
+                    player_session_id: "callback-session",
+                    restore_session_id: None,
+                    version: &version,
+                    user_id_str: None,
+                    user_data: &preferences,
+                },
+            )
+            .unwrap_err();
+        assert!(matches!(
+            mismatch.failure,
+            UserSessionStartFailure::CallbackSessionIdMismatch
+        ));
+
         let config = crate::callback_transport::CallbackTransportConfig::new(
             secondary_address,
             "listener-integrated",
@@ -2863,20 +2951,33 @@ mod tests {
             "callback-session",
         )
         .with_timeouts(Duration::from_secs(2), Duration::from_secs(2));
-        let (mut transport, registration) = session.establish_callback_transport(config).unwrap();
-        assert!(!registration.add_listener_response.is_exception());
-        assert!(!registration.stream_open_response.is_exception());
+        let connected = session
+            .login_user_with_callback_transport(
+                config,
+                UserLoginRequest {
+                    username: "guest",
+                    password: "password",
+                    player_session_id: "callback-session",
+                    restore_session_id: Some("restore-session"),
+                    version: &version,
+                    user_id_str: Some("device-id"),
+                    user_data: &preferences,
+                },
+            )
+            .unwrap();
+        assert!(!connected.callback_registration.add_listener_response.is_exception());
+        assert!(!connected.callback_registration.stream_open_response.is_exception());
         assert_eq!(
-            transport.receive_control_command().unwrap(),
-            xmage_jboss_remoting::BisocketCommand::Ping
+            connected.login.connect_user_response.result_boolean(),
+            Some(true)
         );
-        assert_eq!(
-            transport.receive_control_command().unwrap(),
-            xmage_jboss_remoting::BisocketCommand::CreateCallbackSocket
-        );
-        assert!(transport.has_callback_socket());
+        assert_eq!(connected.login.server_state.version.release, 64);
+        assert_eq!(connected.login.user_data_accepted, Some(true));
+        assert!(connected.callback_transport.has_callback_socket());
 
-        let removed = session.close_callback_transport(transport).unwrap();
+        let removed = session
+            .close_callback_transport(connected.callback_transport)
+            .unwrap();
         assert!(!removed.is_exception());
 
         primary_server.join().unwrap();
