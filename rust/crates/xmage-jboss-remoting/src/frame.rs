@@ -5,7 +5,10 @@
 //! request/response object. The stock XMage client uses Remoting 2.2 (22); older
 //! peers may use versions 1 or 2. A closing record starts with 254.
 
-use xmage_java_ser::{DecodeLimits, DecodedStream, JavaSerError, StreamItem, decode_stream};
+use xmage_java_ser::{
+    DecodeLimits, DecodedPrefix, DecodedStream, JavaSerError, NodeId, StreamItem, decode_prefix_items,
+    decode_stream,
+};
 
 pub const REMOTING_VERSION_2_2: u8 = 22;
 pub const LEGACY_VERSIONS: [u8; 2] = [1, 2];
@@ -30,6 +33,19 @@ impl From<JavaSerError> for FrameError {
     fn from(value: JavaSerError) -> Self {
         Self::Serialization(value)
     }
+}
+
+/// One record decoded from an already-open persistent ObjectInputStream body.
+#[derive(Clone, Debug, PartialEq)]
+pub enum RemotingRecord {
+    Closing {
+        bytes_consumed: usize,
+    },
+    Message {
+        version: u8,
+        payload: NodeId,
+        decoded: DecodedPrefix,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -85,6 +101,53 @@ pub fn decode_remoting_stream(
     Ok(DecodedFrame::Message { version, stream })
 }
 
+/// Decode one record from a persistent ObjectInputStream body. The stream
+/// header is not part of this buffer; it is exchanged once when the socket is
+/// initialized. The returned byte count lets the caller retain subsequent
+/// records already read from the TCP socket.
+pub fn decode_next_remoting_record(
+    bytes: &[u8],
+    limits: DecodeLimits,
+) -> Result<RemotingRecord, FrameError> {
+    let first = decode_prefix_items(bytes, limits, 1)?;
+    let Some(StreamItem::BlockData(version_block)) = first.items.first() else {
+        return Err(FrameError::MissingVersionBlock);
+    };
+    let Some(&version) = version_block.first() else {
+        return Err(FrameError::EmptyVersionBlock);
+    };
+
+    if version == REMOTING_CLOSING {
+        if version_block == &[REMOTING_CLOSING, REMOTING_CLOSING] {
+            return Ok(RemotingRecord::Closing {
+                bytes_consumed: first.bytes_consumed,
+            });
+        }
+        return Err(FrameError::InvalidClosingMarker);
+    }
+
+    if version != REMOTING_VERSION_2_2 && !LEGACY_VERSIONS.contains(&version) {
+        return Err(FrameError::UnsupportedVersion(version));
+    }
+    if version_block.len() != 1 {
+        return Err(FrameError::InvalidVersionBlock);
+    }
+
+    let decoded = decode_prefix_items(bytes, limits, 3)?;
+    if decoded.items.get(1) != Some(&StreamItem::Reset) {
+        return Err(FrameError::MissingReset);
+    }
+    let Some(StreamItem::Object(payload)) = decoded.items.get(2) else {
+        return Err(FrameError::MissingPayload);
+    };
+
+    Ok(RemotingRecord::Message {
+        version,
+        payload: *payload,
+        decoded,
+    })
+}
+
 /// Bytes to write immediately after an ObjectOutputStream header and before
 /// writing the serialized request/response object.
 pub const fn message_prefix(version: u8) -> Result<[u8; 4], FrameError> {
@@ -127,6 +190,60 @@ mod tests {
         assert_eq!(stream.items[0], StreamItem::BlockData(vec![22]));
         assert_eq!(stream.items[1], StreamItem::Reset);
         assert_eq!(stream.graph.roots().len(), 1);
+    }
+
+    #[test]
+    fn decodes_one_message_from_a_persistent_stream_and_reports_consumed_bytes() {
+        let mut bytes = vec![
+            0x77, 0x01, 0x16, // version 22
+            0x79, // reset
+            0x74, 0x00, 0x01, b'x',
+            0x77, 0x01, 0x16, // next record is already buffered
+            0x79,
+            0x74, 0x00, 0x01, b'y',
+        ];
+
+        let RemotingRecord::Message {
+            version,
+            payload,
+            decoded,
+        } = decode_next_remoting_record(&bytes, limits()).unwrap()
+        else {
+            panic!("expected first record");
+        };
+        assert_eq!(version, REMOTING_VERSION_2_2);
+        assert_eq!(decoded.bytes_consumed, 8);
+        assert_eq!(decoded.graph.roots(), &[payload]);
+
+        bytes.drain(..decoded.bytes_consumed);
+        let RemotingRecord::Message {
+            payload: second,
+            decoded: decoded_second,
+            ..
+        } = decode_next_remoting_record(&bytes, limits()).unwrap()
+        else {
+            panic!("expected second record");
+        };
+        assert_eq!(decoded_second.bytes_consumed, 8);
+        assert_eq!(decoded_second.graph.roots(), &[second]);
+    }
+
+    #[test]
+    fn incremental_decoder_returns_incomplete_on_partial_payload() {
+        let bytes = [0x77, 0x01, 0x16, 0x79, 0x74, 0x00];
+        assert_eq!(
+            decode_next_remoting_record(&bytes, limits()),
+            Err(FrameError::Serialization(JavaSerError::UnexpectedEof))
+        );
+    }
+
+    #[test]
+    fn incremental_decoder_handles_close_record_without_a_payload() {
+        let bytes = [0x77, 0x02, 0xfe, 0xfe, 0x77, 0x01, 0x16];
+        assert_eq!(
+            decode_next_remoting_record(&bytes, limits()),
+            Ok(RemotingRecord::Closing { bytes_consumed: 4 })
+        );
     }
 
     #[test]

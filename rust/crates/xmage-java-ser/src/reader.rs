@@ -1,7 +1,8 @@
 //! Bounded reader for Java Object Serialization protocol version 5.
 //!
-//! The reader operates on a complete message slice and never reads beyond it.
-//! Object handles are registered before recursive contents are decoded,
+//! The reader operates on a bounded slice or a prefix of a persistent stream
+//! and never reads beyond the current buffer. Object handles are registered
+//! before recursive contents are decoded,
 //! preserving shared references and cycles in the arena graph.
 
 use crate::graph::{
@@ -83,6 +84,7 @@ pub fn decode_stream(bytes: &[u8], limits: DecodeLimits) -> Result<DecodedStream
     let mut items = Vec::new();
 
     while let Some(item) = reader.read_next_item()? {
+        reader.budget.charge_collection(1)?;
         items.push(item);
     }
 

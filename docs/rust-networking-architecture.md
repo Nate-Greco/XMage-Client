@@ -65,11 +65,12 @@ default; do not silently default required protocol fields.
 
 `xmage-jboss-remoting` owns TCP framing, version markers, request/response
 objects, callback/control sockets, lease pings and connection-pool lifecycle.
-The current crate only validates complete version-prefixed Java object-stream
-records: block-data version 22, `TC_RESET`, then an object, with legacy versions
-1/2 and the 254 close marker. It is not yet an incremental TCP stream reader or a
-complete bisocket client. Persistent connection pools, secondary control sockets,
-callback requests and lease handling are still planned.
+The current crate validates complete version-prefixed Java object-stream records
+and can consume one record at a time from a persistent stream body, returning the
+exact number of bytes consumed. It recognizes block-data version 22, `TC_RESET`,
+then an object, with legacy versions 1/2 and the 254 close marker. It is not yet a
+TCP socket owner or complete bisocket client. Persistent connection pools,
+secondary control sockets, callback requests and lease handling are still planned.
 The primary RPC path and callback path are independent: callbacks can arrive
 while an RPC is in flight.
 

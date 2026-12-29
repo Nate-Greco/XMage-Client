@@ -12,5 +12,6 @@ pub mod frame;
 
 pub use frame::{
     DecodedFrame, FrameError, LEGACY_VERSIONS, REMOTING_CLOSING, REMOTING_VERSION_2_2,
-    closing_block, decode_remoting_stream, message_prefix,
+    RemotingRecord, closing_block, decode_next_remoting_record, decode_remoting_stream,
+    message_prefix,
 };
