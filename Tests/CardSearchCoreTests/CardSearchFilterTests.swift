@@ -1022,3 +1022,380 @@ final class CardSearchFilterTests: XCTestCase {
     }
 
 }
+
+final class TinyLeadersDeckValidatorTests: XCTestCase {
+    func testAcceptsAValid49CardDeckWithOneLeader() {
+        let result = TinyLeadersDeckValidator.validate(makeDeck())
+
+        XCTAssertTrue(result.issues.isEmpty, result.issues.joined(separator: "\n"))
+        XCTAssertTrue(result.constructionRulesVerified)
+    }
+
+    func testRequiresExactly49MainDeckCards() {
+        var deck = makeDeck()
+        deck.removeLast()
+
+        let result = TinyLeadersDeckValidator.validate(deck)
+
+        XCTAssertTrue(result.issues.contains { $0.contains("exactly 49 Main Deck cards") })
+    }
+
+    func testRequiresExactlyOneLeader() {
+        var deck = makeDeck()
+        deck[1] = TinyLeadersDeckCard(
+            name: "Second Leader",
+            quantity: 1,
+            typeLine: "Legendary Creature — Wizard",
+            rulesText: "",
+            manaValue: 2,
+            colorIdentity: ["U"],
+            isLeader: true,
+            isSideboard: false
+        )
+
+        let result = TinyLeadersDeckValidator.validate(deck)
+
+        XCTAssertTrue(result.issues.contains { $0.contains("exactly one designated leader") })
+    }
+
+    func testLeaderMustBeLegendaryCreatureOrPlaneswalker() {
+        var deck = makeDeck()
+        deck[0] = TinyLeadersDeckCard(
+            name: "Ordinary Wizard",
+            quantity: 1,
+            typeLine: "Creature — Wizard",
+            rulesText: "",
+            manaValue: 2,
+            colorIdentity: ["U"],
+            isLeader: true,
+            isSideboard: false
+        )
+
+        let result = TinyLeadersDeckValidator.validate(deck)
+
+        XCTAssertTrue(result.issues.contains { $0.contains("not an eligible Tiny Leader") })
+    }
+
+    func testPlaneswalkerCanBeLeader() {
+        var deck = makeDeck()
+        deck[0] = TinyLeadersDeckCard(
+            name: "Planeswalker Leader",
+            quantity: 1,
+            typeLine: "Planeswalker — Test",
+            rulesText: "",
+            manaValue: 3,
+            colorIdentity: ["U"],
+            isLeader: true,
+            isSideboard: false
+        )
+
+        let result = TinyLeadersDeckValidator.validate(deck)
+
+        XCTAssertFalse(result.issues.contains { $0.contains("not an eligible Tiny Leader") })
+    }
+
+    func testRejectsManaValueAboveThree() {
+        var deck = makeDeck()
+        deck[1] = TinyLeadersDeckCard(
+            name: "Too Expensive",
+            quantity: 1,
+            typeLine: "Sorcery",
+            rulesText: "",
+            manaValue: 4,
+            colorIdentity: ["U"],
+            isLeader: false,
+            isSideboard: false
+        )
+
+        let result = TinyLeadersDeckValidator.validate(deck)
+
+        XCTAssertTrue(result.issues.contains { $0.contains("maximum 3 in Tiny Leaders") })
+    }
+
+    func testRejectsCardsOutsideLeaderColorIdentity() {
+        var deck = makeDeck()
+        deck[1] = TinyLeadersDeckCard(
+            name: "Off Colour",
+            quantity: 1,
+            typeLine: "Sorcery",
+            rulesText: "",
+            manaValue: 1,
+            colorIdentity: ["R"],
+            isLeader: false,
+            isSideboard: false
+        )
+
+        let result = TinyLeadersDeckValidator.validate(deck)
+
+        XCTAssertTrue(result.issues.contains { $0.contains("outside Tiny Leader") })
+    }
+
+    func testRejectsSideboardLargerThanTenCards() {
+        var deck = makeDeck()
+        deck.append(contentsOf: (1...11).map { index in
+            TinyLeadersDeckCard(
+                name: "Sideboard Card \(index)",
+                quantity: 1,
+                typeLine: "Instant",
+                rulesText: "",
+                manaValue: 1,
+                colorIdentity: ["U"],
+                isLeader: false,
+                isSideboard: true
+            )
+        })
+
+        let result = TinyLeadersDeckValidator.validate(deck)
+
+        XCTAssertTrue(result.issues.contains { $0.contains("maximum 10") })
+    }
+
+    func testSingletonRuleIncludesSideboardAndLeader() {
+        var deck = makeDeck()
+        deck.append(
+            TinyLeadersDeckCard(
+                name: "Tiny Leader Card 1",
+                quantity: 1,
+                typeLine: "Sorcery",
+                rulesText: "",
+                manaValue: 1,
+                colorIdentity: ["U"],
+                isLeader: false,
+                isSideboard: true
+            )
+        )
+
+        let result = TinyLeadersDeckValidator.validate(deck)
+
+        XCTAssertTrue(result.copyLimitViolationNames.contains("tiny leader card 1"))
+    }
+
+    func testBasicLandsCanHaveMultipleCopies() {
+        var deck = makeDeck()
+        deck.append(
+            TinyLeadersDeckCard(
+                name: "Island",
+                quantity: 20,
+                typeLine: "Basic Land — Island",
+                rulesText: "",
+                manaValue: 0,
+                colorIdentity: ["U"],
+                isLeader: false,
+                isSideboard: false
+            )
+        )
+        deck[1] = TinyLeadersDeckCard(
+            name: "Island",
+            quantity: 20,
+            typeLine: "Basic Land — Island",
+            rulesText: "",
+            manaValue: 0,
+            colorIdentity: ["U"],
+            isLeader: false,
+            isSideboard: false
+        )
+
+        let result = TinyLeadersDeckValidator.validate(deck)
+
+        XCTAssertFalse(result.copyLimitViolationNames.contains("island"))
+    }
+
+    func testAllowsCardsWithAnyNumberOfCopiesRuleText() {
+        var deck = makeDeck()
+        deck[1] = TinyLeadersDeckCard(
+            name: "Persistent Petitioners",
+            quantity: 4,
+            typeLine: "Creature — Human Advisor",
+            rulesText: "A deck can have any number of cards named Persistent Petitioners.",
+            manaValue: 2,
+            colorIdentity: ["U"],
+            isLeader: false,
+            isSideboard: false
+        )
+
+        let result = TinyLeadersDeckValidator.validate(deck)
+
+        XCTAssertFalse(result.copyLimitViolationNames.contains("persistent petitioners"))
+    }
+
+    func testRejectsBannedCardsAndBannedLeaders() {
+        var deck = makeDeck()
+        deck[1] = TinyLeadersDeckCard(
+            name: "Ancestral Recall",
+            quantity: 1,
+            typeLine: "Instant",
+            rulesText: "",
+            manaValue: 1,
+            colorIdentity: ["U"],
+            isLeader: false,
+            isSideboard: false
+        )
+
+        let bannedCardResult = TinyLeadersDeckValidator.validate(deck)
+        XCTAssertTrue(bannedCardResult.illegalCardNames.contains("ancestral recall"))
+
+        deck[0] = TinyLeadersDeckCard(
+            name: "Erayo, Soratami Ascendant",
+            quantity: 1,
+            typeLine: "Legendary Creature — Moonfolk Monk",
+            rulesText: "",
+            manaValue: 2,
+            colorIdentity: ["U"],
+            isLeader: true,
+            isSideboard: false
+        )
+
+        let bannedLeaderResult = TinyLeadersDeckValidator.validate(deck)
+        XCTAssertTrue(bannedLeaderResult.illegalCardNames.contains("erayo, soratami ascendant"))
+    }
+
+    func testMultiFaceManaValueIsUnverifiedWithoutFaceSpecificValues() {
+        var deck = makeDeck()
+        deck[1] = TinyLeadersDeckCard(
+            name: "Split Card",
+            quantity: 1,
+            typeLine: "Instant",
+            rulesText: "",
+            manaValue: 4,
+            colorIdentity: ["U"],
+            isLeader: false,
+            isSideboard: false,
+            requiresFaceManaValueCheck: true
+        )
+
+        let result = TinyLeadersDeckValidator.validate(deck)
+
+        XCTAssertFalse(result.constructionRulesVerified)
+        XCTAssertTrue(result.unverifiedCardNames.contains("split card"))
+        XCTAssertFalse(result.illegalCardNames.contains("split card"))
+    }
+
+    func testMissingMetadataMakesTinyLeadersUnverified() {
+        var deck = makeDeck()
+        deck[1] = TinyLeadersDeckCard(
+            name: "Unknown Identity",
+            quantity: 1,
+            typeLine: "Sorcery",
+            rulesText: "",
+            manaValue: nil,
+            colorIdentity: nil,
+            isLeader: false,
+            isSideboard: false
+        )
+
+        let result = TinyLeadersDeckValidator.validate(deck)
+
+        XCTAssertFalse(result.constructionRulesVerified)
+        XCTAssertTrue(result.unverifiedCardNames.contains("unknown identity"))
+    }
+
+    func testTinyLeadersBannedLeaderCanStillBeIncludedInDeck() {
+        XCTAssertEqual(
+            TinyLeadersDeckValidator.isCardCompatible(
+                name: "Erayo, Soratami Ascendant",
+                manaValue: 2,
+                colorIdentity: ["U"],
+                leaderColorIdentity: ["U"]
+            ),
+            true
+        )
+    }
+
+    func testTinyLeadersSearchLeavesMultiFaceManaValueUnverified() {
+        XCTAssertNil(
+            TinyLeadersDeckValidator.isCardCompatible(
+                name: "Split Card",
+                manaValue: 4,
+                colorIdentity: ["U"],
+                leaderColorIdentity: ["U"],
+                requiresFaceManaValueCheck: true
+            )
+        )
+    }
+
+    func testTinyLeadersSearchCompatibilityUsesManaValueBanListAndLeaderIdentity() {
+        XCTAssertEqual(
+            TinyLeadersDeckValidator.isCardCompatible(
+                name: "Cheap Blue Card",
+                manaValue: 2,
+                colorIdentity: ["U"],
+                leaderColorIdentity: ["U", "W"]
+            ),
+            true
+        )
+        XCTAssertEqual(
+            TinyLeadersDeckValidator.isCardCompatible(
+                name: "Too Expensive",
+                manaValue: 4,
+                colorIdentity: ["U"],
+                leaderColorIdentity: ["U"]
+            ),
+            false
+        )
+        XCTAssertEqual(
+            TinyLeadersDeckValidator.isCardCompatible(
+                name: "Ancestral Recall",
+                manaValue: 1,
+                colorIdentity: ["U"],
+                leaderColorIdentity: ["U"]
+            ),
+            false
+        )
+        XCTAssertEqual(
+            TinyLeadersDeckValidator.isCardCompatible(
+                name: "Off Colour",
+                manaValue: 1,
+                colorIdentity: ["R"],
+                leaderColorIdentity: ["U"]
+            ),
+            false
+        )
+    }
+
+    func testOpenFormatsRequireFortyMainDeckCards() {
+        XCTAssertTrue(
+            OpenDeckFormatValidator.validate(
+                mainDeckCount: 40,
+                minimumCards: 40,
+                formatName: "Freeform"
+            ).isEmpty
+        )
+        XCTAssertEqual(
+            OpenDeckFormatValidator.validate(
+                mainDeckCount: 39,
+                minimumCards: 40,
+                formatName: "Richman Draft"
+            ),
+            ["Richman Draft requires at least 40 Main Deck cards. Currently: 39."]
+        )
+    }
+
+    private func makeDeck() -> [TinyLeadersDeckCard] {
+        var deck = [
+            TinyLeadersDeckCard(
+                name: "Tiny Leader",
+                quantity: 1,
+                typeLine: "Legendary Creature — Wizard",
+                rulesText: "",
+                manaValue: 2,
+                colorIdentity: ["U"],
+                isLeader: true,
+                isSideboard: false
+            )
+        ]
+        deck.append(contentsOf: (1...49).map { index in
+            TinyLeadersDeckCard(
+                name: "Tiny Leader Card \(index)",
+                quantity: 1,
+                typeLine: "Sorcery",
+                rulesText: "",
+                manaValue: 1,
+                colorIdentity: ["U"],
+                isLeader: false,
+                isSideboard: false
+            )
+        })
+        return deck
+    }
+}
+
