@@ -1294,6 +1294,354 @@ mod tests {
     }
 
     #[test]
+    fn projects_player_view_summaries_from_game_snapshot_list() {
+        let mut builder = GraphBuilder::new();
+        let player_class = builder
+            .add_class(descriptor(
+                "mage.view.PlayerView",
+                &[
+                    ClassField {
+                        name: "name".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
+                    ClassField {
+                        name: "life".into(),
+                        type_code: b'I',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "isActive".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "priorityTimeSavedTimeMs".into(),
+                        type_code: b'J',
+                        signature: None,
+                    },
+                ],
+            ))
+            .unwrap();
+        let player_name = add_string(&mut builder, "Alice");
+        let player_node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                player_node,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: player_class,
+                        fields: vec![
+                            FieldValue::Reference(Some(player_name)),
+                            FieldValue::Primitive(PrimitiveValue::Int(24)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Primitive(PrimitiveValue::Long(12_500)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let mut list_descriptor = descriptor("java.util.ArrayList", &[]);
+        list_descriptor.flags = 0x03;
+        let list_class = builder.add_class(list_descriptor).unwrap();
+        let list_node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                list_node,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: list_class,
+                        fields: vec![],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 1]),
+                            CustomData::Value(player_node),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let game_class = builder
+            .add_class(descriptor(
+                "mage.view.GameView",
+                &[ClassField {
+                    name: "players".into(),
+                    type_code: b'L',
+                    signature: Some("Ljava/util/List;".into()),
+                }],
+            ))
+            .unwrap();
+        let game_node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                game_node,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: game_class,
+                        fields: vec![FieldValue::Reference(Some(list_node))],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let event =
+            ClientEvent::from_callback(callback(builder.finish().unwrap(), game_node, "GAME_UPDATE"));
+        let TypedCallbackPayload::GameSnapshot(snapshot) = event.payload() else {
+            panic!("expected typed game snapshot");
+        };
+        let players = snapshot.player_views.as_ref().unwrap();
+        assert_eq!(players.len(), 1);
+        let player = players[0].as_ref().unwrap();
+        assert_eq!(player.name.as_deref(), Some("Alice"));
+        assert_eq!(player.life, Some(24));
+        assert_eq!(player.is_active, Some(true));
+        assert_eq!(player.priority_time_saved_time_ms, Some(12_500));
+        assert_eq!(snapshot.players, Some(list_node));
+    }
+
+    #[test]
+    fn projects_draft_view_and_pick_details_from_draft_message() {
+        let mut builder = GraphBuilder::new();
+        let draft_view_class = builder
+            .add_class(descriptor(
+                "mage.view.DraftView",
+                &[
+                    ClassField {
+                        name: "boosterNum".into(),
+                        type_code: b'I',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "cardNum".into(),
+                        type_code: b'I',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "isCube".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                ],
+            ))
+            .unwrap();
+        let draft_view_node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                draft_view_node,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: draft_view_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Int(2)),
+                            FieldValue::Primitive(PrimitiveValue::Int(5)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let draft_pick_class = builder
+            .add_class(descriptor(
+                "mage.view.DraftPickView",
+                &[
+                    ClassField {
+                        name: "picking".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "timeout".into(),
+                        type_code: b'I',
+                        signature: None,
+                    },
+                ],
+            ))
+            .unwrap();
+        let draft_pick_node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                draft_pick_node,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: draft_pick_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Primitive(PrimitiveValue::Int(30)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let message_class = builder
+            .add_class(descriptor(
+                "mage.view.DraftClientMessage",
+                &[
+                    ClassField {
+                        name: "draftPickView".into(),
+                        type_code: b'L',
+                        signature: Some("Lmage/view/DraftPickView;".into()),
+                    },
+                    ClassField {
+                        name: "draftView".into(),
+                        type_code: b'L',
+                        signature: Some("Lmage/view/DraftView;".into()),
+                    },
+                ],
+            ))
+            .unwrap();
+        let message_node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                message_node,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: message_class,
+                        fields: vec![
+                            FieldValue::Reference(Some(draft_pick_node)),
+                            FieldValue::Reference(Some(draft_view_node)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let event =
+            ClientEvent::from_callback(callback(builder.finish().unwrap(), message_node, "DRAFT_PICK"));
+        let TypedCallbackPayload::DraftMessage(view) = event.payload() else {
+            panic!("expected typed draft message");
+        };
+        let draft = view.draft_view_typed.as_ref().unwrap();
+        assert_eq!(draft.booster_num, Some(2));
+        assert_eq!(draft.card_num, Some(5));
+        assert_eq!(draft.is_cube, Some(false));
+        let pick = view.draft_pick_view_typed.as_ref().unwrap();
+        assert_eq!(pick.picking, Some(true));
+        assert_eq!(pick.timeout, Some(30));
+        assert_eq!(view.draft_view, Some(draft_view_node));
+        assert_eq!(view.draft_pick_view, Some(draft_pick_node));
+    }
+
+    #[test]
+    fn projects_multi_amount_messages_from_game_prompt_list() {
+        let mut builder = GraphBuilder::new();
+        let label = add_string(&mut builder, "Choose payment amount");
+        let amount_class = builder
+            .add_class(descriptor(
+                "mage.util.MultiAmountMessage",
+                &[
+                    ClassField {
+                        name: "defaultValue".into(),
+                        type_code: b'I',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "max".into(),
+                        type_code: b'I',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "min".into(),
+                        type_code: b'I',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "message".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
+                ],
+            ))
+            .unwrap();
+        let amount_node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                amount_node,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: amount_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Int(3)),
+                            FieldValue::Primitive(PrimitiveValue::Int(7)),
+                            FieldValue::Primitive(PrimitiveValue::Int(1)),
+                            FieldValue::Reference(Some(label)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let mut list_descriptor = descriptor("java.util.ArrayList", &[]);
+        list_descriptor.flags = 0x03;
+        let list_class = builder.add_class(list_descriptor).unwrap();
+        let list_node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                list_node,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: list_class,
+                        fields: vec![],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 1]),
+                            CustomData::Value(amount_node),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let message_class = builder
+            .add_class(descriptor(
+                "mage.view.GameClientMessage",
+                &[ClassField {
+                    name: "messages".into(),
+                    type_code: b'L',
+                    signature: Some("Ljava/util/List;".into()),
+                }],
+            ))
+            .unwrap();
+        let message_node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                message_node,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: message_class,
+                        fields: vec![FieldValue::Reference(Some(list_node))],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let event = ClientEvent::from_callback(callback(
+            builder.finish().unwrap(),
+            message_node,
+            "GAME_GET_MULTI_AMOUNT",
+        ));
+        let TypedCallbackPayload::GameMessage(view) = event.payload() else {
+            panic!("expected typed game prompt");
+        };
+        let messages = view.multi_amount_messages.as_ref().unwrap();
+        assert_eq!(messages.len(), 1);
+        let amount = messages[0].as_ref().unwrap();
+        assert_eq!(amount.default_value, Some(3));
+        assert_eq!(amount.min, Some(1));
+        assert_eq!(amount.max, Some(7));
+        assert_eq!(amount.message.as_deref(), Some("Choose payment amount"));
+        assert_eq!(view.messages, Some(list_node));
+    }
+
+    #[test]
     fn mismatched_known_payload_is_preserved_as_opaque_not_discarded() {
         let mut builder = GraphBuilder::new();
         let node = add_string(&mut builder, "wrong-shape");
