@@ -517,10 +517,12 @@ mod tests {
             RemotingConnection::handshake(client, Duration::from_secs(2), limits()).unwrap();
 
         partial_rx.recv().unwrap();
-        assert!(connection
-            .try_receive_callback_record_with_raw_bytes()
-            .unwrap()
-            .is_none());
+        assert!(
+            connection
+                .try_receive_callback_record_with_raw_bytes()
+                .unwrap()
+                .is_none()
+        );
 
         finish_tx.send(()).unwrap();
         finished_rx.recv().unwrap();
@@ -528,7 +530,10 @@ mod tests {
             .try_receive_callback_record_with_raw_bytes()
             .unwrap()
             .expect("completed closing record should be ready");
-        assert!(matches!(record, CallbackRecord::Closing { bytes_consumed: 4 }));
+        assert!(matches!(
+            record,
+            CallbackRecord::Closing { bytes_consumed: 4 }
+        ));
         assert_eq!(raw.as_ref(), crate::frame::closing_block());
 
         connection.shutdown();
