@@ -226,8 +226,12 @@ impl RemotingConnection {
         }
     }
 
-    /// Read one callback-channel record, including standalone transport ACKs.
-    pub fn receive_callback_record(&mut self) -> Result<CallbackRecord, ConnectionError> {
+    /// Read one callback-channel record together with the exact bytes consumed
+    /// from the persistent Java object stream. The raw bytes exclude the stream
+    /// header (exchanged once during handshake) and any later coalesced records.
+    pub fn receive_callback_record_with_raw(
+        &mut self,
+    ) -> Result<(CallbackRecord, Vec<u8>), ConnectionError> {
         loop {
             if !self.input.is_empty() {
                 match decode_next_callback_record(&self.input, self.limits) {
@@ -237,8 +241,9 @@ impl RemotingConnection {
                             | CallbackRecord::Closing { bytes_consumed } => *bytes_consumed,
                             CallbackRecord::Message { decoded, .. } => decoded.bytes_consumed,
                         };
+                        let raw = self.input[..consumed].to_vec();
                         self.input.advance(consumed);
-                        return Ok(record);
+                        return Ok((record, raw));
                     }
                     Err(FrameError::Serialization(JavaSerError::UnexpectedEof)) => {}
                     Err(error) => return Err(ConnectionError::Frame(error)),
@@ -260,6 +265,13 @@ impl RemotingConnection {
             }
             self.input.extend_from_slice(&chunk[..read]);
         }
+    }
+
+    /// Read one callback-channel record, discarding its raw bytes. Prefer
+    /// receive_callback_record_with_raw when callback preservation is required.
+    pub fn receive_callback_record(&mut self) -> Result<CallbackRecord, ConnectionError> {
+        self.receive_callback_record_with_raw()
+            .map(|(record, _raw)| record)
     }
 
     /// Send the matching JBoss transport acknowledgement on a callback socket.
