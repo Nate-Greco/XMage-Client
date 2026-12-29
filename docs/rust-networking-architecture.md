@@ -1,9 +1,9 @@
 # Rust networking core architecture
 
 Status: isolated Rust workspace, bounded Java Serialization v5 graph reader/writer,
-callback catalog and reorder buffer are implemented. JBoss Remoting currently has
-a record codec only; live Bisocket transport and client session lifecycle remain
-planned. See the project research and CI status for current verification.
+callback catalog/reorder buffer, pinned schema extraction/validation/codegen, and
+a persistent JBoss TCP connection are implemented. The full Bisocket session,
+client lifecycle, Swift FFI and live-server interoperability remain planned.
 
 ## Runtime shape
 
@@ -79,14 +79,18 @@ default; do not silently default required protocol fields.
 
 xmage-jboss-remoting owns TCP framing, version markers, request/response
 objects, callback/control sockets, lease pings and connection-pool lifecycle.
-The current crate validates complete version-prefixed Java object-stream records
-and can consume one record at a time from a persistent stream body, returning
-the exact number of bytes consumed. It recognizes block-data version 22,
-TC_RESET, then an object, with legacy versions 1/2 and the 254 close marker.
-It is not yet a TCP socket owner or complete bisocket client. Persistent
-connection pools, secondary control sockets, callback requests and lease
-handling are still planned. The primary RPC path and callback path are
-independent: callbacks can arrive while an RPC is in flight.
+The crate validates version-prefixed Java object-stream records and consumes one
+record at a time from a persistent stream body. Its RemotingConnection exchanges
+the Java ObjectStream header, owns a TCP socket, sends object-stream bodies,
+handles partial reads, retains trailing coalesced records in a bounded buffer,
+and sends the 254 close marker. Loopback tests cover header handshake, request/
+response exchange, split replies and multiple coalesced responses.
+
+This is one persistent socket abstraction, not yet the complete JBoss
+Remoting 2 Bisocket protocol. Connection invoker setup, RPC connection pools,
+secondary callback/control sockets, callback registration/acknowledgements,
+lease pings and reconnect remain outstanding. The primary RPC path and callback
+path are independent: callbacks can arrive while an RPC is in flight.
 
 Use one writer owner per socket. Each request/response connection is serialized
 through its owner; do not concurrently write Java serialization records to one
