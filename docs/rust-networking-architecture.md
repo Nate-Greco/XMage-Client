@@ -5,10 +5,11 @@ pinned schema extraction/validation/codegen, persistent TCP and Bisocket
 control/callback primitives, schema-driven JBoss invocation envelopes, an
 established-session MageServer RPC client, callback-first stock user startup,
 coordinated action-2/addListener/action-4 callback bootstrap and recovery with
-listener re-registration, bounded ordered callback dispatch, negotiated JBoss
-ClientHolder renewal and monotonic lease schedule policy are implemented.
-Admin login, application timer execution, primary RPC reconnection, typed
-game/prompt models, Swift FFI and live-server interoperability remain planned.
+listener re-registration, primary RPC reconnection with a fresh callback-first
+user login, bounded ordered callback dispatch, negotiated JBoss ClientHolder
+renewal and monotonic lease schedule policy are implemented. Admin login,
+application timer execution, typed game/prompt models, Swift FFI and live-server
+interoperability remain planned.
 
 ## Runtime shape
 
@@ -19,7 +20,8 @@ SwiftUI
        - coordinated Bisocket listener/control/callback bootstrap and recovery
        - lossless callback decode and ordered bounded dispatch
        - negotiated lease state and monotonic renewal deadlines
-       - remaining: admin auth, timer execution, primary RPC reconnect
+       - primary RPC reconnect with fresh callback-first authentication
+       - remaining: admin auth, timer execution
        - game/lobby/table application models
        - optional JSONL diagnostics
        - xmage-protocol (generated DTOs + handwritten callback taxonomy)
@@ -171,8 +173,12 @@ still owns the timer task and calls renew_callback_lease when due. Reopening an
 action-4 callback socket on CREATE_CALLBACK_SOCKET is handled by
 CallbackTransport. Re-establishing a broken action-2 control connection and
 listener registration is supported while the primary RPC session remains
-healthy. Reconnecting a lost primary RPC session, connection pools and
-live-server verification remain outstanding.
+healthy. reconnect_user_session_after_primary_loss replaces a dead primary
+socket, shuts down the stale local callback transport, and re-runs the
+callback-first login sequence with fresh caller-supplied credentials. Since the
+old primary is unavailable, its server-side callback lease cannot be explicitly
+removed and is left to expire. Connection pools and live-server verification
+remain outstanding.
 
 Use one writer owner per socket. Each request/response connection is serialized
 through its owner; do not concurrently write Java serialization records to one
