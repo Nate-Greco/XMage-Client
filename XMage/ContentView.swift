@@ -2835,6 +2835,234 @@ struct DeckBuilderView: View {
     }
   }
 
+  private let deckImageColumns = [
+    GridItem(.adaptive(minimum: 100, maximum: 145), spacing: 10)
+  ]
+
+  private func displayItems(for cards: [SelectedCard]) -> [DeckCardDisplayItem] {
+    let grouped = Dictionary(
+      grouping: cards,
+      by: {
+        $0.card.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      }
+    )
+
+    return grouped.values.compactMap { entries in
+      guard let first = entries.first else { return nil }
+      return DeckCardDisplayItem(
+        selectedCard: first,
+        quantity: entries.reduce(0) { $0 + $1.quantity }
+      )
+    }
+    .sorted {
+      $0.selectedCard.card.name.localizedCaseInsensitiveCompare($1.selectedCard.card.name)
+        == .orderedAscending
+    }
+  }
+
+  private func deckTypeHeader(
+    _ group: (type: String, cards: [SelectedCard])
+  ) -> some View {
+    HStack {
+      Text(group.type)
+        .font(.subheadline.weight(.semibold))
+      Spacer()
+      Text("\(group.cards.reduce(0) { $0 + $1.quantity })")
+        .font(.caption)
+        .foregroundStyle(.secondary)
+    }
+    .padding(.vertical, 5)
+    .padding(.horizontal, 8)
+    .background(Color.accentColor.opacity(0.10))
+    .clipShape(RoundedRectangle(cornerRadius: 6))
+  }
+
+  private func deckArtwork(for selectedCard: SelectedCard) -> some View {
+    let imageURL = CardArtworkResolver.imageURL(
+      cardName: selectedCard.card.name,
+      setCode: selectedCard.selectedSet,
+      cardNumber: selectedCard.selectedCardNumber
+    )
+
+    return Group {
+      if let imageURL, let image = NSImage(contentsOf: imageURL) {
+        Image(nsImage: image)
+          .resizable()
+          .interpolation(.high)
+          .aspectRatio(contentMode: .fit)
+          .frame(maxWidth: .infinity)
+      } else {
+        ZStack {
+          RoundedRectangle(cornerRadius: 7)
+            .fill(Color.gray.opacity(0.15))
+          VStack(spacing: 6) {
+            Image(systemName: "rectangle.portrait")
+              .font(.largeTitle)
+            Text(selectedCard.card.name)
+              .font(.caption.weight(.semibold))
+              .multilineTextAlignment(.center)
+            Text("Artwork unavailable")
+              .font(.caption2)
+              .foregroundStyle(.secondary)
+          }
+          .padding(8)
+        }
+        .aspectRatio(5.0 / 7.0, contentMode: .fit)
+      }
+    }
+    .clipShape(RoundedRectangle(cornerRadius: 7))
+  }
+
+  private func imageGridCard(_ item: DeckCardDisplayItem) -> some View {
+    VStack(alignment: .leading, spacing: 5) {
+      ZStack(alignment: .topTrailing) {
+        deckArtwork(for: item.selectedCard)
+        Text("×\(item.quantity)")
+          .font(.caption.weight(.bold).monospacedDigit())
+          .foregroundStyle(.white)
+          .padding(.horizontal, 7)
+          .padding(.vertical, 4)
+          .background(.black.opacity(0.78), in: Capsule())
+          .padding(6)
+      }
+
+      Text(item.selectedCard.card.name)
+        .font(.caption.weight(.semibold))
+        .lineLimit(2)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .frame(maxWidth: .infinity, alignment: .topLeading)
+  }
+
+  private func imageStackCard(_ item: DeckCardDisplayItem) -> some View {
+    VStack(alignment: .leading, spacing: 5) {
+      ZStack(alignment: .topLeading) {
+        ForEach(0..<min(item.quantity, 5), id: \.self) { index in
+          deckArtwork(for: item.selectedCard)
+            .frame(width: 112)
+            .offset(x: CGFloat(index * 5), y: CGFloat(index * 5))
+            .zIndex(Double(index))
+        }
+      }
+      .frame(width: 136, height: 176, alignment: .topLeading)
+      .overlay(alignment: .topTrailing) {
+        Text("×\(item.quantity)")
+          .font(.caption.weight(.bold).monospacedDigit())
+          .foregroundStyle(.white)
+          .padding(.horizontal, 7)
+          .padding(.vertical, 4)
+          .background(.black.opacity(0.78), in: Capsule())
+          .padding(3)
+      }
+
+      Text(item.selectedCard.card.name)
+        .font(.caption.weight(.semibold))
+        .lineLimit(2)
+        .frame(maxWidth: 136, alignment: .leading)
+    }
+    .frame(maxWidth: .infinity, alignment: .topLeading)
+  }
+
+  private func splitImageStackRow(_ item: DeckCardDisplayItem) -> some View {
+    HStack(alignment: .top, spacing: 12) {
+      Text(item.selectedCard.card.name)
+        .font(.subheadline.weight(.semibold))
+        .lineLimit(3)
+        .frame(width: 118, alignment: .leading)
+        .padding(.top, 4)
+
+      ScrollView(.horizontal) {
+        LazyHStack(spacing: -72) {
+          ForEach(0..<max(0, item.quantity), id: \.self) { _ in
+            deckArtwork(for: item.selectedCard)
+              .frame(width: 104)
+              .accessibilityLabel(item.selectedCard.card.name)
+          }
+        }
+        .padding(.trailing, 78)
+      }
+      .frame(height: 148)
+      .scrollIndicators(.visible)
+    }
+    .padding(7)
+    .background(Color.gray.opacity(0.05))
+    .clipShape(RoundedRectangle(cornerRadius: 8))
+  }
+
+  private func textDeckZone(
+    _ groups: [(type: String, cards: [SelectedCard])]
+  ) -> some View {
+    ScrollView {
+      LazyVStack(alignment: .leading, spacing: 12) {
+        ForEach(groups, id: \.type) { group in
+          VStack(alignment: .leading, spacing: 7) {
+            deckTypeHeader(group)
+            ForEach(group.cards) { selectedCard in
+              selectedCardRow(selectedCard)
+            }
+          }
+        }
+      }
+      .frame(maxWidth: .infinity, alignment: .topLeading)
+      .padding(.bottom, 4)
+    }
+    .scrollIndicators(.visible)
+  }
+
+  private func imageGridDeckZone(
+    _ groups: [(type: String, cards: [SelectedCard])]
+  ) -> some View {
+    ScrollView {
+      LazyVStack(alignment: .leading, spacing: 14) {
+        ForEach(groups, id: \.type) { group in
+          VStack(alignment: .leading, spacing: 8) {
+            deckTypeHeader(group)
+            LazyVGrid(columns: deckImageColumns, alignment: .leading, spacing: 10) {
+              ForEach(displayItems(for: group.cards)) { item in
+                imageGridCard(item)
+              }
+            }
+          }
+        }
+      }
+      .frame(maxWidth: .infinity, alignment: .topLeading)
+      .padding(.bottom, 4)
+    }
+    .scrollIndicators(.visible)
+  }
+
+  private func imageStacksDeckZone(
+    _ groups: [(type: String, cards: [SelectedCard])],
+    splitCopies: Bool
+  ) -> some View {
+    ScrollView {
+      LazyVStack(alignment: .leading, spacing: 14) {
+        ForEach(groups, id: \.type) { group in
+          VStack(alignment: .leading, spacing: 8) {
+            deckTypeHeader(group)
+
+            if splitCopies {
+              LazyVStack(alignment: .leading, spacing: 8) {
+                ForEach(displayItems(for: group.cards)) { item in
+                  splitImageStackRow(item)
+                }
+              }
+            } else {
+              LazyVGrid(columns: deckImageColumns, alignment: .leading, spacing: 12) {
+                ForEach(displayItems(for: group.cards)) { item in
+                  imageStackCard(item)
+                }
+              }
+            }
+          }
+        }
+      }
+      .frame(maxWidth: .infinity, alignment: .topLeading)
+      .padding(.bottom, 4)
+    }
+    .scrollIndicators(.visible)
+  }
+
   private func deckZone(isSideboard: Bool) -> some View {
     let groups = selectedCardGroups(isSideboard: isSideboard)
     let cardCount = isSideboard ? sideboardTotal : mainDeckTotal
@@ -2850,7 +3078,6 @@ struct DeckBuilderView: View {
         }
 
         Spacer(minLength: 4)
-
       }
 
       Divider()
@@ -2863,33 +3090,16 @@ struct DeckBuilderView: View {
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
       } else {
-        ScrollView {
-          LazyVStack(alignment: .leading, spacing: 12) {
-            ForEach(groups, id: \.type) { group in
-              VStack(alignment: .leading, spacing: 7) {
-                HStack {
-                  Text(group.type)
-                    .font(.subheadline.weight(.semibold))
-                  Spacer()
-                  Text("\(group.cards.reduce(0) { $0 + $1.quantity })")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                }
-                .padding(.vertical, 5)
-                .padding(.horizontal, 8)
-                .background(Color.accentColor.opacity(0.10))
-                .clipShape(RoundedRectangle(cornerRadius: 6))
-
-                ForEach(group.cards) { selectedCard in
-                  selectedCardRow(selectedCard)
-                }
-              }
-            }
-          }
-          .frame(maxWidth: .infinity, alignment: .topLeading)
-          .padding(.bottom, 4)
+        switch deckDisplayMode {
+        case .text:
+          textDeckZone(groups)
+        case .imageGrid:
+          imageGridDeckZone(groups)
+        case .imageStacks:
+          imageStacksDeckZone(groups, splitCopies: false)
+        case .imageStacksSplit:
+          imageStacksDeckZone(groups, splitCopies: true)
         }
-        .scrollIndicators(.visible)
       }
     }
     .padding(10)
