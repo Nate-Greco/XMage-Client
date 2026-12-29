@@ -1180,6 +1180,86 @@ mod tests {
     }
 
     #[test]
+    fn receive_callback_does_not_reply_to_oneway_request() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let limits = DecodeLimits::default();
+
+        let server = thread::spawn(move || {
+            let (mut control_stream, _) = listener.accept().unwrap();
+            assert_eq!(read_bisocket_action(&mut control_stream), 2);
+            control_stream.write_all(&[4]).unwrap();
+
+            let (mut callback_stream, _) = listener.accept().unwrap();
+            assert_eq!(read_bisocket_action(&mut callback_stream), 4);
+            let mut callback = RemotingConnection::handshake(
+                callback_stream,
+                Duration::from_secs(2),
+                limits,
+            )
+            .unwrap();
+
+            let mut builder = GraphBuilder::new();
+            let classes = classes(&mut builder);
+            let payload = add_string(&mut builder, "oneway callback payload");
+            let request_payload = add_request_payload_flag(&mut builder, "oneway", "true");
+            let root = add_callback(
+                &mut builder,
+                classes,
+                Some(payload),
+                92,
+                Some("callback-session"),
+                Some(request_payload),
+            );
+            let graph = builder.finish().unwrap();
+
+            callback
+                .send_message(
+                    &graph,
+                    &[
+                        StreamItem::BlockData(vec![22]),
+                        StreamItem::Reset,
+                        StreamItem::Object(root),
+                    ],
+                )
+                .unwrap();
+
+            callback
+                .set_read_timeout(Some(Duration::from_millis(200)))
+                .unwrap();
+            assert!(
+                callback.receive_record().is_err(),
+                "oneway callback must not receive an InvocationResponse"
+            );
+        });
+
+        let mut control = BisocketControl::connect(
+            address,
+            "listener-oneway-test",
+            Duration::from_secs(2),
+            Duration::from_secs(2),
+            limits,
+        )
+        .unwrap();
+        assert_eq!(
+            control.receive_command().unwrap(),
+            BisocketCommand::CreateCallbackSocket
+        );
+        let mut socket = control.open_callback_socket().unwrap();
+        let callback = receive_callback(&mut socket, limits).unwrap();
+
+        assert_eq!(callback.envelope.method_name(), "GAME_SELECT");
+        assert_eq!(callback.envelope.message_id(), 92);
+        assert!(matches!(
+            callback.payload(),
+            Some(ValueNode::String(value))
+                if value.try_to_string().as_deref() == Some("oneway callback payload")
+        ));
+
+        server.join().unwrap();
+    }
+
+    #[test]
     fn rejects_gzip_payloads_over_decompression_budget() {
         let mut inner_builder = GraphBuilder::new();
         let inner_root = add_string(&mut inner_builder, &"x".repeat(2048));
