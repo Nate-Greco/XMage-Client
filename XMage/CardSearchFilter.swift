@@ -523,6 +523,265 @@ enum CommanderDeckValidator {
     }
 }
 
+
+struct TinyLeadersDeckCard: Equatable {
+    let name: String
+    let quantity: Int
+    let typeLine: String
+    let rulesText: String
+    let manaValue: Int?
+    let colorIdentity: Set<String>?
+    let isLeader: Bool
+    let isSideboard: Bool
+}
+
+struct TinyLeadersDeckValidationResult: Equatable {
+    let issues: [String]
+    let constructionRulesVerified: Bool
+    let illegalCardNames: Set<String>
+    let copyLimitViolationNames: Set<String>
+    let unverifiedCardNames: Set<String>
+}
+
+enum TinyLeadersDeckValidator {
+    // Mirrors the Tiny Leaders ban list in XMage's TinyLeaders deck validator.
+    private static let bannedCards: Set<String> = Set([
+        "Ancestral Recall", "Balance", "Black Lotus", "Black Vise", "Channel",
+        "Codie, Vociferous Codex", "Counterbalance", "Demonic Tutor", "Earthcraft",
+        "Edric, Spymaster of Trest", "Fastbond", "Goblin Recruiter", "Grindstone",
+        "Hermit Druid", "High Tide", "Imperial Seal", "Library of Alexandria",
+        "Karakas", "Mana Crypt", "Mana Drain", "Mana Vault", "Metalworker",
+        "Mind Twist", "Mishra's Workshop", "Mox Emerald", "Mox Jet", "Mox Pearl",
+        "Mox Ruby", "Mox Sapphire", "Najeela, the Blade-Blossom", "Necropotence",
+        "Sisay, Weatherlight Captain", "Skullclamp", "Sol Ring", "Strip Mine",
+        "Survival of the Fittest", "Sword of Body and Mind", "Thassa's Oracle",
+        "The Tabernacle at Pendrell Vale", "Time Vault", "Time Walk", "Timetwister",
+        "Tolarian Academy", "Umezawa's Jitte", "Vampiric Tutor", "Wheel of Fortune",
+        "Yawgmoth's Will", "Karn Liberated"
+    ].map(normalizedName))
+
+    // These cards may be in the deck, but XMage does not allow them to be the leader.
+    private static let bannedLeaders: Set<String> = Set([
+        "Erayo, Soratami Ascendant",
+        "Rofellos, Llanowar Emissary",
+        "Derevi, Empyrial Tactician",
+        // Keep the misspelling used by older XMage data imports harmless.
+        "Derevi, Empyrical Tactician"
+    ].map(normalizedName))
+
+    static func validate(
+        _ cards: [TinyLeadersDeckCard]
+    ) -> TinyLeadersDeckValidationResult {
+        let includedCards = cards.filter { $0.quantity > 0 }
+        let mainDeck = includedCards.filter { !$0.isLeader && !$0.isSideboard }
+        let leaders = includedCards.filter { $0.isLeader && !$0.isSideboard }
+        let sideboard = includedCards.filter(\.isSideboard)
+        let mainDeckCount = mainDeck.reduce(0) { $0 + $1.quantity }
+        let sideboardCount = sideboard.reduce(0) { $0 + $1.quantity }
+        var issues: [String] = []
+        var isVerified = true
+        var illegalNames = Set<String>()
+        var copyLimitNames = Set<String>()
+        var unverifiedNames = Set<String>()
+
+        if mainDeckCount != 49 {
+            issues.append(
+                "Tiny Leaders requires exactly 49 Main Deck cards, excluding the leader. Currently: \(mainDeckCount)."
+            )
+        }
+
+        if leaders.isEmpty {
+            issues.append("Select exactly one Tiny Leader in the Commander zone.")
+        } else if leaders.count != 1 {
+            issues.append("Tiny Leaders allows exactly one designated leader.")
+        }
+
+        if let leader = leaders.first {
+            let leaderName = normalizedName(leader.name)
+            if leader.quantity != 1 {
+                issues.append("\(leader.name) must have a quantity of exactly one.")
+            }
+            if !isEligibleLeader(leader) {
+                issues.append(
+                    "\(leader.name) is not an eligible Tiny Leader. The leader must be a legendary creature or a planeswalker."
+                )
+            }
+            if bannedLeaders.contains(leaderName) {
+                issues.append("\(leader.name) is banned as a Tiny Leader.")
+                illegalNames.insert(leaderName)
+            }
+        }
+
+        if sideboardCount > 10 {
+            issues.append(
+                "Tiny Leaders sideboard has \(sideboardCount) cards, maximum 10."
+            )
+        }
+
+        for card in includedCards {
+            let name = normalizedName(card.name)
+
+            if bannedCards.contains(name) {
+                issues.append("\(card.name) is banned in Tiny Leaders.")
+                illegalNames.insert(name)
+            }
+
+            guard let manaValue = card.manaValue else {
+                isVerified = false
+                unverifiedNames.insert(name)
+                issues.append("Mana value could not be verified for \(card.name).")
+                continue
+            }
+
+            if manaValue > 3 {
+                issues.append(
+                    "\(card.name) has mana value \(manaValue), maximum 3 in Tiny Leaders."
+                )
+            }
+        }
+
+        // Tiny Leaders applies singleton construction to the deck and sideboard together,
+        // and the leader's name is included in that count.
+        let groupedCards = Dictionary(
+            grouping: includedCards,
+            by: { normalizedName($0.name) }
+        )
+
+        for (name, entries) in groupedCards {
+            guard let first = entries.first else { continue }
+            let quantity = entries.reduce(0) { $0 + $1.quantity }
+            guard quantity > 1,
+                  !isBasicLand(first.typeLine),
+                  !allowsAnyNumberOfCopies(first.rulesText) else {
+                continue
+            }
+
+            copyLimitNames.insert(name)
+            issues.append(
+                "\(first.name): \(quantity) copies, but Tiny Leaders is singleton except for basic lands and cards that allow any number of copies."
+            )
+        }
+
+        if let leader = leaders.first {
+            guard let leaderIdentity = leader.colorIdentity else {
+                isVerified = false
+                unverifiedNames.insert(normalizedName(leader.name))
+                issues.append(
+                    "Colour identity could not be verified for Tiny Leader \(leader.name)."
+                )
+                return TinyLeadersDeckValidationResult(
+                    issues: issues,
+                    constructionRulesVerified: isVerified,
+                    illegalCardNames: illegalNames,
+                    copyLimitViolationNames: copyLimitNames,
+                    unverifiedCardNames: unverifiedNames
+                )
+            }
+
+            let normalizedLeaderIdentity = normalizedIdentity(leaderIdentity)
+            for card in includedCards where !card.isLeader {
+                let name = normalizedName(card.name)
+                guard let cardIdentity = card.colorIdentity else {
+                    isVerified = false
+                    unverifiedNames.insert(name)
+                    issues.append("Colour identity could not be verified for \(card.name).")
+                    continue
+                }
+
+                let incompatibleColors = normalizedIdentity(cardIdentity)
+                    .subtracting(normalizedLeaderIdentity)
+                if !incompatibleColors.isEmpty {
+                    issues.append(
+                        "\(card.name) has colour identity outside Tiny Leader \(leader.name)'s identity (\(incompatibleColors.sorted().joined(separator: ", ")))."
+                    )
+                }
+            }
+        }
+
+        return TinyLeadersDeckValidationResult(
+            issues: issues,
+            constructionRulesVerified: isVerified,
+            illegalCardNames: illegalNames,
+            copyLimitViolationNames: copyLimitNames,
+            unverifiedCardNames: unverifiedNames
+        )
+    }
+
+    // Returns nil when the available card data is insufficient to decide.
+    static func isCardCompatible(
+        name: String,
+        manaValue: Int?,
+        colorIdentity: Set<String>?,
+        leaderColorIdentity: Set<String>?
+    ) -> Bool? {
+        let normalized = normalizedName(name)
+        guard !bannedCards.contains(normalized),
+              !bannedLeaders.contains(normalized) else {
+            return false
+        }
+
+        guard let manaValue else { return nil }
+        guard manaValue <= 3 else { return false }
+
+        guard let leaderColorIdentity else {
+            return true
+        }
+        guard let colorIdentity else { return nil }
+
+        return normalizedIdentity(colorIdentity)
+            .isSubset(of: normalizedIdentity(leaderColorIdentity))
+    }
+
+    private static func normalizedName(_ name: String) -> String {
+        name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    private static func normalizedIdentity(_ identity: Set<String>) -> Set<String> {
+        Set(identity.compactMap { color in
+            switch color.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            case "w", "white": return "W"
+            case "u", "blue": return "U"
+            case "b", "black": return "B"
+            case "r", "red": return "R"
+            case "g", "green": return "G"
+            default: return nil
+            }
+        })
+    }
+
+    private static func isBasicLand(_ typeLine: String) -> Bool {
+        let normalized = typeLine.lowercased()
+        return normalized.contains("basic") && normalized.contains("land")
+    }
+
+    private static func allowsAnyNumberOfCopies(_ rulesText: String) -> Bool {
+        rulesText.localizedCaseInsensitiveContains(
+            "a deck can have any number of cards named"
+        )
+    }
+
+    private static func isEligibleLeader(_ card: TinyLeadersDeckCard) -> Bool {
+        let typeLine = card.typeLine.lowercased()
+        return (typeLine.contains("legendary") && typeLine.contains("creature"))
+            || typeLine.contains("planeswalker")
+    }
+}
+
+enum OpenDeckFormatValidator {
+    static func validate(
+        mainDeckCount: Int,
+        minimumCards: Int,
+        formatName: String
+    ) -> [String] {
+        guard mainDeckCount >= minimumCards else {
+            return [
+                "\(formatName) requires at least \(minimumCards) Main Deck cards. Currently: \(mainDeckCount)."
+            ]
+        }
+        return []
+    }
+}
+
 struct ParsedDCKLine: Equatable {
     let quantity: Int
     let setCode: String
