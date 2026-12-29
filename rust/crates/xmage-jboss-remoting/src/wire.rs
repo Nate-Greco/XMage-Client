@@ -1866,8 +1866,7 @@ mod tests {
             DecodeLimits::default(),
         )
         .unwrap();
-        let request =
-            decode_invocation_request(&decoded.graph, decoded.graph.roots()[0]).unwrap();
+        let request = decode_invocation_request(&decoded.graph, decoded.graph.roots()[0]).unwrap();
         let invocation = decode_name_based_invocation(
             &decoded.graph,
             request.argument.expect("connectSetUserData argument"),
@@ -1881,13 +1880,19 @@ mod tests {
         };
         let user_data = class_data
             .iter()
-            .find(|data| decoded.graph.class(data.class).unwrap().name == "mage.players.net.UserData")
+            .find(|data| {
+                decoded.graph.class(data.class).unwrap().name == "mage.players.net.UserData"
+            })
             .unwrap();
         let descriptor = decoded.graph.class(user_data.class).unwrap();
         assert_eq!(descriptor.serial_version_uid, 1);
 
         let field_index = |name: &str| -> usize {
-            descriptor.fields.iter().position(|value| value.name == name).unwrap()
+            descriptor
+                .fields
+                .iter()
+                .position(|value| value.name == name)
+                .unwrap()
         };
         assert!(matches!(
             user_data.fields[field_index("groupId")],
@@ -1920,14 +1925,28 @@ mod tests {
             FieldValue::Reference(Some(node)) => *node,
             _ => panic!("UserData.userSkipPrioritySteps should be a reference"),
         };
-        let Some(ValueNode::Object { class_data: skip_data }) = decoded.graph.node(skip_node) else {
+        let Some(ValueNode::Object {
+            class_data: skip_data,
+        }) = decoded.graph.node(skip_node)
+        else {
             panic!("UserSkipPrioritySteps should be a Java object");
         };
         let skip = skip_data.last().unwrap();
         let skip_descriptor = decoded.graph.class(skip.class).unwrap();
-        assert_eq!(skip_descriptor.name, "mage.players.net.UserSkipPrioritySteps");
-        let your_turn_index = skip_descriptor.fields.iter().position(|field| field.name == "yourTurn").unwrap();
-        let opponent_turn_index = skip_descriptor.fields.iter().position(|field| field.name == "opponentTurn").unwrap();
+        assert_eq!(
+            skip_descriptor.name,
+            "mage.players.net.UserSkipPrioritySteps"
+        );
+        let your_turn_index = skip_descriptor
+            .fields
+            .iter()
+            .position(|field| field.name == "yourTurn")
+            .unwrap();
+        let opponent_turn_index = skip_descriptor
+            .fields
+            .iter()
+            .position(|field| field.name == "opponentTurn")
+            .unwrap();
         let your_turn_node = match skip.fields[your_turn_index] {
             FieldValue::Reference(Some(node)) => node,
             _ => panic!("yourTurn priority settings should be an object"),
@@ -1941,7 +1960,11 @@ mod tests {
                 panic!("SkipPrioritySteps should be a Java object");
             };
             assert_eq!(
-                decoded.graph.class(class_data.last().unwrap().class).unwrap().name,
+                decoded
+                    .graph
+                    .class(class_data.last().unwrap().class)
+                    .unwrap()
+                    .name,
                 "mage.players.net.SkipPrioritySteps"
             );
         }
