@@ -1249,6 +1249,27 @@ final class TinyLeadersDeckValidatorTests: XCTestCase {
         XCTAssertTrue(bannedLeaderResult.illegalCardNames.contains("erayo, soratami ascendant"))
     }
 
+    func testMultiFaceManaValueIsUnverifiedWithoutFaceSpecificValues() {
+        var deck = makeDeck()
+        deck[1] = TinyLeadersDeckCard(
+            name: "Split Card",
+            quantity: 1,
+            typeLine: "Instant",
+            rulesText: "",
+            manaValue: 4,
+            colorIdentity: ["U"],
+            isLeader: false,
+            isSideboard: false,
+            requiresFaceManaValueCheck: true
+        )
+
+        let result = TinyLeadersDeckValidator.validate(deck)
+
+        XCTAssertFalse(result.constructionRulesVerified)
+        XCTAssertTrue(result.unverifiedCardNames.contains("split card"))
+        XCTAssertFalse(result.illegalCardNames.contains("split card"))
+    }
+
     func testMissingMetadataMakesTinyLeadersUnverified() {
         var deck = makeDeck()
         deck[1] = TinyLeadersDeckCard(
