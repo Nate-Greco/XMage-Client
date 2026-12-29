@@ -1,0 +1,13 @@
+[package]
+name = "xmage-ffi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+path = "src/lib.rs"
+
+[dependencies]
+serde_json.workspace = true
+xmage-client-core = { path = "../xmage-client-core" }
