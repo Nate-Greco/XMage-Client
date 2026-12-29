@@ -71,9 +71,16 @@ requests, and feeds records into the bounded ordered dispatcher. Closing through
 close_callback_transport sends removeListener before local socket shutdown.
 CallbackLeaseSchedule exposes monotonic renewal deadlines and retry deferral for
 an application-owned timer; the core does not spawn a background thread.
+login_user_with_callback_transport follows the stock SessionImpl order: register
+the callback listener and wait for the action-4 socket before connectUser.
+recover_callback_transport removes the stale listener over the independent
+primary RPC connection, reconnects the action-2 control socket, and re-registers
+the callback stream. It retains the ordered dispatcher and its queued callbacks.
+Recovery requires the primary RPC session to remain usable; reconnecting a lost
+primary session or re-authenticating the user is a separate lifecycle operation.
 Mapping callback payloads into typed live game, prompt, lobby and table
-application events, admin login, full control-socket recovery, connection pools
-and live-server interoperability remain outstanding. The pinned 1.4.64-V1 schema
+application events, admin login, connection pools and live-server
+interoperability remain outstanding. The pinned 1.4.64-V1 schema
 is checked in and validated: 161 serializable classes, 70 MageServer methods,
 43 callback entries and zero extraction errors. Typed live game/prompt models
 and Swift FFI remain outstanding.
