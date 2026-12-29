@@ -325,13 +325,13 @@ final class CardImageKitTests: XCTestCase {
             setCode: "PMEI",
             collectorNumber: "2026-7"
         )
-        let spiderMan = CardImageIdentity.printingID(
-            cardName: "Spider-Man, Peter Parker",
+        let alternateHulkingRaptorPrinting = CardImageIdentity.printingID(
+            cardName: "Hulking Raptor",
             setCode: "PMEI",
             collectorNumber: "2026-9"
         )
 
-        XCTAssertNotEqual(hulkingRaptor, spiderMan)
+        XCTAssertNotEqual(hulkingRaptor, alternateHulkingRaptorPrinting)
     }
 
     func testGameplayModeQueuesBackgroundImageDownloads() async throws {
