@@ -141,7 +141,6 @@ pub enum SessionRuntimeLifecycle {
     Closed,
 }
 
-
 /// Lease-renewal transition emitted by a runtime poll.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum LeaseRenewalEvent {
@@ -704,7 +703,10 @@ impl SessionRuntime {
             callback_session_id,
         )?;
 
-        let connected = self.connected.as_mut().expect("runtime owns connected session");
+        let connected = self
+            .connected
+            .as_mut()
+            .expect("runtime owns connected session");
         connected.callback_transport.set_listener_registered(true);
         connected.callback_registration = registration;
         self.lifecycle = SessionRuntimeLifecycle::Active;
