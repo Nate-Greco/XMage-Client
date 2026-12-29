@@ -48,6 +48,23 @@ pub enum RemotingRecord {
     },
 }
 
+/// One record on a client callback socket. JBoss sends standalone transport
+/// ACK blocks on this channel before the next callback invocation.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CallbackRecord {
+    TransportAck {
+        bytes_consumed: usize,
+    },
+    Closing {
+        bytes_consumed: usize,
+    },
+    Message {
+        version: u8,
+        payload: NodeId,
+        decoded: DecodedPrefix,
+    },
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum DecodedFrame {
     /// Peer closed this pooled connection using JBoss's 254 marker.
@@ -148,6 +165,39 @@ pub fn decode_next_remoting_record(
     })
 }
 
+/// Decode one record from a callback socket. A one-byte transport version
+/// block containing ACK (1) is a standalone acknowledgement, not an RPC
+/// message; the callback socket owner must send the matching ACK reply.
+pub fn decode_next_callback_record(
+    bytes: &[u8],
+    limits: DecodeLimits,
+) -> Result<CallbackRecord, FrameError> {
+    let first = decode_prefix_items(bytes, limits, 1)?;
+    let Some(StreamItem::BlockData(version_block)) = first.items.first() else {
+        return Err(FrameError::MissingVersionBlock);
+    };
+    if version_block.as_slice() == [1] {
+        return Ok(CallbackRecord::TransportAck {
+            bytes_consumed: first.bytes_consumed,
+        });
+    }
+
+    match decode_next_remoting_record(bytes, limits)? {
+        RemotingRecord::Closing { bytes_consumed } => {
+            Ok(CallbackRecord::Closing { bytes_consumed })
+        }
+        RemotingRecord::Message {
+            version,
+            payload,
+            decoded,
+        } => Ok(CallbackRecord::Message {
+            version,
+            payload,
+            decoded,
+        }),
+    }
+}
+
 /// Bytes to write immediately after an ObjectOutputStream header and before
 /// writing the serialized request/response object.
 pub const fn message_prefix(version: u8) -> Result<[u8; 4], FrameError> {
@@ -172,6 +222,21 @@ mod tests {
     }
 
     #[test]
+    fn recognizes_standalone_callback_transport_acknowledgements() {
+        let ack = [0x77, 0x01, 0x01, 0x77, 0x01, 0x16, 0x79, 0x74, 0x00, 0x01, b'x'];
+        assert_eq!(
+            decode_next_callback_record(&ack, limits()),
+            Ok(CallbackRecord::TransportAck { bytes_consumed: 3 })
+        );
+
+        let rest = &ack[3..];
+        assert!(matches!(
+            decode_next_callback_record(rest, limits()),
+            Ok(CallbackRecord::Message { version: 22, .. })
+        ));
+    }
+
+[test]
     fn decodes_xmage_remoting_2_2_message_prefix() {
         let bytes = [
             0xac, 0xed, 0x00, 0x05, // ObjectOutputStream header
