@@ -43,6 +43,7 @@ jobs:
 
           pin = tomllib.loads(Path("rust/upstream-xmage.toml").read_text())
           distribution = pin["distribution"]
+          print("export XMAGE_RELEASE=" + shlex.quote(pin["upstream"]["release"]))
           print("export XMAGE_ASSET_URL=" + shlex.quote(distribution["asset_url"]))
           print("export XMAGE_ASSET_SHA256=" + shlex.quote(distribution["sha256"]))
           PY
@@ -66,7 +67,7 @@ jobs:
           java -cp "$RUNNER_TEMP/xmage-schema-extractor" \
             xmage.schema.SchemaExtract \
             "$RUNNER_TEMP/xmage-release/xmage/mage-server/lib" \
-            "$RUNNER_TEMP/xmage-wire.json"
+            "$RUNNER_TEMP/xmage-wire.json" "$XMAGE_RELEASE"
           python3 - <<'PY'
           import json
           import os
