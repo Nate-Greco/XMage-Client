@@ -473,10 +473,7 @@ impl InvocationBuilder {
     /// Add a Java HashMap whose values are already-built object nodes. Java's
     /// HashMap.writeObject iterates buckets rather than caller insertion order,
     /// so keys are sorted with the same UTF-16 hash/bucket rule as add_hash_map.
-    fn add_hash_map_nodes(
-        &mut self,
-        entries: &[(String, NodeId)],
-    ) -> Result<NodeId, WireError> {
+    fn add_hash_map_nodes(&mut self, entries: &[(String, NodeId)]) -> Result<NodeId, WireError> {
         let capacity = if entries.is_empty() {
             16usize
         } else {
@@ -546,10 +543,7 @@ impl InvocationBuilder {
                 "leasePeriod".to_owned(),
                 FieldValue::Primitive(PrimitiveValue::Long(lease_period_ms)),
             ),
-            (
-                "config".to_owned(),
-                FieldValue::Reference(Some(config)),
-            ),
+            ("config".to_owned(), FieldValue::Reference(Some(config))),
             (
                 "sessionId".to_owned(),
                 FieldValue::Reference(Some(callback_session)),
