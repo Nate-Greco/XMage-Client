@@ -7,6 +7,7 @@ struct CardDatabaseSearch: Sendable {
     let selectedTypes: [String]
     let selectedRarities: [String]
     let selectedColors: [String]
+    let selectedColorIdentity: [String]
 
     init(filter: CardSearchFilter) {
         query = filter.query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -14,6 +15,7 @@ struct CardDatabaseSearch: Sendable {
         selectedTypes = filter.selectedTypes.sorted()
         selectedRarities = filter.selectedRarities.sorted()
         selectedColors = filter.selectedColors.sorted()
+        selectedColorIdentity = filter.selectedColorIdentity.sorted()
     }
 }
 
@@ -330,32 +332,57 @@ actor CardDatabase {
                 ).joined(separator: ", ")
                 colorConditions.append(
                     """
-                    (
-                        EXISTS (
-                            SELECT 1 FROM card_colors cc
-                            WHERE cc.card_id = c.id
-                            AND cc.color COLLATE NOCASE IN (\(placeholders))
-                        )
-                        OR EXISTS (
-                            SELECT 1 FROM card_mana_colors cmc
-                            WHERE cmc.card_id = c.id
-                            AND cmc.color COLLATE NOCASE IN (\(placeholders))
-                        )
+                    EXISTS (
+                        SELECT 1 FROM card_colors cc
+                        WHERE cc.card_id = c.id
+                        AND cc.color COLLATE NOCASE IN (\(placeholders))
                     )
                     """
                 )
                 values.append(contentsOf: selectedColoredColors.map(Value.text))
-                values.append(contentsOf: selectedColoredColors.map(Value.text))
             }
 
             if includesColorless {
-                // A card may be colourless while still producing coloured mana.
                 colorConditions.append(
                     "NOT EXISTS (SELECT 1 FROM card_colors cc WHERE cc.card_id = c.id)"
                 )
             }
 
             clauses.append("(" + colorConditions.joined(separator: " OR ") + ")")
+        }
+
+        if !filter.selectedColorIdentity.isEmpty {
+            let selectedIdentityColors = filter.selectedColorIdentity.filter {
+                $0.caseInsensitiveCompare("Colorless") != .orderedSame
+            }
+            let includesColorlessIdentity = filter.selectedColorIdentity.contains {
+                $0.caseInsensitiveCompare("Colorless") == .orderedSame
+            }
+
+            var identityConditions: [String] = []
+            if !selectedIdentityColors.isEmpty {
+                let placeholders = Array(
+                    repeating: "?", count: selectedIdentityColors.count
+                ).joined(separator: ", ")
+                identityConditions.append(
+                    """
+                    EXISTS (
+                        SELECT 1 FROM card_color_identity ci
+                        WHERE ci.card_id = c.id
+                        AND ci.color COLLATE NOCASE IN (\(placeholders))
+                    )
+                    """
+                )
+                values.append(contentsOf: selectedIdentityColors.map(Value.text))
+            }
+
+            if includesColorlessIdentity {
+                identityConditions.append(
+                    "NOT EXISTS (SELECT 1 FROM card_color_identity ci WHERE ci.card_id = c.id)"
+                )
+            }
+
+            clauses.append("(" + identityConditions.joined(separator: " OR ") + ")")
         }
 
         return (
