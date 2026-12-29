@@ -73,16 +73,42 @@ jobs:
               card_count = database.execute("SELECT COUNT(*) FROM cards").fetchone()[0]
               printing_count = database.execute("SELECT COUNT(*) FROM printings").fetchone()[0]
               version = database.execute("PRAGMA user_version").fetchone()[0]
+              plains = database.execute(
+                  "SELECT id FROM cards WHERE name = ? COLLATE NOCASE LIMIT 1",
+                  ("Plains",),
+              ).fetchone()
+              plains_colours = []
+              plains_identity = []
+              if plains:
+                  plains_colours = [
+                      row[0] for row in database.execute(
+                          "SELECT color FROM card_colors WHERE card_id = ? ORDER BY color",
+                          (plains[0],),
+                      )
+                  ]
+                  plains_identity = [
+                      row[0] for row in database.execute(
+                          "SELECT color FROM card_color_identity WHERE card_id = ? ORDER BY color",
+                          (plains[0],),
+                      )
+                  ]
 
               print(f"SQLite integrity: {integrity}")
               print(f"Unique cards: {card_count:,}")
               print(f"Printings: {printing_count:,}")
               print(f"Schema version: {version}")
+              print(f"Plains card colours: {plains_colours}")
+              print(f"Plains colour identity: {plains_identity}")
 
               assert integrity == "ok", integrity
               assert card_count > 0, "Card table is empty"
               assert printing_count >= card_count, "Printing table is unexpectedly small"
               assert version == 3, f"Unsupported schema version: {version}"
+              assert plains is not None, "Plains is missing from the card database"
+              assert plains_colours == [], f"Plains should be colourless, got {plains_colours}"
+              assert plains_identity == ["White"], (
+                  f"Plains should have White colour identity, got {plains_identity}"
+              )
           PY
 
       - name: Run card search filter unit tests
