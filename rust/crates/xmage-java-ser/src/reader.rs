@@ -237,7 +237,11 @@ impl<'a> ObjectStreamReader<'a> {
             let field_name = self.read_utf()?;
             self.budget.charge_field_name_bytes(field_name.len())?;
             let signature = if type_code == b'L' || type_code == b'[' {
-                Some(self.read_string_node(depth + 1)?)
+                Some(
+                    self.read_string_node(depth + 1)?
+                        .try_to_string()
+                        .ok_or(JavaSerError::InvalidUtf16)?,
+                )
             } else {
                 None
             };
@@ -485,14 +489,12 @@ impl<'a> ObjectStreamReader<'a> {
         }
     }
 
-    fn read_string_node(&mut self, depth: usize) -> Result<String, JavaSerError> {
+    fn read_string_node(&mut self, depth: usize) -> Result<JavaString, JavaSerError> {
         let node = self
             .read_value(depth)?
             .ok_or(JavaSerError::InvalidStringReference)?;
         match self.builder.node_value(node) {
-            Some(ValueNode::String(value)) => {
-                value.try_to_string().ok_or(JavaSerError::InvalidUtf16)
-            }
+            Some(ValueNode::String(value)) => Ok(value.clone()),
             _ => Err(JavaSerError::InvalidStringReference),
         }
     }
@@ -595,7 +597,7 @@ impl<'a> ObjectStreamReader<'a> {
     }
 }
 
-fn decode_modified_utf8(bytes: &[u8]) -> Result<String, JavaSerError> {
+fn decode_modified_utf8(bytes: &[u8]) -> Result<JavaString, JavaSerError> {
     let mut units = Vec::with_capacity(bytes.len());
     let mut index = 0;
 
@@ -647,7 +649,7 @@ fn decode_modified_utf8(bytes: &[u8]) -> Result<String, JavaSerError> {
         return Err(JavaSerError::InvalidModifiedUtf8);
     }
 
-    String::from_utf16(&units).map_err(|_| JavaSerError::InvalidUtf16)
+    Ok(JavaString::from_utf16_units(units))
 }
 
 #[cfg(test)]
