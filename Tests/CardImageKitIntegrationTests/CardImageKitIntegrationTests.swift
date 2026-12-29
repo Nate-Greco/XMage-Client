@@ -295,11 +295,11 @@ final class CardImageKitTests: XCTestCase {
         let downloader = CountingDownloader(data: try onePixelPNG())
         let storage = try CardImageStorage(rootURL: root, downloader: downloader)
         let printing = CardImageIdentity.printingID(
-            cardName: "Hulking Raptor",
-            setCode: "PMEI",
-            collectorNumber: "2026-7"
+            cardName: "Test Creature",
+            setCode: "TST",
+            collectorNumber: "1"
         )
-        let imageURL = URL(string: "https://img.example/hulking-raptor.jpg")!
+        let imageURL = URL(string: "https://img.example/test-creature.jpg")!
 
         let first = try await storage.image(
             for: printing,
@@ -320,18 +320,18 @@ final class CardImageKitTests: XCTestCase {
     }
 
     func testCardImageIdentitySeparatesDifferentCollectorNumbers() {
-        let hulkingRaptor = CardImageIdentity.printingID(
-            cardName: "Hulking Raptor",
-            setCode: "PMEI",
-            collectorNumber: "2026-7"
+        let firstPrinting = CardImageIdentity.printingID(
+            cardName: "Test Creature",
+            setCode: "TST",
+            collectorNumber: "1"
         )
-        let alternateHulkingRaptorPrinting = CardImageIdentity.printingID(
-            cardName: "Hulking Raptor",
-            setCode: "PMEI",
-            collectorNumber: "2026-9"
+        let secondPrinting = CardImageIdentity.printingID(
+            cardName: "Test Creature",
+            setCode: "TST",
+            collectorNumber: "2"
         )
 
-        XCTAssertNotEqual(hulkingRaptor, alternateHulkingRaptorPrinting)
+        XCTAssertNotEqual(firstPrinting, secondPrinting)
     }
 
     func testGameplayModeQueuesBackgroundImageDownloads() async throws {
