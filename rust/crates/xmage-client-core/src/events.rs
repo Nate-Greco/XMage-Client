@@ -920,6 +920,155 @@ mod tests {
     }
 
     #[test]
+    fn projects_user_request_dialog_without_guessing_missing_actions() {
+        let mut builder = GraphBuilder::new();
+        let class = builder
+            .add_class(descriptor(
+                "mage.view.UserRequestMessage",
+                &[
+                    ClassField {
+                        name: "windowSizeRatio".into(),
+                        type_code: b'D',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "title".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
+                    ClassField {
+                        name: "message".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
+                    ClassField {
+                        name: "button1Text".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
+                    ClassField {
+                        name: "button1Action".into(),
+                        type_code: b'L',
+                        signature: Some("Lmage/constants/PlayerAction;".into()),
+                    },
+                ],
+            ))
+            .unwrap();
+        let title = add_string(&mut builder, "Reconnect?");
+        let message = add_string(&mut builder, "The game session was interrupted.");
+        let button_text = add_string(&mut builder, "Reconnect");
+        let button_action = add_string(&mut builder, "RECONNECT");
+        let node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                node,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Double(0.75)),
+                            FieldValue::Reference(Some(title)),
+                            FieldValue::Reference(Some(message)),
+                            FieldValue::Reference(Some(button_text)),
+                            FieldValue::Reference(Some(button_action)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let event = ClientEvent::from_callback(callback(
+            builder.finish().unwrap(),
+            node,
+            "USER_REQUEST_DIALOG",
+        ));
+        assert_eq!(
+            event.kind(),
+            ClientEventKind::Prompt(PromptEventKind::UserRequest)
+        );
+        let TypedCallbackPayload::UserRequest(view) = event.payload() else {
+            panic!("expected typed user-request view");
+        };
+        assert_eq!(view.title.as_deref(), Some("Reconnect?"));
+        assert_eq!(
+            view.message.as_deref(),
+            Some("The game session was interrupted.")
+        );
+        assert_eq!(view.button1_text.as_deref(), Some("Reconnect"));
+        assert_eq!(view.button1_action.as_deref(), Some("RECONNECT"));
+        assert_eq!(view.button2_text, None);
+        assert_eq!(view.button3_action, None);
+        assert_eq!(view.window_size_ratio, Some(0.75));
+    }
+
+    #[test]
+    fn projects_game_prompt_range_and_message_as_optional_typed_fields() {
+        let mut builder = GraphBuilder::new();
+        let class = builder
+            .add_class(descriptor(
+                "mage.view.GameClientMessage",
+                &[
+                    ClassField {
+                        name: "flag".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "max".into(),
+                        type_code: b'I',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "min".into(),
+                        type_code: b'I',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "message".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
+                ],
+            ))
+            .unwrap();
+        let message = add_string(&mut builder, "Choose an amount");
+        let node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                node,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Primitive(PrimitiveValue::Int(9)),
+                            FieldValue::Primitive(PrimitiveValue::Int(2)),
+                            FieldValue::Reference(Some(message)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let event =
+            ClientEvent::from_callback(callback(builder.finish().unwrap(), node, "GAME_GET_AMOUNT"));
+        assert_eq!(
+            event.kind(),
+            ClientEventKind::Prompt(PromptEventKind::GetAmount)
+        );
+        let TypedCallbackPayload::GameMessage(view) = event.payload() else {
+            panic!("expected typed game-prompt view");
+        };
+        assert_eq!(view.min, Some(2));
+        assert_eq!(view.max, Some(9));
+        assert_eq!(view.flag, Some(true));
+        assert_eq!(view.message.as_deref(), Some("Choose an amount"));
+        assert_eq!(view.targets, None);
+    }
+
+    #[test]
     fn mismatched_known_payload_is_preserved_as_opaque_not_discarded() {
         let mut builder = GraphBuilder::new();
         let node = add_string(&mut builder, "wrong-shape");
