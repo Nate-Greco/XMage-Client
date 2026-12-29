@@ -715,8 +715,7 @@ enum TinyLeadersDeckValidator {
         leaderColorIdentity: Set<String>?
     ) -> Bool? {
         let normalized = normalizedName(name)
-        guard !bannedCards.contains(normalized),
-              !bannedLeaders.contains(normalized) else {
+        guard !bannedCards.contains(normalized) else {
             return false
         }
 
