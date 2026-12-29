@@ -2589,7 +2589,7 @@ struct CardSearchWindowView: View {
  }
  private func artworkCard(_ card: Card) -> some View {
   let printing = printings(card).first
-  let imageURL = printing.map {
+  let imageURL = printing.flatMap {
    CardPrintingVisibility.imageURL(
     cardName: card.name,
     setCode: $0.setCode,
