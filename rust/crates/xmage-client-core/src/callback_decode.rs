@@ -910,6 +910,130 @@ mod tests {
     }
 
     #[test]
+    fn reads_oneway_flag_from_invocation_request_payload_map() {
+        let mut builder = GraphBuilder::new();
+        let hash_map = builder
+            .add_class(ClassDescriptor {
+                name: "java.util.HashMap".into(),
+                serial_version_uid: 1,
+                flags: 0x03,
+                fields: vec![
+                    ClassField {
+                        name: "loadFactor".into(),
+                        type_code: b'F',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "threshold".into(),
+                        type_code: b'I',
+                        signature: None,
+                    },
+                ],
+                proxy_interfaces: vec![],
+                annotations: vec![],
+                superclass: None,
+            })
+            .unwrap();
+        let key = add_string(&mut builder, "oneway");
+        let value = add_string(&mut builder, "true");
+        let map = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                map,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: hash_map,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Float(0.75)),
+                            FieldValue::Primitive(PrimitiveValue::Int(12)),
+                        ],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 16, 0, 0, 0, 1]),
+                            CustomData::Value(key),
+                            CustomData::Value(value),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let request_class = builder
+            .add_class(ClassDescriptor {
+                name: INVOCATION_REQUEST.into(),
+                serial_version_uid: 1,
+                flags: 0x02,
+                fields: vec![
+                    ClassField {
+                        name: "arg".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/Object;".into()),
+                    },
+                    ClassField {
+                        name: "locator".into(),
+                        type_code: b'L',
+                        signature: Some("Lorg/jboss/remoting/InvokerLocator;".into()),
+                    },
+                    ClassField {
+                        name: "requestPayload".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/util/Map;".into()),
+                    },
+                    ClassField {
+                        name: "returnPayload".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/util/Map;".into()),
+                    },
+                    ClassField {
+                        name: "sessionId".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
+                    ClassField {
+                        name: "subsystem".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
+                ],
+                proxy_interfaces: vec![],
+                annotations: vec![],
+                superclass: None,
+            })
+            .unwrap();
+        let root = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                root,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: request_class,
+                        fields: vec![
+                            FieldValue::Reference(None),
+                            FieldValue::Reference(None),
+                            FieldValue::Reference(Some(map)),
+                            FieldValue::Reference(None),
+                            FieldValue::Reference(None),
+                            FieldValue::Reference(None),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+        builder.add_root(root).unwrap();
+        let graph = builder.finish().unwrap();
+        let request_data = require_object_class(&graph, root, INVOCATION_REQUEST).unwrap();
+
+        assert_eq!(
+            request_payload_flag(&graph, request_data, "oneway").unwrap().as_deref(),
+            Some("true")
+        );
+        assert_eq!(
+            request_payload_flag(&graph, request_data, "missing").unwrap(),
+            None
+        );
+    }
+
+    #[test]
     fn rejects_gzip_payloads_over_decompression_budget() {
         let mut inner_builder = GraphBuilder::new();
         let inner_root = add_string(&mut inner_builder, &"x".repeat(2048));
