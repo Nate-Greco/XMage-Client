@@ -4,7 +4,7 @@
 //! remains a Java object graph; compressed payloads are inflated under explicit
 //! byte and compression-ratio limits.
 
-use std::io::{Read, Take};
+use std::io::{self, Read};
 
 use bytes::Bytes;
 use flate2::read::GzDecoder;
@@ -215,7 +215,7 @@ pub fn decode_callback_invocation(
             None => (graph, None, false, 0),
             Some(node) if has_class(&graph, node, ZIPPED_OBJECT) => {
                 let compressed = zipped_object_bytes(&graph, node)?;
-                let decompressed = decompress_callback_payload(&compressed, limits)?;
+                let decompressed = decompress_callback_payload(compressed, limits)?;
                 let decompressed_len = decompressed.len();
                 let mut inner_limits = limits;
                 inner_limits.max_message_bytes = limits.max_decompressed_bytes;
@@ -520,7 +520,10 @@ fn decode_uuid(graph: &ObjectGraph, node: NodeId) -> Result<Uuid, CallbackDecode
     Ok(Uuid::from_u128((most << 64) | least))
 }
 
-fn zipped_object_bytes(graph: &ObjectGraph, node: NodeId) -> Result<Vec<u8>, CallbackDecodeError> {
+fn zipped_object_bytes<'a>(
+    graph: &'a ObjectGraph,
+    node: NodeId,
+) -> Result<&'a [PrimitiveValue], CallbackDecodeError> {
     let Some(ValueNode::Object { class_data }) = graph.node(node) else {
         return Err(CallbackDecodeError::InvalidByteArray);
     };
@@ -537,30 +540,55 @@ fn zipped_object_bytes(graph: &ObjectGraph, node: NodeId) -> Result<Vec<u8>, Cal
         .class(*class)
         .map(|descriptor| descriptor.name.as_str())
         != Some(BYTE_ARRAY)
+        || values
+            .iter()
+            .any(|value| !matches!(value, PrimitiveValue::Byte(_)))
     {
         return Err(CallbackDecodeError::InvalidByteArray);
     }
 
-    let mut bytes = Vec::with_capacity(values.len());
-    for value in values {
-        let PrimitiveValue::Byte(byte) = value else {
-            return Err(CallbackDecodeError::InvalidByteArray);
-        };
-        bytes.push(*byte as u8);
+    // Keep the compressed Java byte array in its original object graph. The
+    // reader below adapts signed Java bytes to u8 on demand, avoiding a second
+    // allocation/copy of the full compressed payload before GZIP inflation.
+    Ok(values)
+}
+
+struct JavaByteArrayReader<'a> {
+    values: &'a [PrimitiveValue],
+    offset: usize,
+}
+
+impl Read for JavaByteArrayReader<'_> {
+    fn read(&mut self, output: &mut [u8]) -> io::Result<usize> {
+        let remaining = self.values.len().saturating_sub(self.offset);
+        let count = output.len().min(remaining);
+        for (slot, value) in output[..count]
+            .iter_mut()
+            .zip(&self.values[self.offset..self.offset + count])
+        {
+            let PrimitiveValue::Byte(byte) = value else {
+                return Err(io::Error::other("invalid Java byte-array element"));
+            };
+            *slot = *byte as u8;
+        }
+        self.offset += count;
+        Ok(count)
     }
-    Ok(bytes)
 }
 
 fn decompress_callback_payload(
-    compressed: &[u8],
+    compressed: &[PrimitiveValue],
     limits: DecodeLimits,
 ) -> Result<Vec<u8>, CallbackDecodeError> {
     let read_limit = limits.max_decompressed_bytes.checked_add(1).ok_or(
         CallbackDecodeError::DecompressionBudget(DecodeError::ArithmeticOverflow),
     )?;
-    let decoder = GzDecoder::new(compressed);
+    let decoder = GzDecoder::new(JavaByteArrayReader {
+        values: compressed,
+        offset: 0,
+    });
     let mut decompressed = Vec::with_capacity(limits.max_decompressed_bytes.min(1024 * 1024));
-    let mut bounded: Take<GzDecoder<&[u8]>> = decoder.take(read_limit as u64);
+    let mut bounded = decoder.take(read_limit as u64);
     bounded
         .read_to_end(&mut decompressed)
         .map_err(|error| CallbackDecodeError::InvalidCompressedPayload(error.to_string()))?;
