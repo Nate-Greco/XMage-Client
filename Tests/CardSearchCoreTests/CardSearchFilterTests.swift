@@ -8,6 +8,19 @@ final class CardSearchFilterTests: XCTestCase {
         CardSearchPrinting(setCode: "DOM", cardNumber: "12", rarity: "Common")
     ]
 
+    func testCompatibilityIncludesLegalAndRestrictedCards() {
+        XCTAssertTrue(CardSearchFilter.isCompatible(legality: "legal"))
+        XCTAssertTrue(CardSearchFilter.isCompatible(legality: "restricted"))
+        XCTAssertTrue(CardSearchFilter.isCompatible(legality: "LEGAL"))
+    }
+
+    func testCompatibilityExcludesIllegalBannedAndUnknownCards() {
+        XCTAssertFalse(CardSearchFilter.isCompatible(legality: "not_legal"))
+        XCTAssertFalse(CardSearchFilter.isCompatible(legality: "banned"))
+        XCTAssertFalse(CardSearchFilter.isCompatible(legality: "unknown"))
+        XCTAssertFalse(CardSearchFilter.isCompatible(legality: nil))
+    }
+
     func testNoFiltersMatchesAnyPrinting() {
         let filter = CardSearchFilter()
 
