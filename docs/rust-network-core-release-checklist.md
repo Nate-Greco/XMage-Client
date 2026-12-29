@@ -1,0 +1,86 @@
+# Rust network core release checklist
+
+This checklist separates code/CI validation from actual XMage compatibility.
+Do not mark the client release-ready until every required item is checked.
+
+## Completed foundations
+
+- [x] Pinned XMage 1.4.64-V1 schema extraction and validation (161 serializable
+  classes, 70 MageServer methods, 43 callback enum values).
+- [x] Bounded Java Serialization v5 graph codec with JDK-generated golden tests.
+- [x] JBoss primary RPC framing, invocation construction and response decoding.
+- [x] Bisocket action-2 control and action-4 callback socket primitives.
+- [x] Callback-first user login, strict server version check and user preference
+  update.
+- [x] Callback decoding with raw-record retention and bounded GZIP expansion.
+- [x] Ordered callback dispatch with count/byte backpressure and explicit gap
+  handling.
+- [x] Negotiated callback lease request, renewal and orderly disconnect APIs.
+- [x] Caller-driven callback-channel recovery and primary RPC reconnect with
+  fresh user authentication.
+- [x] Loopback coverage for startup, callback socket replacement, recovery and
+  primary reconnect.
+- [x] CI validation for schema extraction, JDK fixtures, formatting, Clippy and
+  Rust workspace tests.
+
+## Required before a playable-client release
+
+### Runtime ownership and lifecycle
+
+- [ ] Add an application-owned session runtime that coordinates primary RPC,
+  callback control, callback reads, callback dispatch, lease renewal and gap
+  deadlines without blocking one channel while another needs service.
+- [ ] Define cancellation and shutdown semantics for login, logout, server
+  disconnect, app backgrounding and process termination.
+- [ ] Add bounded retry/backoff policy and terminal-vs-transient error
+  classification for primary and callback reconnect.
+- [ ] Ensure rejected callbacks remain retained under backpressure and that
+  reconnect does not silently reset the message ordering cursor.
+- [ ] Add deterministic tests using a controllable clock and fault-injecting
+  loopback peers.
+
+### Typed application events
+
+- [ ] Add pinned DTO decoders and typed models for lobby/table updates, chat,
+  game snapshots, prompts, personal information and game completion.
+- [ ] Preserve unknown fields, unknown callback methods and original serialized
+  callback bytes in diagnostics.
+- [ ] Model prompt identity and legal user responses without implementing game
+  rules or guessing server state.
+- [ ] Add server-captured golden fixtures for every callback family and complex
+  prompt payload, including compressed and uncompressed variants.
+
+### Swift boundary
+
+- [ ] Create and document a stable C ABI for session configuration, credentials
+  handoff, login/logout, callback event delivery, prompt responses and errors.
+- [ ] Add an xmage-ffi crate and link it into the macOS application.
+- [ ] Keep Java serialization, JBoss and protocol implementation details behind
+  the Rust boundary.
+- [ ] Add Swift integration tests for ownership, cancellation, callback delivery,
+  error propagation and shutdown.
+
+### Live XMage acceptance
+
+- [ ] Run against the pinned stock XMage 1.4.64-V1 server and record server/JDK
+  build details.
+- [ ] Verify login, version mismatch, invalid credentials and logout.
+- [ ] Verify lobby/table listing, create/join/watch, chat and table transitions.
+- [ ] Play a game vs AI and exercise each prompt family, including cancel,
+  timeout, multi-choice and variable-amount prompts.
+- [ ] Verify callback lease renewal over an extended idle session.
+- [ ] Force action-4 callback socket replacement and action-2 control loss.
+- [ ] Force primary RPC loss and verify fresh authentication and session
+  recovery.
+- [ ] Verify reconnect during an active game and confirm no stale or reordered
+  prompts are delivered.
+- [ ] Capture and check in sanitized wire fixtures for any protocol shape not
+  already represented in the JDK-only corpus.
+
+## Release gate
+
+The Rust workspace CI passing is necessary but insufficient. The release gate
+requires all runtime, typed-event and Swift-boundary items above, plus the live
+XMage acceptance suite. If no reachable test server or test account is
+available, mark live acceptance as blocked rather than inferred from loopback
+tests.
