@@ -1044,11 +1044,7 @@ mod tests {
         );
     }
 
-    fn add_request_payload_flag(
-        builder: &mut GraphBuilder,
-        name: &str,
-        value: &str,
-    ) -> NodeId {
+    fn add_request_payload_flag(builder: &mut GraphBuilder, name: &str, value: &str) -> NodeId {
         let hash_map = add_class(
             builder,
             "java.util.HashMap",
@@ -1113,12 +1109,9 @@ mod tests {
             control_stream.write_all(&[4]).unwrap();
 
             let (callback_stream, _) = listener.accept().unwrap();
-            let mut callback = RemotingConnection::handshake(
-                callback_stream,
-                Duration::from_secs(2),
-                limits,
-            )
-            .unwrap();
+            let mut callback =
+                RemotingConnection::handshake(callback_stream, Duration::from_secs(2), limits)
+                    .unwrap();
 
             let mut builder = GraphBuilder::new();
             let classes = classes(&mut builder);
@@ -1146,9 +1139,7 @@ mod tests {
 
             let response = callback.receive_record().unwrap();
             let xmage_jboss_remoting::RemotingRecord::Message {
-                payload,
-                decoded,
-                ..
+                payload, decoded, ..
             } = response
             else {
                 panic!("expected callback InvocationResponse");
