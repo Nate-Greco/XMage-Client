@@ -710,7 +710,7 @@ enum DeckLegalityChecker {
     if let rule = format.constructionRule,
        mainDeckAndCommanderTotal < rule.minimumCards {
       issues.append(
-        "Main deck needs at least \(rule.minimumCards) cards. Currently: \(mainDeckTotal)."
+        "Main deck and Commander zone need at least \(rule.minimumCards) cards combined. Currently: \(mainDeckAndCommanderTotal)."
       )
     }
 
@@ -3378,14 +3378,24 @@ struct DeckBuilderView: View {
     }
 
     // Commander entries take precedence over same-name main-deck copies.
-    let commanderNames = Set(importedCards.filter { $0.isCommander }.map {
-      $0.card.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    })
+    var commanderNames = Set<String>()
+    var duplicateCommanderIDs = Set<UUID>()
+    for card in importedCards where card.isCommander {
+      let name = card.card.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      if !commanderNames.insert(name).inserted {
+        duplicateCommanderIDs.insert(card.id)
+      }
+    }
+
     let displacedIDs = Set(importedCards.compactMap { card -> UUID? in
-      guard !card.isCommander,
-            commanderNames.contains(card.card.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
-      else { return nil }
-      return card.id
+      let name = card.card.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      if duplicateCommanderIDs.contains(card.id) {
+        return card.id
+      }
+      if !card.isCommander && commanderNames.contains(name) {
+        return card.id
+      }
+      return nil
     })
     for id in displacedIDs { quantityDrafts.removeValue(forKey: id) }
     importedCards.removeAll { displacedIDs.contains($0.id) }
