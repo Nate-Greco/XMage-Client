@@ -703,8 +703,9 @@ mod tests {
             assert_eq!(request.session_id.as_deref(), Some("lease-session"));
             assert!(request.subsystem.is_none());
             assert!(request.return_payload.is_none());
-            let Some(ValueNode::String(argument)) =
-                decoded.graph.node(request.argument.expect("lease argument"))
+            let Some(ValueNode::String(argument)) = decoded
+                .graph
+                .node(request.argument.expect("lease argument"))
             else {
                 panic!("lease renewal argument should be a Java String");
             };
@@ -725,12 +726,7 @@ mod tests {
         )
         .unwrap();
         let mut session = MageServerRpcSession::new(connection, "transport-session");
-        let lease = CallbackLease::new(
-            "lease-session",
-            "lease-pinger",
-            "callback-session",
-            5_000,
-        );
+        let lease = CallbackLease::new("lease-session", "lease-pinger", "callback-session", 5_000);
         assert_eq!(lease.renewal_interval(), Duration::from_secs(5));
 
         let response = session
