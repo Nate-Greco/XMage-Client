@@ -4,6 +4,7 @@
 //! callback catalog is checked against the upstream Java enum in tests.
 
 pub mod callback;
+pub mod codegen;
 pub mod schema;
 
 pub use callback::{
