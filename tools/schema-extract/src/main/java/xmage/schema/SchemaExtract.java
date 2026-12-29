@@ -163,7 +163,7 @@ public final class SchemaExtract {
         try (URLClassLoader classLoader =
                  new URLClassLoader(urls, ClassLoader.getPlatformClassLoader())) {
             SchemaExtract extractor = new SchemaExtract(classLoader);
-            String pinnedVersion = args.length == 3 ? args[2] : null;
+            String pinnedVersion = args.length == 3 && !args[2].isBlank() ? args[2] : null;
             Map<String, Object> schema = extractor.extract(jars, pinnedVersion);
 
             File output = new File(args[1]);
