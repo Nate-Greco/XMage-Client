@@ -86,6 +86,13 @@ impl RpcResponse {
         }
     }
 
+    /// Read a boxed java.lang.Boolean RPC result without projecting the full
+    /// Java object graph to JSON. A missing/non-Boolean result stays None.
+    pub fn result_boolean(&self) -> Option<bool> {
+        let node = self.result()?;
+        boxed_java_boolean(&self.graph, node)
+    }
+
     /// Read JBoss's negotiated clientLeasePeriod from the nested response
     /// returned by the initial $PING$ bootstrap invocation.
     pub fn negotiated_lease_period_ms(&self) -> Option<i64> {
@@ -242,6 +249,56 @@ fn boxed_java_long(graph: &ObjectGraph, node: NodeId) -> Option<i64> {
     None
 }
 
+fn boxed_java_boolean(graph: &ObjectGraph, node: NodeId) -> Option<bool> {
+    let ValueNode::Object { class_data } = graph.node(node)? else {
+        return None;
+    };
+    for data in class_data.iter().rev() {
+        let descriptor = graph.class(data.class)?;
+        if descriptor.name != "java.lang.Boolean" {
+            continue;
+        }
+        for (field, value) in descriptor.fields.iter().zip(&data.fields) {
+            if field.name == "value"
+                && let FieldValue::Primitive(PrimitiveValue::Boolean(value)) = value
+            {
+                return Some(*value);
+            }
+        }
+    }
+    None
+}
+
+/// The Java MageVersion DTO sent during XMage login. This is deliberately
+/// separate from the protocol transport session ID and contains only the
+/// version fields serialized into mage.utils.MageVersion.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ClientMageVersion {
+    pub major: i32,
+    pub minor: i32,
+    pub release: i32,
+    pub build_time: String,
+    pub release_info: String,
+}
+
+impl ClientMageVersion {
+    pub fn new(
+        major: i32,
+        minor: i32,
+        release: i32,
+        build_time: impl Into<String>,
+        release_info: impl Into<String>,
+    ) -> Self {
+        Self {
+            major,
+            minor,
+            release,
+            build_time: build_time.into(),
+            release_info: release_info.into(),
+        }
+    }
+}
+
 /// One primary MageServer request/response socket.
 ///
 /// All calls require a mutable borrow, guaranteeing that only one RPC is in
@@ -322,6 +379,43 @@ impl MageServerRpcSession {
         )?;
         let expected_session_id = self.session_id.clone();
         self.exchange(message, Some(&expected_session_id))
+    }
+
+    /// Invoke the pinned MageServer.connectUser method. transport_session_id is the JBoss InvocationRequest session stored by this RPC connection;
+    /// player_session_id is the separate XMage session passed as connectUser's
+    /// third Java argument. restore_session_id and user_id_str preserve caller
+    /// nullability exactly. A successful RPC result is read with
+    /// RpcResponse::result_boolean; server exceptions remain in the response.
+    pub fn connect_user(
+        &mut self,
+        username: &str,
+        password: &str,
+        player_session_id: &str,
+        restore_session_id: Option<&str>,
+        version: &ClientMageVersion,
+        user_id_str: Option<&str>,
+    ) -> Result<RpcResponse, RpcError> {
+        let mut builder = InvocationBuilder::new();
+        let version_node = builder.add_mage_version(
+            version.major,
+            version.minor,
+            version.release,
+            &version.build_time,
+            &version.release_info,
+        )?;
+        let parameters = [
+            RpcArgument::String(username.to_owned()),
+            RpcArgument::String(password.to_owned()),
+            RpcArgument::String(player_session_id.to_owned()),
+            restore_session_id.map_or(RpcArgument::Null, |value| {
+                RpcArgument::String(value.to_owned())
+            }),
+            RpcArgument::Existing(version_node),
+            user_id_str.map_or(RpcArgument::Null, |value| {
+                RpcArgument::String(value.to_owned())
+            }),
+        ];
+        self.call_with_builder(builder, "connectUser", &parameters)
     }
 
     /// Invoke a JBoss internal method such as getSecondaryInvokerLocator or
@@ -584,6 +678,107 @@ mod tests {
 
         assert!(!response.is_exception());
         assert_eq!(response.result_string().as_deref(), Some("pong"));
+
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn calls_connect_user_with_distinct_player_session_and_transport_session() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut connection =
+                RemotingConnection::handshake(stream, Duration::from_secs(2), limits()).unwrap();
+            let request = connection.receive_record().unwrap();
+            let RemotingRecord::Message {
+                payload, decoded, ..
+            } = request
+            else {
+                panic!("expected connectUser InvocationRequest");
+            };
+            let request =
+                xmage_jboss_remoting::decode_invocation_request(&decoded.graph, payload).unwrap();
+            assert_eq!(
+                request.session_id.as_deref(),
+                Some("transport-session")
+            );
+            assert_eq!(
+                request.subsystem.as_deref(),
+                Some("MAGE.INTERFACES.MAGESERVER")
+            );
+            let invocation = xmage_jboss_remoting::decode_name_based_invocation(
+                &decoded.graph,
+                request.argument.unwrap(),
+            )
+            .unwrap();
+            assert_eq!(invocation.method_name, "connectUser");
+            assert_eq!(
+                invocation.signature,
+                [
+                    "java.lang.String",
+                    "java.lang.String",
+                    "java.lang.String",
+                    "java.lang.String",
+                    "mage.utils.MageVersion",
+                    "java.lang.String",
+                ]
+            );
+            assert_eq!(invocation.parameters.len(), 6);
+
+            let player_session = invocation.parameters[2].unwrap();
+            assert!(matches!(
+                decoded.graph.node(player_session),
+                Some(ValueNode::String(value))
+                    if value.try_to_string().as_deref() == Some("player-session")
+            ));
+            let restore_session = invocation.parameters[3].unwrap();
+            assert!(matches!(
+                decoded.graph.node(restore_session),
+                Some(ValueNode::String(value))
+                    if value.try_to_string().as_deref() == Some("restore-session")
+            ));
+            let version_node = invocation.parameters[4].unwrap();
+            let Some(ValueNode::Object { class_data }) = decoded.graph.node(version_node) else {
+                panic!("connectUser MageVersion should be a Java DTO");
+            };
+            let version_class = decoded.graph.class(class_data.last().unwrap().class).unwrap();
+            assert_eq!(version_class.name, "mage.utils.MageVersion");
+            assert_eq!(
+                version_class.fields.iter().map(|field| field.name.as_str()).collect::<Vec<_>>(),
+                ["major", "minor", "release", "buildTime", "releaseInfo"]
+            );
+
+            let mut response_builder = InvocationBuilder::new();
+            let result = response_builder.add_boolean(true).unwrap();
+            let response = response_builder
+                .build_response(Some("transport-session"), false, Some(result), None)
+                .unwrap();
+            response.send(&mut connection).unwrap();
+        });
+
+        let connection = RemotingConnection::connect(
+            address,
+            Duration::from_secs(2),
+            Duration::from_secs(2),
+            limits(),
+        )
+        .unwrap();
+        let mut session = MageServerRpcSession::new(connection, "transport-session");
+        let version = ClientMageVersion::new(1, 4, 64, "2026-12-27", "1.4.64-V1");
+        let response = session
+            .connect_user(
+                "guest",
+                "password",
+                "player-session",
+                Some("restore-session"),
+                &version,
+                Some("local-user-id"),
+            )
+            .unwrap();
+        assert!(!response.is_exception());
+        assert_eq!(response.result_boolean(), Some(true));
 
         server.join().unwrap();
     }
