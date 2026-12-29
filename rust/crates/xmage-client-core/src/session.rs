@@ -624,12 +624,7 @@ mod tests {
         let mut session = MageServerRpcSession::new(connection, "transporter-session");
 
         let (registered, opened) = session
-            .register_callback_listener(
-                "listener-123",
-                "127.0.0.1",
-                45678,
-                "callback-session",
-            )
+            .register_callback_listener("listener-123", "127.0.0.1", 45678, "callback-session")
             .unwrap();
         assert!(!registered.is_exception());
         assert!(!opened.is_exception());
