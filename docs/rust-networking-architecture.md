@@ -54,17 +54,21 @@ within a stream epoch; clear handle tables exactly when TC_RESET is read.
 
 ### XMage schema and DTOs
 
-xmage-protocol owns the callback catalog and a validated model of the generated
-Java class descriptors, enums and MageServer method signatures. The Java
-extractor uses ObjectStreamClass and reflection against a supplied server JAR
-directory, and records SHA-256 for every input JAR. The Rust validator enforces
-the 1.4.64-V1 release pin, schema version, class counts, field type codes,
-callback catalog parity and unique RPC signatures. Extraction errors remain
-visible and prevent the schema being described as complete.
+xmage-protocol owns the callback catalog and validated Java class descriptors,
+enums and MageServer method signatures. The Java extractor uses ObjectStreamClass
+and reflection against the pinned server JAR directory, recording SHA-256 for
+every input JAR. The Rust validator enforces the 1.4.64-V1 release pin, schema
+version, class counts, field type codes, callback catalog parity and unique RPC
+signatures. The code generator emits static Rust tables for Java classes/fields,
+RPC methods, callbacks and source JAR hashes; no schema JSON parse is required
+at runtime. Extraction errors remain visible and block generation.
 
-The extractor and validator are implemented, but no schema has yet been
-produced from the pinned 1.4.64-V1 server distribution. That generated artifact
-must include the upstream commit, jar names, digests and generator/JDK versions.
+The schema has been extracted from the pinned 1.4.64-V1 distribution: 161
+serializable classes, 70 MageServer methods and 43 callbacks, with zero
+extraction errors. CI downloads the exact release ZIP, verifies its SHA-256,
+extracts the schema, validates it in Rust, generates static Rust descriptor
+tables and compiles those tables. The schema metadata records upstream artifact
+JAR names/digests and generator/JDK versions.
 
 Keep generated DTO shape separate from handwritten conversions and app types.
 Unknown classes/fields must remain in the decoded graph. Missing optional fields
