@@ -1,5 +1,7 @@
 //! Lossless arena representation for a Java serialization object graph.
 
+use std::borrow::Borrow;
+
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct NodeId(pub u32);
 
@@ -100,6 +102,12 @@ impl From<&str> for JavaString {
 impl From<String> for JavaString {
     fn from(value: String) -> Self {
         Self(value.encode_utf16().collect())
+    }
+}
+
+impl Borrow<[u16]> for JavaString {
+    fn borrow(&self) -> &[u16] {
+        self.as_utf16_units()
     }
 }
 
