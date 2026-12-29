@@ -814,7 +814,7 @@ mod tests {
         ClassDescriptor {
             name: name.into(),
             serial_version_uid: 1,
-            flags: xmage_java_ser::SC_SERIALIZABLE,
+            flags: 0x02,
             fields: fields.to_vec(),
             proxy_interfaces: vec![],
             annotations: vec![],
@@ -822,6 +822,13 @@ mod tests {
         }
     }
 
+    fn add_string(builder: &mut GraphBuilder, value: &str) -> NodeId {
+        let node = builder.reserve_node().unwrap();
+        builder
+            .define_node(node, ValueNode::String(value.into()))
+            .unwrap();
+        node
+    }
     fn callback(graph: ObjectGraph, node: NodeId, method: &str) -> DecodedClientCallback {
         DecodedClientCallback {
             envelope: CallbackEnvelope::new(
@@ -841,6 +848,9 @@ mod tests {
     #[test]
     fn classifies_every_server_callback_and_preserves_the_update_inform_distinction() {
         assert_eq!(CallbackMethod::ALL.len(), 43);
+        assert!(CallbackMethod::ALL.iter().all(|method| {
+            classify_callback(Some(*method)) != ClientEventKind::Unknown
+        }));
         assert_eq!(
             classify_callback(Some(CallbackMethod::GameUpdate)),
             ClientEventKind::Update(UpdateEventKind::GameSnapshot)
@@ -872,9 +882,9 @@ mod tests {
                 ],
             ))
             .unwrap();
-        let username = builder.add_string("Alice").unwrap();
-        let message = builder.add_string("Good game").unwrap();
-        let turn_info = builder.add_string("Turn 3").unwrap();
+        let username = add_string(&mut builder, "Alice");
+        let message = add_string(&mut builder, "Good game");
+        let turn_info = add_string(&mut builder, "Turn 3");
         let node = builder.reserve_node().unwrap();
         builder
             .define_node(
@@ -912,7 +922,7 @@ mod tests {
     #[test]
     fn mismatched_known_payload_is_preserved_as_opaque_not_discarded() {
         let mut builder = GraphBuilder::new();
-        let node = builder.add_string("wrong-shape").unwrap();
+        let node = add_string(&mut builder, "wrong-shape");
         let event = ClientEvent::from_callback(callback(builder.finish().unwrap(), node, "CHATMESSAGE"));
         assert!(matches!(event.payload(), TypedCallbackPayload::Opaque { node: id, .. } if *id == node));
         assert_eq!(event.callback().envelope.raw_serialized_callback().as_ref(), b"callback-wire");
