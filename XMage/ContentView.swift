@@ -864,9 +864,85 @@ enum DeckLegalityChecker {
   }
 }
 
+// Eager wrapping layout. All type piles remain instantiated while scrolling,
+// rather than being recycled by LazyVGrid/LazyVStack.
+private struct WrappingHStackLayout: Layout {
+  var horizontalSpacing: CGFloat = 14
+  var verticalSpacing: CGFloat = 18
+
+  func sizeThatFits(
+    proposal: ProposedViewSize,
+    subviews: Subviews,
+    cache: inout ()
+  ) -> CGSize {
+    let proposedWidth = (proposal.width?.isFinite == true)
+      ? proposal.width!
+      : .greatestFiniteMagnitude
+    var x: CGFloat = 0
+    var y: CGFloat = 0
+    var rowHeight: CGFloat = 0
+    var usedWidth: CGFloat = 0
+
+    for subview in subviews {
+      let size = subview.sizeThatFits(.unspecified)
+      if x > 0 && x + size.width > proposedWidth {
+        x = 0
+        y += rowHeight + verticalSpacing
+        rowHeight = 0
+      }
+      if x > 0 { x += horizontalSpacing }
+      x += size.width
+      rowHeight = max(rowHeight, size.height)
+      usedWidth = max(usedWidth, x)
+    }
+
+    return CGSize(
+      width: proposal.width?.isFinite == true ? proposal.width! : usedWidth,
+      height: y + rowHeight
+    )
+  }
+
+  func placeSubviews(
+    in bounds: CGRect,
+    proposal: ProposedViewSize,
+    subviews: Subviews,
+    cache: inout ()
+  ) {
+    var x = bounds.minX
+    var y = bounds.minY
+    var rowHeight: CGFloat = 0
+
+    for subview in subviews {
+      let size = subview.sizeThatFits(.unspecified)
+
+      if x > bounds.minX && x + size.width > bounds.maxX {
+        x = bounds.minX
+        y += rowHeight + verticalSpacing
+        rowHeight = 0
+      }
+
+      subview.place(
+        at: CGPoint(x: x, y: y),
+        anchor: .topLeading,
+        proposal: ProposedViewSize(width: size.width, height: size.height)
+      )
+
+      x += size.width + horizontalSpacing
+      rowHeight = max(rowHeight, size.height)
+    }
+  }
+}
+
 // MARK: - Local Card Artwork
 
 enum CardArtworkResolver {
+
+  private static let imageCache: NSCache<NSURL, NSImage> = {
+    let cache = NSCache<NSURL, NSImage>()
+    cache.countLimit = 0
+    cache.totalCostLimit = 0
+    return cache
+  }()
 
   private static func normalized(_ value: String) -> String {
     value
@@ -880,12 +956,22 @@ enum CardArtworkResolver {
       }
   }
 
+  private static func normalizedCollectorNumber(_ value: String) -> String {
+    let value = normalized(value)
+    let digits = value.prefix { $0.isNumber }
+    let suffix = value.dropFirst(digits.count)
+    let trimmedDigits = String(digits.drop(while: { $0 == "0" }))
+    return (trimmedDigits.isEmpty && !digits.isEmpty ? "0" : trimmedDigits)
+      + String(suffix)
+  }
+
+  // Never guess artwork by card name alone after a numbered lookup fails.
+  // A broad filename fallback can silently pick an unrelated image from a set.
   static func imageURL(
     cardName: String,
     setCode: String,
     cardNumber: String
   ) -> URL? {
-
     guard let resourceURL = Bundle.main.resourceURL else {
       return nil
     }
@@ -904,16 +990,15 @@ enum CardArtworkResolver {
     }
 
     let targetName = normalized(cardName)
-    let targetNumber = normalized(cardNumber)
-
-    if let exactNumbered = files.first(where: { url in
-
-      let filename = url.lastPathComponent
-
-      guard filename.lowercased().hasSuffix(".full.jpg") else {
-        return false
+    let targetNumber = normalizedCollectorNumber(cardNumber)
+    let artworkFiles = files
+      .filter { $0.lastPathComponent.lowercased().hasSuffix(".full.jpg") }
+      .sorted {
+        $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending
       }
 
+    if let exactNumbered = artworkFiles.first(where: { url in
+      let filename = url.lastPathComponent
       let stem = String(filename.dropLast(".full.jpg".count))
 
       guard let separator = stem.lastIndex(of: ".") else {
@@ -924,51 +1009,31 @@ enum CardArtworkResolver {
       let numberPart = String(stem[stem.index(after: separator)...])
 
       return normalized(namePart) == targetName
-        && normalized(numberPart) == targetNumber
+        && normalizedCollectorNumber(numberPart) == targetNumber
     }) {
       return exactNumbered
     }
 
-    if let unnumbered = files.first(where: { url in
-
-      let filename = url.lastPathComponent
-
-      guard filename.lowercased().hasSuffix(".full.jpg") else {
-        return false
-      }
-
-      let stem = String(filename.dropLast(".full.jpg".count))
-
+    // Some image packs contain one unnumbered image per card. Only accept an
+    // exact whole-stem name match, never a partial or suffix-based match.
+    return artworkFiles.first { url in
+      let stem = String(url.lastPathComponent.dropLast(".full.jpg".count))
       return normalized(stem) == targetName
-    }) {
-      return unnumbered
+    }
+  }
+
+  static func image(at url: URL) -> NSImage? {
+    let key = url as NSURL
+    if let cached = imageCache.object(forKey: key) {
+      return cached
     }
 
-    return files.first(where: { url in
+    guard let image = NSImage(contentsOf: url) else {
+      return nil
+    }
 
-      let filename = url.lastPathComponent
-
-      guard filename.lowercased().hasSuffix(".full.jpg") else {
-        return false
-      }
-
-      let stem = String(filename.dropLast(".full.jpg".count))
-
-      let namePart: String
-
-      if let separator = stem.lastIndex(of: ".") {
-        let suffix = String(stem[stem.index(after: separator)...])
-
-        namePart =
-          suffix.allSatisfy(\.isNumber)
-          ? String(stem[..<separator])
-          : stem
-      } else {
-        namePart = stem
-      }
-
-      return normalized(namePart) == targetName
-    })
+    imageCache.setObject(image, forKey: key)
+    return image
   }
 }
 
@@ -1156,7 +1221,7 @@ struct CardArtworkPreview: View {
     VStack(spacing: 10) {
 
       if let imageURL,
-         let image = NSImage(contentsOf: imageURL) {
+         let image = CardArtworkResolver.image(at: imageURL) {
 
         Image(nsImage: image)
           .resizable()
@@ -2167,7 +2232,7 @@ struct CardSearchWindowView: View {
      add(card)
     } label: {
      Group {
-      if let imageURL, let image = NSImage(contentsOf: imageURL) {
+      if let imageURL, let image = CardArtworkResolver.image(at: imageURL) {
        Image(nsImage: image)
         .resizable()
         .interpolation(.high)
@@ -2801,6 +2866,7 @@ struct DeckBuilderView: View {
           cardNumber: selectedCard.selectedCardNumber,
           imageURL: deckArtworkURL(for: selectedCard)
         )
+        .id("\(selectedCard.card.id):\(selectedCard.selectedSet):\(selectedCard.selectedCardNumber)")
       } else {
         VStack(spacing: 12) {
           Image(systemName: "rectangle.portrait")
@@ -2977,7 +3043,7 @@ struct DeckBuilderView: View {
   private func deckArtwork(for selectedCard: SelectedCard) -> some View {
     Group {
       if let imageURL = deckArtworkURL(for: selectedCard),
-         let image = NSImage(contentsOf: imageURL) {
+         let image = CardArtworkResolver.image(at: imageURL) {
         Image(nsImage: image)
           .resizable()
           .interpolation(.high)
@@ -3034,6 +3100,8 @@ struct DeckBuilderView: View {
   // One face per distinct card name, with quantity shown on that face.
   // Neighboring cards of the same type overlap vertically, exposing each
   // title strip and quantity badge while keeping the final face complete.
+  // A type stack is a vertical pile of distinct cards of the same type.
+  // Quantity is consolidated on each card face in Stacks mode.
   private func imageStackCard(_ item: DeckCardDisplayItem) -> some View {
     ZStack(alignment: .topTrailing) {
       deckArtwork(for: item.selectedCard)
@@ -3046,16 +3114,14 @@ struct DeckBuilderView: View {
     .onHover { hovering in
       if hovering { hoveredPreviewCard = item.selectedCard }
     }
-    .zIndex(1)
     .accessibilityElement(children: .ignore)
     .accessibilityLabel("\(item.selectedCard.card.name), quantity \(item.quantity)")
   }
 
-  // Split mode expands each grouped item back into its physical copies.
-  // Every card is shown at full size, without a quantity badge.
+  // Split mode expands every physical copy within the same vertical type pile.
   private func splitImageCard(_ item: DeckCardDisplayItem) -> some View {
     deckArtwork(for: item.selectedCard)
-      .frame(maxWidth: .infinity)
+      .frame(width: stackCardWidth)
       .aspectRatio(5.0 / 7.0, contentMode: .fit)
       .clipShape(RoundedRectangle(cornerRadius: 7))
       .contentShape(RoundedRectangle(cornerRadius: 7))
@@ -3063,6 +3129,29 @@ struct DeckBuilderView: View {
         if hovering { hoveredPreviewCard = item.selectedCard }
       }
       .accessibilityLabel(item.selectedCard.card.name)
+  }
+
+  private func imageStackTypeColumn(
+    _ group: (type: String, cards: [SelectedCard]),
+    splitCopies: Bool
+  ) -> some View {
+    VStack(alignment: .leading, spacing: 8) {
+      deckTypeHeader(group)
+
+      VStack(alignment: .leading, spacing: stackOverlapSpacing) {
+        ForEach(displayItems(for: group.cards)) { item in
+          if splitCopies {
+            ForEach(0..<max(0, item.quantity), id: \.self) { _ in
+              splitImageCard(item)
+            }
+          } else {
+            imageStackCard(item)
+          }
+        }
+      }
+      .fixedSize(horizontal: false, vertical: true)
+    }
+    .frame(width: stackCardWidth + 12, alignment: .topLeading)
   }
 
   private func textDeckZone(
@@ -3103,31 +3192,12 @@ struct DeckBuilderView: View {
     _ groups: [(type: String, cards: [SelectedCard])],
     splitCopies: Bool
   ) -> some View {
-    LazyVStack(alignment: .leading, spacing: 14) {
+    WrappingHStackLayout(horizontalSpacing: 14, verticalSpacing: 18) {
       ForEach(groups, id: \.type) { group in
-        VStack(alignment: .leading, spacing: 8) {
-          deckTypeHeader(group)
-
-          if splitCopies {
-            LazyVGrid(columns: deckImageColumns, alignment: .leading, spacing: 12) {
-              ForEach(displayItems(for: group.cards)) { item in
-                ForEach(0..<max(0, item.quantity), id: \.self) { _ in
-                  splitImageCard(item)
-                }
-              }
-            }
-          } else {
-            LazyVStack(alignment: .leading, spacing: stackOverlapSpacing) {
-              ForEach(displayItems(for: group.cards)) { item in
-                imageStackCard(item)
-              }
-            }
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-          }
-        }
+        imageStackTypeColumn(group, splitCopies: splitCopies)
       }
     }
-    .frame(maxWidth: .infinity, alignment: .topLeading)
+    .frame(maxWidth: .infinity, alignment: .leading)
   }
 
   private func deckZone(isSideboard: Bool) -> some View {
@@ -3316,14 +3386,13 @@ struct DeckBuilderView: View {
               .foregroundStyle(.secondary)
           }
           Spacer(minLength: 6)
-          Image(systemName: "chevron.down")
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(.secondary)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .contentShape(Rectangle())
       }
       .menuStyle(.borderedButton)
+      .controlSize(.large)
+      .frame(maxWidth: .infinity, minHeight: 44)
 
       Button {
         moveCardToOtherSection(selectedCard)
@@ -3333,9 +3402,11 @@ struct DeckBuilderView: View {
           selectedCard.isSideboard ? "Move to Main Deck" : "Move to Sideboard",
           systemImage: "arrow.left.arrow.right"
         )
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
       }
       .buttonStyle(.bordered)
+      .controlSize(.large)
+      .frame(maxWidth: .infinity, minHeight: 44)
 
       if !selectedCard.isSideboard
           && (model.selectedFormat == .commander || model.selectedFormat == .tinyLeaders) {
@@ -3347,9 +3418,11 @@ struct DeckBuilderView: View {
             model.selectedFormat == .tinyLeaders ? "Move to Tiny Leader" : "Move to Commander",
             systemImage: "crown"
           )
-          .frame(maxWidth: .infinity, alignment: .leading)
+          .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         }
         .buttonStyle(.bordered)
+        .controlSize(.large)
+        .frame(maxWidth: .infinity, minHeight: 44)
       }
     }
     .padding(14)
