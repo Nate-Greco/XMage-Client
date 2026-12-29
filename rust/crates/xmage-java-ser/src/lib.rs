@@ -1,10 +1,11 @@
-//! Java Object Serialization v5 graph model and bounded stream reader.
+//! Java Object Serialization v5 graph model and bounded stream reader/writer.
 //!
 //! This crate separates the lossless wire graph from XMage's DTO schema. The
 //! graph uses arena indices rather than recursive reference-counted objects, so
 //! shared references and cycles are representable without pointer churn. The
-//! reader currently handles core stream tokens and serializable DTO fields; the
-//! writer and less common externalizable formats remain future work.
+//! bounded reader and identity-aware writer preserve core serializable objects,
+//! arrays, enum values, custom block data and Java reference handles. Stream
+//! exceptions and legacy non-block Externalizable payloads remain unsupported.
 
 #![forbid(unsafe_code)]
 
