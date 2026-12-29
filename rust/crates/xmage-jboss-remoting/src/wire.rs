@@ -110,9 +110,6 @@ impl From<GraphError> for WireError {
     }
 }
 
-/// An argument to a MageServer Java method. Primitive parameters are boxed in
-/// the Object[] carried by NameBasedInvocation.
-#[derive(Clone, Debug, Eq, PartialEq)]
 /// Per-turn or per-opponent priority-step settings carried in UserData.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SkipPriorityStepsSettings {
@@ -214,6 +211,9 @@ impl Default for MageUserData {
     }
 }
 
+/// An argument to a MageServer Java method. Primitive parameters are boxed in
+/// the Object[] carried by NameBasedInvocation.
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RpcArgument {
     Null,
     String(String),
