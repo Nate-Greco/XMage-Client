@@ -372,7 +372,9 @@ impl ClientMageVersion {
             self.major, self.minor, self.release, self.release_info
         );
         if !self.build_time.is_empty() {
-            value.push_str(&format!(" (build: {})", self.build_time));
+            value.push_str(" (build: ");
+            value.push_str(&self.build_time);
+            value.push(')');
         }
         value
     }
