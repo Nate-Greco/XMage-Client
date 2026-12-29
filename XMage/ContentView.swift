@@ -1038,6 +1038,7 @@ final class DeckAppModel: ObservableObject {
     @Published var selectedCardTypes: Set<String> = []
     @Published var selectedRarities: Set<String> = []
     @Published var selectedColors: Set<String> = []
+    @Published var selectedColorIdentity: Set<String> = []
     @Published var isFullSearchMode = false
     @Published var setCodes: [String] = []
     @Published var quickSearchResults: [Card] = []
@@ -1060,7 +1061,7 @@ final class DeckAppModel: ObservableObject {
                 $selectedCardTypes,
                 $selectedRarities
             ),
-            $selectedColors
+            Publishers.CombineLatest($selectedColors, $selectedColorIdentity)
         )
         .debounce(for: .milliseconds(120), scheduler: DispatchQueue.main)
         .sink { [weak self] _ in
@@ -1096,7 +1097,8 @@ final class DeckAppModel: ObservableObject {
             selectedSet: selectedSetFilter == "All Sets" ? nil : selectedSetFilter,
             selectedTypes: selectedCardTypes,
             selectedRarities: selectedRarities,
-            selectedColors: selectedColors
+            selectedColors: selectedColors,
+            selectedColorIdentity: selectedColorIdentity
         )
         let databaseFilter = CardDatabaseSearch(filter: filter)
         let shouldLoadFullResults = isFullSearchMode
@@ -1174,7 +1176,8 @@ final class DeckAppModel: ObservableObject {
             selectedSet: selectedSetFilter == "All Sets" ? nil : selectedSetFilter,
             selectedTypes: selectedCardTypes,
             selectedRarities: selectedRarities,
-            selectedColors: selectedColors
+            selectedColors: selectedColors,
+            selectedColorIdentity: selectedColorIdentity
         )
         let databaseFilter = CardDatabaseSearch(filter: filter)
 
@@ -1294,6 +1297,7 @@ struct DeckBuilderWindowHost: View {
             selectedCardTypes: $model.selectedCardTypes,
             selectedRarities: $model.selectedRarities,
             selectedColors: $model.selectedColors,
+            selectedColorIdentity: $model.selectedColorIdentity,
             isFullSearchMode: $model.isFullSearchMode,
             quickSearchResults: model.quickSearchResults,
             isSearching: model.isSearching,
@@ -1343,7 +1347,8 @@ struct CardSearchWindowView: View {
    selectedSet: model.selectedSetFilter == "All Sets" ? nil : model.selectedSetFilter,
    selectedTypes: model.selectedCardTypes,
    selectedRarities: model.selectedRarities,
-   selectedColors: model.selectedColors
+   selectedColors: model.selectedColors,
+   selectedColorIdentity: model.selectedColorIdentity
   )
  }
  private func printings(_ card: Card) -> [CardPrinting] {
@@ -1364,14 +1369,18 @@ struct CardSearchWindowView: View {
  private func colorBinding(_ color: String) -> Binding<Bool> {
   Binding(get: { model.selectedColors.contains(color) }, set: { v in if v { model.selectedColors.insert(color) } else { model.selectedColors.remove(color) } })
  }
+ private func colorIdentityBinding(_ color: String) -> Binding<Bool> {
+  Binding(get: { model.selectedColorIdentity.contains(color) }, set: { v in if v { model.selectedColorIdentity.insert(color) } else { model.selectedColorIdentity.remove(color) } })
+ }
  private var filters: some View {
   Menu {
-   Section("Card Colors / Mana Produced") { ForEach(colors,id:\.self) { Toggle($0,isOn:colorBinding($0)).toggleStyle(.checkbox) } }
+   Section("Colours") { ForEach(colors,id:\.self) { Toggle($0,isOn:colorBinding($0)).toggleStyle(.checkbox) } }
+   Section("Colour Identity") { ForEach(colors,id:\.self) { Toggle($0,isOn:colorIdentityBinding($0)).toggleStyle(.checkbox) } }
    Section("Card Types") { ForEach(types,id:\.self) { Toggle($0,isOn:typeBinding($0)).toggleStyle(.checkbox) } }
    Section("Rarity") { ForEach(rarities,id:\.self) { Toggle($0,isOn:rarityBinding($0)).toggleStyle(.checkbox) } }
    Divider()
-   Button("Clear Filters") { model.selectedColors.removeAll(); model.selectedCardTypes.removeAll(); model.selectedRarities.removeAll() }
-  } label: { Label("Filters (\(model.selectedColors.count + model.selectedCardTypes.count + model.selectedRarities.count))",systemImage:"line.3.horizontal.decrease.circle") }
+   Button("Clear Filters") { model.selectedColors.removeAll(); model.selectedColorIdentity.removeAll(); model.selectedCardTypes.removeAll(); model.selectedRarities.removeAll() }
+  } label: { Label("Filters (\(model.selectedColors.count + model.selectedColorIdentity.count + model.selectedCardTypes.count + model.selectedRarities.count))",systemImage:"line.3.horizontal.decrease.circle") }
  }
  var body: some View {
   VStack(spacing:0) {
@@ -1630,6 +1639,7 @@ struct DeckBuilderView: View {
     @Binding var selectedCardTypes: Set<String>
     @Binding var selectedRarities: Set<String>
     @Binding var selectedColors: Set<String>
+    @Binding var selectedColorIdentity: Set<String>
     @Binding var isFullSearchMode: Bool
 
     let quickSearchResults: [Card]
@@ -1932,7 +1942,8 @@ struct DeckBuilderView: View {
       selectedSet: selectedSetFilter == "All Sets" ? nil : selectedSetFilter,
       selectedTypes: selectedCardTypes,
       selectedRarities: selectedRarities,
-      selectedColors: selectedColors
+      selectedColors: selectedColors,
+      selectedColorIdentity: selectedColorIdentity
     )
 
     let matchingPrintings = filter.matchingPrintings(
