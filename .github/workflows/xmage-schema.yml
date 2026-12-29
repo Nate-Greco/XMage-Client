@@ -12,7 +12,7 @@ on:
       - ".github/workflows/xmage-schema.yml"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   extract-and-validate:
@@ -110,28 +110,6 @@ jobs:
             -o "$RUNNER_TEMP/libxmage_wire_generated.rlib"
           sha256sum "$RUNNER_TEMP/xmage-wire-generated.rs" \
             > "$RUNNER_TEMP/xmage-wire-generated.sha256"
-
-      - name: Commit generated schema and static descriptors
-        if: github.event_name == 'push' && github.ref == 'refs/heads/feat/rust-network-core'
-        run: |
-          cp "$RUNNER_TEMP/xmage-wire.json" schema/xmage-wire-1.4.64-V1.json
-          cp "$RUNNER_TEMP/xmage-wire-generated.rs" schema/xmage-wire-1.4.64-V1.rs
-          cp "$RUNNER_TEMP/xmage-wire-generated.sha256" schema/xmage-wire-1.4.64-V1.rs.sha256
-
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add schema/xmage-wire-1.4.64-V1.json \
-            schema/xmage-wire-1.4.64-V1.rs \
-            schema/xmage-wire-1.4.64-V1.rs.sha256
-
-          if git diff --cached --quiet; then
-            echo "Generated XMage schema is unchanged."
-          else
-            git commit -m "Generate XMage 1.4.64-V1 wire schema"
-            git fetch origin "$GITHUB_REF_NAME"
-            git rebase "origin/$GITHUB_REF_NAME"
-            git push origin "HEAD:refs/heads/$GITHUB_REF_NAME"
-          fi
 
       - name: Upload generated schema and static descriptors
         uses: actions/upload-artifact@v4
