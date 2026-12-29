@@ -66,6 +66,40 @@ final class CardSearchFilterTests: XCTestCase {
         ))
     }
 
+    func testCanonicalArtworkOverridesMismatchedVerifierArtwork() {
+        let wrongVerifiedImage = URL(string: "https://img.example/spider-man.jpg")!
+        let wrongFallbackImage = URL(string: "https://img.example/old-artwork.jpg")!
+
+        let preferred = CardPrintingVisibility.preferredImageURL(
+            cardName: "Hulking Raptor",
+            setCode: "PMEI",
+            cardNumber: "2026-7",
+            verifiedURL: wrongVerifiedImage,
+            fallbackURL: wrongFallbackImage
+        )
+
+        XCTAssertEqual(
+            preferred?.absoluteString,
+            "https://scryfall.com/card/pmei/2026-7/hulking-raptor?format=image&version=normal"
+        )
+    }
+
+    func testOtherCardsStillPreferVerifiedArtwork() {
+        let verifiedImage = URL(string: "https://img.example/verified.jpg")!
+        let fallbackImage = URL(string: "https://img.example/fallback.jpg")!
+
+        XCTAssertEqual(
+            CardPrintingVisibility.preferredImageURL(
+                cardName: "Another Creature",
+                setCode: "PMEI",
+                cardNumber: "2026-9",
+                verifiedURL: verifiedImage,
+                fallbackURL: fallbackImage
+            ),
+            verifiedImage
+        )
+    }
+
     func testCompatibilityIncludesLegalAndRestrictedCards() {
         XCTAssertTrue(CardSearchFilter.isCompatible(legality: "legal"))
         XCTAssertTrue(CardSearchFilter.isCompatible(legality: "restricted"))
