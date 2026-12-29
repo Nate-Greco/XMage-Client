@@ -1312,10 +1312,26 @@ mod tests {
             &mut builder,
             "org.jboss.remoting.InvocationResponse",
             vec![
-                ClassField { name: "isException".into(), type_code: b'Z', signature: None },
-                ClassField { name: "payload".into(), type_code: b'L', signature: Some("Ljava/lang/Object;".into()) },
-                ClassField { name: "result".into(), type_code: b'L', signature: Some("Ljava/lang/Object;".into()) },
-                ClassField { name: "sessionId".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                ClassField {
+                    name: "isException".into(),
+                    type_code: b'Z',
+                    signature: None,
+                },
+                ClassField {
+                    name: "payload".into(),
+                    type_code: b'L',
+                    signature: Some("Ljava/lang/Object;".into()),
+                },
+                ClassField {
+                    name: "result".into(),
+                    type_code: b'L',
+                    signature: Some("Ljava/lang/Object;".into()),
+                },
+                ClassField {
+                    name: "sessionId".into(),
+                    type_code: b'L',
+                    signature: Some("Ljava/lang/String;".into()),
+                },
             ],
             0x02,
         );
@@ -1707,26 +1723,30 @@ mod tests {
             )
             .unwrap();
         let response_session = builder.reserve_node().unwrap();
-        builder.define_node(
-            response_session,
-            ValueNode::String(JavaString::from("transport-session")),
-        ).unwrap();
+        builder
+            .define_node(
+                response_session,
+                ValueNode::String(JavaString::from("transport-session")),
+            )
+            .unwrap();
         let invocation_response_node = builder.reserve_node().unwrap();
-        builder.define_node(
-            invocation_response_node,
-            ValueNode::Object {
-                class_data: vec![ClassData {
-                    class: invocation_response_class,
-                    fields: vec![
-                        FieldValue::Primitive(PrimitiveValue::Boolean(false)),
-                        FieldValue::Reference(None),
-                        FieldValue::Reference(Some(server_state_node)),
-                        FieldValue::Reference(Some(response_session)),
-                    ],
-                    custom_data: vec![],
-                }],
-            },
-        ).unwrap();
+        builder
+            .define_node(
+                invocation_response_node,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: invocation_response_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                            FieldValue::Reference(None),
+                            FieldValue::Reference(Some(server_state_node)),
+                            FieldValue::Reference(Some(response_session)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
         builder.add_root(invocation_response_node).unwrap();
 
         RpcResponse {
@@ -1948,7 +1968,11 @@ mod tests {
 
                 if expected == "getServerState" {
                     let state = server_state_fixture();
-                    let root = *state.graph.roots().first().expect("InvocationResponse root");
+                    let root = *state
+                        .graph
+                        .roots()
+                        .first()
+                        .expect("InvocationResponse root");
                     let serialized = xmage_java_ser::encode_stream(
                         &state.graph,
                         &[
@@ -1964,12 +1988,7 @@ mod tests {
                     let mut response_builder = InvocationBuilder::new();
                     let result = response_builder.add_boolean(true).unwrap();
                     response_builder
-                        .build_response(
-                            Some("transport-session"),
-                            false,
-                            Some(result),
-                            None,
-                        )
+                        .build_response(Some("transport-session"), false, Some(result), None)
                         .unwrap()
                         .send(&mut connection)
                         .unwrap();
