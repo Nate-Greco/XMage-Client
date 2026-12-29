@@ -75,7 +75,7 @@ COLOR_SYMBOLS = {
     "R": "Red",
     "G": "Green",
 }
-MANA_SYMBOL_PATTERN = re.compile(r"\\{([^{}]+)\\}")
+MANA_SYMBOL_PATTERN = re.compile(r"\{([^{}]+)\}")
 
 
 def card_color_identity(raw: dict[str, Any]) -> list[str]:
