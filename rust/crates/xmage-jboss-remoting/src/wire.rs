@@ -1886,20 +1886,37 @@ mod tests {
         let descriptor = decoded.graph.class(user_data.class).unwrap();
         assert_eq!(descriptor.serial_version_uid, 1);
 
-        let field = |name: &str| -> &FieldValue {
-            let index = descriptor.fields.iter().position(|value| value.name == name).unwrap();
-            &user_data.fields[index]
+        let field_index = |name: &str| -> usize {
+            descriptor.fields.iter().position(|value| value.name == name).unwrap()
         };
-        assert!(matches!(field("groupId"), FieldValue::Primitive(PrimitiveValue::Int(2))));
-        assert!(matches!(field("avatarId"), FieldValue::Primitive(PrimitiveValue::Int(0))));
-        assert!(matches!(field("confirmEmptyManaPool"), FieldValue::Primitive(PrimitiveValue::Boolean(true))));
-        assert!(matches!(field("manaPoolAutomatic"), FieldValue::Primitive(PrimitiveValue::Boolean(true))));
-        assert!(matches!(field("autoOrderTrigger"), FieldValue::Primitive(PrimitiveValue::Boolean(true))));
-        assert!(matches!(field("userIdStr"), FieldValue::Reference(Some(node))
-            if matches!(decoded.graph.node(*node), Some(ValueNode::String(value))
-                if value.try_to_string().as_deref() == Some(""))));
+        assert!(matches!(
+            user_data.fields[field_index("groupId")],
+            FieldValue::Primitive(PrimitiveValue::Int(2))
+        ));
+        assert!(matches!(
+            user_data.fields[field_index("avatarId")],
+            FieldValue::Primitive(PrimitiveValue::Int(0))
+        ));
+        assert!(matches!(
+            user_data.fields[field_index("confirmEmptyManaPool")],
+            FieldValue::Primitive(PrimitiveValue::Boolean(true))
+        ));
+        assert!(matches!(
+            user_data.fields[field_index("manaPoolAutomatic")],
+            FieldValue::Primitive(PrimitiveValue::Boolean(true))
+        ));
+        assert!(matches!(
+            user_data.fields[field_index("autoOrderTrigger")],
+            FieldValue::Primitive(PrimitiveValue::Boolean(true))
+        ));
+        assert!(matches!(
+            &user_data.fields[field_index("userIdStr")],
+            FieldValue::Reference(Some(node))
+                if matches!(decoded.graph.node(*node), Some(ValueNode::String(value))
+                    if value.try_to_string().as_deref() == Some(""))
+        ));
 
-        let skip_node = match field("userSkipPrioritySteps") {
+        let skip_node = match &user_data.fields[field_index("userSkipPrioritySteps")] {
             FieldValue::Reference(Some(node)) => *node,
             _ => panic!("UserData.userSkipPrioritySteps should be a reference"),
         };
