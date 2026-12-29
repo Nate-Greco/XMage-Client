@@ -985,10 +985,13 @@ final class CardSearchFilterTests: XCTestCase {
             )
         )
         XCTAssertTrue(
-            CommanderZoneRules.belongsInCommanderZone(isCommander: true)
+            CommanderZoneRules.belongsInCommanderZone(isSideboard: false, isCommander: true)
         )
         XCTAssertFalse(
-            CommanderZoneRules.belongsInCommanderZone(isCommander: false)
+            CommanderZoneRules.belongsInCommanderZone(isSideboard: false, isCommander: false)
+        )
+        XCTAssertFalse(
+            CommanderZoneRules.belongsInCommanderZone(isSideboard: true, isCommander: true)
         )
     }
 
