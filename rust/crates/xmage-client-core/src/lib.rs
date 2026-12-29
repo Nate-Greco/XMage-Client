@@ -5,6 +5,7 @@
 //! class names.
 
 pub mod callback;
+pub mod callback_decode;
 pub mod callback_order;
 pub mod session;
 
