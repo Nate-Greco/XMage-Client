@@ -107,3 +107,14 @@ schemas for a different XMage release or a changed callback catalog.
 - Every parser and decompressor has explicit resource limits.
 - Callback delivery is ordered by XMage's per-session message ID, with bounded
   gap handling and no silent loss of prompts or table transitions.
+
+
+### Callback-first session startup
+
+`login_user_with_callback_transport` registers the Bisocket callback listener
+and opens the callback socket before running `connectUser`,
+`getServerState`/version validation, and `connectSetUserData`. It requires the
+callback session ID to match the XMage player session ID and adopts that
+Remoting session ID for login RPCs. Failed login attempts clean up the listener
+and local sockets and restore the prior RPC session ID. Lease timer scheduling
+remains application-owned.
