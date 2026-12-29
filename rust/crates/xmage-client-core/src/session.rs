@@ -30,8 +30,8 @@ pub enum RpcError {
     ServerClosed,
     InvalidServerState,
     VersionMismatch {
-        expected: ClientMageVersion,
-        actual: ClientMageVersion,
+        expected: Box<ClientMageVersion>,
+        actual: Box<ClientMageVersion>,
     },
     SessionIdMismatch {
         expected: String,
@@ -630,8 +630,8 @@ impl MageServerRpcSession {
         let (response, state) = self.get_server_state()?;
         if !client_version.is_compatible_with(&state.version) {
             return Err(RpcError::VersionMismatch {
-                expected: client_version.clone(),
-                actual: state.version.clone(),
+                expected: Box::new(client_version.clone()),
+                actual: Box::new(state.version.clone()),
             });
         }
         Ok((response, state))
