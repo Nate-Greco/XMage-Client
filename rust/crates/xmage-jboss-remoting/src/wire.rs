@@ -27,12 +27,31 @@ const STRING_ARRAY: &str = "[Ljava.lang.String;";
 pub enum WireError {
     UnknownClass(String),
     Graph(GraphError),
-    InvalidArgumentCount { expected: usize, actual: usize },
-    ArgumentTypeMismatch { index: usize, expected: String, actual: &'static str },
-    WrongRootType { expected: String, actual: String },
-    MissingField { class: String, field: String },
-    WrongFieldType { class: String, field: String },
-    InvalidArrayElement { class: String, index: usize },
+    InvalidArgumentCount {
+        expected: usize,
+        actual: usize,
+    },
+    ArgumentTypeMismatch {
+        index: usize,
+        expected: String,
+        actual: &'static str,
+    },
+    WrongRootType {
+        expected: String,
+        actual: String,
+    },
+    MissingField {
+        class: String,
+        field: String,
+    },
+    WrongFieldType {
+        class: String,
+        field: String,
+    },
+    InvalidArrayElement {
+        class: String,
+        index: usize,
+    },
     InvalidUtf16,
 }
 
@@ -42,15 +61,28 @@ impl fmt::Display for WireError {
             Self::UnknownClass(name) => write!(f, "class {name} is not in the pinned XMage schema"),
             Self::Graph(error) => write!(f, "invalid Java object graph: {error:?}"),
             Self::InvalidArgumentCount { expected, actual } => {
-                write!(f, "invocation expected {expected} arguments but got {actual}")
+                write!(
+                    f,
+                    "invocation expected {expected} arguments but got {actual}"
+                )
             }
-            Self::ArgumentTypeMismatch { index, expected, actual } => {
+            Self::ArgumentTypeMismatch {
+                index,
+                expected,
+                actual,
+            } => {
                 write!(f, "argument {index} expected {expected}, got {actual}")
             }
-            Self::WrongRootType { expected, actual } => write!(f, "expected {expected}, got {actual}"),
+            Self::WrongRootType { expected, actual } => {
+                write!(f, "expected {expected}, got {actual}")
+            }
             Self::MissingField { class, field } => write!(f, "missing field {class}.{field}"),
-            Self::WrongFieldType { class, field } => write!(f, "unexpected type for {class}.{field}"),
-            Self::InvalidArrayElement { class, index } => write!(f, "invalid element {index} in {class}"),
+            Self::WrongFieldType { class, field } => {
+                write!(f, "unexpected type for {class}.{field}")
+            }
+            Self::InvalidArrayElement { class, index } => {
+                write!(f, "invalid element {index} in {class}")
+            }
             Self::InvalidUtf16 => f.write_str("Java string contains an unpaired UTF-16 surrogate"),
         }
     }
@@ -164,12 +196,16 @@ impl Default for InvocationBuilder {
 
 impl InvocationBuilder {
     pub fn new() -> Self {
-        Self { graph: GraphBuilder::new(), class_ids: HashMap::new() }
+        Self {
+            graph: GraphBuilder::new(),
+            class_ids: HashMap::new(),
+        }
     }
 
     pub fn add_string(&mut self, value: impl Into<String>) -> Result<NodeId, WireError> {
         let node = self.graph.reserve_node()?;
-        self.graph.define_node(node, ValueNode::String(JavaString::from(value.into())))?;
+        self.graph
+            .define_node(node, ValueNode::String(JavaString::from(value.into())))?;
         Ok(node)
     }
 
@@ -178,9 +214,14 @@ impl InvocationBuilder {
             "value".to_owned(),
             FieldValue::Primitive(PrimitiveValue::Int(value)),
         )]);
-        self.add_object("java.lang.Integer", vec![ClassValues {
-            name: "java.lang.Integer".into(), fields, custom_data: vec![],
-        }])
+        self.add_object(
+            "java.lang.Integer",
+            vec![ClassValues {
+                name: "java.lang.Integer".into(),
+                fields,
+                custom_data: vec![],
+            }],
+        )
     }
 
     pub fn add_boolean(&mut self, value: bool) -> Result<NodeId, WireError> {
@@ -188,9 +229,14 @@ impl InvocationBuilder {
             "value".to_owned(),
             FieldValue::Primitive(PrimitiveValue::Boolean(value)),
         )]);
-        self.add_object("java.lang.Boolean", vec![ClassValues {
-            name: "java.lang.Boolean".into(), fields, custom_data: vec![],
-        }])
+        self.add_object(
+            "java.lang.Boolean",
+            vec![ClassValues {
+                name: "java.lang.Boolean".into(),
+                fields,
+                custom_data: vec![],
+            }],
+        )
     }
 
     pub fn add_long(&mut self, value: i64) -> Result<NodeId, WireError> {
@@ -198,19 +244,35 @@ impl InvocationBuilder {
             "value".to_owned(),
             FieldValue::Primitive(PrimitiveValue::Long(value)),
         )]);
-        self.add_object("java.lang.Long", vec![ClassValues {
-            name: "java.lang.Long".into(), fields, custom_data: vec![],
-        }])
+        self.add_object(
+            "java.lang.Long",
+            vec![ClassValues {
+                name: "java.lang.Long".into(),
+                fields,
+                custom_data: vec![],
+            }],
+        )
     }
 
     pub fn add_uuid(&mut self, value: u128) -> Result<NodeId, WireError> {
         let fields = HashMap::from([
-            ("leastSigBits".to_owned(), FieldValue::Primitive(PrimitiveValue::Long(value as u64 as i64))),
-            ("mostSigBits".to_owned(), FieldValue::Primitive(PrimitiveValue::Long((value >> 64) as u64 as i64))),
+            (
+                "leastSigBits".to_owned(),
+                FieldValue::Primitive(PrimitiveValue::Long(value as u64 as i64)),
+            ),
+            (
+                "mostSigBits".to_owned(),
+                FieldValue::Primitive(PrimitiveValue::Long((value >> 64) as u64 as i64)),
+            ),
         ]);
-        self.add_object("java.util.UUID", vec![ClassValues {
-            name: "java.util.UUID".into(), fields, custom_data: vec![],
-        }])
+        self.add_object(
+            "java.util.UUID",
+            vec![ClassValues {
+                name: "java.util.UUID".into(),
+                fields,
+                custom_data: vec![],
+            }],
+        )
     }
 
     fn add_rpc_argument(
@@ -258,10 +320,13 @@ impl InvocationBuilder {
     ) -> Result<NodeId, WireError> {
         let class = self.ensure_class(class_name)?;
         let node = self.graph.reserve_node()?;
-        self.graph.define_node(node, ValueNode::Array {
-            class,
-            elements: ArrayElements::References(elements),
-        })?;
+        self.graph.define_node(
+            node,
+            ValueNode::Array {
+                class,
+                elements: ArrayElements::References(elements),
+            },
+        )?;
         Ok(node)
     }
 
@@ -277,11 +342,20 @@ impl InvocationBuilder {
         let capacity = if entries.is_empty() {
             0usize
         } else {
-            entries.len().saturating_mul(4).div_ceil(3).max(16)
-                .checked_next_power_of_two().unwrap_or(usize::MAX)
+            entries
+                .len()
+                .saturating_mul(4)
+                .div_ceil(3)
+                .max(16)
+                .checked_next_power_of_two()
+                .unwrap_or(usize::MAX)
         };
         let capacity = i32::try_from(capacity).unwrap_or(i32::MAX);
-        let threshold = if capacity == 0 { 0 } else { ((capacity as f32) * 0.75) as i32 };
+        let threshold = if capacity == 0 {
+            0
+        } else {
+            ((capacity as f32) * 0.75) as i32
+        };
 
         let mut block = Vec::with_capacity(8);
         block.extend_from_slice(&capacity.to_be_bytes());
@@ -293,12 +367,23 @@ impl InvocationBuilder {
         }
 
         let fields = HashMap::from([
-            ("loadFactor".to_owned(), FieldValue::Primitive(PrimitiveValue::Float(0.75))),
-            ("threshold".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(threshold))),
+            (
+                "loadFactor".to_owned(),
+                FieldValue::Primitive(PrimitiveValue::Float(0.75)),
+            ),
+            (
+                "threshold".to_owned(),
+                FieldValue::Primitive(PrimitiveValue::Int(threshold)),
+            ),
         ]);
-        self.add_object(HASH_MAP, vec![ClassValues {
-            name: HASH_MAP.into(), fields, custom_data,
-        }])
+        self.add_object(
+            HASH_MAP,
+            vec![ClassValues {
+                name: HASH_MAP.into(),
+                fields,
+                custom_data,
+            }],
+        )
     }
 
     fn add_name_based_invocation(
@@ -324,17 +409,31 @@ impl InvocationBuilder {
 
         let remote_fields = HashMap::from([
             ("methodName".to_owned(), FieldValue::Reference(Some(method))),
-            ("params".to_owned(), FieldValue::Reference(Some(parameter_array))),
+            (
+                "params".to_owned(),
+                FieldValue::Reference(Some(parameter_array)),
+            ),
         ]);
         let name_fields = HashMap::from([(
             "sig".to_owned(),
             FieldValue::Reference(Some(signature_array)),
         )]);
 
-        self.add_object(NAME_BASED_INVOCATION, vec![
-            ClassValues { name: REMOTE_INVOCATION.into(), fields: remote_fields, custom_data: vec![] },
-            ClassValues { name: NAME_BASED_INVOCATION.into(), fields: name_fields, custom_data: vec![] },
-        ])
+        self.add_object(
+            NAME_BASED_INVOCATION,
+            vec![
+                ClassValues {
+                    name: REMOTE_INVOCATION.into(),
+                    fields: remote_fields,
+                    custom_data: vec![],
+                },
+                ClassValues {
+                    name: NAME_BASED_INVOCATION.into(),
+                    fields: name_fields,
+                    custom_data: vec![],
+                },
+            ],
+        )
     }
 
     /// Build a MageServer InvocationRequest. request_metadata normally includes
@@ -355,16 +454,33 @@ impl InvocationBuilder {
 
         let fields = HashMap::from([
             ("arg".to_owned(), FieldValue::Reference(Some(invocation))),
-            ("requestPayload".to_owned(), FieldValue::Reference(Some(request_payload))),
-            ("returnPayload".to_owned(), FieldValue::Reference(Some(return_payload))),
+            (
+                "requestPayload".to_owned(),
+                FieldValue::Reference(Some(request_payload)),
+            ),
+            (
+                "returnPayload".to_owned(),
+                FieldValue::Reference(Some(return_payload)),
+            ),
             ("sessionId".to_owned(), FieldValue::Reference(Some(session))),
-            ("subsystem".to_owned(), FieldValue::Reference(Some(subsystem))),
+            (
+                "subsystem".to_owned(),
+                FieldValue::Reference(Some(subsystem)),
+            ),
         ]);
-        let root = self.add_object(INVOCATION_REQUEST, vec![ClassValues {
-            name: INVOCATION_REQUEST.into(), fields, custom_data: vec![],
-        }])?;
+        let root = self.add_object(
+            INVOCATION_REQUEST,
+            vec![ClassValues {
+                name: INVOCATION_REQUEST.into(),
+                fields,
+                custom_data: vec![],
+            }],
+        )?;
         self.graph.add_root(root)?;
-        Ok(RemotingMessage { graph: self.graph.finish()?, root })
+        Ok(RemotingMessage {
+            graph: self.graph.finish()?,
+            root,
+        })
     }
 
     /// Build an InvocationResponse around an existing result and payload node.
@@ -380,16 +496,27 @@ impl InvocationBuilder {
             None => None,
         };
         let fields = HashMap::from([
-            ("isException".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(is_exception))),
+            (
+                "isException".to_owned(),
+                FieldValue::Primitive(PrimitiveValue::Boolean(is_exception)),
+            ),
             ("payload".to_owned(), FieldValue::Reference(payload)),
             ("result".to_owned(), FieldValue::Reference(result)),
             ("sessionId".to_owned(), FieldValue::Reference(session)),
         ]);
-        let root = self.add_object(INVOCATION_RESPONSE, vec![ClassValues {
-            name: INVOCATION_RESPONSE.into(), fields, custom_data: vec![],
-        }])?;
+        let root = self.add_object(
+            INVOCATION_RESPONSE,
+            vec![ClassValues {
+                name: INVOCATION_RESPONSE.into(),
+                fields,
+                custom_data: vec![],
+            }],
+        )?;
         self.graph.add_root(root)?;
-        Ok(RemotingMessage { graph: self.graph.finish()?, root })
+        Ok(RemotingMessage {
+            graph: self.graph.finish()?,
+            root,
+        })
     }
 
     fn add_object(
@@ -401,7 +528,9 @@ impl InvocationBuilder {
         let mut chain = Vec::new();
         let mut current = Some(leaf_id);
         while let Some(class_id) = current {
-            let descriptor = self.graph.class_descriptor(class_id)
+            let descriptor = self
+                .graph
+                .class_descriptor(class_id)
                 .ok_or(GraphError::ClassNotDefined(class_id))?;
             chain.push(class_id);
             current = descriptor.superclass;
@@ -410,8 +539,11 @@ impl InvocationBuilder {
 
         let mut class_data = Vec::with_capacity(chain.len());
         for class_id in chain {
-            let descriptor = self.graph.class_descriptor(class_id)
-                .ok_or(GraphError::ClassNotDefined(class_id))?.clone();
+            let descriptor = self
+                .graph
+                .class_descriptor(class_id)
+                .ok_or(GraphError::ClassNotDefined(class_id))?
+                .clone();
             let supplied = values.iter().find(|value| value.name == descriptor.name);
             let mut fields = Vec::with_capacity(descriptor.fields.len());
 
@@ -442,7 +574,8 @@ impl InvocationBuilder {
         }
 
         let node = self.graph.reserve_node()?;
-        self.graph.define_node(node, ValueNode::Object { class_data })?;
+        self.graph
+            .define_node(node, ValueNode::Object { class_data })?;
         Ok(node)
     }
 
@@ -461,21 +594,28 @@ impl InvocationBuilder {
             Some(parent) => Some(self.ensure_class(parent)?),
             None => None,
         };
-        let fields = schema.fields.iter().map(|field| ClassField {
-            name: field.name.to_owned(),
-            type_code: field.type_code,
-            signature: field.signature.map(str::to_owned),
-        }).collect();
+        let fields = schema
+            .fields
+            .iter()
+            .map(|field| ClassField {
+                name: field.name.to_owned(),
+                type_code: field.type_code,
+                signature: field.signature.map(str::to_owned),
+            })
+            .collect();
 
-        self.graph.define_class(class_id, ClassDescriptor {
-            name: schema.name.to_owned(),
-            serial_version_uid: schema.serial_version_uid,
-            flags: schema.flags,
-            fields,
-            proxy_interfaces: vec![],
-            annotations: vec![],
-            superclass,
-        })?;
+        self.graph.define_class(
+            class_id,
+            ClassDescriptor {
+                name: schema.name.to_owned(),
+                serial_version_uid: schema.serial_version_uid,
+                flags: schema.flags,
+                fields,
+                proxy_interfaces: vec![],
+                annotations: vec![],
+                superclass,
+            },
+        )?;
         Ok(class_id)
     }
 }
@@ -505,7 +645,8 @@ fn class_data_for<'a>(
             actual: format!("{:?}", graph.node(root)),
         });
     };
-    let name = class_data.last()
+    let name = class_data
+        .last()
         .and_then(|data| graph.class(data.class))
         .map(|descriptor| descriptor.name.clone())
         .ok_or_else(|| WireError::WrongRootType {
@@ -522,18 +663,32 @@ fn field_value<'a>(
     field_name: &str,
 ) -> Result<&'a FieldValue, WireError> {
     for class_data in data {
-        let Some(descriptor) = graph.class(class_data.class) else { continue };
-        if descriptor.name != class_name { continue; }
-        let index = descriptor.fields.iter()
+        let Some(descriptor) = graph.class(class_data.class) else {
+            continue;
+        };
+        if descriptor.name != class_name {
+            continue;
+        }
+        let index = descriptor
+            .fields
+            .iter()
             .position(|field| field.name == field_name)
             .ok_or_else(|| WireError::MissingField {
-                class: class_name.into(), field: field_name.into(),
+                class: class_name.into(),
+                field: field_name.into(),
             })?;
-        return class_data.fields.get(index).ok_or_else(|| WireError::WrongFieldType {
-            class: class_name.into(), field: field_name.into(),
-        });
+        return class_data
+            .fields
+            .get(index)
+            .ok_or_else(|| WireError::WrongFieldType {
+                class: class_name.into(),
+                field: field_name.into(),
+            });
     }
-    Err(WireError::MissingField { class: class_name.into(), field: field_name.into() })
+    Err(WireError::MissingField {
+        class: class_name.into(),
+        field: field_name.into(),
+    })
 }
 
 fn reference_field(
@@ -545,7 +700,8 @@ fn reference_field(
     match field_value(graph, data, class_name, field_name)? {
         FieldValue::Reference(value) => Ok(*value),
         FieldValue::Primitive(_) => Err(WireError::WrongFieldType {
-            class: class_name.into(), field: field_name.into(),
+            class: class_name.into(),
+            field: field_name.into(),
         }),
     }
 }
@@ -553,9 +709,13 @@ fn reference_field(
 fn string_node(graph: &ObjectGraph, node: Option<NodeId>) -> Result<Option<String>, WireError> {
     let Some(node) = node else { return Ok(None) };
     match graph.node(node) {
-        Some(ValueNode::String(value)) => value.try_to_string().map(Some).ok_or(WireError::InvalidUtf16),
+        Some(ValueNode::String(value)) => value
+            .try_to_string()
+            .map(Some)
+            .ok_or(WireError::InvalidUtf16),
         _ => Err(WireError::WrongFieldType {
-            class: "java.lang.String".into(), field: "value".into(),
+            class: "java.lang.String".into(),
+            field: "value".into(),
         }),
     }
 }
@@ -568,26 +728,50 @@ fn bool_field(
 ) -> Result<bool, WireError> {
     match field_value(graph, data, class_name, field_name)? {
         FieldValue::Primitive(PrimitiveValue::Boolean(value)) => Ok(*value),
-        _ => Err(WireError::WrongFieldType { class: class_name.into(), field: field_name.into() }),
+        _ => Err(WireError::WrongFieldType {
+            class: class_name.into(),
+            field: field_name.into(),
+        }),
     }
 }
 
-fn reference_array(graph: &ObjectGraph, node: Option<NodeId>) -> Result<Vec<Option<NodeId>>, WireError> {
+fn reference_array(
+    graph: &ObjectGraph,
+    node: Option<NodeId>,
+) -> Result<Vec<Option<NodeId>>, WireError> {
     let Some(node) = node else { return Ok(vec![]) };
     match graph.node(node) {
-        Some(ValueNode::Array { elements: ArrayElements::References(elements), .. }) => Ok(elements.clone()),
-        _ => Err(WireError::WrongFieldType { class: "Java array".into(), field: "elements".into() }),
+        Some(ValueNode::Array {
+            elements: ArrayElements::References(elements),
+            ..
+        }) => Ok(elements.clone()),
+        _ => Err(WireError::WrongFieldType {
+            class: "Java array".into(),
+            field: "elements".into(),
+        }),
     }
 }
 
-pub fn decode_invocation_request(graph: &ObjectGraph, root: NodeId) -> Result<InvocationRequestView, WireError> {
+pub fn decode_invocation_request(
+    graph: &ObjectGraph,
+    root: NodeId,
+) -> Result<InvocationRequestView, WireError> {
     let (data, name) = class_data_for(graph, root)?;
     if name != INVOCATION_REQUEST {
-        return Err(WireError::WrongRootType { expected: INVOCATION_REQUEST.into(), actual: name });
+        return Err(WireError::WrongRootType {
+            expected: INVOCATION_REQUEST.into(),
+            actual: name,
+        });
     }
     Ok(InvocationRequestView {
-        session_id: string_node(graph, reference_field(graph, data, INVOCATION_REQUEST, "sessionId")?)?,
-        subsystem: string_node(graph, reference_field(graph, data, INVOCATION_REQUEST, "subsystem")?)?,
+        session_id: string_node(
+            graph,
+            reference_field(graph, data, INVOCATION_REQUEST, "sessionId")?,
+        )?,
+        subsystem: string_node(
+            graph,
+            reference_field(graph, data, INVOCATION_REQUEST, "subsystem")?,
+        )?,
         argument: reference_field(graph, data, INVOCATION_REQUEST, "arg")?,
         locator: reference_field(graph, data, INVOCATION_REQUEST, "locator")?,
         request_payload: reference_field(graph, data, INVOCATION_REQUEST, "requestPayload")?,
@@ -595,44 +779,71 @@ pub fn decode_invocation_request(graph: &ObjectGraph, root: NodeId) -> Result<In
     })
 }
 
-pub fn decode_invocation_response(graph: &ObjectGraph, root: NodeId) -> Result<InvocationResponseView, WireError> {
+pub fn decode_invocation_response(
+    graph: &ObjectGraph,
+    root: NodeId,
+) -> Result<InvocationResponseView, WireError> {
     let (data, name) = class_data_for(graph, root)?;
     if name != INVOCATION_RESPONSE {
-        return Err(WireError::WrongRootType { expected: INVOCATION_RESPONSE.into(), actual: name });
+        return Err(WireError::WrongRootType {
+            expected: INVOCATION_RESPONSE.into(),
+            actual: name,
+        });
     }
     Ok(InvocationResponseView {
-        session_id: string_node(graph, reference_field(graph, data, INVOCATION_RESPONSE, "sessionId")?)?,
+        session_id: string_node(
+            graph,
+            reference_field(graph, data, INVOCATION_RESPONSE, "sessionId")?,
+        )?,
         is_exception: bool_field(graph, data, INVOCATION_RESPONSE, "isException")?,
         result: reference_field(graph, data, INVOCATION_RESPONSE, "result")?,
         payload: reference_field(graph, data, INVOCATION_RESPONSE, "payload")?,
     })
 }
 
-pub fn decode_name_based_invocation(graph: &ObjectGraph, root: NodeId) -> Result<NameBasedInvocationView, WireError> {
+pub fn decode_name_based_invocation(
+    graph: &ObjectGraph,
+    root: NodeId,
+) -> Result<NameBasedInvocationView, WireError> {
     let (data, name) = class_data_for(graph, root)?;
     if name != NAME_BASED_INVOCATION {
-        return Err(WireError::WrongRootType { expected: NAME_BASED_INVOCATION.into(), actual: name });
+        return Err(WireError::WrongRootType {
+            expected: NAME_BASED_INVOCATION.into(),
+            actual: name,
+        });
     }
 
     let method_name = string_node(
-        graph, reference_field(graph, data, REMOTE_INVOCATION, "methodName")?,
-    )?.ok_or_else(|| WireError::MissingField {
-        class: REMOTE_INVOCATION.into(), field: "methodName".into(),
+        graph,
+        reference_field(graph, data, REMOTE_INVOCATION, "methodName")?,
+    )?
+    .ok_or_else(|| WireError::MissingField {
+        class: REMOTE_INVOCATION.into(),
+        field: "methodName".into(),
     })?;
     let parameters = reference_array(
-        graph, reference_field(graph, data, REMOTE_INVOCATION, "params")?,
+        graph,
+        reference_field(graph, data, REMOTE_INVOCATION, "params")?,
     )?;
     let signature_refs = reference_array(
-        graph, reference_field(graph, data, NAME_BASED_INVOCATION, "sig")?,
+        graph,
+        reference_field(graph, data, NAME_BASED_INVOCATION, "sig")?,
     )?;
 
     let mut signature = Vec::with_capacity(signature_refs.len());
     for (index, node) in signature_refs.into_iter().enumerate() {
-        signature.push(string_node(graph, node)?.ok_or(WireError::InvalidArrayElement {
-            class: STRING_ARRAY.into(), index,
-        })?);
+        signature.push(
+            string_node(graph, node)?.ok_or(WireError::InvalidArrayElement {
+                class: STRING_ARRAY.into(),
+                index,
+            })?,
+        );
     }
-    Ok(NameBasedInvocationView { method_name, parameters, signature })
+    Ok(NameBasedInvocationView {
+        method_name,
+        parameters,
+        signature,
+    })
 }
 
 #[cfg(test)]
@@ -646,32 +857,40 @@ mod tests {
             RpcArgument::String("session-token".into()),
         ];
         let signature = vec!["java.lang.String".to_owned(), "java.lang.String".to_owned()];
-        let message = InvocationBuilder::new().build_mage_server_call(
-            "ping",
-            &parameters,
-            &signature,
-            "transporter-session",
-            &[
-                ("writeTimeout".into(), "10000".into()),
-                ("generalizeSocketException".into(), "true".into()),
-            ],
-        ).unwrap();
+        let message = InvocationBuilder::new()
+            .build_mage_server_call(
+                "ping",
+                &parameters,
+                &signature,
+                "transporter-session",
+                &[
+                    ("writeTimeout".into(), "10000".into()),
+                    ("generalizeSocketException".into(), "true".into()),
+                ],
+            )
+            .unwrap();
 
         let bytes = message.encode(DecodeLimits::default()).unwrap();
         let decoded = xmage_java_ser::decode_stream(&bytes, DecodeLimits::default()).unwrap();
         let request = decode_invocation_request(&decoded.graph, decoded.graph.roots()[0]).unwrap();
 
         assert_eq!(request.session_id.as_deref(), Some("transporter-session"));
-        assert_eq!(request.subsystem.as_deref(), Some("MAGE.INTERFACES.MAGESERVER"));
+        assert_eq!(
+            request.subsystem.as_deref(),
+            Some("MAGE.INTERFACES.MAGESERVER")
+        );
         assert!(request.locator.is_none());
 
-        let invocation = decode_name_based_invocation(&decoded.graph, request.argument.unwrap()).unwrap();
+        let invocation =
+            decode_name_based_invocation(&decoded.graph, request.argument.unwrap()).unwrap();
         assert_eq!(invocation.method_name, "ping");
         assert_eq!(invocation.signature, signature);
         assert_eq!(invocation.parameters.len(), 2);
         assert!(invocation.parameters.iter().all(Option::is_some));
 
-        let Some(ValueNode::Object { class_data }) = decoded.graph.node(request.request_payload.unwrap()) else {
+        let Some(ValueNode::Object { class_data }) =
+            decoded.graph.node(request.request_payload.unwrap())
+        else {
             panic!("requestPayload should be a HashMap");
         };
         assert_eq!(class_data.last().unwrap().custom_data.len(), 5);
@@ -680,39 +899,65 @@ mod tests {
     #[test]
     fn boxes_primitive_rpc_parameters_as_java_wrapper_objects() {
         let signature = vec!["boolean".into(), "int".into(), "long".into()];
-        let message = InvocationBuilder::new().build_mage_server_call(
-            "test",
-            &[RpcArgument::Boolean(true), RpcArgument::Integer(7), RpcArgument::Long(9)],
-            &signature,
-            "session",
-            &[],
-        ).unwrap();
+        let message = InvocationBuilder::new()
+            .build_mage_server_call(
+                "test",
+                &[
+                    RpcArgument::Boolean(true),
+                    RpcArgument::Integer(7),
+                    RpcArgument::Long(9),
+                ],
+                &signature,
+                "session",
+                &[],
+            )
+            .unwrap();
         let bytes = message.encode(DecodeLimits::default()).unwrap();
         let decoded = xmage_java_ser::decode_stream(&bytes, DecodeLimits::default()).unwrap();
         let request = decode_invocation_request(&decoded.graph, decoded.graph.roots()[0]).unwrap();
-        let invocation = decode_name_based_invocation(&decoded.graph, request.argument.unwrap()).unwrap();
-        let names: Vec<_> = invocation.parameters.into_iter().flatten().map(|node| {
-            let ValueNode::Object { class_data } = decoded.graph.node(node).unwrap() else {
-                panic!("primitive argument should be a wrapper object");
-            };
-            decoded.graph.class(class_data.last().unwrap().class).unwrap().name.clone()
-        }).collect();
-        assert_eq!(names, ["java.lang.Boolean", "java.lang.Integer", "java.lang.Long"]);
+        let invocation =
+            decode_name_based_invocation(&decoded.graph, request.argument.unwrap()).unwrap();
+        let names: Vec<_> = invocation
+            .parameters
+            .into_iter()
+            .flatten()
+            .map(|node| {
+                let ValueNode::Object { class_data } = decoded.graph.node(node).unwrap() else {
+                    panic!("primitive argument should be a wrapper object");
+                };
+                decoded
+                    .graph
+                    .class(class_data.last().unwrap().class)
+                    .unwrap()
+                    .name
+                    .clone()
+            })
+            .collect();
+        assert_eq!(
+            names,
+            ["java.lang.Boolean", "java.lang.Integer", "java.lang.Long"]
+        );
     }
 
     #[test]
     fn rejects_argument_count_and_type_mismatches() {
         assert!(matches!(
             InvocationBuilder::new().build_mage_server_call(
-                "ping", &[RpcArgument::String("a".into())],
-                &["java.lang.String".into(), "java.lang.String".into()], "session", &[],
+                "ping",
+                &[RpcArgument::String("a".into())],
+                &["java.lang.String".into(), "java.lang.String".into()],
+                "session",
+                &[],
             ),
             Err(WireError::InvalidArgumentCount { .. })
         ));
         assert!(matches!(
             InvocationBuilder::new().build_mage_server_call(
-                "ping", &[RpcArgument::Integer(3)],
-                &["java.lang.String".into()], "session", &[],
+                "ping",
+                &[RpcArgument::Integer(3)],
+                &["java.lang.String".into()],
+                "session",
+                &[],
             ),
             Err(WireError::ArgumentTypeMismatch { .. })
         ));

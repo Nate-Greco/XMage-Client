@@ -18,13 +18,13 @@ pub mod wire;
 
 pub use bisocket::{BisocketCommand, BisocketControl, BisocketError, CallbackSocket, action_frame};
 pub use connection::{ConnectionError, RemotingConnection};
-pub use wire::{
-    InvocationBuilder, InvocationRequestView, InvocationResponseView, NameBasedInvocationView,
-    RemotingMessage, RpcArgument, WireError, decode_invocation_request,
-    decode_invocation_response, decode_name_based_invocation,
-};
 pub use frame::{
     CallbackRecord, DecodedFrame, FrameError, LEGACY_VERSIONS, REMOTING_CLOSING,
     REMOTING_VERSION_2_2, RemotingRecord, closing_block, decode_next_callback_record,
     decode_next_remoting_record, decode_remoting_stream, message_prefix,
+};
+pub use wire::{
+    InvocationBuilder, InvocationRequestView, InvocationResponseView, NameBasedInvocationView,
+    RemotingMessage, RpcArgument, WireError, decode_invocation_request, decode_invocation_response,
+    decode_name_based_invocation,
 };
