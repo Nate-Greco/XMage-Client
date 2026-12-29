@@ -55,9 +55,9 @@ actor CardDatabase {
         try execute("PRAGMA mmap_size = 268435456")
 
         let schemaVersion = try scalarInt("PRAGMA user_version")
-        guard schemaVersion == 2 else {
+        guard schemaVersion == 3 else {
             throw Self.makeError(
-                "The bundled card database uses schema version \(schemaVersion), but version 2 is required. Rebuild the app to regenerate cards.sqlite."
+                "The bundled card database uses schema version \(schemaVersion), but version 3 is required. Rebuild the app to regenerate cards.sqlite."
             )
         }
     }
