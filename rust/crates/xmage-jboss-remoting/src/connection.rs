@@ -8,7 +8,7 @@ use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream};
 use std::time::Duration;
 
-use bytes::{Buf, BytesMut};
+use bytes::{Buf, Bytes, BytesMut};
 use xmage_java_ser::{DecodeLimits, JavaSerError, ObjectGraph, StreamItem, encode_stream};
 
 use crate::frame::{
@@ -229,9 +229,12 @@ impl RemotingConnection {
     /// Read one callback-channel record together with the exact bytes consumed
     /// from the persistent Java object stream. The raw bytes exclude the stream
     /// header (exchanged once during handshake) and any later coalesced records.
-    pub fn receive_callback_record_with_raw(
+    /// Read one callback record and retain its exact bytes without copying.
+    /// Bytes::freeze shares the input allocation; split_to advances the buffer
+    /// while preserving any coalesced records for the next receive call.
+    pub fn receive_callback_record_with_raw_bytes(
         &mut self,
-    ) -> Result<(CallbackRecord, Vec<u8>), ConnectionError> {
+    ) -> Result<(CallbackRecord, Bytes), ConnectionError> {
         loop {
             if !self.input.is_empty() {
                 match decode_next_callback_record(&self.input, self.limits) {
@@ -241,8 +244,7 @@ impl RemotingConnection {
                             | CallbackRecord::Closing { bytes_consumed } => *bytes_consumed,
                             CallbackRecord::Message { decoded, .. } => decoded.bytes_consumed,
                         };
-                        let raw = self.input[..consumed].to_vec();
-                        self.input.advance(consumed);
+                        let raw = self.input.split_to(consumed).freeze();
                         return Ok((record, raw));
                     }
                     Err(FrameError::Serialization(JavaSerError::UnexpectedEof)) => {}
@@ -265,6 +267,15 @@ impl RemotingConnection {
             }
             self.input.extend_from_slice(&chunk[..read]);
         }
+    }
+
+    /// Allocation-based compatibility wrapper. Internal callback dispatch uses
+    /// receive_callback_record_with_raw_bytes to keep the hot path zero-copy.
+    pub fn receive_callback_record_with_raw(
+        &mut self,
+    ) -> Result<(CallbackRecord, Vec<u8>), ConnectionError> {
+        self.receive_callback_record_with_raw_bytes()
+            .map(|(record, raw)| (record, raw.to_vec()))
     }
 
     /// Read one callback-channel record, discarding its raw bytes. Prefer
