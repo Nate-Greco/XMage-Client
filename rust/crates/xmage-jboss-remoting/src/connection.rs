@@ -235,6 +235,29 @@ impl RemotingConnection {
     pub fn receive_callback_record_with_raw_bytes(
         &mut self,
     ) -> Result<(CallbackRecord, Bytes), ConnectionError> {
+        self.read_callback_record(false)?.ok_or(ConnectionError::Closed)
+    }
+
+    /// Try to read one callback record without blocking. Partial records remain
+    /// buffered and are completed by a later call. The socket is returned to
+    /// blocking mode before this method returns.
+    pub fn try_receive_callback_record_with_raw_bytes(
+        &mut self,
+    ) -> Result<Option<(CallbackRecord, Bytes)>, ConnectionError> {
+        self.stream.set_nonblocking(true)?;
+        let result = self.read_callback_record(true);
+        let restore = self.stream.set_nonblocking(false);
+        match (result, restore) {
+            (Err(error), _) => Err(error),
+            (Ok(_), Err(error)) => Err(ConnectionError::Io(error)),
+            (Ok(value), Ok(())) => Ok(value),
+        }
+    }
+
+    fn read_callback_record(
+        &mut self,
+        nonblocking: bool,
+    ) -> Result<Option<(CallbackRecord, Bytes)>, ConnectionError> {
         loop {
             if !self.input.is_empty() {
                 match decode_next_callback_record(&self.input, self.limits) {
@@ -255,7 +278,7 @@ impl RemotingConnection {
                         } else {
                             self.input.split_to(consumed).freeze()
                         };
-                        return Ok((record, raw));
+                        return Ok(Some((record, raw)));
                     }
                     Err(FrameError::Serialization(JavaSerError::UnexpectedEof)) => {}
                     Err(error) => return Err(ConnectionError::Frame(error)),
@@ -263,10 +286,15 @@ impl RemotingConnection {
             }
 
             let mut chunk = [0u8; READ_CHUNK_SIZE];
-            let read = self.stream.read(&mut chunk)?;
-            if read == 0 {
-                return Err(ConnectionError::Closed);
-            }
+            let read = match self.stream.read(&mut chunk) {
+                Ok(0) => return Err(ConnectionError::Closed),
+                Ok(read) => read,
+                Err(error) if nonblocking && error.kind() == io::ErrorKind::WouldBlock => {
+                    return Ok(None);
+                }
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(ConnectionError::from(error)),
+            };
 
             let new_len = self.input.len().saturating_add(read);
             if new_len > self.max_buffered_bytes {
