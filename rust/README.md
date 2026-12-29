@@ -32,10 +32,11 @@ TC_EXCEPTION and legacy non-block Externalizable) remain explicit gaps.
 
 The JBoss crate currently implements a tested record codec, not a full Bisocket
 session: socket pools, control/callback sockets, lease pings and reconnect remain
-outstanding. The pinned schema extractor and Rust-side schema validator are in place, but the
-actual schema has not yet been generated from the 1.4.64-V1 server jars. Typed
-game/prompt models, the full Bisocket session, Swift FFI and live-server
-interoperability remain outstanding.
+outstanding. The pinned 1.4.64-V1 schema has been extracted and validated: 161 serializable
+classes, 70 MageServer methods, 43 callback entries, and zero extraction errors.
+The Rust schema code generator emits static descriptor tables and CI compiles
+those tables as a standalone library. Typed game/prompt models, the full
+Bisocket session, Swift FFI and live-server interoperability remain outstanding.
 
 ## Upstream pin
 
