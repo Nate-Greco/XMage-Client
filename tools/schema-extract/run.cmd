@@ -7,9 +7,9 @@ if "%LIB_DIR%"=="" (
   exit /b 2
 )
 set "OUTPUT=%~2"
-if "%OUTPUT%"=="" set "OUTPUT=%HERE%..\\..\\schema\\xmage-wire.json"
+if "%OUTPUT%"=="" set "OUTPUT=%HERE%..\..\schema\xmage-wire.json"
 if "%MVN%"=="" set "MVN=mvn"
 set "JAVA=java"
-if not "%JAVA_HOME%"=="" set "JAVA=%JAVA_HOME%\\bin\\java"
+if not "%JAVA_HOME%"=="" set "JAVA=%JAVA_HOME%\bin\java"
 call "%MVN%" -q -B -f "%HERE%pom.xml" package || exit /b 1
-"%JAVA%" -jar "%HERE%target\\xmage-schema-extract.jar" "%LIB_DIR%" "%OUTPUT%"
+"%JAVA%" -jar "%HERE%target\xmage-schema-extract.jar" "%LIB_DIR%" "%OUTPUT%"
