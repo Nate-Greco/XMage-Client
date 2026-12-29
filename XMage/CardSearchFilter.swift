@@ -124,8 +124,29 @@ struct CommanderDeckCard: Equatable {
     let typeLine: String
     let rulesText: String
     let colorIdentity: Set<String>?
+    let hasPowerToughness: Bool
     let isCommander: Bool
     let isSideboard: Bool
+
+    init(
+        name: String,
+        quantity: Int,
+        typeLine: String,
+        rulesText: String,
+        colorIdentity: Set<String>?,
+        hasPowerToughness: Bool = false,
+        isCommander: Bool,
+        isSideboard: Bool
+    ) {
+        self.name = name
+        self.quantity = quantity
+        self.typeLine = typeLine
+        self.rulesText = rulesText
+        self.colorIdentity = colorIdentity
+        self.hasPowerToughness = hasPowerToughness
+        self.isCommander = isCommander
+        self.isSideboard = isSideboard
+    }
 }
 
 struct CommanderDeckValidationResult: Equatable {
@@ -155,7 +176,29 @@ enum CommanderDeckValidator {
             issues.append("Commander decks cannot contain a sideboard.")
         }
 
-        let commanders = cards.filter { $0.isCommander && $0.quantity > 0 }
+        let commanderEntries = cards.filter { $0.isCommander && $0.quantity > 0 }
+        let groupedCommanders = Dictionary(
+            grouping: commanderEntries,
+            by: { $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        )
+        let commanders = groupedCommanders.values.compactMap { entries -> CommanderDeckCard? in
+            guard let first = entries.first else {
+                return nil
+            }
+
+            return CommanderDeckCard(
+                name: first.name,
+                quantity: entries.reduce(0) { $0 + $1.quantity },
+                typeLine: first.typeLine,
+                rulesText: first.rulesText,
+                colorIdentity: first.colorIdentity,
+                hasPowerToughness: first.hasPowerToughness,
+                isCommander: true,
+                isSideboard: entries.contains(where: \.isSideboard)
+            )
+        }.sorted {
+            $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+        }
 
         if commanders.isEmpty {
             issues.append("Select at least one commander.")
@@ -232,7 +275,13 @@ enum CommanderDeckValidator {
             }
 
             if colorIdentityVerified {
-                for card in mainDeck where !card.isCommander {
+                let commanderNames = Set(commanders.map {
+                    $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                })
+
+                for card in mainDeck where !commanderNames.contains(
+                    card.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                ) {
                     guard let identity = card.colorIdentity else {
                         colorIdentityVerified = false
                         issues.append(
@@ -242,7 +291,10 @@ enum CommanderDeckValidator {
                     }
 
                     let cardIdentity = normalizedIdentity(identity)
-                    let incompatibleColors = cardIdentity.subtracting(commanderIdentity)
+                    let basicLandColors = basicLandTypeColors(card.typeLine)
+                    let incompatibleColors = cardIdentity
+                        .union(basicLandColors)
+                        .subtracting(commanderIdentity)
 
                     if !incompatibleColors.isEmpty {
                         let colors = incompatibleColors.sorted().joined(separator: ", ")
@@ -278,6 +330,35 @@ enum CommanderDeckValidator {
         return normalized.contains("basic") && normalized.contains("land")
     }
 
+    private static func basicLandTypeColors(_ typeLine: String) -> Set<String> {
+        let typeLineParts = typeLine.components(separatedBy: "—")
+        guard typeLineParts.first?.localizedCaseInsensitiveContains("land") == true,
+              typeLineParts.count > 1 else {
+            return []
+        }
+
+        let landSubtypes = typeLineParts.dropFirst().joined(separator: " ").lowercased()
+        var colors: Set<String> = []
+
+        if landSubtypes.range(of: "\\bplains\\b", options: .regularExpression) != nil {
+            colors.insert("W")
+        }
+        if landSubtypes.range(of: "\\bisland\\b", options: .regularExpression) != nil {
+            colors.insert("U")
+        }
+        if landSubtypes.range(of: "\\bswamp\\b", options: .regularExpression) != nil {
+            colors.insert("B")
+        }
+        if landSubtypes.range(of: "\\bmountain\\b", options: .regularExpression) != nil {
+            colors.insert("R")
+        }
+        if landSubtypes.range(of: "\\bforest\\b", options: .regularExpression) != nil {
+            colors.insert("G")
+        }
+
+        return colors
+    }
+
     private static func allowsAnyNumberOfCopies(_ rulesText: String) -> Bool {
         rulesText.localizedCaseInsensitiveContains(
             "a deck can have any number of cards named"
@@ -285,7 +366,13 @@ enum CommanderDeckValidator {
     }
 
     private static func canBeSingleCommander(_ card: CommanderDeckCard) -> Bool {
-        card.typeLine.localizedCaseInsensitiveContains("legendary creature")
+        let isLegendary = card.typeLine.localizedCaseInsensitiveContains("legendary")
+        let canLeadAsCreature = card.typeLine.localizedCaseInsensitiveContains("creature")
+        let canLeadAsVehicle = card.typeLine.localizedCaseInsensitiveContains("vehicle")
+        let canLeadAsSpacecraft = card.typeLine.localizedCaseInsensitiveContains("spacecraft")
+            && card.hasPowerToughness
+
+        return (isLegendary && (canLeadAsCreature || canLeadAsVehicle || canLeadAsSpacecraft))
             || card.rulesText.localizedCaseInsensitiveContains("can be your commander")
     }
 
@@ -302,7 +389,16 @@ enum CommanderDeckValidator {
     }
 
     private static func isDoctor(_ card: CommanderDeckCard) -> Bool {
-        card.typeLine.localizedCaseInsensitiveContains("doctor")
+        let parts = card.typeLine.components(separatedBy: "—")
+        guard parts.first?.localizedCaseInsensitiveContains("legendary creature") == true,
+              parts.count > 1 else {
+            return false
+        }
+
+        let creatureSubtypes = Set(
+            parts[1].lowercased().split(whereSeparator: \.isWhitespace)
+        )
+        return creatureSubtypes == Set(["time", "lord", "doctor"])
     }
 
     private static func hasChooseABackground(_ card: CommanderDeckCard) -> Bool {
