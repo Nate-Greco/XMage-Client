@@ -32,7 +32,12 @@ that knows Swift's FFI representation is the future `xmage-ffi` crate.
 
 ### Java serialization
 
-`xmage-java-ser` owns Java Object Serialization v5, not XMage DTO semantics.
+`xmage-java-ser` owns Java Object Serialization v5, not XMage DTO semantics. The
+initial bounded reader parses stream headers, strings, class and proxy descriptors,
+objects, arrays, enums, references, block data, resets, serializable field data and
+write-method annotations. It is not yet a complete Java codec: stream-level
+exceptions, legacy non-block externalizable classes, writer parity and full
+golden-fixture coverage remain open.
 The reader and writer must preserve class descriptors, serial UIDs, class
 hierarchies, field signatures, primitive values, object/array identity,
 back-references, cycles, custom-write block data, enums, reset markers, modified

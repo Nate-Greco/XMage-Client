@@ -11,7 +11,7 @@ typed callbacks and game-state events. Swift owns presentation and user input.
 | Crate | Responsibility |
 |---|---|
 | `xmage-protocol` | Version-pinned callback catalog, Java DTO schema and protocol constants |
-| `xmage-java-ser` | Lossless Java object graph model and bounded decode budgets; byte codec in progress |
+| `xmage-java-ser` | Arena object graph, bounded Java Serialization v5 reader for core objects, arrays, handles and annotations |
 | `xmage-client-core` | Callback envelopes and bounded callback ordering; session/RPC APIs planned |
 | `xmage-jboss-remoting` | Planned: JBoss Remoting 2 bisocket transport |
 | `xmage-ffi` | Planned: narrow Swift boundary; no UI or protocol logic |
@@ -25,8 +25,9 @@ cargo test --manifest-path rust/Cargo.toml --workspace
 ```
 
 The current implementation is a protocol foundation, not yet a working network
-client. The Java serialization codec and bisocket transport must pass their fixture
-suites before live-server compatibility is claimed.
+client. The Java Serialization writer, complete DTO schema, complex externalizable
+payload compatibility, and bisocket transport remain outstanding before live-server
+compatibility can be claimed.
 
 ## Upstream pin
 

@@ -178,6 +178,14 @@ impl GraphBuilder {
         Ok(id)
     }
 
+    pub fn class_descriptor(&self, id: ClassId) -> Option<&ClassDescriptor> {
+        self.classes.get(id.0 as usize)?.as_ref()
+    }
+
+    pub fn node_value(&self, id: NodeId) -> Option<&ValueNode> {
+        self.nodes.get(id.0 as usize)?.as_ref()
+    }
+
     pub fn reserve_node(&mut self) -> Result<NodeId, GraphError> {
         let index = u32::try_from(self.nodes.len()).map_err(|_| GraphError::TooManyNodes)?;
         self.nodes.push(None);
@@ -310,6 +318,8 @@ mod tests {
                     signature: Some("Ljava/lang/Object;".into()),
                 })
                 .collect(),
+            proxy_interfaces: vec![],
+            annotations: vec![],
             superclass: None,
         }
     }
