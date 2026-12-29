@@ -1573,6 +1573,133 @@ private final class WindowSizeView: NSView {
     }
 }
 
+private struct OpaqueQuickSearchDropdown: NSViewRepresentable {
+  let cards: [Card]
+  let colorScheme: ColorScheme
+  let onSelect: (Card) -> Void
+
+  func makeNSView(context: Context) -> OpaqueQuickSearchDropdownView {
+    let view = OpaqueQuickSearchDropdownView()
+    configure(view)
+    return view
+  }
+
+  func updateNSView(
+    _ view: OpaqueQuickSearchDropdownView,
+    context: Context
+  ) {
+    configure(view)
+  }
+
+  private func configure(_ view: OpaqueQuickSearchDropdownView) {
+    let backgroundColor = colorScheme == .dark
+      ? NSColor(calibratedRed: 0.14, green: 0.14, blue: 0.15, alpha: 1.0)
+      : NSColor(calibratedRed: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
+
+    let borderColor = colorScheme == .dark
+      ? NSColor.white.withAlphaComponent(0.18)
+      : NSColor.black.withAlphaComponent(0.14)
+
+    view.configure(
+      backgroundColor: backgroundColor,
+      borderColor: borderColor,
+      rootView: AnyView(dropdownContent)
+    )
+  }
+
+  private var dropdownContent: some View {
+    VStack(spacing: 0) {
+      if cards.isEmpty {
+        Text("No matching cards")
+          .font(.callout)
+          .foregroundStyle(.secondary)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .frame(height: 36)
+          .padding(.horizontal, 10)
+      } else {
+        ForEach(Array(cards.enumerated()), id: \.element.id) { index, card in
+          Button {
+            onSelect(card)
+          } label: {
+            Text(card.name)
+              .font(.callout)
+              .foregroundStyle(.primary)
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .padding(.horizontal, 10)
+              .frame(height: 36)
+              .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+
+          if index < cards.count - 1 {
+            Divider()
+          }
+        }
+      }
+    }
+    .padding(4)
+    .frame(width: 320)
+    .background(Color.clear)
+  }
+}
+
+private final class OpaqueQuickSearchDropdownView: NSView {
+  private var hostingView: NSHostingView<AnyView>?
+  private var fillColor = NSColor.white
+  private var outlineColor = NSColor.black.withAlphaComponent(0.14)
+
+  override var isOpaque: Bool { true }
+  override var allowsVibrancy: Bool { false }
+
+  override func draw(_ dirtyRect: NSRect) {
+    super.draw(dirtyRect)
+
+    // Paint the native view itself. This is deliberately not a SwiftUI
+    // material or semantic window colour, so content behind it cannot show through.
+    fillColor.setFill()
+    dirtyRect.fill()
+
+    outlineColor.setStroke()
+    let border = NSBezierPath(
+      roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5),
+      xRadius: 8,
+      yRadius: 8
+    )
+    border.lineWidth = 0.75
+    border.stroke()
+  }
+
+  func configure(
+    backgroundColor: NSColor,
+    borderColor: NSColor,
+    rootView: AnyView
+  ) {
+    fillColor = backgroundColor
+    outlineColor = borderColor
+    needsDisplay = true
+
+    if let hostingView {
+      hostingView.rootView = rootView
+      return
+    }
+
+    let newHostingView = NSHostingView(rootView: rootView)
+    newHostingView.translatesAutoresizingMaskIntoConstraints = false
+    newHostingView.wantsLayer = true
+    newHostingView.layer?.backgroundColor = NSColor.clear.cgColor
+    addSubview(newHostingView)
+
+    NSLayoutConstraint.activate([
+      newHostingView.leadingAnchor.constraint(equalTo: leadingAnchor),
+      newHostingView.trailingAnchor.constraint(equalTo: trailingAnchor),
+      newHostingView.topAnchor.constraint(equalTo: topAnchor),
+      newHostingView.bottomAnchor.constraint(equalTo: bottomAnchor)
+    ])
+
+    hostingView = newHostingView
+  }
+}
+
 // MARK: - Deck Builder
 
 struct DeckBuilderView: View {
@@ -1593,18 +1720,9 @@ struct DeckBuilderView: View {
     @Environment(\.colorScheme) private var colorScheme
     @FocusState private var isQuickSearchFocused: Bool
 
-    // Use explicit sRGB colours rather than semantic window colours or materials.
-    // The search suggestions must fully cover whatever is behind the dropdown.
-    private var quickSearchDropdownBackground: Color {
-      colorScheme == .dark
-        ? Color(red: 0.14, green: 0.14, blue: 0.15)
-        : Color(red: 1.0, green: 1.0, blue: 1.0)
-    }
-
-    private var quickSearchDropdownBorder: Color {
-      colorScheme == .dark
-        ? Color.white.opacity(0.18)
-        : Color.black.opacity(0.14)
+    private var quickSearchDropdownHeight: CGFloat {
+      let rowCount = max(1, quickSearchResults.count)
+      return CGFloat(rowCount * 36 + max(0, rowCount - 1) + 8)
     }
 
   @State private var showingImporter = false
@@ -1910,47 +2028,12 @@ struct DeckBuilderView: View {
       if isQuickSearchFocused
         && !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
 
-        VStack(spacing: 0) {
-          if quickSearchResults.isEmpty {
-            Text("No matching cards")
-              .font(.callout)
-              .foregroundStyle(.secondary)
-              .frame(maxWidth: .infinity, alignment: .leading)
-              .padding(.horizontal, 10)
-              .padding(.vertical, 9)
-          } else {
-            ForEach(quickSearchResults) { card in
-              Button {
-                addQuickSearchCard(card)
-              } label: {
-                Text(card.name)
-                  .font(.callout)
-                  .foregroundStyle(.primary)
-                  .frame(maxWidth: .infinity, alignment: .leading)
-                  .padding(.horizontal, 10)
-                  .padding(.vertical, 8)
-                  .contentShape(Rectangle())
-              }
-              .buttonStyle(.plain)
-
-              if card.id != quickSearchResults.last?.id {
-                Divider()
-              }
-            }
-          }
-        }
-        .padding(4)
-        .frame(width: 320)
-        .background {
-          RoundedRectangle(cornerRadius: 8, style: .continuous)
-            .fill(quickSearchDropdownBackground)
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay {
-          RoundedRectangle(cornerRadius: 8, style: .continuous)
-            .strokeBorder(quickSearchDropdownBorder, lineWidth: 0.75)
-        }
-        .compositingGroup()
+        OpaqueQuickSearchDropdown(
+          cards: quickSearchResults,
+          colorScheme: colorScheme,
+          onSelect: addQuickSearchCard
+        )
+        .frame(width: 320, height: quickSearchDropdownHeight)
         .shadow(color: .black.opacity(0.24), radius: 12, y: 5)
         .offset(y: 40)
         .zIndex(20)
