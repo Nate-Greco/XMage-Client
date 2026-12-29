@@ -200,7 +200,7 @@ private enum ScryfallPrintingVerifier {
     }
 
     var verified: [UUID: VerifiedPrinting] = [:]
-    var resolvedByNameAndSet: [String: PrintingRecord] = [:]
+    var resolvedByPrintingReference: [String: PrintingRecord] = [:]
 
     for start in stride(from: 0, to: references.count, by: 75) {
       let end = min(start + 75, references.count)
@@ -235,7 +235,7 @@ private enum ScryfallPrintingVerifier {
           } else {
             let cacheKey = "\(selectedCard.card.name.lowercased())|\(reference.setCode.lowercased())|\(reference.cardNumber.lowercased())"
 
-            if let cached = resolvedByNameAndSet[cacheKey] {
+            if let cached = resolvedByPrintingReference[cacheKey] {
               resolvedRecord = cached
             } else {
               guard let found = await findPrinting(
@@ -246,7 +246,7 @@ private enum ScryfallPrintingVerifier {
                 continue
               }
 
-              resolvedByNameAndSet[cacheKey] = found
+              resolvedByPrintingReference[cacheKey] = found
               resolvedRecord = found
             }
           }
@@ -269,7 +269,11 @@ private enum ScryfallPrintingVerifier {
 
           verified[selectedCard.id] = VerifiedPrinting(
             printing: resolvedPrinting,
-            imageURL: resolvedRecord.normalImageURL,
+            imageURL: CardPrintingVisibility.imageURL(
+              cardName: selectedCard.card.name,
+              setCode: resolvedPrinting.setCode,
+              cardNumber: resolvedPrinting.cardNumber
+            ) ?? resolvedRecord.normalImageURL,
             correctedReference: changedReference
           )
         }
@@ -390,7 +394,7 @@ struct Card: Identifiable {
 
   var selectablePrintings: [CardPrinting] {
     printings.filter {
-      CardPrintingVisibility.isSelectable(cardName: name, setCode: $0.setCode)
+      CardPrintingVisibility.isSelectable(cardName: name, setCode: $0.setCode, cardNumber: $0.cardNumber)
     }
   }
 
@@ -443,9 +447,19 @@ struct SelectedCard: Identifiable {
       ?? card.printings.first(where: { $0.setCode == selectedSet })?.cardNumber
       ?? card.printings.first?.cardNumber
       ?? "1"
+    let canonicalPrinting = CardPrintingVisibility.canonicalReference(
+      cardName: card.name,
+      setCode: selectedSet,
+      cardNumber: resolvedNumber
+    )
+    let finalSet = canonicalPrinting?.setCode ?? selectedSet
+    let finalNumber = canonicalPrinting?.cardNumber ?? resolvedNumber
 
-    self.selectedCardNumber = resolvedNumber
-    self.fileReference = fileReference ?? "\(selectedSet):\(resolvedNumber)"
+    self.selectedSet = finalSet
+    self.selectedCardNumber = finalNumber
+    self.fileReference = canonicalPrinting != nil
+      ? "\(finalSet):\(finalNumber)"
+      : (fileReference ?? "\(finalSet):\(finalNumber)")
     self.verifiedArtworkURL = verifiedArtworkURL
     self.requiresVerifiedArtwork = requiresVerifiedArtwork
   }
@@ -1516,7 +1530,11 @@ struct CardArtworkHoverModifier: ViewModifier {
       return nil
     }
 
-    return printing.scryfallImageURL
+    return CardPrintingVisibility.imageURL(
+      cardName: card.name,
+      setCode: printing.setCode,
+      cardNumber: printing.cardNumber
+    ) ?? printing.scryfallImageURL
   }
 
   func body(content: Content) -> some View {
@@ -2571,7 +2589,13 @@ struct CardSearchWindowView: View {
  }
  private func artworkCard(_ card: Card) -> some View {
   let printing = printings(card).first
-  let imageURL = printing?.scryfallImageURL
+  let imageURL = printing.flatMap {
+   CardPrintingVisibility.imageURL(
+    cardName: card.name,
+    setCode: $0.setCode,
+    cardNumber: $0.cardNumber
+   ) ?? $0.scryfallImageURL
+  }
   let printingID = printing.map {
    CardImageIdentity.printingID(
     cardName: card.name,
@@ -3386,10 +3410,18 @@ struct DeckBuilderView: View {
   }
 
   private func deckArtworkURL(for selectedCard: SelectedCard) -> URL? {
-    selectedCard.card.printings.first {
+    guard let printing = selectedCard.card.selectablePrintings.first(where: {
       $0.setCode.caseInsensitiveCompare(selectedCard.selectedSet) == .orderedSame
         && $0.cardNumber.caseInsensitiveCompare(selectedCard.selectedCardNumber) == .orderedSame
-    }?.scryfallImageURL
+    }) else {
+      return nil
+    }
+
+    return CardPrintingVisibility.imageURL(
+      cardName: selectedCard.card.name,
+      setCode: printing.setCode,
+      cardNumber: printing.cardNumber
+    ) ?? printing.scryfallImageURL
   }
 
   private func deckPrintingID(for selectedCard: SelectedCard) -> PrintingID {
@@ -4020,7 +4052,8 @@ struct DeckBuilderView: View {
   ) {
     guard CardPrintingVisibility.isSelectable(
       cardName: selectedCard.card.name,
-      setCode: printing.setCode
+      setCode: printing.setCode,
+      cardNumber: printing.cardNumber
     ),
     let index = selectedCards.firstIndex(
       where: { $0.id == selectedCard.id }
@@ -4507,6 +4540,7 @@ struct DeckBuilderView: View {
     var importedCards: [SelectedCard] = []
     var importedCardIndices: [String: Int] = [:]
     var errors: [String] = []
+    var printingCorrectionMessages: [String] = []
 
     var cardLookup: [String: Card] = [:]
 
@@ -4542,9 +4576,6 @@ struct DeckBuilderView: View {
       let quantity = parsed.quantity
       let isSideboard = parsed.isSideboard
       let isCommander = parsed.isCommander
-      let setCode = parsed.setCode
-      let cardNumber = parsed.cardNumber
-      let rawReference = parsed.rawReference
       let name = parsed.name
 
       guard quantity > 0 else {
@@ -4580,13 +4611,31 @@ struct DeckBuilderView: View {
         }
       }
 
-      // Preserve the exact DCK printing reference until Scryfall verifies it.
-      // Falling back to a different database printing here can hide a bad
-      // set/collector-number pair before the identity check runs.
+      var setCode = parsed.setCode
+      var cardNumber = parsed.cardNumber
+      var rawReference = parsed.rawReference
+
+      if let canonicalPrinting = CardPrintingVisibility.canonicalReference(
+        cardName: matchingCard.name,
+        setCode: setCode,
+        cardNumber: cardNumber
+      ) {
+        let canonicalReference = "\(canonicalPrinting.setCode):\(canonicalPrinting.cardNumber)"
+        if rawReference.caseInsensitiveCompare(canonicalReference) != .orderedSame {
+          printingCorrectionMessages.append(
+            "\(rawReference) \(matchingCard.name) → \(canonicalReference)"
+          )
+        }
+        setCode = canonicalPrinting.setCode
+        cardNumber = canonicalPrinting.cardNumber
+        rawReference = canonicalReference
+      }
+
+      // Resolve an unspecified number from the canonical, filtered printing list.
       let matchedPrinting = cardNumber == nil
-        ? matchingCard.printings.first(where: {
+        ? matchingCard.selectablePrintings.first(where: {
             $0.setCode.caseInsensitiveCompare(setCode) == .orderedSame
-          }) ?? matchingCard.printings.first
+          }) ?? matchingCard.selectablePrintings.first
         : nil
 
       let displaySet = setCode
@@ -4616,7 +4665,6 @@ struct DeckBuilderView: View {
     let printingVerifications = await ScryfallPrintingVerifier.verifiedPrintings(
       for: importedCards
     )
-    var printingCorrectionMessages: [String] = []
     var artworkVerificationWarnings: [String] = []
 
     for index in importedCards.indices {

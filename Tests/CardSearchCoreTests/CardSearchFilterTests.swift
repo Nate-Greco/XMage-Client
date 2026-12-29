@@ -8,22 +8,61 @@ final class CardSearchFilterTests: XCTestCase {
         CardSearchPrinting(setCode: "DOM", cardNumber: "12", rarity: "Common")
     ]
 
-    func testManuallyHiddenSetIsNotSelectableForTargetCard() {
-        XCTAssertFalse(CardPrintingVisibility.isSelectable(
+    func testCanonicalPrintingMapsPMEICardReferenceToHulkingRaptorPrinting() {
+        XCTAssertEqual(
+            CardPrintingVisibility.canonicalReference(
+                cardName: "Hulking Raptor",
+                setCode: "PMEI",
+                cardNumber: "2026-9"
+            ),
+            CanonicalCardPrinting(setCode: "PMEI", cardNumber: "2026-7")
+        )
+        XCTAssertEqual(
+            CardPrintingVisibility.canonicalReference(
+                cardName: "hulking raptor",
+                setCode: "pmei",
+                cardNumber: nil
+            ),
+            CanonicalCardPrinting(setCode: "PMEI", cardNumber: "2026-7")
+        )
+    }
+
+    func testOnlyCanonicalPMEIPrintingIsSelectableForTargetCard() {
+        XCTAssertTrue(CardPrintingVisibility.isSelectable(
             cardName: "Hulking Raptor",
-            setCode: "PMEI"
+            setCode: "PMEI",
+            cardNumber: "2026-7"
         ))
         XCTAssertFalse(CardPrintingVisibility.isSelectable(
-            cardName: "hulking raptor",
-            setCode: "pmei"
+            cardName: "Hulking Raptor",
+            setCode: "PMEI",
+            cardNumber: "2026-9"
         ))
         XCTAssertTrue(CardPrintingVisibility.isSelectable(
             cardName: "Hulking Raptor",
-            setCode: "TST"
+            setCode: "TST",
+            cardNumber: "3"
         ))
         XCTAssertTrue(CardPrintingVisibility.isSelectable(
             cardName: "Another Creature",
-            setCode: "PMEI"
+            setCode: "PMEI",
+            cardNumber: "2026-9"
+        ))
+    }
+
+    func testCanonicalPMEIPrintingUsesTheRequestedScryfallArtworkURL() {
+        XCTAssertEqual(
+            CardPrintingVisibility.imageURL(
+                cardName: "Hulking Raptor",
+                setCode: "PMEI",
+                cardNumber: "2026-7"
+            )?.absoluteString,
+            "https://scryfall.com/card/pmei/2026-7/hulking-raptor?format=image&version=normal"
+        )
+        XCTAssertNil(CardPrintingVisibility.imageURL(
+            cardName: "Hulking Raptor",
+            setCode: "PMEI",
+            cardNumber: "2026-9"
         ))
     }
 

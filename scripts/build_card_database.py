@@ -39,17 +39,18 @@ def normalized_text(value: str) -> str:
     decomposed = unicodedata.normalize("NFD", value).casefold()
     return "".join(character for character in decomposed if not unicodedata.combining(character))
 
-# Explicitly suppressed set printings are omitted from the printing selector.
-EXCLUDED_PRINTINGS = {
-    ("hulking raptor", "pmei"),
+# Correct the source printing group before it reaches cards.sqlite.
+# Every source row for this card/set is replaced by this exact canonical printing.
+CANONICAL_PRINTINGS = {
+    ("hulking raptor", "pmei"): ("2026-7", "Rare"),
 }
 
 
-def is_excluded_printing(name: str, set_code: str) -> bool:
+def has_canonical_printing_override(name: str, set_code: str) -> bool:
     return (
         normalized_text(name),
         set_code.strip().casefold(),
-    ) in EXCLUDED_PRINTINGS
+    ) in CANONICAL_PRINTINGS
 
 
 def trigrams(value: str) -> set[str]:
@@ -311,7 +312,7 @@ def build_database(source_path: Path, output_path: Path) -> None:
                     card_count += 1
 
                 set_code = str(raw.get("SETCODE") or "")
-                if is_excluded_printing(name, set_code):
+                if has_canonical_printing_override(name, set_code):
                     continue
 
                 rarity = str(raw.get("RARITY") or "")
@@ -330,6 +331,33 @@ def build_database(source_path: Path, output_path: Path) -> None:
                         normalized_rarity(rarity),
                         1 if raw.get("NIGHTCARD") is True else 0,
                     ),
+                )
+                printing_count += 1
+
+            # Reinsert the canonical printing once, regardless of which rows
+            # the upstream source currently associates with this card/set.
+            for (normalized_name, set_code), (card_number, rarity) in CANONICAL_PRINTINGS.items():
+                card_id = next(
+                    (
+                        candidate
+                        for candidate in seen_names
+                        if normalized_text(candidate) == normalized_name
+                    ),
+                    None,
+                )
+                if card_id is None:
+                    # Small isolated builder fixtures may not include every
+                    # application-specific canonical printing override.
+                    continue
+
+                connection.execute(
+                    """
+                    INSERT INTO printings (
+                        card_id, set_code, card_number, rarity,
+                        rarity_normalized, is_night_card
+                    ) VALUES (?, ?, ?, ?, ?, 0)
+                    """,
+                    (card_id, set_code.upper(), card_number, rarity, normalized_rarity(rarity)),
                 )
                 printing_count += 1
 

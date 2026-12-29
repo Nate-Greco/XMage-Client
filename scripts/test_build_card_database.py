@@ -218,12 +218,12 @@ class CardDatabaseBuilderTests(unittest.TestCase):
                 self.assertIn("idx_printings_set", indexes)
                 self.assertIn("idx_printings_rarity", indexes)
 
-    def test_manually_excluded_printings_are_not_available(self) -> None:
-        excluded_name, excluded_set = next(iter(build_card_database.EXCLUDED_PRINTINGS))
+    def test_canonical_printing_override_replaces_source_set_rows(self) -> None:
         source_cards = [
-            raw_card(excluded_name, excluded_set, "1", "Rare"),
-            raw_card(excluded_name, excluded_set, "2", "Rare"),
-            raw_card(excluded_name, "TST", "3", "Uncommon"),
+            raw_card("Hulking Raptor", "PMEI", "2026-9", "Mythic"),
+            raw_card("Hulking Raptor", "PMEI", "2026-7", "Rare"),
+            raw_card("Hulking Raptor", "TST", "3", "Uncommon"),
+            raw_card("Another Creature", "PMEI", "2026-9", "Mythic"),
         ]
 
         with tempfile.TemporaryDirectory() as directory:
@@ -238,21 +238,34 @@ class CardDatabaseBuilderTests(unittest.TestCase):
                 self.assertEqual(
                     database.execute(
                         "SELECT COUNT(*) FROM cards WHERE id = ?",
-                        (excluded_name,),
+                        ("Hulking Raptor",),
                     ).fetchone()[0],
                     1,
                 )
                 self.assertEqual(
                     database.execute(
-                        "SELECT set_code, card_number FROM printings WHERE card_id = ?",
-                        (excluded_name,),
+                        "SELECT set_code, card_number, rarity_normalized "
+                        "FROM printings WHERE card_id = ? ORDER BY set_code, card_number",
+                        ("Hulking Raptor",),
                     ).fetchall(),
-                    [("TST", "3")],
+                    [("PMEI", "2026-7", "Rare"), ("TST", "3", "Uncommon")],
+                )
+                # The canonical override is scoped to one card, not the whole set.
+                self.assertEqual(
+                    database.execute(
+                        "SELECT set_code, card_number FROM printings WHERE card_id = ?",
+                        ("Another Creature",),
+                    ).fetchall(),
+                    [("PMEI", "2026-9")],
                 )
 
-        self.assertTrue(build_card_database.is_excluded_printing(
-            excluded_name.upper(),
-            excluded_set.lower(),
+        self.assertTrue(build_card_database.has_canonical_printing_override(
+            "HULKING RAPTOR",
+            "pmei",
+        ))
+        self.assertFalse(build_card_database.has_canonical_printing_override(
+            "Another Creature",
+            "PMEI",
         ))
 
     def test_streaming_parser_handles_a_large_json_string(self) -> None:
