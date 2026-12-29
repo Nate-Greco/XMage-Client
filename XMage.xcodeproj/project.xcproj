@@ -68,7 +68,7 @@
             "python3 \\"${SRCROOT}/scripts/build_card_database.py\\" --input \\"${SRCROOT}/cards.json\\" --output \\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/cards.sqlite\\"",
           ],
         },
-                "resources",
+        "resources",
       ],
       "build-settings": {
         "ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME": "AccentColor",
