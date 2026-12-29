@@ -1659,6 +1659,33 @@ struct ContentView: View {
     }
 }
 
+enum DeckCardDisplayMode: String, CaseIterable, Identifiable {
+  case text
+  case imageGrid
+  case imageStacks
+  case imageStacksSplit
+
+  var id: String { rawValue }
+
+  var title: String {
+    switch self {
+    case .text: return "Text"
+    case .imageGrid: return "Grid"
+    case .imageStacks: return "Stacks"
+    case .imageStacksSplit: return "Split"
+    }
+  }
+}
+
+private struct DeckCardDisplayItem: Identifiable {
+  let selectedCard: SelectedCard
+  let quantity: Int
+
+  var id: String {
+    selectedCard.card.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+  }
+}
+
 // MARK: - Deck Builder Window
 
 struct DeckBuilderWindowHost: View {
@@ -2283,6 +2310,7 @@ struct DeckBuilderView: View {
 
   @State private var fileError: String?
   @State private var importErrorReport: String?
+  @State private var deckDisplayMode: DeckCardDisplayMode = .text
 
   // MARK: Legality State
 
