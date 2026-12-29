@@ -5,8 +5,11 @@
 //! class names.
 
 pub mod callback;
+pub mod callback_order;
 
 pub use callback::CallbackEnvelope;
-pub use xmage_protocol::{
-    CallbackCategory, CallbackMethod, CallbackOrigin,
+pub use callback_order::{
+    CallbackReorderBuffer, GapDisposition, GapResult, OfferDisposition, OfferResult,
+    ReorderError, ReorderLimits,
 };
+pub use xmage_protocol::{CallbackCategory, CallbackMethod, CallbackOrigin};

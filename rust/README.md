@@ -11,8 +11,8 @@ typed callbacks and game-state events. Swift owns presentation and user input.
 | Crate | Responsibility |
 |---|---|
 | `xmage-protocol` | Version-pinned callback catalog, Java DTO schema and protocol constants |
-| `xmage-client-core` | Session orchestration, callback envelopes, typed events and app-facing commands |
-| `xmage-java-ser` | Planned: bounded Java Object Serialization reader/writer and object graph |
+| `xmage-java-ser` | Lossless Java object graph model and bounded decode budgets; byte codec in progress |
+| `xmage-client-core` | Callback envelopes and bounded callback ordering; session/RPC APIs planned |
 | `xmage-jboss-remoting` | Planned: JBoss Remoting 2 bisocket transport |
 | `xmage-ffi` | Planned: narrow Swift boundary; no UI or protocol logic |
 
@@ -24,9 +24,9 @@ From the repository root:
 cargo test --manifest-path rust/Cargo.toml --workspace
 ```
 
-The current first slice is the callback catalog and raw callback envelope. It is
-not yet a working network client. The Java serialization and bisocket crates
-must pass their fixture suites before live-server compatibility is claimed.
+The current implementation is a protocol foundation, not yet a working network
+client. The Java serialization codec and bisocket transport must pass their fixture
+suites before live-server compatibility is claimed.
 
 ## Upstream pin
 
@@ -41,8 +41,7 @@ local XMage checkout and silently use them for another release.
 - The hot path uses typed Rust values and immutable byte buffers. JSON is an
   optional diagnostic/interoperability projection, not the internal state model.
 - Preserve the original serialized callback beside any decoded representation.
-- Unknown callback names and unknown DTO fields must remain observable, not crash
-  the session or disappear without a diagnostic.
+- Unknown callback names and unknown DTO fields remain observable.
 - Every parser and decompressor has explicit resource limits.
 - Callback delivery is ordered by XMage's per-session message ID, with bounded
-  gap handling and no silent loss of prompts or table-changing events.
+  gap handling and no silent loss of prompts or table transitions.
