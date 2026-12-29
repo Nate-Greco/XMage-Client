@@ -11,9 +11,7 @@ use std::time::Duration;
 use bytes::{Buf, BytesMut};
 use xmage_java_ser::{DecodeLimits, JavaSerError, ObjectGraph, StreamItem, encode_stream};
 
-use crate::frame::{
-    FrameError, RemotingRecord, closing_block, decode_next_remoting_record,
-};
+use crate::frame::{FrameError, RemotingRecord, closing_block, decode_next_remoting_record};
 
 const STREAM_HEADER: [u8; 4] = [0xac, 0xed, 0x00, 0x05];
 const READ_CHUNK_SIZE: usize = 8 * 1024;
