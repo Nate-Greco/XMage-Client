@@ -127,6 +127,13 @@ impl<T> CallbackReorderBuffer<T> {
             && !(received > self.next_expected && self.pending.contains_key(&message_id))
     }
 
+    /// Whether this message fills the current gap and releases buffered work.
+    /// Dispatchers should reserve capacity for this one callback so a full
+    /// queue of later IDs cannot deadlock waiting for the missing ID.
+    pub fn would_release_pending(&self, message_id: i32) -> bool {
+        i64::from(message_id) == self.next_expected && !self.pending.is_empty()
+    }
+
     pub fn pending_bytes(&self) -> usize {
         self.pending_bytes
     }
