@@ -1090,6 +1090,154 @@ mod tests {
     }
 
     #[test]
+    fn builds_ping_call_using_the_generated_mageserver_catalog() {
+        let parameters = [
+            RpcArgument::String("player".into()),
+            RpcArgument::String("session".into()),
+        ];
+        let message = InvocationBuilder::new()
+            .build_mage_server_call_from_catalog(
+                "ping",
+                &parameters,
+                "transport-session",
+                &[("writeTimeout".into(), "10000".into())],
+            )
+            .unwrap();
+
+        let decoded = xmage_java_ser::decode_stream(
+            &message.encode(DecodeLimits::default()).unwrap(),
+            DecodeLimits::default(),
+        )
+        .unwrap();
+        let request = decode_invocation_request(&decoded.graph, decoded.graph.roots()[0]).unwrap();
+        let invocation =
+            decode_name_based_invocation(&decoded.graph, request.argument.unwrap()).unwrap();
+
+        assert_eq!(invocation.method_name, "ping");
+        assert_eq!(
+            invocation.signature,
+            ["java.lang.String", "java.lang.String"]
+        );
+        assert_eq!(request.session_id.as_deref(), Some("transport-session"));
+    }
+
+    #[test]
+    fn creates_connect_user_mage_version_with_generated_field_order() {
+        let mut builder = InvocationBuilder::new();
+        let version = builder
+            .add_mage_version(1, 4, 64, "2026-12-27", "1.4.64-V1")
+            .unwrap();
+        let arguments = [
+            RpcArgument::String("user".into()),
+            RpcArgument::String("password".into()),
+            RpcArgument::String("address".into()),
+            RpcArgument::String("client-type".into()),
+            RpcArgument::Existing(version),
+            RpcArgument::String("client-version".into()),
+        ];
+        let message = builder
+            .build_mage_server_call_from_catalog(
+                "connectUser",
+                &arguments,
+                "transport-session",
+                &[],
+            )
+            .unwrap();
+
+        let decoded = xmage_java_ser::decode_stream(
+            &message.encode(DecodeLimits::default()).unwrap(),
+            DecodeLimits::default(),
+        )
+        .unwrap();
+        let request = decode_invocation_request(&decoded.graph, decoded.graph.roots()[0]).unwrap();
+        let invocation =
+            decode_name_based_invocation(&decoded.graph, request.argument.unwrap()).unwrap();
+
+        assert_eq!(
+            invocation.signature,
+            [
+                "java.lang.String",
+                "java.lang.String",
+                "java.lang.String",
+                "java.lang.String",
+                "mage.utils.MageVersion",
+                "java.lang.String",
+            ]
+        );
+        let version_node = invocation.parameters[4].unwrap();
+        let Some(ValueNode::Object { class_data }) = decoded.graph.node(version_node) else {
+            panic!("connectUser version parameter should be a MageVersion object");
+        };
+        let version_class = decoded
+            .graph
+            .class(class_data.last().unwrap().class)
+            .unwrap();
+        assert_eq!(version_class.name, "mage.utils.MageVersion");
+        assert_eq!(version_class.fields.len(), 5);
+        assert_eq!(
+            version_class
+                .fields
+                .iter()
+                .map(|field| field.name.as_str())
+                .collect::<Vec<_>>(),
+            ["buildTime", "releaseInfo", "major", "minor", "release"]
+        );
+    }
+
+    #[test]
+    fn empty_hashmaps_use_java_default_initial_capacity() {
+        let message = InvocationBuilder::new()
+            .build_mage_server_call(
+                "ping",
+                &[
+                    RpcArgument::String("player".into()),
+                    RpcArgument::String("session".into()),
+                ],
+                &["java.lang.String".into(), "java.lang.String".into()],
+                "transport-session",
+                &[],
+            )
+            .unwrap();
+        let decoded = xmage_java_ser::decode_stream(
+            &message.encode(DecodeLimits::default()).unwrap(),
+            DecodeLimits::default(),
+        )
+        .unwrap();
+        let request = decode_invocation_request(&decoded.graph, decoded.graph.roots()[0]).unwrap();
+        let Some(ValueNode::Object { class_data }) =
+            decoded.graph.node(request.return_payload.unwrap())
+        else {
+            panic!("returnPayload should be a HashMap");
+        };
+        assert_eq!(
+            class_data.last().unwrap().custom_data,
+            [CustomData::Block(vec![0, 0, 0, 16, 0, 0, 0, 0])]
+        );
+    }
+
+    #[test]
+    fn catalog_rejects_unknown_methods_and_wrong_rpc_types() {
+        let unknown = InvocationBuilder::new().build_mage_server_call_from_catalog(
+            "notAnXMageMethod",
+            &[],
+            "session",
+            &[],
+        );
+        assert!(matches!(unknown, Err(WireError::UnknownServerMethod(_))));
+
+        let mismatch = InvocationBuilder::new().build_mage_server_call_from_catalog(
+            "ping",
+            &[RpcArgument::Integer(5), RpcArgument::String("session".into())],
+            "session",
+            &[],
+        );
+        assert!(matches!(
+            mismatch,
+            Err(WireError::ArgumentTypeMismatch { index: 0, .. })
+        ));
+    }
+
+    #[test]
     fn rejects_argument_count_and_type_mismatches() {
         assert!(matches!(
             InvocationBuilder::new().build_mage_server_call(
