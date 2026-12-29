@@ -1,0 +1,779 @@
+//! Decode JBoss callback pushes into lossless XMage callback envelopes.
+//!
+//! Original JBoss record bytes are retained before mapping. The callback payload
+//! remains a Java object graph; compressed payloads are inflated under explicit
+//! byte and compression-ratio limits.
+
+use std::io::{Read, Take};
+
+use bytes::Bytes;
+use flate2::read::GzDecoder;
+use uuid::Uuid;
+use xmage_java_ser::{
+    ArrayElements, ClassData, DecodeError, DecodeLimits, FieldValue, JavaSerError, NodeId,
+    ObjectGraph, PrimitiveValue, ValueNode, decode_stream,
+};
+use xmage_protocol::CallbackMethod;
+
+use crate::callback::CallbackEnvelope;
+
+const INVOCATION_REQUEST: &str = "org.jboss.remoting.InvocationRequest";
+const REMOTE_INVOCATION: &str = "org.jboss.remoting.invocation.RemoteInvocation";
+const CLIENT_CALLBACK: &str = "mage.interfaces.callback.ClientCallback";
+const CLIENT_CALLBACK_METHOD: &str = "mage.interfaces.callback.ClientCallbackMethod";
+const UUID_CLASS: &str = "java.util.UUID";
+const ZIPPED_OBJECT: &str = "mage.remote.traffic.ZippedObjectImpl";
+const BYTE_ARRAY: &str = "[B";
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum CallbackDecodeError {
+    MissingCallbackObject,
+    WrongClass { expected: String, actual: String },
+    MissingField { class: String, field: String },
+    WrongFieldType { class: String, field: String },
+    InvalidCallbackMethod,
+    InvalidUuid,
+    InvalidByteArray,
+    InvalidCompressedPayload(String),
+    DecompressionBudget(DecodeError),
+    Serialization(JavaSerError),
+}
+
+impl std::fmt::Display for CallbackDecodeError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::MissingCallbackObject => formatter.write_str(
+                "JBoss callback request does not contain a ClientCallback",
+            ),
+            Self::WrongClass { expected, actual } => {
+                write!(formatter, "expected Java object {expected}, got {actual}")
+            }
+            Self::MissingField { class, field } => {
+                write!(formatter, "missing serialized field {class}.{field}")
+            }
+            Self::WrongFieldType { class, field } => {
+                write!(formatter, "unexpected serialized type for {class}.{field}")
+            }
+            Self::InvalidCallbackMethod => {
+                formatter.write_str("ClientCallback.method is not a ClientCallbackMethod enum")
+            }
+            Self::InvalidUuid => {
+                formatter.write_str("ClientCallback.objectId is not a valid UUID")
+            }
+            Self::InvalidByteArray => {
+                formatter.write_str("ZippedObjectImpl.data is not a Java byte array")
+            }
+            Self::InvalidCompressedPayload(message) => {
+                write!(formatter, "invalid GZIP callback payload: {message}")
+            }
+            Self::DecompressionBudget(error) => {
+                write!(formatter, "callback decompression budget exceeded: {error:?}")
+            }
+            Self::Serialization(error) => {
+                write!(formatter, "callback Java serialization: {error:?}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for CallbackDecodeError {}
+
+impl From<JavaSerError> for CallbackDecodeError {
+    fn from(value: JavaSerError) -> Self {
+        Self::Serialization(value)
+    }
+}
+
+/// Decoded callback. The envelope owns the original JBoss record bytes;
+/// payload_graph owns the callback data graph, which may be a separately
+/// decoded GZIP/ObjectOutputStream stream.
+#[derive(Clone, Debug)]
+pub struct DecodedClientCallback {
+    pub envelope: CallbackEnvelope,
+    pub payload_graph: ObjectGraph,
+    pub payload_node: Option<NodeId>,
+    pub payload_was_compressed: bool,
+}
+
+impl DecodedClientCallback {
+    pub fn payload(&self) -> Option<&ValueNode> {
+        self.payload_node
+            .and_then(|node| self.payload_graph.node(node))
+    }
+
+    pub fn payload_method(&self) -> Option<CallbackMethod> {
+        self.envelope.known_method()
+    }
+}
+
+/// Decode one already-deserialized JBoss callback invocation.
+///
+/// raw_record_bytes are the exact bytes returned by
+/// CallbackSocket::receive_record_with_raw, excluding only the ObjectStream
+/// header negotiated when the socket was opened.
+pub fn decode_callback_invocation(
+    graph: &ObjectGraph,
+    invocation_root: NodeId,
+    raw_record_bytes: Vec<u8>,
+    limits: DecodeLimits,
+) -> Result<DecodedClientCallback, CallbackDecodeError> {
+    let callback_node = find_client_callback(graph, invocation_root, 0, limits.max_depth)?
+        .ok_or(CallbackDecodeError::MissingCallbackObject)?;
+
+    let class_data = require_object_class(graph, callback_node, CLIENT_CALLBACK)?;
+    let message_id = match field_value(graph, class_data, CLIENT_CALLBACK, "messageId")? {
+        FieldValue::Primitive(PrimitiveValue::Int(value)) => *value,
+        _ => {
+            return Err(CallbackDecodeError::WrongFieldType {
+                class: CLIENT_CALLBACK.into(),
+                field: "messageId".into(),
+            });
+        }
+    };
+
+    let method_node = reference_field(graph, class_data, CLIENT_CALLBACK, "method")?
+        .ok_or(CallbackDecodeError::InvalidCallbackMethod)?;
+    let method_name = match graph.node(method_node) {
+        Some(ValueNode::Enum { class, constant }) => {
+            let descriptor = graph
+                .class(*class)
+                .ok_or(CallbackDecodeError::InvalidCallbackMethod)?;
+            if descriptor.name != CLIENT_CALLBACK_METHOD {
+                return Err(CallbackDecodeError::InvalidCallbackMethod);
+            }
+            constant
+                .try_to_string()
+                .ok_or(CallbackDecodeError::InvalidCallbackMethod)?
+        }
+        _ => return Err(CallbackDecodeError::InvalidCallbackMethod),
+    };
+
+    let object_id = match reference_field(graph, class_data, CLIENT_CALLBACK, "objectId")? {
+        Some(node) => Some(decode_uuid(graph, node)?),
+        None => None,
+    };
+
+    let data_node = reference_field(graph, class_data, CLIENT_CALLBACK, "data")?;
+    let (payload_graph, payload_node, payload_was_compressed) = match data_node {
+        None => (graph.clone(), None, false),
+        Some(node) if has_class(graph, node, ZIPPED_OBJECT) => {
+            let compressed = zipped_object_bytes(graph, node)?;
+            let decompressed = decompress_callback_payload(&compressed, limits)?;
+            let mut inner_limits = limits;
+            inner_limits.max_message_bytes = limits.max_decompressed_bytes;
+            let decoded = decode_stream(&decompressed, inner_limits)?;
+            let payload = decoded.graph.roots().first().copied();
+            (decoded.graph, payload, true)
+        }
+        Some(node) => (graph.clone(), Some(node), false),
+    };
+
+    let envelope = CallbackEnvelope::new(
+        method_name,
+        message_id,
+        object_id,
+        Bytes::from(raw_record_bytes),
+        None,
+    );
+
+    Ok(DecodedClientCallback {
+        envelope,
+        payload_graph,
+        payload_node,
+        payload_was_compressed,
+    })
+}
+
+/// Mirrors the stock callback object traversal: follow InvocationRequest.arg,
+/// or recurse through RemoteInvocation.params until ClientCallback is found.
+fn find_client_callback(
+    graph: &ObjectGraph,
+    node: NodeId,
+    depth: usize,
+    max_depth: usize,
+) -> Result<Option<NodeId>, CallbackDecodeError> {
+    if depth > max_depth {
+        return Err(CallbackDecodeError::MissingCallbackObject);
+    }
+    let Some(ValueNode::Object { class_data }) = graph.node(node) else {
+        return Ok(None);
+    };
+
+    if has_class_data(graph, class_data, CLIENT_CALLBACK) {
+        return Ok(Some(node));
+    }
+
+    if has_class_data(graph, class_data, INVOCATION_REQUEST) {
+        let Some(argument) = reference_field(graph, class_data, INVOCATION_REQUEST, "arg")?
+        else {
+            return Ok(None);
+        };
+        return find_client_callback(graph, argument, depth + 1, max_depth);
+    }
+
+    if has_class_data(graph, class_data, REMOTE_INVOCATION) {
+        let parameters = reference_field(graph, class_data, REMOTE_INVOCATION, "params")?;
+        let Some(parameters) = parameters else {
+            return Ok(None);
+        };
+        let Some(ValueNode::Array {
+            elements: ArrayElements::References(elements),
+            ..
+        }) = graph.node(parameters)
+        else {
+            return Err(CallbackDecodeError::WrongFieldType {
+                class: REMOTE_INVOCATION.into(),
+                field: "params".into(),
+            });
+        };
+
+        for child in elements.iter().flatten() {
+            if let Some(callback) = find_client_callback(graph, *child, depth + 1, max_depth)? {
+                return Ok(Some(callback));
+            }
+        }
+    }
+
+    Ok(None)
+}
+
+fn require_object_class<'a>(
+    graph: &'a ObjectGraph,
+    node: NodeId,
+    expected: &str,
+) -> Result<&'a [ClassData], CallbackDecodeError> {
+    let Some(ValueNode::Object { class_data }) = graph.node(node) else {
+        return Err(CallbackDecodeError::WrongClass {
+            expected: expected.into(),
+            actual: format!("{:?}", graph.node(node)),
+        });
+    };
+    if !has_class_data(graph, class_data, expected) {
+        let actual = class_data
+            .last()
+            .and_then(|data| graph.class(data.class))
+            .map(|class| class.name.clone())
+            .unwrap_or_else(|| "<unknown>".into());
+        return Err(CallbackDecodeError::WrongClass {
+            expected: expected.into(),
+            actual,
+        });
+    }
+    Ok(class_data)
+}
+
+fn has_class(graph: &ObjectGraph, node: NodeId, expected: &str) -> bool {
+    match graph.node(node) {
+        Some(ValueNode::Object { class_data }) => has_class_data(graph, class_data, expected),
+        _ => false,
+    }
+}
+
+fn has_class_data(graph: &ObjectGraph, class_data: &[ClassData], expected: &str) -> bool {
+    class_data.iter().any(|data| {
+        graph
+            .class(data.class)
+            .is_some_and(|descriptor| descriptor.name == expected)
+    })
+}
+
+fn field_value<'a>(
+    graph: &'a ObjectGraph,
+    class_data: &'a [ClassData],
+    class_name: &str,
+    field_name: &str,
+) -> Result<&'a FieldValue, CallbackDecodeError> {
+    for data in class_data {
+        let Some(descriptor) = graph.class(data.class) else {
+            continue;
+        };
+        if descriptor.name != class_name {
+            continue;
+        }
+        let index = descriptor
+            .fields
+            .iter()
+            .position(|field| field.name == field_name)
+            .ok_or_else(|| CallbackDecodeError::MissingField {
+                class: class_name.into(),
+                field: field_name.into(),
+            })?;
+        return data
+            .fields
+            .get(index)
+            .ok_or_else(|| CallbackDecodeError::WrongFieldType {
+                class: class_name.into(),
+                field: field_name.into(),
+            });
+    }
+    Err(CallbackDecodeError::MissingField {
+        class: class_name.into(),
+        field: field_name.into(),
+    })
+}
+
+fn reference_field(
+    graph: &ObjectGraph,
+    class_data: &[ClassData],
+    class_name: &str,
+    field_name: &str,
+) -> Result<Option<NodeId>, CallbackDecodeError> {
+    match field_value(graph, class_data, class_name, field_name)? {
+        FieldValue::Reference(value) => Ok(*value),
+        FieldValue::Primitive(_) => Err(CallbackDecodeError::WrongFieldType {
+            class: class_name.into(),
+            field: field_name.into(),
+        }),
+    }
+}
+
+fn decode_uuid(graph: &ObjectGraph, node: NodeId) -> Result<Uuid, CallbackDecodeError> {
+    let Some(ValueNode::Object { class_data }) = graph.node(node) else {
+        return Err(CallbackDecodeError::InvalidUuid);
+    };
+    if !has_class_data(graph, class_data, UUID_CLASS) {
+        return Err(CallbackDecodeError::InvalidUuid);
+    }
+
+    let read_long = |field_name: &str| -> Result<i64, CallbackDecodeError> {
+        match field_value(graph, class_data, UUID_CLASS, field_name)? {
+            FieldValue::Primitive(PrimitiveValue::Long(value)) => Ok(*value),
+            _ => Err(CallbackDecodeError::WrongFieldType {
+                class: UUID_CLASS.into(),
+                field: field_name.into(),
+            }),
+        }
+    };
+
+    let most = read_long("mostSigBits")? as u64 as u128;
+    let least = read_long("leastSigBits")? as u64 as u128;
+    Ok(Uuid::from_u128((most << 64) | least))
+}
+
+fn zipped_object_bytes(
+    graph: &ObjectGraph,
+    node: NodeId,
+) -> Result<Vec<u8>, CallbackDecodeError> {
+    let Some(ValueNode::Object { class_data }) = graph.node(node) else {
+        return Err(CallbackDecodeError::InvalidByteArray);
+    };
+    let byte_array = reference_field(graph, class_data, ZIPPED_OBJECT, "data")?
+        .ok_or(CallbackDecodeError::InvalidByteArray)?;
+    let Some(ValueNode::Array {
+        class,
+        elements: ArrayElements::Primitive(values),
+    }) = graph.node(byte_array)
+    else {
+        return Err(CallbackDecodeError::InvalidByteArray);
+    };
+    if graph.class(*class).map(|descriptor| descriptor.name.as_str()) != Some(BYTE_ARRAY) {
+        return Err(CallbackDecodeError::InvalidByteArray);
+    }
+
+    let mut bytes = Vec::with_capacity(values.len());
+    for value in values {
+        let PrimitiveValue::Byte(byte) = value else {
+            return Err(CallbackDecodeError::InvalidByteArray);
+        };
+        bytes.push(*byte as u8);
+    }
+    Ok(bytes)
+}
+
+fn decompress_callback_payload(
+    compressed: &[u8],
+    limits: DecodeLimits,
+) -> Result<Vec<u8>, CallbackDecodeError> {
+    let read_limit = limits
+        .max_decompressed_bytes
+        .checked_add(1)
+        .ok_or(CallbackDecodeError::DecompressionBudget(
+            DecodeError::ArithmeticOverflow,
+        ))?;
+    let decoder = GzDecoder::new(compressed);
+    let mut decompressed =
+        Vec::with_capacity(limits.max_decompressed_bytes.min(1024 * 1024));
+    let mut bounded: Take<GzDecoder<&[u8]>> = decoder.take(read_limit as u64);
+    bounded
+        .read_to_end(&mut decompressed)
+        .map_err(|error| CallbackDecodeError::InvalidCompressedPayload(error.to_string()))?;
+
+    if decompressed.len() > limits.max_decompressed_bytes {
+        return Err(CallbackDecodeError::DecompressionBudget(
+            DecodeError::DecompressedTooLarge {
+                limit: limits.max_decompressed_bytes,
+                actual: decompressed.len(),
+            },
+        ));
+    }
+
+    xmage_java_ser::DecodeBudget::new(limits)
+        .check_decompressed_bytes(compressed.len(), decompressed.len())
+        .map_err(CallbackDecodeError::DecompressionBudget)?;
+
+    Ok(decompressed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use flate2::write::GzEncoder;
+    use flate2::Compression;
+    use std::io::Write;
+    use xmage_java_ser::{
+        ClassDescriptor, ClassField, GraphBuilder, JavaString, StreamItem, encode_stream,
+    };
+
+    #[derive(Clone, Copy)]
+    struct TestClasses {
+        invocation_request: xmage_java_ser::ClassId,
+        callback: xmage_java_ser::ClassId,
+        callback_method: xmage_java_ser::ClassId,
+        uuid: xmage_java_ser::ClassId,
+        client_callback: xmage_java_ser::ClassId,
+        zipped_object: xmage_java_ser::ClassId,
+        byte_array: xmage_java_ser::ClassId,
+    }
+
+    fn add_class(
+        builder: &mut GraphBuilder,
+        name: &str,
+        fields: Vec<ClassField>,
+        flags: u8,
+        superclass: Option<xmage_java_ser::ClassId>,
+    ) -> xmage_java_ser::ClassId {
+        builder
+            .add_class(ClassDescriptor {
+                name: name.into(),
+                serial_version_uid: 1,
+                flags,
+                fields,
+                proxy_interfaces: vec![],
+                annotations: vec![],
+                superclass,
+            })
+            .unwrap()
+    }
+
+    fn classes(builder: &mut GraphBuilder) -> TestClasses {
+        let invocation_request = add_class(
+            builder,
+            INVOCATION_REQUEST,
+            vec![
+                ClassField { name: "arg".into(), type_code: b'L', signature: Some("Ljava/lang/Object;".into()) },
+                ClassField { name: "locator".into(), type_code: b'L', signature: Some("Lorg/jboss/remoting/InvokerLocator;".into()) },
+                ClassField { name: "requestPayload".into(), type_code: b'L', signature: Some("Ljava/util/Map;".into()) },
+                ClassField { name: "returnPayload".into(), type_code: b'L', signature: Some("Ljava/util/Map;".into()) },
+                ClassField { name: "sessionId".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                ClassField { name: "subsystem".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+            ],
+            0x02,
+            None,
+        );
+        let callback = add_class(
+            builder,
+            "org.jboss.remoting.callback.Callback",
+            vec![],
+            0x02,
+            Some(invocation_request),
+        );
+        let callback_method = add_class(builder, CLIENT_CALLBACK_METHOD, vec![], 0x12, None);
+        let uuid = add_class(
+            builder,
+            UUID_CLASS,
+            vec![
+                ClassField { name: "leastSigBits".into(), type_code: b'J', signature: None },
+                ClassField { name: "mostSigBits".into(), type_code: b'J', signature: None },
+            ],
+            0x02,
+            None,
+        );
+        let client_callback = add_class(
+            builder,
+            CLIENT_CALLBACK,
+            vec![
+                ClassField { name: "messageId".into(), type_code: b'I', signature: None },
+                ClassField { name: "data".into(), type_code: b'L', signature: Some("Ljava/lang/Object;".into()) },
+                ClassField { name: "method".into(), type_code: b'L', signature: Some("Lmage/interfaces/callback/ClientCallbackMethod;".into()) },
+                ClassField { name: "objectId".into(), type_code: b'L', signature: Some("Ljava/util/UUID;".into()) },
+            ],
+            0x02,
+            None,
+        );
+        let zipped_object = add_class(
+            builder,
+            ZIPPED_OBJECT,
+            vec![ClassField {
+                name: "data".into(),
+                type_code: b'[',
+                signature: Some("[B".into()),
+            }],
+            0x02,
+            None,
+        );
+        let byte_array = add_class(builder, BYTE_ARRAY, vec![], 0x02, None);
+
+        TestClasses {
+            invocation_request,
+            callback,
+            callback_method,
+            uuid,
+            client_callback,
+            zipped_object,
+            byte_array,
+        }
+    }
+
+    fn add_string(builder: &mut GraphBuilder, value: &str) -> NodeId {
+        let node = builder.reserve_node().unwrap();
+        builder
+            .define_node(node, ValueNode::String(JavaString::from(value)))
+            .unwrap();
+        node
+    }
+
+    fn add_callback(
+        builder: &mut GraphBuilder,
+        classes: TestClasses,
+        data: Option<NodeId>,
+        message_id: i32,
+    ) -> NodeId {
+        let method = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                method,
+                ValueNode::Enum {
+                    class: classes.callback_method,
+                    constant: JavaString::from("GAME_SELECT"),
+                },
+            )
+            .unwrap();
+
+        let uuid = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                uuid,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: classes.uuid,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Long(2)),
+                            FieldValue::Primitive(PrimitiveValue::Long(1)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let callback_payload = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                callback_payload,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: classes.client_callback,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Int(message_id)),
+                            FieldValue::Reference(data),
+                            FieldValue::Reference(Some(method)),
+                            FieldValue::Reference(Some(uuid)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let root = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                root,
+                ValueNode::Object {
+                    class_data: vec![
+                        ClassData {
+                            class: classes.invocation_request,
+                            fields: vec![
+                                FieldValue::Reference(Some(callback_payload)),
+                                FieldValue::Reference(None),
+                                FieldValue::Reference(None),
+                                FieldValue::Reference(None),
+                                FieldValue::Reference(None),
+                                FieldValue::Reference(None),
+                            ],
+                            custom_data: vec![],
+                        },
+                        ClassData {
+                            class: classes.callback,
+                            fields: vec![],
+                            custom_data: vec![],
+                        },
+                    ],
+                },
+            )
+            .unwrap();
+        builder.add_root(root).unwrap();
+        root
+    }
+
+    #[test]
+    fn decodes_uncompressed_callback_and_preserves_original_record_bytes() {
+        let mut builder = GraphBuilder::new();
+        let classes = classes(&mut builder);
+        let text = add_string(&mut builder, "selection prompt");
+        let root = add_callback(&mut builder, classes, Some(text), 73);
+        let graph = builder.finish().unwrap();
+        let raw = vec![0x77, 0x01, 0x16, 0x79, 0x73];
+
+        let decoded = decode_callback_invocation(
+            &graph,
+            root,
+            raw.clone(),
+            DecodeLimits::default(),
+        )
+        .unwrap();
+
+        assert_eq!(decoded.envelope.method_name(), "GAME_SELECT");
+        assert_eq!(decoded.envelope.message_id(), 73);
+        assert_eq!(
+            decoded.envelope.object_id(),
+            Some(Uuid::from_u128((1u128 << 64) | 2))
+        );
+        assert_eq!(decoded.envelope.raw_serialized_callback().as_ref(), raw);
+        assert!(!decoded.payload_was_compressed);
+        assert!(matches!(
+            decoded.payload(),
+            Some(ValueNode::String(value))
+                if value.try_to_string().as_deref() == Some("selection prompt")
+        ));
+    }
+
+    #[test]
+    fn inflates_zipped_object_and_decodes_its_java_stream() {
+        let mut inner_builder = GraphBuilder::new();
+        let inner_root = add_string(&mut inner_builder, "compressed prompt");
+        inner_builder.add_root(inner_root).unwrap();
+        let inner_graph = inner_builder.finish().unwrap();
+        let inner_stream = encode_stream(
+            &inner_graph,
+            &[StreamItem::Object(inner_root)],
+            DecodeLimits::default(),
+        )
+        .unwrap();
+
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(&inner_stream).unwrap();
+        let compressed = encoder.finish().unwrap();
+
+        let mut outer = GraphBuilder::new();
+        let classes = classes(&mut outer);
+        let byte_array = outer.reserve_node().unwrap();
+        outer
+            .define_node(
+                byte_array,
+                ValueNode::Array {
+                    class: classes.byte_array,
+                    elements: ArrayElements::Primitive(
+                        compressed
+                            .iter()
+                            .map(|byte| PrimitiveValue::Byte(*byte as i8))
+                            .collect(),
+                    ),
+                },
+            )
+            .unwrap();
+        let zipped = outer.reserve_node().unwrap();
+        outer
+            .define_node(
+                zipped,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: classes.zipped_object,
+                        fields: vec![FieldValue::Reference(Some(byte_array))],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+        let root = add_callback(&mut outer, classes, Some(zipped), 74);
+        let graph = outer.finish().unwrap();
+
+        let decoded = decode_callback_invocation(
+            &graph,
+            root,
+            b"raw-jboss-record".to_vec(),
+            DecodeLimits::default(),
+        )
+        .unwrap();
+
+        assert!(decoded.payload_was_compressed);
+        assert_eq!(decoded.envelope.message_id(), 74);
+        assert!(matches!(
+            decoded.payload(),
+            Some(ValueNode::String(value))
+                if value.try_to_string().as_deref() == Some("compressed prompt")
+        ));
+    }
+
+    #[test]
+    fn rejects_gzip_payloads_over_decompression_budget() {
+        let mut inner_builder = GraphBuilder::new();
+        let inner_root = add_string(&mut inner_builder, &"x".repeat(2048));
+        inner_builder.add_root(inner_root).unwrap();
+        let inner_graph = inner_builder.finish().unwrap();
+        let stream = encode_stream(
+            &inner_graph,
+            &[StreamItem::Object(inner_root)],
+            DecodeLimits::default(),
+        )
+        .unwrap();
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(&stream).unwrap();
+        let compressed = encoder.finish().unwrap();
+
+        let mut builder = GraphBuilder::new();
+        let classes = classes(&mut builder);
+        let byte_array = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                byte_array,
+                ValueNode::Array {
+                    class: classes.byte_array,
+                    elements: ArrayElements::Primitive(
+                        compressed
+                            .iter()
+                            .map(|byte| PrimitiveValue::Byte(*byte as i8))
+                            .collect(),
+                    ),
+                },
+            )
+            .unwrap();
+        let zipped = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                zipped,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: classes.zipped_object,
+                        fields: vec![FieldValue::Reference(Some(byte_array))],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+        let root = add_callback(&mut builder, classes, Some(zipped), 75);
+        let graph = builder.finish().unwrap();
+
+        let limits = DecodeLimits {
+            max_decompressed_bytes: 128,
+            ..DecodeLimits::default()
+        };
+        assert!(matches!(
+            decode_callback_invocation(&graph, root, vec![], limits),
+            Err(CallbackDecodeError::DecompressionBudget(
+                DecodeError::DecompressedTooLarge { .. }
+            ))
+        ));
+    }
+}
