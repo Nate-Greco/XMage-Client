@@ -1374,6 +1374,7 @@ final class DeckAppModel: ObservableObject {
         let databaseFilter = CardDatabaseSearch(filter: filter)
         let shouldLoadFullResults = isFullSearchMode
         let compatibilityFormats = selectedCompatibilityFormats
+        let tinyLeader = selectedCards.first(where: { $0.isCommander && !$0.isSideboard })?.card
         let shouldFilterForCompatibility =
             compatibilityFilterEnabled && !compatibilityFormats.isEmpty
 
@@ -1399,7 +1400,8 @@ final class DeckAppModel: ObservableObject {
                 if shouldFilterForCompatibility {
                     visibleQuickCards = try await Self.compatibleCards(
                         quickCards,
-                        for: compatibilityFormats
+                        for: compatibilityFormats,
+                        tinyLeader: tinyLeader
                     )
                 } else {
                     visibleQuickCards = quickCards
@@ -1422,7 +1424,8 @@ final class DeckAppModel: ObservableObject {
                     if shouldFilterForCompatibility {
                         visibleFullCards = try await Self.compatibleCards(
                             fullCards,
-                            for: compatibilityFormats
+                            for: compatibilityFormats,
+                            tinyLeader: tinyLeader
                         )
                     } else {
                         visibleFullCards = fullCards
@@ -1466,6 +1469,7 @@ final class DeckAppModel: ObservableObject {
         let generation = searchGeneration
         let offset = fullSearchScannedCount
         let compatibilityFormats = selectedCompatibilityFormats
+        let tinyLeader = selectedCards.first(where: { $0.isCommander && !$0.isSideboard })?.card
         let shouldFilterForCompatibility =
             compatibilityFilterEnabled && !compatibilityFormats.isEmpty
         let filter = CardSearchFilter(
@@ -1493,7 +1497,8 @@ final class DeckAppModel: ObservableObject {
                 if shouldFilterForCompatibility {
                     visibleCards = try await Self.compatibleCards(
                         cards,
-                        for: compatibilityFormats
+                        for: compatibilityFormats,
+                        tinyLeader: tinyLeader
                     )
                 } else {
                     visibleCards = cards
@@ -1516,25 +1521,57 @@ final class DeckAppModel: ObservableObject {
 
     private static func compatibleCards(
         _ cards: [Card],
-        for formats: Set<MTGFormatOption>
+        for formats: Set<MTGFormatOption>,
+        tinyLeader: Card?
     ) async throws -> [Card] {
-        let formatKeys = Array(
-            Set(formats.compactMap(\.scryfallKey))
-        ).sorted()
-        guard !formatKeys.isEmpty else {
+        // Freeform has no card restrictions, so it makes every card compatible.
+        if formats.contains(.freeform) {
             return cards
         }
 
-        let legalities = try await ScryfallLegalityService.shared.legalities(
-            for: cards.map(\.name)
-        )
+        let formatKeys = Array(
+            Set(formats.compactMap(\.scryfallKey))
+        ).sorted()
+        let checksTinyLeaders = formats.contains(.tinyLeaders)
+
+        guard !formatKeys.isEmpty || checksTinyLeaders else {
+            // Richman is a draft format and requires a known draft pool.
+            return cards
+        }
+
+        let names = cards.map(\.name) + (tinyLeader.map { [$0.name] } ?? [])
+        let cardData = try await ScryfallLegalityService.shared.cardData(for: names)
+        let leaderName = tinyLeader?.name
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        let leaderIdentity = leaderName.flatMap { cardData[$0]?.colorIdentity }.map {
+            Set($0)
+        }
 
         return cards.filter { card in
             let nameKey = card.name
                 .trimmingCharacters(in: .whitespacesAndNewlines)
                 .lowercased()
+
+            if checksTinyLeaders {
+                let identity = cardData[nameKey]?.colorIdentity.map { Set($0) }
+                let tinyLeaderCompatible = TinyLeadersDeckValidator.isCardCompatible(
+                    name: card.name,
+                    manaValue: card.manaValue,
+                    colorIdentity: identity,
+                    leaderColorIdentity: leaderIdentity
+                ) ?? true
+                if tinyLeaderCompatible {
+                    return true
+                }
+            }
+
+            guard !formatKeys.isEmpty else {
+                return false
+            }
+
             return CardSearchFilter.isCompatible(
-                legalities: legalities[nameKey] ?? [:],
+                legalities: cardData[nameKey]?.legalities ?? [:],
                 formatKeys: formatKeys
             )
         }
