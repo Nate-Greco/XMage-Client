@@ -6,8 +6,8 @@
 use std::collections::HashMap;
 
 use crate::graph::{
-    ArrayElements, ClassData, ClassField, ClassId, CustomData, FieldValue,
-    JavaString, NodeId, ObjectGraph, PrimitiveValue, ValueNode,
+    ArrayElements, ClassData, ClassField, ClassId, CustomData, FieldValue, JavaString, NodeId,
+    ObjectGraph, PrimitiveValue, ValueNode,
 };
 use crate::limits::{DecodeBudget, DecodeLimits};
 use crate::{JavaSerError, StreamItem};

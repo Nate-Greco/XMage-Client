@@ -7,7 +7,7 @@
 //! The checked-in hex corpus is text so it remains reviewable in code review and
 //! can be committed through GitHub's UTF-8 contents API.
 
-use xmage_java_ser::{decode_stream, encode_stream, DecodeLimits};
+use xmage_java_ser::{DecodeLimits, decode_stream, encode_stream};
 
 const GOLDEN_FIXTURES: &str = include_str!("data/golden.hex");
 
