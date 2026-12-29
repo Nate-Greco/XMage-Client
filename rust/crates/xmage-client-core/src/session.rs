@@ -1,9 +1,9 @@
-//! A serialized request/response channel for an already-established MageServer session.
+//! A serialized request/response channel for an established MageServer session.
 //!
-//! This is intentionally not the complete XMage login or Bisocket client. It
-//! owns one primary RPC socket and one server session ID. Callback/control
-//! sockets, invoker pools, lease pings, reconnect and login negotiation are
-//! managed by higher layers planned for the client core.
+//! This module owns the primary RPC socket, user-login sequence, and callback
+//! listener registration. CallbackTransport owns the separate Bisocket control
+//! and callback sockets; application code owns timer execution, connection
+//! pooling, and recovery of a broken action-2 control connection.
 
 use std::fmt;
 use std::net::SocketAddr;
@@ -2673,7 +2673,17 @@ mod tests {
             control.write_all(&[1, 4]).unwrap();
             control.flush().unwrap();
 
-            let (callback, _) = secondary_listener.accept().unwrap();
+            let (mut callback, _) = secondary_listener.accept().unwrap();
+            let mut callback_action_header = [0u8; 3];
+            callback.read_exact(&mut callback_action_header).unwrap();
+            assert_eq!(callback_action_header[0], 4);
+            let callback_id_length =
+                u16::from_be_bytes([callback_action_header[1], callback_action_header[2]])
+                    as usize;
+            let mut callback_listener_id = vec![0u8; callback_id_length];
+            callback.read_exact(&mut callback_listener_id).unwrap();
+            assert_eq!(callback_listener_id, b"listener-integrated");
+
             let callback_connection =
                 RemotingConnection::handshake(callback, Duration::from_secs(2), limits()).unwrap();
             drop(callback_connection);
