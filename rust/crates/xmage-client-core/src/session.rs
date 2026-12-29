@@ -428,8 +428,8 @@ impl MageServerRpcSession {
         )?;
         let holder_response = self.exchange(detach, Some(lease.lease_session_id()))?;
 
-        let disconnect = InvocationBuilder::new()
-            .build_lease_disconnect_request(lease.lease_session_id())?;
+        let disconnect =
+            InvocationBuilder::new().build_lease_disconnect_request(lease.lease_session_id())?;
         let lease_response = self.exchange(disconnect, Some(lease.lease_session_id()))?;
 
         Ok((holder_response, lease_response))
@@ -771,12 +771,7 @@ mod tests {
         )
         .unwrap();
         let mut session = MageServerRpcSession::new(connection, "transport-session");
-        let lease = CallbackLease::new(
-            "lease-session",
-            "lease-pinger",
-            "callback-session",
-            5_000,
-        );
+        let lease = CallbackLease::new("lease-session", "lease-pinger", "callback-session", 5_000);
         let (holder, disconnected) = session.disconnect_callback_lease(&lease).unwrap();
         assert!(!holder.is_exception());
         assert!(!disconnected.is_exception());
