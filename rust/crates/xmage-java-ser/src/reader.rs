@@ -699,12 +699,13 @@ mod tests {
         ];
 
         let graph = decode_objects(&bytes, DecodeLimits::default()).unwrap();
-        let Some(ValueNode::Object { class_data }) = graph.node(NodeId(0)) else {
+        let root = graph.roots()[0];
+        let Some(ValueNode::Object { class_data }) = graph.node(root) else {
             panic!("expected object");
         };
         assert_eq!(
             class_data[0].fields,
-            [FieldValue::Reference(Some(NodeId(0)))]
+            [FieldValue::Reference(Some(root))]
         );
     }
 
