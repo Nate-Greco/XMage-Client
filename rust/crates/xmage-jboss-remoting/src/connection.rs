@@ -244,6 +244,8 @@ mod tests {
     use std::thread;
     use xmage_java_ser::{GraphBuilder, JavaString, NodeId, ValueNode};
 
+    use crate::frame::REMOTING_CLOSING;
+
     fn limits() -> DecodeLimits {
         DecodeLimits::default()
     }
