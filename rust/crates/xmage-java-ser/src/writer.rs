@@ -150,8 +150,8 @@ impl WriterState {
         // Count first for Java's required length prefix, then encode directly
         // into the final output Vec instead of allocating a byte buffer.
         let byte_len = modified_utf8_len(value.encode_utf16())?;
-        let length = u16::try_from(byte_len)
-            .map_err(|_| JavaSerError::InvalidLength(byte_len as i64))?;
+        let length =
+            u16::try_from(byte_len).map_err(|_| JavaSerError::InvalidLength(byte_len as i64))?;
         self.budget.charge_field_name_bytes(byte_len)?;
         self.write_u16(length)?;
         self.append_modified_utf8(value.encode_utf16(), byte_len)
@@ -167,8 +167,8 @@ impl WriterState {
             self.write_u16(byte_len as u16)?;
         } else {
             self.write_u8(TC_LONGSTRING)?;
-            let length = u64::try_from(byte_len)
-                .map_err(|_| JavaSerError::InvalidLength(i64::MAX))?;
+            let length =
+                u64::try_from(byte_len).map_err(|_| JavaSerError::InvalidLength(i64::MAX))?;
             self.append(&length.to_be_bytes())?;
         }
         self.append_modified_utf8(units.iter().copied(), byte_len)
