@@ -510,6 +510,141 @@ mod tests {
     }
 
     #[test]
+    fn registers_opens_and_removes_bisocket_callback_listener() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut connection =
+                RemotingConnection::handshake(stream, Duration::from_secs(2), limits()).unwrap();
+
+            let add_listener = connection.receive_record().unwrap();
+            let RemotingRecord::Message {
+                payload, decoded, ..
+            } = add_listener
+            else {
+                panic!("expected addListener InvocationRequest");
+            };
+            let request =
+                xmage_jboss_remoting::decode_invocation_request(&decoded.graph, payload).unwrap();
+            assert_eq!(request.session_id.as_deref(), Some("callback-session"));
+            assert_eq!(request.subsystem.as_deref(), Some(CALLBACK_SUBSYSTEM));
+
+            let invocation = xmage_jboss_remoting::decode_internal_invocation(
+                &decoded.graph,
+                request.argument.unwrap(),
+            )
+            .unwrap();
+            assert_eq!(invocation.method_name, "addListener");
+            assert!(invocation.parameters.is_empty());
+
+            let locator = xmage_jboss_remoting::decode_invoker_locator(
+                &decoded.graph,
+                request.locator.unwrap(),
+            )
+            .unwrap();
+            assert_eq!(locator.protocol.as_deref(), Some("bisocket"));
+            assert_eq!(locator.host.as_deref(), Some("127.0.0.1"));
+            assert_eq!(locator.port, 45678);
+            assert_eq!(locator.path.as_deref(), Some("/callback"));
+
+            let Some(ValueNode::Object { class_data }) =
+                decoded.graph.node(request.request_payload.unwrap())
+            else {
+                panic!("addListener requestPayload should be a HashMap");
+            };
+            assert_eq!(class_data.last().unwrap().custom_data.len(), 11);
+            assert!(request.return_payload.is_none());
+
+            let response = InvocationBuilder::new()
+                .build_response(Some("callback-session"), false, None, None)
+                .unwrap();
+            response.send(&mut connection).unwrap();
+
+            let open_stream = connection.receive_record().unwrap();
+            let RemotingRecord::Message {
+                payload, decoded, ..
+            } = open_stream
+            else {
+                panic!("expected callback stream-open InvocationRequest");
+            };
+            let request =
+                xmage_jboss_remoting::decode_invocation_request(&decoded.graph, payload).unwrap();
+            assert_eq!(request.session_id.as_deref(), Some("callback-session"));
+            assert_eq!(request.subsystem.as_deref(), Some(CALLBACK_SUBSYSTEM));
+            assert!(request.argument.is_none());
+            assert!(request.locator.is_none());
+            assert!(request.request_payload.is_none());
+            assert!(request.return_payload.is_none());
+
+            let response = InvocationBuilder::new()
+                .build_response(Some("callback-session"), false, None, None)
+                .unwrap();
+            response.send(&mut connection).unwrap();
+
+            let remove_listener = connection.receive_record().unwrap();
+            let RemotingRecord::Message {
+                payload, decoded, ..
+            } = remove_listener
+            else {
+                panic!("expected removeListener InvocationRequest");
+            };
+            let request =
+                xmage_jboss_remoting::decode_invocation_request(&decoded.graph, payload).unwrap();
+            assert_eq!(request.session_id.as_deref(), Some("callback-session"));
+            assert_eq!(request.subsystem.as_deref(), Some(CALLBACK_SUBSYSTEM));
+            let invocation = xmage_jboss_remoting::decode_internal_invocation(
+                &decoded.graph,
+                request.argument.unwrap(),
+            )
+            .unwrap();
+            assert_eq!(invocation.method_name, "removeListener");
+            assert!(invocation.parameters.is_empty());
+            let Some(ValueNode::Object { class_data }) =
+                decoded.graph.node(request.request_payload.unwrap())
+            else {
+                panic!("removeListener requestPayload should be a HashMap");
+            };
+            assert_eq!(class_data.last().unwrap().custom_data.len(), 3);
+            assert!(request.locator.is_none());
+            assert!(request.return_payload.is_none());
+
+            let response = InvocationBuilder::new()
+                .build_response(Some("callback-session"), false, None, None)
+                .unwrap();
+            response.send(&mut connection).unwrap();
+        });
+
+        let connection = RemotingConnection::connect(
+            address,
+            Duration::from_secs(2),
+            Duration::from_secs(2),
+            limits(),
+        )
+        .unwrap();
+        let mut session = MageServerRpcSession::new(connection, "transporter-session");
+
+        let (registered, opened) = session
+            .register_callback_listener(
+                "listener-123",
+                "127.0.0.1",
+                45678,
+                "callback-session",
+            )
+            .unwrap();
+        assert!(!registered.is_exception());
+        assert!(!opened.is_exception());
+
+        let removed = session
+            .remove_callback_listener("listener-123", "callback-session")
+            .unwrap();
+        assert!(!removed.is_exception());
+
+        server.join().unwrap();
+    }
+
+    #[test]
     fn rejects_response_for_a_different_session_id() {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let address = listener.local_addr().unwrap();
