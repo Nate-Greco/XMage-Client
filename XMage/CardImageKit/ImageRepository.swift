@@ -65,6 +65,7 @@ public actor DefaultCardImageRepository: CardImageRepository {
             }
         }
 
+        guard policy.permits(priority) else { throw CardImageError.networkUnavailable }
         guard let candidate = candidates.first else { throw CardImageError.emptyCandidates }
         let sourceID = candidate.id
         let flightKey = sourceID.rawValue + "|" + candidate.url.absoluteString
@@ -109,7 +110,7 @@ public actor DefaultCardImageRepository: CardImageRepository {
         _ requests: [ImageRequest],
         priority: ImagePriority = .prefetch
     ) async {
-        guard !requests.isEmpty, policy.allowsPrefetching || priority == .bulk else { return }
+        guard !requests.isEmpty, policy.permits(priority) else { return }
         // Bound task creation as well as network concurrency. A huge prefetch list
         // should not create tens of thousands of waiting tasks at once.
         for start in stride(from: 0, to: requests.count, by: maximumConcurrentPrefetches) {
