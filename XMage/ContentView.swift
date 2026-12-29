@@ -1956,6 +1956,9 @@ struct CardSearchWindowView: View {
      && !$0.isCommander
    }
    .map(\.id)
+  let currentQuantity = matchingIDs.reduce(0) { total, id in
+   total + (model.selectedCards.first(where: { $0.id == id })?.quantity ?? 0)
+  }
 
   if quantity == 0 {
    let ids = Set(matchingIDs)
@@ -1963,26 +1966,44 @@ struct CardSearchWindowView: View {
    for id in matchingIDs {
     model.quantityDrafts.removeValue(forKey: id)
    }
-  } else if let firstID = matchingIDs.first,
-            let firstIndex = model.selectedCards.firstIndex(where: { $0.id == firstID }) {
-   model.selectedCards[firstIndex].quantity = quantity
-   model.quantityDrafts[firstID] = String(quantity)
+  } else if quantity > currentQuantity {
+   let difference = quantity - currentQuantity
 
-   let duplicateIDs = Set(matchingIDs.dropFirst())
-   model.selectedCards.removeAll { duplicateIDs.contains($0.id) }
-   for id in duplicateIDs {
-    model.quantityDrafts.removeValue(forKey: id)
+   if let firstID = matchingIDs.first,
+      let firstIndex = model.selectedCards.firstIndex(where: { $0.id == firstID }) {
+    model.selectedCards[firstIndex].quantity += difference
+    model.quantityDrafts[firstID] = String(model.selectedCards[firstIndex].quantity)
+   } else if let printing = printings(card).first {
+    let item = SelectedCard(
+     card: card,
+     quantity: quantity,
+     selectedSet: printing.setCode,
+     selectedCardNumber: printing.cardNumber,
+     isSideboard: isSideboard
+    )
+    model.selectedCards.append(item)
+    model.quantityDrafts[item.id] = String(quantity)
    }
-  } else if let printing = printings(card).first {
-   let item = SelectedCard(
-    card: card,
-    quantity: quantity,
-    selectedSet: printing.setCode,
-    selectedCardNumber: printing.cardNumber,
-    isSideboard: isSideboard
-   )
-   model.selectedCards.append(item)
-   model.quantityDrafts[item.id] = String(quantity)
+  } else if quantity < currentQuantity {
+   var remainingToRemove = currentQuantity - quantity
+
+   for id in matchingIDs.reversed() where remainingToRemove > 0 {
+    guard let index = model.selectedCards.firstIndex(where: { $0.id == id }) else {
+     continue
+    }
+
+    let removed = min(model.selectedCards[index].quantity, remainingToRemove)
+    let updatedQuantity = model.selectedCards[index].quantity - removed
+    remainingToRemove -= removed
+
+    if updatedQuantity == 0 {
+     model.selectedCards.remove(at: index)
+     model.quantityDrafts.removeValue(forKey: id)
+    } else {
+     model.selectedCards[index].quantity = updatedQuantity
+     model.quantityDrafts[id] = String(updatedQuantity)
+    }
+   }
   }
 
   searchQuantityDrafts[searchQuantityKey(for: card, isSideboard: isSideboard)] =
