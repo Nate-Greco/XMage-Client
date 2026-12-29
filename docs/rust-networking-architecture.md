@@ -3,23 +3,23 @@
 Status: isolated Rust workspace, bounded Java Serialization v5 graph reader/writer,
 pinned schema extraction/validation/codegen, persistent TCP and Bisocket
 control/callback primitives, schema-driven JBoss invocation envelopes, an
-established-session MageServer RPC client, the stock user login RPC sequence,
-coordinated action-2/addListener/action-4 callback bootstrap, bounded ordered
-callback dispatch, negotiated JBoss ClientHolder renewal and monotonic lease
-schedule policy are implemented. Admin login, application timer execution,
-full control-socket recovery, typed game/prompt models, Swift FFI and live-server
-interoperability remain planned.
+established-session MageServer RPC client, callback-first stock user startup,
+coordinated action-2/addListener/action-4 callback bootstrap and recovery with
+listener re-registration, bounded ordered callback dispatch, negotiated JBoss
+ClientHolder renewal and monotonic lease schedule policy are implemented.
+Admin login, application timer execution, primary RPC reconnection, typed
+game/prompt models, Swift FFI and live-server interoperability remain planned.
 
 ## Runtime shape
 
 SwiftUI
   -> typed app intent / typed event (narrow FFI)
   -> xmage-client-core
-       - established RPC session and user-login sequence
-       - coordinated Bisocket listener/control/callback bootstrap
+       - established RPC session and callback-first user startup
+       - coordinated Bisocket listener/control/callback bootstrap and recovery
        - lossless callback decode and ordered bounded dispatch
        - negotiated lease state and monotonic renewal deadlines
-       - remaining: admin auth, timer execution, control recovery
+       - remaining: admin auth, timer execution, primary RPC reconnect
        - game/lobby/table application models
        - optional JSONL diagnostics
        - xmage-protocol (generated DTOs + handwritten callback taxonomy)
@@ -142,13 +142,19 @@ connectUser, getServerState and strict MageVersion compatibility validation,
 then connectSetUserData with the typed UserData DTO. Successful results retain
 all three RPC responses and the ServerState graph backing its NodeIds; the
 preference-update Boolean is exposed without changing the stock client's
-login decision. establish_callback_transport now identifies the action-2
-Bisocket control socket before performing addListener and the empty CALLBACK
-stream-open request on the primary RPC connection. CallbackTransport consumes
-PING/CREATE_CALLBACK_SOCKET commands, opens or replaces action-4 callback
-sockets, and feeds records to CallbackDispatcher. close_callback_transport
-removes the listener before closing local sockets. Admin login and full
-control-socket recovery remain future work. receive_callback extracts
+login decision. login_user_with_callback_transport follows the pinned
+SessionImpl order: identify the action-2 Bisocket control socket, register
+addListener, open the empty CALLBACK stream, wait for action-4 callback-socket
+creation, then perform connectUser, getServerState and connectSetUserData.
+It requires the callback Client session ID to match the session ID passed to
+MageServer login methods. CallbackTransport consumes PING/CREATE_CALLBACK_SOCKET
+commands, opens or replaces action-4 callback sockets, and feeds records to
+CallbackDispatcher. close_callback_transport removes the listener before
+closing local sockets. recover_callback_transport removes a stale listener over
+the still-live primary RPC path, reconnects action-2, re-registers the listener,
+and preserves the callback dispatch queue/order cursor. This recovers the
+callback channel only; loss of the primary RPC session still requires a fresh
+user-session startup. Admin login remains future work. receive_callback extracts
 the nested ClientCallback value, preserves its exact raw JBoss record, decodes
 plain or bounded GZIP-wrapped payloads, and sends the required InvocationResponse
 for non-oneway requests. CallbackDispatcher restores messageId order and bounds
@@ -163,8 +169,10 @@ orderly lease disconnect are implemented. CallbackLeaseSchedule exposes a
 monotonic deadline, due check, success reset and retry deferral; the application
 still owns the timer task and calls renew_callback_lease when due. Reopening an
 action-4 callback socket on CREATE_CALLBACK_SOCKET is handled by
-CallbackTransport. Re-establishing a broken action-2 control connection,
-connection pools and live-server verification remain outstanding.
+CallbackTransport. Re-establishing a broken action-2 control connection and
+listener registration is supported while the primary RPC session remains
+healthy. Reconnecting a lost primary RPC session, connection pools and
+live-server verification remain outstanding.
 
 Use one writer owner per socket. Each request/response connection is serialized
 through its owner; do not concurrently write Java serialization records to one
