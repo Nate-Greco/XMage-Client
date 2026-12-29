@@ -79,6 +79,15 @@ pub struct DecodedStream {
     pub items: Vec<StreamItem>,
 }
 
+/// A prefix decode that consumes only the requested number of Java stream
+/// items, leaving trailing bytes available for the next message on a socket.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DecodedPrefix {
+    pub graph: ObjectGraph,
+    pub items: Vec<StreamItem>,
+    pub bytes_consumed: usize,
+}
+
 pub fn decode_stream(bytes: &[u8], limits: DecodeLimits) -> Result<DecodedStream, JavaSerError> {
     let mut reader = ObjectStreamReader::new(bytes, limits)?;
     let mut items = Vec::new();
@@ -98,6 +107,32 @@ pub fn decode_objects(bytes: &[u8], limits: DecodeLimits) -> Result<ObjectGraph,
     Ok(decode_stream(bytes, limits)?.graph)
 }
 
+/// Decode exactly `item_count` stream items from an already-open
+/// ObjectOutputStream body (the stream header has already been consumed).
+/// This supports persistent sockets where multiple records share one stream.
+pub fn decode_prefix_items(
+    bytes: &[u8],
+    limits: DecodeLimits,
+    item_count: usize,
+) -> Result<DecodedPrefix, JavaSerError> {
+    let mut reader = ObjectStreamReader::new_body(bytes, limits);
+    reader.budget.charge_collection(item_count)?;
+    let mut items = Vec::with_capacity(item_count);
+
+    for _ in 0..item_count {
+        let item = reader
+            .read_next_item()?
+            .ok_or(JavaSerError::UnexpectedEof)?;
+        items.push(item);
+    }
+
+    Ok(DecodedPrefix {
+        graph: reader.builder.finish()?,
+        items,
+        bytes_consumed: reader.position,
+    })
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Handle {
     Class(ClassId),
@@ -114,17 +149,7 @@ struct ObjectStreamReader<'a> {
 
 impl<'a> ObjectStreamReader<'a> {
     fn new(bytes: &'a [u8], limits: DecodeLimits) -> Result<Self, JavaSerError> {
-        let budget = DecodeBudget::new(limits);
-        budget.check_message_bytes(bytes.len())?;
-
-        let mut reader = Self {
-            bytes,
-            position: 0,
-            budget,
-            handles: Vec::new(),
-            builder: GraphBuilder::new(),
-        };
-
+        let mut reader = Self::new_body(bytes, limits);
         let magic = reader.read_u16()?;
         let version = reader.read_u16()?;
         if magic != crate::STREAM_MAGIC {
@@ -134,6 +159,16 @@ impl<'a> ObjectStreamReader<'a> {
             return Err(JavaSerError::UnsupportedStreamVersion(version));
         }
         Ok(reader)
+    }
+
+    fn new_body(bytes: &'a [u8], limits: DecodeLimits) -> Self {
+        Self {
+            bytes,
+            position: 0,
+            budget: DecodeBudget::new(limits),
+            handles: Vec::new(),
+            builder: GraphBuilder::new(),
+        }
     }
 
     fn read_next_item(&mut self) -> Result<Option<StreamItem>, JavaSerError> {
@@ -550,6 +585,7 @@ impl<'a> ObjectStreamReader<'a> {
             .position
             .checked_add(length)
             .ok_or(JavaSerError::InvalidLength(i64::MAX))?;
+        self.budget.check_message_bytes(end)?;
         if end > self.bytes.len() {
             return Err(JavaSerError::UnexpectedEof);
         }
@@ -663,7 +699,8 @@ mod tests {
         let bytes = [
             0x77, 0x01, 0x16, // version 22
             0x79, // reset
-            0x74, 0x00, 0x01, b'x', 0x77, 0x01, 0x16, // next message prefix
+            0x74, 0x00, 0x01, b'x',
+            0x77, 0x01, 0x16, // next message prefix
         ];
         let prefix = decode_prefix_items(&bytes, DecodeLimits::default(), 3).unwrap();
         assert_eq!(prefix.bytes_consumed, 8);
