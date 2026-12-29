@@ -1659,6 +1659,33 @@ struct ContentView: View {
     }
 }
 
+enum DeckCardDisplayMode: String, CaseIterable, Identifiable {
+  case text
+  case imageGrid
+  case imageStacks
+  case imageStacksSplit
+
+  var id: String { rawValue }
+
+  var title: String {
+    switch self {
+    case .text: return "Text"
+    case .imageGrid: return "Grid"
+    case .imageStacks: return "Stacks"
+    case .imageStacksSplit: return "Split"
+    }
+  }
+}
+
+private struct DeckCardDisplayItem: Identifiable {
+  let selectedCard: SelectedCard
+  let quantity: Int
+
+  var id: String {
+    selectedCard.card.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+  }
+}
+
 // MARK: - Deck Builder Window
 
 struct DeckBuilderWindowHost: View {
@@ -1689,6 +1716,7 @@ struct DeckBuilderWindowHost: View {
 struct CardSearchWindowView: View {
  @ObservedObject var model: DeckAppModel
  let onDone: () -> Void
+ @State private var searchQuantityDrafts: [String: String] = [:]
  private let colors = ["White", "Blue", "Black", "Red", "Green", "Colorless"]
  private let types = ["Creature","Instant","Sorcery","Artifact","Enchantment","Planeswalker","Land","Battle","Tribal","Kindred"]
  private let rarities = ["Common","Uncommon","Rare","Mythic Rare","Special"]
@@ -1834,10 +1862,10 @@ struct CardSearchWindowView: View {
   }
  }
  private func quickRow(_ card: Card) -> some View {
-  Button {
-   add(card)
-  } label: {
-   HStack(spacing: 12) {
+  HStack(spacing: 12) {
+   Button {
+    add(card)
+   } label: {
     VStack(alignment: .leading, spacing: 4) {
      HStack(spacing: 8) {
       Text(card.name)
@@ -1860,20 +1888,210 @@ struct CardSearchWindowView: View {
        .foregroundStyle(.secondary)
      }
     }
-
-    Spacer()
-
-    Image(systemName: "plus.circle.fill")
-     .font(.title2)
-     .foregroundStyle(.green)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .contentShape(Rectangle())
    }
-   .padding(10)
-   .frame(maxWidth: .infinity, alignment: .leading)
-   .background(Color.gray.opacity(0.09))
-   .clipShape(RoundedRectangle(cornerRadius: 8))
-   .contentShape(Rectangle())
+   .buttonStyle(.plain)
+
+   searchQuantityControl(for: card)
   }
-  .buttonStyle(.plain)
+  .padding(10)
+  .frame(maxWidth: .infinity, alignment: .leading)
+  .background(Color.gray.opacity(0.09))
+  .clipShape(RoundedRectangle(cornerRadius: 8))
+ }
+
+ private func searchQuantityKey(for card: Card, isSideboard: Bool) -> String {
+  "\(isSideboard ? "sideboard" : "main"):\(card.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())"
+ }
+
+ private func selectedQuantity(for card: Card, isSideboard: Bool) -> Int {
+  model.selectedCards
+   .filter {
+    $0.card.name.caseInsensitiveCompare(card.name) == .orderedSame
+     && $0.isSideboard == isSideboard
+     && !$0.isCommander
+   }
+   .reduce(0) { $0 + $1.quantity }
+ }
+
+ private func searchQuantityBinding(
+  for card: Card,
+  isSideboard: Bool
+ ) -> Binding<String> {
+  let key = searchQuantityKey(for: card, isSideboard: isSideboard)
+  return Binding(
+   get: {
+    searchQuantityDrafts[key] ?? String(selectedQuantity(for: card, isSideboard: isSideboard))
+   },
+   set: { newValue in
+    searchQuantityDrafts[key] = newValue
+   }
+  )
+ }
+
+ private func commitSearchQuantity(for card: Card, isSideboard: Bool) {
+  let key = searchQuantityKey(for: card, isSideboard: isSideboard)
+  guard let value = Int(searchQuantityDrafts[key] ?? ""),
+        value >= 0 else {
+   searchQuantityDrafts[key] = String(selectedQuantity(for: card, isSideboard: isSideboard))
+   return
+  }
+
+  setSearchQuantity(value, for: card, isSideboard: isSideboard)
+  searchQuantityDrafts[key] = String(selectedQuantity(for: card, isSideboard: isSideboard))
+ }
+
+ private func setSearchQuantity(
+  _ quantity: Int,
+  for card: Card,
+  isSideboard: Bool
+ ) {
+  guard quantity >= 0 else { return }
+
+  let matchingIDs = model.selectedCards
+   .filter {
+    $0.card.name.caseInsensitiveCompare(card.name) == .orderedSame
+     && $0.isSideboard == isSideboard
+     && !$0.isCommander
+   }
+   .map(\.id)
+  let currentQuantity = matchingIDs.reduce(0) { total, id in
+   total + (model.selectedCards.first(where: { $0.id == id })?.quantity ?? 0)
+  }
+
+  if quantity == 0 {
+   let ids = Set(matchingIDs)
+   model.selectedCards.removeAll { ids.contains($0.id) }
+   for id in matchingIDs {
+    model.quantityDrafts.removeValue(forKey: id)
+   }
+  } else if quantity > currentQuantity {
+   let difference = quantity - currentQuantity
+
+   if let firstID = matchingIDs.first,
+      let firstIndex = model.selectedCards.firstIndex(where: { $0.id == firstID }) {
+    model.selectedCards[firstIndex].quantity += difference
+    model.quantityDrafts[firstID] = String(model.selectedCards[firstIndex].quantity)
+   } else if let printing = printings(card).first {
+    let item = SelectedCard(
+     card: card,
+     quantity: quantity,
+     selectedSet: printing.setCode,
+     selectedCardNumber: printing.cardNumber,
+     isSideboard: isSideboard
+    )
+    model.selectedCards.append(item)
+    model.quantityDrafts[item.id] = String(quantity)
+   }
+  } else if quantity < currentQuantity {
+   var remainingToRemove = currentQuantity - quantity
+
+   for id in matchingIDs.reversed() where remainingToRemove > 0 {
+    guard let index = model.selectedCards.firstIndex(where: { $0.id == id }) else {
+     continue
+    }
+
+    let removed = min(model.selectedCards[index].quantity, remainingToRemove)
+    let updatedQuantity = model.selectedCards[index].quantity - removed
+    remainingToRemove -= removed
+
+    if updatedQuantity == 0 {
+     model.selectedCards.remove(at: index)
+     model.quantityDrafts.removeValue(forKey: id)
+    } else {
+     model.selectedCards[index].quantity = updatedQuantity
+     model.quantityDrafts[id] = String(updatedQuantity)
+    }
+   }
+  }
+
+  searchQuantityDrafts[searchQuantityKey(for: card, isSideboard: isSideboard)] =
+   String(selectedQuantity(for: card, isSideboard: isSideboard))
+ }
+
+ private func searchQuantityEditor(
+  for card: Card,
+  label: String,
+  isSideboard: Bool
+ ) -> some View {
+  let quantity = selectedQuantity(for: card, isSideboard: isSideboard)
+
+  return HStack(spacing: 3) {
+   Text(label)
+    .font(.system(size: 9, weight: .semibold))
+    .frame(width: 23, alignment: .leading)
+
+   Button {
+    setSearchQuantity(quantity - 1, for: card, isSideboard: isSideboard)
+   } label: {
+    Image(systemName: "minus")
+     .font(.system(size: 9, weight: .bold))
+     .frame(width: 15, height: 17)
+   }
+   .buttonStyle(.plain)
+   .disabled(quantity == 0)
+   .opacity(quantity == 0 ? 0.35 : 1)
+
+   TextField(
+    "0",
+    text: searchQuantityBinding(for: card, isSideboard: isSideboard)
+   )
+   .textFieldStyle(.plain)
+   .font(.system(size: 10, weight: .semibold, design: .monospaced))
+   .multilineTextAlignment(.center)
+   .frame(width: 26)
+   .padding(.vertical, 2)
+   .background(Color.primary.opacity(0.08))
+   .clipShape(RoundedRectangle(cornerRadius: 3))
+   .onSubmit {
+    commitSearchQuantity(for: card, isSideboard: isSideboard)
+   }
+
+   Button {
+    setSearchQuantity(quantity + 1, for: card, isSideboard: isSideboard)
+   } label: {
+    Image(systemName: "plus")
+     .font(.system(size: 9, weight: .bold))
+     .frame(width: 15, height: 17)
+   }
+   .buttonStyle(.plain)
+  }
+  .foregroundStyle(.primary)
+  .padding(.horizontal, 5)
+  .padding(.vertical, 4)
+  .background(.regularMaterial)
+  .clipShape(RoundedRectangle(cornerRadius: 5))
+ }
+
+ private func searchQuantityControl(for card: Card) -> some View {
+  let mainQuantity = selectedQuantity(for: card, isSideboard: false)
+  let sideboardQuantity = selectedQuantity(for: card, isSideboard: true)
+
+  return Group {
+   if mainQuantity == 0 && sideboardQuantity == 0 {
+    Button {
+     add(card)
+    } label: {
+     Image(systemName: "plus.circle.fill")
+      .font(.title2)
+      .foregroundStyle(.green)
+      .padding(3)
+      .background(.regularMaterial, in: Circle())
+    }
+    .buttonStyle(.plain)
+    .help("Add one copy to \(model.isAddingToSideboard ? "Sideboard" : "Main Deck")")
+   } else {
+    VStack(alignment: .trailing, spacing: 3) {
+     if mainQuantity > 0 || !model.isAddingToSideboard {
+      searchQuantityEditor(for: card, label: "Main", isSideboard: false)
+     }
+     if sideboardQuantity > 0 || model.isAddingToSideboard {
+      searchQuantityEditor(for: card, label: "SB", isSideboard: true)
+     }
+    }
+   }
+  }
  }
 
  private var fullResults: some View {
@@ -1943,79 +2161,90 @@ struct CardSearchWindowView: View {
    )
   }
 
-  return Button {
-   add(card)
-  } label: {
-   VStack(alignment: .leading, spacing: 7) {
-    if let imageURL, let image = NSImage(contentsOf: imageURL) {
-     Image(nsImage: image)
-      .resizable()
-      .interpolation(.high)
-      .aspectRatio(contentMode: .fit)
-      .frame(maxWidth: .infinity)
-      .clipShape(RoundedRectangle(cornerRadius: 8))
-    } else {
-     ZStack {
-      RoundedRectangle(cornerRadius: 8)
-       .fill(Color.gray.opacity(0.15))
+  return VStack(alignment: .leading, spacing: 7) {
+   ZStack(alignment: .topTrailing) {
+    Button {
+     add(card)
+    } label: {
+     Group {
+      if let imageURL, let image = NSImage(contentsOf: imageURL) {
+       Image(nsImage: image)
+        .resizable()
+        .interpolation(.high)
+        .aspectRatio(contentMode: .fit)
+        .frame(maxWidth: .infinity)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+      } else {
+       ZStack {
+        RoundedRectangle(cornerRadius: 8)
+         .fill(Color.gray.opacity(0.15))
 
-      VStack(spacing: 8) {
-       Image(systemName: "rectangle.portrait")
-        .font(.largeTitle)
+        VStack(spacing: 8) {
+         Image(systemName: "rectangle.portrait")
+          .font(.largeTitle)
 
-       Text(card.name)
-        .font(.headline)
-        .multilineTextAlignment(.center)
+         Text(card.name)
+          .font(.headline)
+          .multilineTextAlignment(.center)
 
-       Text("Artwork unavailable")
-        .font(.caption)
-        .foregroundStyle(.secondary)
+         Text("Artwork unavailable")
+          .font(.caption)
+          .foregroundStyle(.secondary)
+        }
+        .padding(12)
+       }
+       .aspectRatio(5.0 / 7.0, contentMode: .fit)
       }
-      .padding(12)
      }
-     .aspectRatio(5.0 / 7.0, contentMode: .fit)
+     .contentShape(Rectangle())
     }
+    .buttonStyle(.plain)
 
-    Text(card.name)
-     .font(.headline)
-     .lineLimit(2)
-     .foregroundStyle(.primary)
-
-    HStack {
-     if !card.manaCost.isEmpty {
-      ManaCostView(manaCost: card.manaCost, symbolSize: 13)
-     }
-
-     Spacer()
-
-     if let printing {
-      Text(CardSearchFilter.normalizedRarity(printing.rarity))
-       .font(.caption2)
-       .foregroundStyle(.secondary)
-     }
-    }
-
-    Text(card.typeLine)
-     .font(.caption2)
-     .foregroundStyle(.secondary)
-     .lineLimit(2)
+    searchQuantityControl(for: card)
+     .padding(6)
    }
-   .padding(9)
-   .frame(maxWidth: .infinity, alignment: .leading)
-   .background(Color.gray.opacity(0.08))
-   .clipShape(RoundedRectangle(cornerRadius: 10))
-   .contentShape(Rectangle())
+
+   Text(card.name)
+    .font(.headline)
+    .lineLimit(2)
+    .foregroundStyle(.primary)
+
+   HStack {
+    if !card.manaCost.isEmpty {
+     ManaCostView(manaCost: card.manaCost, symbolSize: 13)
+    }
+
+    Spacer()
+
+    if let printing {
+     Text(CardSearchFilter.normalizedRarity(printing.rarity))
+      .font(.caption2)
+      .foregroundStyle(.secondary)
+    }
+   }
+
+   Text(card.typeLine)
+    .font(.caption2)
+    .foregroundStyle(.secondary)
+    .lineLimit(2)
   }
-  .buttonStyle(.plain)
+  .padding(9)
+  .frame(maxWidth: .infinity, alignment: .leading)
+  .background(Color.gray.opacity(0.08))
+  .clipShape(RoundedRectangle(cornerRadius: 10))
  }
 
  private func add(_ c: Card) {
+  add(c, isSideboard: model.isAddingToSideboard)
+ }
+
+ private func add(_ c: Card, isSideboard: Bool) {
   guard let p = printings(c).first else { return }
   if let i = model.selectedCards.firstIndex(where: {
-    $0.card.id == c.id
+    $0.card.name.caseInsensitiveCompare(c.name) == .orderedSame
       && $0.selectedSet == p.setCode
       && $0.selectedCardNumber == p.cardNumber
-      && $0.isSideboard == model.isAddingToSideboard
+      && $0.isSideboard == isSideboard
       && !$0.isCommander
   }) {
     model.selectedCards[i].quantity += 1
@@ -2026,11 +2255,14 @@ struct CardSearchWindowView: View {
       quantity: 1,
       selectedSet: p.setCode,
       selectedCardNumber: p.cardNumber,
-      isSideboard: model.isAddingToSideboard
+      isSideboard: isSideboard
     )
     model.selectedCards.append(item)
     model.quantityDrafts[item.id] = "1"
   }
+
+  searchQuantityDrafts[searchQuantityKey(for: c, isSideboard: isSideboard)] =
+   String(selectedQuantity(for: c, isSideboard: isSideboard))
  }
 }
 
@@ -2099,6 +2331,7 @@ struct DeckBuilderView: View {
 
   @State private var fileError: String?
   @State private var importErrorReport: String?
+  @State private var deckDisplayMode: DeckCardDisplayMode = .text
 
   // MARK: Legality State
 
@@ -2498,12 +2731,22 @@ struct DeckBuilderView: View {
 
   private var selectedSection: some View {
     VStack(alignment: .leading, spacing: 10) {
-      HStack {
+      HStack(spacing: 12) {
         Text("Deck Contents")
           .font(.title2)
           .fontWeight(.semibold)
 
-        Spacer()
+        Picker("Deck view", selection: $deckDisplayMode) {
+          ForEach(DeckCardDisplayMode.allCases) { mode in
+            Text(mode.title).tag(mode)
+          }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .frame(width: 340)
+        .help("Choose how cards are displayed in the Main Deck and Sideboard")
+
+        Spacer(minLength: 8)
 
         Text("\(totalCards) cards total")
           .foregroundStyle(.secondary)
@@ -2613,6 +2856,234 @@ struct DeckBuilderView: View {
     }
   }
 
+  private let deckImageColumns = [
+    GridItem(.adaptive(minimum: 100, maximum: 145), spacing: 10)
+  ]
+
+  private func displayItems(for cards: [SelectedCard]) -> [DeckCardDisplayItem] {
+    let grouped = Dictionary(
+      grouping: cards,
+      by: {
+        $0.card.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      }
+    )
+
+    return grouped.values.compactMap { entries in
+      guard let first = entries.first else { return nil }
+      return DeckCardDisplayItem(
+        selectedCard: first,
+        quantity: entries.reduce(0) { $0 + $1.quantity }
+      )
+    }
+    .sorted {
+      $0.selectedCard.card.name.localizedCaseInsensitiveCompare($1.selectedCard.card.name)
+        == .orderedAscending
+    }
+  }
+
+  private func deckTypeHeader(
+    _ group: (type: String, cards: [SelectedCard])
+  ) -> some View {
+    HStack {
+      Text(group.type)
+        .font(.subheadline.weight(.semibold))
+      Spacer()
+      Text("\(group.cards.reduce(0) { $0 + $1.quantity })")
+        .font(.caption)
+        .foregroundStyle(.secondary)
+    }
+    .padding(.vertical, 5)
+    .padding(.horizontal, 8)
+    .background(Color.accentColor.opacity(0.10))
+    .clipShape(RoundedRectangle(cornerRadius: 6))
+  }
+
+  private func deckArtwork(for selectedCard: SelectedCard) -> some View {
+    let imageURL = CardArtworkResolver.imageURL(
+      cardName: selectedCard.card.name,
+      setCode: selectedCard.selectedSet,
+      cardNumber: selectedCard.selectedCardNumber
+    )
+
+    return Group {
+      if let imageURL, let image = NSImage(contentsOf: imageURL) {
+        Image(nsImage: image)
+          .resizable()
+          .interpolation(.high)
+          .aspectRatio(contentMode: .fit)
+          .frame(maxWidth: .infinity)
+      } else {
+        ZStack {
+          RoundedRectangle(cornerRadius: 7)
+            .fill(Color.gray.opacity(0.15))
+          VStack(spacing: 6) {
+            Image(systemName: "rectangle.portrait")
+              .font(.largeTitle)
+            Text(selectedCard.card.name)
+              .font(.caption.weight(.semibold))
+              .multilineTextAlignment(.center)
+            Text("Artwork unavailable")
+              .font(.caption2)
+              .foregroundStyle(.secondary)
+          }
+          .padding(8)
+        }
+        .aspectRatio(5.0 / 7.0, contentMode: .fit)
+      }
+    }
+    .clipShape(RoundedRectangle(cornerRadius: 7))
+  }
+
+  private func imageGridCard(_ item: DeckCardDisplayItem) -> some View {
+    VStack(alignment: .leading, spacing: 5) {
+      ZStack(alignment: .topTrailing) {
+        deckArtwork(for: item.selectedCard)
+        Text("×\(item.quantity)")
+          .font(.caption.weight(.bold).monospacedDigit())
+          .foregroundStyle(.white)
+          .padding(.horizontal, 7)
+          .padding(.vertical, 4)
+          .background(.black.opacity(0.78), in: Capsule())
+          .padding(6)
+      }
+
+      Text(item.selectedCard.card.name)
+        .font(.caption.weight(.semibold))
+        .lineLimit(2)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .frame(maxWidth: .infinity, alignment: .topLeading)
+  }
+
+  private func imageStackCard(_ item: DeckCardDisplayItem) -> some View {
+    VStack(alignment: .leading, spacing: 5) {
+      ZStack(alignment: .topLeading) {
+        ForEach(0..<min(item.quantity, 5), id: \.self) { index in
+          deckArtwork(for: item.selectedCard)
+            .frame(width: 112)
+            .offset(x: CGFloat(index * 5), y: CGFloat(index * 5))
+            .zIndex(Double(index))
+        }
+      }
+      .frame(width: 136, height: 176, alignment: .topLeading)
+      .overlay(alignment: .topTrailing) {
+        Text("×\(item.quantity)")
+          .font(.caption.weight(.bold).monospacedDigit())
+          .foregroundStyle(.white)
+          .padding(.horizontal, 7)
+          .padding(.vertical, 4)
+          .background(.black.opacity(0.78), in: Capsule())
+          .padding(3)
+      }
+
+      Text(item.selectedCard.card.name)
+        .font(.caption.weight(.semibold))
+        .lineLimit(2)
+        .frame(maxWidth: 136, alignment: .leading)
+    }
+    .frame(maxWidth: .infinity, alignment: .topLeading)
+  }
+
+  private func splitImageStackRow(_ item: DeckCardDisplayItem) -> some View {
+    HStack(alignment: .top, spacing: 12) {
+      Text(item.selectedCard.card.name)
+        .font(.subheadline.weight(.semibold))
+        .lineLimit(3)
+        .frame(width: 118, alignment: .leading)
+        .padding(.top, 4)
+
+      ScrollView(.horizontal) {
+        LazyHStack(spacing: -72) {
+          ForEach(0..<max(0, item.quantity), id: \.self) { _ in
+            deckArtwork(for: item.selectedCard)
+              .frame(width: 104)
+              .accessibilityLabel(item.selectedCard.card.name)
+          }
+        }
+        .padding(.trailing, 78)
+      }
+      .frame(height: 148)
+      .scrollIndicators(.visible)
+    }
+    .padding(7)
+    .background(Color.gray.opacity(0.05))
+    .clipShape(RoundedRectangle(cornerRadius: 8))
+  }
+
+  private func textDeckZone(
+    _ groups: [(type: String, cards: [SelectedCard])]
+  ) -> some View {
+    ScrollView {
+      LazyVStack(alignment: .leading, spacing: 12) {
+        ForEach(groups, id: \.type) { group in
+          VStack(alignment: .leading, spacing: 7) {
+            deckTypeHeader(group)
+            ForEach(group.cards) { selectedCard in
+              selectedCardRow(selectedCard)
+            }
+          }
+        }
+      }
+      .frame(maxWidth: .infinity, alignment: .topLeading)
+      .padding(.bottom, 4)
+    }
+    .scrollIndicators(.visible)
+  }
+
+  private func imageGridDeckZone(
+    _ groups: [(type: String, cards: [SelectedCard])]
+  ) -> some View {
+    ScrollView {
+      LazyVStack(alignment: .leading, spacing: 14) {
+        ForEach(groups, id: \.type) { group in
+          VStack(alignment: .leading, spacing: 8) {
+            deckTypeHeader(group)
+            LazyVGrid(columns: deckImageColumns, alignment: .leading, spacing: 10) {
+              ForEach(displayItems(for: group.cards)) { item in
+                imageGridCard(item)
+              }
+            }
+          }
+        }
+      }
+      .frame(maxWidth: .infinity, alignment: .topLeading)
+      .padding(.bottom, 4)
+    }
+    .scrollIndicators(.visible)
+  }
+
+  private func imageStacksDeckZone(
+    _ groups: [(type: String, cards: [SelectedCard])],
+    splitCopies: Bool
+  ) -> some View {
+    ScrollView {
+      LazyVStack(alignment: .leading, spacing: 14) {
+        ForEach(groups, id: \.type) { group in
+          VStack(alignment: .leading, spacing: 8) {
+            deckTypeHeader(group)
+
+            if splitCopies {
+              LazyVStack(alignment: .leading, spacing: 8) {
+                ForEach(displayItems(for: group.cards)) { item in
+                  splitImageStackRow(item)
+                }
+              }
+            } else {
+              LazyVGrid(columns: deckImageColumns, alignment: .leading, spacing: 12) {
+                ForEach(displayItems(for: group.cards)) { item in
+                  imageStackCard(item)
+                }
+              }
+            }
+          }
+        }
+      }
+      .frame(maxWidth: .infinity, alignment: .topLeading)
+      .padding(.bottom, 4)
+    }
+    .scrollIndicators(.visible)
+  }
+
   private func deckZone(isSideboard: Bool) -> some View {
     let groups = selectedCardGroups(isSideboard: isSideboard)
     let cardCount = isSideboard ? sideboardTotal : mainDeckTotal
@@ -2628,7 +3099,6 @@ struct DeckBuilderView: View {
         }
 
         Spacer(minLength: 4)
-
       }
 
       Divider()
@@ -2641,33 +3111,16 @@ struct DeckBuilderView: View {
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
       } else {
-        ScrollView {
-          LazyVStack(alignment: .leading, spacing: 12) {
-            ForEach(groups, id: \.type) { group in
-              VStack(alignment: .leading, spacing: 7) {
-                HStack {
-                  Text(group.type)
-                    .font(.subheadline.weight(.semibold))
-                  Spacer()
-                  Text("\(group.cards.reduce(0) { $0 + $1.quantity })")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                }
-                .padding(.vertical, 5)
-                .padding(.horizontal, 8)
-                .background(Color.accentColor.opacity(0.10))
-                .clipShape(RoundedRectangle(cornerRadius: 6))
-
-                ForEach(group.cards) { selectedCard in
-                  selectedCardRow(selectedCard)
-                }
-              }
-            }
-          }
-          .frame(maxWidth: .infinity, alignment: .topLeading)
-          .padding(.bottom, 4)
+        switch deckDisplayMode {
+        case .text:
+          textDeckZone(groups)
+        case .imageGrid:
+          imageGridDeckZone(groups)
+        case .imageStacks:
+          imageStacksDeckZone(groups, splitCopies: false)
+        case .imageStacksSplit:
+          imageStacksDeckZone(groups, splitCopies: true)
         }
-        .scrollIndicators(.visible)
       }
     }
     .padding(10)
