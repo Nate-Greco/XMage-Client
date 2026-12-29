@@ -9,7 +9,7 @@ struct CardDatabaseSearch: Sendable {
     let selectedColors: [String]
 
     init(filter: CardSearchFilter) {
-        query = filter.query
+        query = filter.query.trimmingCharacters(in: .whitespacesAndNewlines)
         selectedSet = filter.selectedSet
         selectedTypes = filter.selectedTypes.sorted()
         selectedRarities = filter.selectedRarities.sorted()
@@ -206,40 +206,37 @@ actor CardDatabase {
             }
         }
 
-        if let selectedSet = filter.selectedSet, !selectedSet.isEmpty {
-            clauses.append(
-                """
-                EXISTS (
-                    SELECT 1 FROM printings p
-                    WHERE p.card_id = c.id AND p.set_code = ?
-                    \(filter.selectedRarities.isEmpty ? "" : "AND p.rarity_normalized COLLATE NOCASE IN (\(Array(repeating: "?", count: filter.selectedRarities.count).joined(separator: ", ")))")
+        if filter.selectedSet != nil || !filter.selectedRarities.isEmpty {
+            var printingConditions = ["p.card_id = c.id"]
+
+            if let selectedSet = filter.selectedSet, !selectedSet.isEmpty {
+                printingConditions.append("p.set_code = ?")
+                values.append(.text(selectedSet))
+            }
+
+            if !filter.selectedRarities.isEmpty {
+                let placeholders = Array(
+                    repeating: "?", count: filter.selectedRarities.count
+                ).joined(separator: ", ")
+                printingConditions.append(
+                    "p.rarity_normalized COLLATE NOCASE IN (\(placeholders))"
                 )
-                """
-            )
-            values.append(.text(selectedSet))
-            values.append(contentsOf: filter.selectedRarities.map {
-                .text(Self.normalizedRarity($0))
-            })
-        } else if !filter.selectedRarities.isEmpty {
-            let placeholders = Array(repeating: "?", count: filter.selectedRarities.count)
-                .joined(separator: ", ")
+                values.append(contentsOf: filter.selectedRarities.map {
+                    .text(Self.normalizedRarity($0))
+                })
+            }
+
             clauses.append(
-                """
-                EXISTS (
-                    SELECT 1 FROM printings p
-                    WHERE p.card_id = c.id
-                    AND p.rarity_normalized COLLATE NOCASE IN (\(placeholders))
-                )
-                """
+                "EXISTS (SELECT 1 FROM printings p WHERE "
+                    + printingConditions.joined(separator: " AND ")
+                    + ")"
             )
-            values.append(contentsOf: filter.selectedRarities.map {
-                .text(Self.normalizedRarity($0))
-            })
         }
 
         if !filter.selectedTypes.isEmpty {
-            let placeholders = Array(repeating: "?", count: filter.selectedTypes.count)
-                .joined(separator: ", ")
+            let placeholders = Array(
+                repeating: "?", count: filter.selectedTypes.count
+            ).joined(separator: ", ")
             clauses.append(
                 """
                 EXISTS (
