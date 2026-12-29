@@ -253,6 +253,27 @@ pub fn receive_callback(
     limits: DecodeLimits,
 ) -> Result<DecodedClientCallback, CallbackReceiveError> {
     let (record, raw_record_bytes) = socket.receive_record_with_raw_bytes()?;
+    decode_received_callback(socket, record, raw_record_bytes, limits)
+}
+
+/// Try to receive and decode one callback without blocking. An incomplete
+/// serialized record stays buffered in the socket for the next poll.
+pub fn try_receive_callback(
+    socket: &mut CallbackSocket,
+    limits: DecodeLimits,
+) -> Result<Option<DecodedClientCallback>, CallbackReceiveError> {
+    let Some((record, raw_record_bytes)) = socket.try_receive_record_with_raw_bytes()? else {
+        return Ok(None);
+    };
+    decode_received_callback(socket, record, raw_record_bytes, limits).map(Some)
+}
+
+fn decode_received_callback(
+    socket: &mut CallbackSocket,
+    record: RemotingRecord,
+    raw_record_bytes: Bytes,
+    limits: DecodeLimits,
+) -> Result<DecodedClientCallback, CallbackReceiveError> {
     let RemotingRecord::Message {
         payload, decoded, ..
     } = record
