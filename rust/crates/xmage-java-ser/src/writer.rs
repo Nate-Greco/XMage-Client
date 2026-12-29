@@ -35,10 +35,7 @@ const SC_EXTERNALIZABLE: u8 = 0x04;
 const SC_BLOCK_DATA: u8 = 0x08;
 
 /// Encode the graph's roots as a complete Java ObjectOutputStream.
-pub fn encode_objects(
-    graph: &ObjectGraph,
-    limits: DecodeLimits,
-) -> Result<Vec<u8>, JavaSerError> {
+pub fn encode_objects(graph: &ObjectGraph, limits: DecodeLimits) -> Result<Vec<u8>, JavaSerError> {
     let mut state = WriterState::new(limits);
     state.write_u16(crate::STREAM_MAGIC)?;
     state.write_u16(crate::STREAM_VERSION)?;
@@ -335,10 +332,7 @@ fn write_class_descriptor(
     Ok(())
 }
 
-fn write_class_field(
-    state: &mut WriterState,
-    field: &ClassField,
-) -> Result<(), JavaSerError> {
+fn write_class_field(state: &mut WriterState, field: &ClassField) -> Result<(), JavaSerError> {
     state.write_u8(field.type_code)?;
     state.write_utf(&field.name)?;
     match (field.type_code, field.signature.as_deref()) {
@@ -408,11 +402,9 @@ fn write_object_data(
     depth: usize,
 ) -> Result<(), JavaSerError> {
     for data in class_data {
-        let descriptor = graph
-            .class(data.class)
-            .ok_or(JavaSerError::Graph(crate::GraphError::InvalidClassId(
-                data.class,
-            )))?;
+        let descriptor = graph.class(data.class).ok_or(JavaSerError::Graph(
+            crate::GraphError::InvalidClassId(data.class),
+        ))?;
 
         if descriptor.flags & SC_EXTERNALIZABLE != 0 {
             if descriptor.flags & SC_BLOCK_DATA == 0 {
@@ -455,9 +447,7 @@ fn write_field_value(
     depth: usize,
 ) -> Result<(), JavaSerError> {
     match (type_code, value) {
-        (b'B', FieldValue::Primitive(PrimitiveValue::Byte(value))) => {
-            state.write_u8(*value as u8)
-        }
+        (b'B', FieldValue::Primitive(PrimitiveValue::Byte(value))) => state.write_u8(*value as u8),
         (b'C', FieldValue::Primitive(PrimitiveValue::Char(value))) => state.write_u16(*value),
         (b'D', FieldValue::Primitive(PrimitiveValue::Double(value))) => {
             state.append(&value.to_bits().to_be_bytes())
@@ -473,9 +463,7 @@ fn write_field_value(
         (b'Z', FieldValue::Primitive(PrimitiveValue::Boolean(value))) => {
             state.write_u8(u8::from(*value))
         }
-        (b'L' | b'[', FieldValue::Reference(Some(id))) => {
-            write_node(state, graph, *id, depth + 1)
-        }
+        (b'L' | b'[', FieldValue::Reference(Some(id))) => write_node(state, graph, *id, depth + 1),
         (b'L' | b'[', FieldValue::Reference(None)) => state.write_u8(TC_NULL),
         _ => Err(JavaSerError::InvalidToken(type_code)),
     }
@@ -488,9 +476,12 @@ fn write_array_elements(
     elements: &ArrayElements,
     depth: usize,
 ) -> Result<(), JavaSerError> {
-    let descriptor = graph
-        .class(class)
-        .ok_or(JavaSerError::Graph(crate::GraphError::InvalidClassId(class)))?;
+    let descriptor =
+        graph
+            .class(class)
+            .ok_or(JavaSerError::Graph(crate::GraphError::InvalidClassId(
+                class,
+            )))?;
     let component = descriptor.name.as_bytes().get(1).copied();
     let length = match elements {
         ArrayElements::Primitive(values) => values.len(),
@@ -570,7 +561,9 @@ mod tests {
         builder
             .define_node(
                 id,
-                ValueNode::String(JavaString::from_utf16_units(vec![0, 0xd800, 0x1f60, 0xde00])),
+                ValueNode::String(JavaString::from_utf16_units(vec![
+                    0, 0xd800, 0x1f60, 0xde00,
+                ])),
             )
             .unwrap();
         builder.add_root(id).unwrap();
@@ -657,10 +650,7 @@ mod tests {
         let Some(ValueNode::Object { class_data }) = decoded.node(root) else {
             panic!("expected object");
         };
-        assert_eq!(
-            class_data[0].fields,
-            [FieldValue::Reference(Some(root))]
-        );
+        assert_eq!(class_data[0].fields, [FieldValue::Reference(Some(root))]);
     }
 
     #[test]
@@ -686,7 +676,7 @@ mod tests {
     #[test]
     fn rejects_an_object_graph_with_missing_class_data() {
         let mut builder = GraphBuilder::new();
-        let class = builder
+        builder
             .add_class(descriptor("example.Empty", &[], SC_SERIALIZABLE))
             .unwrap();
         let id = builder.reserve_node().unwrap();
@@ -700,6 +690,5 @@ mod tests {
             encode_objects(&graph, DecodeLimits::default()),
             Err(JavaSerError::MissingClassDescriptor)
         );
-        let _ = class;
     }
 }
