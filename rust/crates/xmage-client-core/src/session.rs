@@ -2612,6 +2612,119 @@ mod tests {
     }
 
     #[test]
+    fn establishes_and_closes_callback_transport_across_rpc_and_bisocket_sockets() {
+        use std::io::{Read, Write};
+        use std::sync::mpsc;
+
+        let primary_listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let primary_address = primary_listener.local_addr().unwrap();
+        let secondary_listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let secondary_address = secondary_listener.local_addr().unwrap();
+        let (registered_tx, registered_rx) = mpsc::channel();
+
+        let primary_server = thread::spawn(move || {
+            let (stream, _) = primary_listener.accept().unwrap();
+            let mut connection =
+                RemotingConnection::handshake(stream, Duration::from_secs(2), limits()).unwrap();
+
+            for expected in ["addListener", "open-stream", "removeListener"] {
+                let record = connection.receive_record().unwrap();
+                let RemotingRecord::Message {
+                    payload, decoded, ..
+                } = record
+                else {
+                    panic!("expected callback registration InvocationRequest");
+                };
+                let request =
+                    xmage_jboss_remoting::decode_invocation_request(&decoded.graph, payload)
+                        .unwrap();
+                assert_eq!(request.session_id.as_deref(), Some("callback-session"));
+                assert_eq!(request.subsystem.as_deref(), Some(CALLBACK_SUBSYSTEM));
+
+                if expected == "open-stream" {
+                    assert!(request.argument.is_none());
+                    assert!(request.locator.is_none());
+                } else {
+                    let invocation = xmage_jboss_remoting::decode_internal_invocation(
+                        &decoded.graph,
+                        request.argument.unwrap(),
+                    )
+                    .unwrap();
+                    assert_eq!(invocation.method_name, expected);
+                }
+
+                let response = InvocationBuilder::new()
+                    .build_response(Some("callback-session"), false, None, None)
+                    .unwrap();
+                response.send(&mut connection).unwrap();
+
+                if expected == "open-stream" {
+                    registered_tx.send(()).unwrap();
+                }
+            }
+        });
+
+        let secondary_server = thread::spawn(move || {
+            let (mut control, _) = secondary_listener.accept().unwrap();
+            let mut action_header = [0u8; 3];
+            control.read_exact(&mut action_header).unwrap();
+            assert_eq!(action_header[0], 2);
+            let length = u16::from_be_bytes([action_header[1], action_header[2]]) as usize;
+            let mut listener_id = vec![0u8; length];
+            control.read_exact(&mut listener_id).unwrap();
+            assert_eq!(listener_id, b"listener-integrated");
+
+            registered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+            control.write_all(&[1, 4]).unwrap();
+            control.flush().unwrap();
+
+            let (callback, _) = secondary_listener.accept().unwrap();
+            let callback_connection =
+                RemotingConnection::handshake(callback, Duration::from_secs(2), limits())
+                    .unwrap();
+            drop(callback_connection);
+        });
+
+        let primary = RemotingConnection::connect(
+            primary_address,
+            Duration::from_secs(2),
+            Duration::from_secs(2),
+            limits(),
+        )
+        .unwrap();
+        let mut session = MageServerRpcSession::new(primary, "transport-session");
+
+        let config = crate::callback_transport::CallbackTransportConfig::new(
+            secondary_address,
+            "listener-integrated",
+            "127.0.0.1",
+            45678,
+            "callback-session",
+        )
+        .with_timeouts(Duration::from_secs(2), Duration::from_secs(2));
+        let (mut transport, registration) = session
+            .establish_callback_transport(config)
+            .unwrap();
+        assert!(!registration.add_listener_response.is_exception());
+        assert!(!registration.stream_open_response.is_exception());
+        assert_eq!(
+            transport.receive_control_command().unwrap(),
+            xmage_jboss_remoting::BisocketCommand::Ping
+        );
+        assert_eq!(
+            transport.receive_control_command().unwrap(),
+            xmage_jboss_remoting::BisocketCommand::CreateCallbackSocket
+        );
+        assert!(transport.has_callback_socket());
+
+        let removed = session.close_callback_transport(transport).unwrap();
+        assert!(!removed.is_exception());
+
+        primary_server.join().unwrap();
+        secondary_server.join().unwrap();
+    }
+
+    #[test]
     fn registers_opens_and_removes_bisocket_callback_listener() {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let address = listener.local_addr().unwrap();
