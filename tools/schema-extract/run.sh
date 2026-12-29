@@ -2,8 +2,8 @@
 set -eu
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-if [ "$#" -lt 1 ]; then
-  echo "usage: run.sh <server-lib-directory> [output.json]" >&2
+if [ "$#" -lt 1 ] || [ "$#" -gt 3 ]; then
+  echo "usage: run.sh <server-lib-directory> [output.json] [pinned-xmage-version]" >&2
   exit 2
 fi
 LIB_DIR="$1"
@@ -15,4 +15,8 @@ JAVA=java
 if printenv JAVA_HOME >/dev/null 2>&1; then JAVA="$JAVA_HOME/bin/java"; fi
 
 "$MVN" -q -B -f "$HERE/pom.xml" package
-"$JAVA" -jar "$HERE/target/xmage-schema-extract.jar" "$LIB_DIR" "$OUTPUT"
+if [ "$#" -ge 3 ]; then
+  "$JAVA" -jar "$HERE/target/xmage-schema-extract.jar" "$LIB_DIR" "$OUTPUT" "$3"
+else
+  "$JAVA" -jar "$HERE/target/xmage-schema-extract.jar" "$LIB_DIR" "$OUTPUT"
+fi
