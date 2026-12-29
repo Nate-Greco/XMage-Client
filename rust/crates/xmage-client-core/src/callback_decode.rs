@@ -1024,7 +1024,9 @@ mod tests {
         let request_data = require_object_class(&graph, root, INVOCATION_REQUEST).unwrap();
 
         assert_eq!(
-            request_payload_flag(&graph, request_data, "oneway").unwrap().as_deref(),
+            request_payload_flag(&graph, request_data, "oneway")
+                .unwrap()
+                .as_deref(),
             Some("true")
         );
         assert_eq!(
