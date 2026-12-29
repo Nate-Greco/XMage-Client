@@ -2678,8 +2678,7 @@ mod tests {
             callback.read_exact(&mut callback_action_header).unwrap();
             assert_eq!(callback_action_header[0], 4);
             let callback_id_length =
-                u16::from_be_bytes([callback_action_header[1], callback_action_header[2]])
-                    as usize;
+                u16::from_be_bytes([callback_action_header[1], callback_action_header[2]]) as usize;
             let mut callback_listener_id = vec![0u8; callback_id_length];
             callback.read_exact(&mut callback_listener_id).unwrap();
             assert_eq!(callback_listener_id, b"listener-integrated");
