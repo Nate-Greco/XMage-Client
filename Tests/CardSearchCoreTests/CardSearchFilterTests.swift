@@ -21,6 +21,33 @@ final class CardSearchFilterTests: XCTestCase {
         XCTAssertFalse(CardSearchFilter.isCompatible(legality: nil))
     }
 
+    func testMultipleCompatibilityFormatsUseAnySelectedFormat() {
+        let legalities = [
+            "modern": "not_legal",
+            "commander": "legal",
+            "legacy": "banned"
+        ]
+
+        XCTAssertTrue(CardSearchFilter.isCompatible(
+            legalities: legalities,
+            formatKeys: ["modern", "commander"]
+        ))
+        XCTAssertFalse(CardSearchFilter.isCompatible(
+            legalities: legalities,
+            formatKeys: ["modern", "legacy"]
+        ))
+    }
+
+    func testMultipleCompatibilityFormatsCanMatchRestrictedCards() {
+        XCTAssertTrue(CardSearchFilter.isCompatible(
+            legalities: [
+                "vintage": "restricted",
+                "modern": "not_legal"
+            ],
+            formatKeys: ["vintage", "modern"]
+        ))
+    }
+
     func testNoFiltersMatchesAnyPrinting() {
         let filter = CardSearchFilter()
 

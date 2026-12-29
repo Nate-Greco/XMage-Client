@@ -39,6 +39,15 @@ struct CardSearchFilter {
         }
     }
 
+    static func isCompatible(
+        legalities: [String: String],
+        formatKeys: [String]
+    ) -> Bool {
+        formatKeys.contains { formatKey in
+            isCompatible(legality: legalities[formatKey])
+        }
+    }
+
     static func normalizedRarity(_ rawRarity: String) -> String {
         switch rawRarity.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
         case "common":

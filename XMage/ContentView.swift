@@ -1078,13 +1078,8 @@ final class DeckAppModel: ObservableObject {
     @Published var selectedRarities: Set<String> = []
     @Published var selectedColors: Set<String> = []
     @Published var selectedColorIdentity: Set<String> = []
-    @Published var selectedFormat: MTGFormatOption = .standard {
-        didSet {
-            if selectedFormat.scryfallKey == nil {
-                compatibilityFilterEnabled = false
-            }
-        }
-    }
+    @Published var selectedFormat: MTGFormatOption = .standard
+    @Published var selectedCompatibilityFormats: Set<MTGFormatOption> = []
     @Published var compatibilityFilterEnabled = false
     @Published var isFullSearchMode = false
     @Published var setCodes: [String] = []
@@ -1116,7 +1111,7 @@ final class DeckAppModel: ObservableObject {
                 ),
                 Publishers.CombineLatest($selectedColors, $selectedColorIdentity)
             ),
-            $selectedFormat,
+            $selectedCompatibilityFormats,
             $compatibilityFilterEnabled
         )
         .debounce(for: .milliseconds(120), scheduler: DispatchQueue.main)
@@ -1158,9 +1153,9 @@ final class DeckAppModel: ObservableObject {
         )
         let databaseFilter = CardDatabaseSearch(filter: filter)
         let shouldLoadFullResults = isFullSearchMode
+        let compatibilityFormats = selectedCompatibilityFormats
         let shouldFilterForCompatibility =
-            compatibilityFilterEnabled && selectedFormat.scryfallKey != nil
-        let compatibilityFormat = selectedFormat
+            compatibilityFilterEnabled && !compatibilityFormats.isEmpty
 
         searchTask?.cancel()
         isSearching = true
@@ -1184,7 +1179,7 @@ final class DeckAppModel: ObservableObject {
                 if shouldFilterForCompatibility {
                     visibleQuickCards = try await Self.compatibleCards(
                         quickCards,
-                        for: compatibilityFormat
+                        for: compatibilityFormats
                     )
                 } else {
                     visibleQuickCards = quickCards
@@ -1207,7 +1202,7 @@ final class DeckAppModel: ObservableObject {
                     if shouldFilterForCompatibility {
                         visibleFullCards = try await Self.compatibleCards(
                             fullCards,
-                            for: compatibilityFormat
+                            for: compatibilityFormats
                         )
                     } else {
                         visibleFullCards = fullCards
@@ -1250,9 +1245,9 @@ final class DeckAppModel: ObservableObject {
 
         let generation = searchGeneration
         let offset = fullSearchScannedCount
+        let compatibilityFormats = selectedCompatibilityFormats
         let shouldFilterForCompatibility =
-            compatibilityFilterEnabled && selectedFormat.scryfallKey != nil
-        let compatibilityFormat = selectedFormat
+            compatibilityFilterEnabled && !compatibilityFormats.isEmpty
         let filter = CardSearchFilter(
             query: searchText,
             selectedSet: selectedSetFilter == "All Sets" ? nil : selectedSetFilter,
@@ -1278,7 +1273,7 @@ final class DeckAppModel: ObservableObject {
                 if shouldFilterForCompatibility {
                     visibleCards = try await Self.compatibleCards(
                         cards,
-                        for: compatibilityFormat
+                        for: compatibilityFormats
                     )
                 } else {
                     visibleCards = cards
@@ -1301,9 +1296,12 @@ final class DeckAppModel: ObservableObject {
 
     private static func compatibleCards(
         _ cards: [Card],
-        for format: MTGFormatOption
+        for formats: Set<MTGFormatOption>
     ) async throws -> [Card] {
-        guard let formatKey = format.scryfallKey else {
+        let formatKeys = Array(
+            Set(formats.compactMap(\.scryfallKey))
+        ).sorted()
+        guard !formatKeys.isEmpty else {
             return cards
         }
 
@@ -1316,7 +1314,8 @@ final class DeckAppModel: ObservableObject {
                 .trimmingCharacters(in: .whitespacesAndNewlines)
                 .lowercased()
             return CardSearchFilter.isCompatible(
-                legality: legalities[nameKey]?[formatKey]
+                legalities: legalities[nameKey] ?? [:],
+                formatKeys: formatKeys
             )
         }
     }
@@ -1477,20 +1476,56 @@ struct CardSearchWindowView: View {
    Button("Clear Filters") { model.selectedColors.removeAll(); model.selectedColorIdentity.removeAll(); model.selectedCardTypes.removeAll(); model.selectedRarities.removeAll() }
   } label: { Label("Filters (\(model.selectedColors.count + model.selectedColorIdentity.count + model.selectedCardTypes.count + model.selectedRarities.count))",systemImage:"line.3.horizontal.decrease.circle") }
  }
+ private var compatibilityToggle: Binding<Bool> {
+  Binding(
+   get: { model.compatibilityFilterEnabled },
+   set: { enabled in
+    if enabled && model.selectedCompatibilityFormats.isEmpty {
+     let defaultFormat = model.selectedFormat.scryfallKey == nil
+      ? MTGFormatOption.standard
+      : model.selectedFormat
+     model.selectedCompatibilityFormats.insert(defaultFormat)
+    }
+    model.compatibilityFilterEnabled = enabled
+   }
+  )
+ }
+ private func compatibilityFormatBinding(_ format: MTGFormatOption) -> Binding<Bool> {
+  Binding(
+   get: { model.selectedCompatibilityFormats.contains(format) },
+   set: { selected in
+    if selected {
+     model.selectedCompatibilityFormats.insert(format)
+     model.compatibilityFilterEnabled = true
+    } else {
+     model.selectedCompatibilityFormats.remove(format)
+     if model.selectedCompatibilityFormats.isEmpty {
+      model.compatibilityFilterEnabled = false
+     }
+    }
+   }
+  )
+ }
  private var compatibilityFilter: some View {
   Menu {
-   Section(model.selectedFormat.title) {
-    Toggle("Only show compatible cards", isOn: $model.compatibilityFilterEnabled)
-     .disabled(model.selectedFormat.scryfallKey == nil)
+   Toggle("Only show compatible cards", isOn: compatibilityToggle)
+   Divider()
+   Section("Formats • match any selected") {
+    ForEach(MTGFormatOption.allCases) { format in
+     Toggle(
+      format.title,
+      isOn: compatibilityFormatBinding(format)
+     )
+     .disabled(format.scryfallKey == nil)
+    }
    }
-   if model.selectedFormat.scryfallKey == nil {
-    Text("Scryfall compatibility data is unavailable for this format.")
-   } else {
-    Text("Legal and restricted cards are included.")
-   }
+   Text("Legal or restricted in at least one selected format.")
+   Text("Tiny Leaders, Freeform, and Richman have no compatibility data.")
   } label: {
    Label(
-    model.compatibilityFilterEnabled ? "Compatibility On" : "Compatibility",
+    model.compatibilityFilterEnabled
+     ? "Compatibility On (\(model.selectedCompatibilityFormats.count))"
+     : "Compatibility (\(model.selectedCompatibilityFormats.count))",
     systemImage: "checkmark.shield"
    )
   }
@@ -1611,7 +1646,7 @@ struct CardSearchWindowView: View {
       ContentUnavailableView(
        "No compatible cards in this batch",
        systemImage:"checkmark.shield",
-       description:Text("Load more results to continue checking cards for \(model.selectedFormat.title).")
+       description:Text("Load more results to continue checking cards against the selected formats.")
       )
       .frame(maxWidth:.infinity,minHeight:220)
      } else {
