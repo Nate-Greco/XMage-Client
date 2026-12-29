@@ -698,10 +698,19 @@ impl InvocationBuilder {
         };
         let fields = HashMap::from([
             ("arg".to_owned(), FieldValue::Reference(Some(argument))),
-            ("requestPayload".to_owned(), FieldValue::Reference(Some(request_payload))),
-            ("returnPayload".to_owned(), FieldValue::Reference(Some(return_payload))),
+            (
+                "requestPayload".to_owned(),
+                FieldValue::Reference(Some(request_payload)),
+            ),
+            (
+                "returnPayload".to_owned(),
+                FieldValue::Reference(Some(return_payload)),
+            ),
             ("sessionId".to_owned(), FieldValue::Reference(session_node)),
-            ("subsystem".to_owned(), FieldValue::Reference(subsystem_node)),
+            (
+                "subsystem".to_owned(),
+                FieldValue::Reference(subsystem_node),
+            ),
         ]);
         let root = self.add_object(
             INVOCATION_REQUEST,
@@ -1140,15 +1149,27 @@ pub fn decode_invoker_locator(
     };
 
     Ok(InvokerLocatorView {
-        protocol: string_node(graph, reference_field(graph, data, INVOKER_LOCATOR, "protocol")?)?,
-        host: string_node(graph, reference_field(graph, data, INVOKER_LOCATOR, "host")?)?,
+        protocol: string_node(
+            graph,
+            reference_field(graph, data, INVOKER_LOCATOR, "protocol")?,
+        )?,
+        host: string_node(
+            graph,
+            reference_field(graph, data, INVOKER_LOCATOR, "host")?,
+        )?,
         port,
-        path: string_node(graph, reference_field(graph, data, INVOKER_LOCATOR, "path")?)?,
+        path: string_node(
+            graph,
+            reference_field(graph, data, INVOKER_LOCATOR, "path")?,
+        )?,
         original_url: string_node(
             graph,
             reference_field(graph, data, INVOKER_LOCATOR, "originalURL")?,
         )?,
-        query: string_node(graph, reference_field(graph, data, INVOKER_LOCATOR, "query")?)?,
+        query: string_node(
+            graph,
+            reference_field(graph, data, INVOKER_LOCATOR, "query")?,
+        )?,
         uri: string_node(graph, reference_field(graph, data, INVOKER_LOCATOR, "uri")?)?,
         parameters: reference_field(graph, data, INVOKER_LOCATOR, "parameters")?,
     })
