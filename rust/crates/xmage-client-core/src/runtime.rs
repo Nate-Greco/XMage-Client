@@ -1198,9 +1198,7 @@ mod tests {
         assert_eq!(invocation.method_name, "ping");
         let first = invocation.parameters[0];
         match decoded.graph.node(first) {
-            Some(xmage_java_ser::ValueNode::String(value)) => {
-                value.try_to_string().unwrap()
-            }
+            Some(xmage_java_ser::ValueNode::String(value)) => value.try_to_string().unwrap(),
             other => panic!("expected first string parameter, got {other:?}"),
         }
     }
@@ -1238,7 +1236,10 @@ mod tests {
             assert_eq!(read_rpc_method_and_first_string(&mut connection), "control");
             send_rpc_ack(&mut connection);
 
-            assert_eq!(read_rpc_method_and_first_string(&mut connection), "app-queued");
+            assert_eq!(
+                read_rpc_method_and_first_string(&mut connection),
+                "app-queued"
+            );
             send_rpc_ack(&mut connection);
         });
 
@@ -1292,9 +1293,33 @@ mod tests {
             .unwrap();
 
         release_first_tx.send(()).unwrap();
-        assert_eq!(first_result.recv().unwrap().unwrap().result_string().as_deref(), Some("ack"));
-        assert_eq!(control_result.recv().unwrap().unwrap().result_string().as_deref(), Some("ack"));
-        assert_eq!(app_result.recv().unwrap().unwrap().result_string().as_deref(), Some("ack"));
+        assert_eq!(
+            first_result
+                .recv()
+                .unwrap()
+                .unwrap()
+                .result_string()
+                .as_deref(),
+            Some("ack")
+        );
+        assert_eq!(
+            control_result
+                .recv()
+                .unwrap()
+                .unwrap()
+                .result_string()
+                .as_deref(),
+            Some("ack")
+        );
+        assert_eq!(
+            app_result
+                .recv()
+                .unwrap()
+                .unwrap()
+                .result_string()
+                .as_deref(),
+            Some("ack")
+        );
 
         drop(app_tx);
         drop(control_tx);
