@@ -218,7 +218,8 @@ impl CallbackSocket {
     ) -> Result<Option<(RemotingRecord, Bytes)>, BisocketError> {
         loop {
             let received = if nonblocking {
-                self.connection.try_receive_callback_record_with_raw_bytes()?
+                self.connection
+                    .try_receive_callback_record_with_raw_bytes()?
             } else {
                 Some(self.connection.receive_callback_record_with_raw_bytes()?)
             };

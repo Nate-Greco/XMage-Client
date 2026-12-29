@@ -235,7 +235,8 @@ impl RemotingConnection {
     pub fn receive_callback_record_with_raw_bytes(
         &mut self,
     ) -> Result<(CallbackRecord, Bytes), ConnectionError> {
-        self.read_callback_record(false)?.ok_or(ConnectionError::Closed)
+        self.read_callback_record(false)?
+            .ok_or(ConnectionError::Closed)
     }
 
     /// Try to read one callback record without blocking. Partial records remain
