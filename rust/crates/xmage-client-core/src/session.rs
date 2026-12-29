@@ -389,9 +389,38 @@ impl ClientMageVersion {
     }
 }
 
-/// Typed scalar portion of mage.interfaces.ServerState. The complex Java
-/// collection values remain NodeIds into the associated RpcResponse.graph,
-/// avoiding DTO copies and preserving all unrecognized server metadata.
+/// Typed choice metadata exposed by mage.view.GameTypeView.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GameTypeOption {
+    pub name: String,
+    pub min_players: i32,
+    pub max_players: i32,
+    pub num_teams: i32,
+    pub players_per_team: i32,
+    pub use_attack_option: bool,
+    pub use_range: bool,
+}
+
+/// Typed tournament/draft choice metadata exposed by TournamentTypeView.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TournamentTypeOption {
+    pub name: String,
+    pub cube_booster: bool,
+    pub draft: bool,
+    pub elimination: bool,
+    pub jumpstart: bool,
+    pub limited: bool,
+    pub max_players: i32,
+    pub min_players: i32,
+    pub num_boosters: i32,
+    pub random: bool,
+    pub reshuffled: bool,
+    pub rich_man: bool,
+}
+
+/// Typed portion of mage.interfaces.ServerState. Complex Java collections
+/// are also retained as NodeIds into the associated RpcResponse.graph, so
+/// callers can inspect fields not represented by these stable view structs.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ServerStateView {
     pub cards_content_version: i64,
@@ -400,8 +429,12 @@ pub struct ServerStateView {
     pub deck_types: Vec<String>,
     pub draft_cubes: Vec<String>,
     pub game_types: Option<NodeId>,
+    pub game_type_options: Option<Vec<GameTypeOption>>,
     pub player_types: Option<NodeId>,
+    /// Enum constant names are strings to retain forward compatibility.
+    pub player_type_names: Option<Vec<String>>,
     pub tournament_types: Option<NodeId>,
+    pub tournament_type_options: Option<Vec<TournamentTypeOption>>,
     pub version: ClientMageVersion,
 }
 
@@ -509,6 +542,95 @@ fn string_array(graph: &ObjectGraph, node: NodeId) -> Option<Vec<String>> {
         .collect()
 }
 
+fn java_collection_values(graph: &ObjectGraph, node: NodeId) -> Option<Vec<NodeId>> {
+    let ValueNode::Object { class_data } = graph.node(node)? else {
+        return None;
+    };
+    let collection_data = class_data.iter().find(|data| {
+        graph.class(data.class).is_some_and(|descriptor| {
+            matches!(
+                descriptor.name.as_str(),
+                "java.util.ArrayList" | "java.util.LinkedList" | "java.util.Vector"
+            )
+        })
+    })?;
+    let mut values = Vec::new();
+    for item in &collection_data.custom_data {
+        if let CustomData::Value(value) = item {
+            values.push(*value);
+        }
+    }
+    Some(values)
+}
+
+fn decode_game_type(graph: &ObjectGraph, node: NodeId) -> Option<GameTypeOption> {
+    const CLASS: &str = "mage.view.GameTypeView";
+    Some(GameTypeOption {
+        name: string_field(graph, node, CLASS, "name")?,
+        min_players: primitive_int(graph, node, CLASS, "minPlayers")?,
+        max_players: primitive_int(graph, node, CLASS, "maxPlayers")?,
+        num_teams: primitive_int(graph, node, CLASS, "numTeams")?,
+        players_per_team: primitive_int(graph, node, CLASS, "playersPerTeam")?,
+        use_attack_option: primitive_bool(graph, node, CLASS, "useAttackOption")?,
+        use_range: primitive_bool(graph, node, CLASS, "useRange")?,
+    })
+}
+
+fn decode_game_types(graph: &ObjectGraph, node: NodeId) -> Option<Vec<GameTypeOption>> {
+    java_collection_values(graph, node)?
+        .iter()
+        .map(|value| decode_game_type(graph, *value))
+        .collect()
+}
+
+fn decode_tournament_type(graph: &ObjectGraph, node: NodeId) -> Option<TournamentTypeOption> {
+    const CLASS: &str = "mage.view.TournamentTypeView";
+    Some(TournamentTypeOption {
+        name: string_field(graph, node, CLASS, "name")?,
+        cube_booster: primitive_bool(graph, node, CLASS, "cubeBooster")?,
+        draft: primitive_bool(graph, node, CLASS, "draft")?,
+        elimination: primitive_bool(graph, node, CLASS, "elimination")?,
+        jumpstart: primitive_bool(graph, node, CLASS, "jumpstart")?,
+        limited: primitive_bool(graph, node, CLASS, "limited")?,
+        max_players: primitive_int(graph, node, CLASS, "maxPlayers")?,
+        min_players: primitive_int(graph, node, CLASS, "minPlayers")?,
+        num_boosters: primitive_int(graph, node, CLASS, "numBoosters")?,
+        random: primitive_bool(graph, node, CLASS, "random")?,
+        reshuffled: primitive_bool(graph, node, CLASS, "reshuffled")?,
+        rich_man: primitive_bool(graph, node, CLASS, "richMan")?,
+    })
+}
+
+fn decode_tournament_types(
+    graph: &ObjectGraph,
+    node: NodeId,
+) -> Option<Vec<TournamentTypeOption>> {
+    java_collection_values(graph, node)?
+        .iter()
+        .map(|value| decode_tournament_type(graph, *value))
+        .collect()
+}
+
+fn decode_enum_array(graph: &ObjectGraph, node: NodeId) -> Option<Vec<String>> {
+    let ValueNode::Array {
+        elements: ArrayElements::References(values),
+        ..
+    } = graph.node(node)?
+    else {
+        return None;
+    };
+    values
+        .iter()
+        .map(|value| {
+            let node = (*value)?;
+            match graph.node(node)? {
+                ValueNode::Enum { constant, .. } => constant.try_to_string(),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
 fn decode_mage_version(graph: &ObjectGraph, node: NodeId) -> Option<ClientMageVersion> {
     const CLASS: &str = "mage.utils.MageVersion";
     Some(ClientMageVersion {
@@ -525,15 +647,22 @@ fn decode_server_state(graph: &ObjectGraph, node: NodeId) -> Option<ServerStateV
     let deck_types_node = reference_field(graph, node, CLASS, "deckTypes")?;
     let draft_cubes_node = reference_field(graph, node, CLASS, "draftCubes")?;
     let version_node = reference_field(graph, node, CLASS, "version")?;
+    let game_types = reference_field(graph, node, CLASS, "gameTypes");
+    let player_types = reference_field(graph, node, CLASS, "playerTypes");
+    let tournament_types = reference_field(graph, node, CLASS, "tournamentTypes");
     Some(ServerStateView {
         cards_content_version: primitive_long(graph, node, CLASS, "cardsContentVersion")?,
         expansions_content_version: primitive_long(graph, node, CLASS, "expansionsContentVersion")?,
         test_mode: primitive_bool(graph, node, CLASS, "testMode")?,
         deck_types: string_array(graph, deck_types_node)?,
         draft_cubes: string_array(graph, draft_cubes_node)?,
-        game_types: reference_field(graph, node, CLASS, "gameTypes"),
-        player_types: reference_field(graph, node, CLASS, "playerTypes"),
-        tournament_types: reference_field(graph, node, CLASS, "tournamentTypes"),
+        game_types,
+        game_type_options: game_types.and_then(|value| decode_game_types(graph, value)),
+        player_types,
+        player_type_names: player_types.and_then(|value| decode_enum_array(graph, value)),
+        tournament_types,
+        tournament_type_options: tournament_types
+            .and_then(|value| decode_tournament_types(graph, value)),
         version: decode_mage_version(graph, version_node)?,
     })
 }
