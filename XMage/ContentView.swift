@@ -1296,6 +1296,7 @@ struct DeckBuilderWindowHost: View {
             selectedColors: $model.selectedColors,
             isFullSearchMode: $model.isFullSearchMode,
             quickSearchResults: model.quickSearchResults,
+            isSearching: model.isSearching,
             lookupCard: { name in try await model.card(named: name) }
         )
         .background(InitialWindowSizer())
@@ -1395,6 +1396,12 @@ struct CardSearchWindowView: View {
    HStack { Text("Quick Add").font(.title2.weight(.semibold)); Spacer(); Text("\(model.selectedCards.reduce(0){$0+$1.quantity}) cards in deck").font(.caption).foregroundStyle(.secondary) }.padding(.horizontal,16).padding(.top,12)
    if model.searchText.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty {
     ContentUnavailableView("Search for a card",systemImage:"magnifyingglass",description:Text("Type a card name. Press Return to open full search results.")).frame(maxWidth:.infinity,maxHeight:.infinity)
+   } else if model.isSearching && results.isEmpty {
+    ProgressView("Searching card database...")
+     .frame(maxWidth:.infinity,maxHeight:.infinity)
+   } else if let searchError = model.searchError {
+    ContentUnavailableView("Search failed",systemImage:"exclamationmark.triangle",description:Text(searchError))
+     .frame(maxWidth:.infinity,maxHeight:.infinity)
    } else if results.isEmpty {
     ContentUnavailableView("No matching cards",systemImage:"magnifyingglass",description:Text("Try another name or adjust your filters.")).frame(maxWidth:.infinity,maxHeight:.infinity)
    } else {
@@ -1456,6 +1463,9 @@ struct CardSearchWindowView: View {
 
    if model.isSearching && model.fullSearchResults.isEmpty {
     ProgressView("Searching card database...")
+     .frame(maxWidth:.infinity,maxHeight:.infinity)
+   } else if let searchError = model.searchError {
+    ContentUnavailableView("Search failed",systemImage:"exclamationmark.triangle",description:Text(searchError))
      .frame(maxWidth:.infinity,maxHeight:.infinity)
    } else if model.fullSearchResults.isEmpty {
     ContentUnavailableView("No matching cards",systemImage:"magnifyingglass",description:Text("Try another name or adjust your filters."))
@@ -1623,6 +1633,7 @@ struct DeckBuilderView: View {
     @Binding var isFullSearchMode: Bool
 
     let quickSearchResults: [Card]
+    let isSearching: Bool
     let lookupCard: (String) async throws -> Card?
 
     @Environment(\.openWindow) private var openWindow
@@ -1779,7 +1790,9 @@ struct DeckBuilderView: View {
           )
           .searchSuggestions {
             if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-              if quickSearchResults.isEmpty {
+              if quickSearchResults.isEmpty && isSearching {
+                ProgressView()
+              } else if quickSearchResults.isEmpty {
                 Text("No matching cards")
                   .foregroundStyle(.secondary)
               } else {
