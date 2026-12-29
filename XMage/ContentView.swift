@@ -3046,7 +3046,7 @@ struct DeckBuilderView: View {
       color = .secondary
       title = "Unverified"
       symbol = "questionmark.circle"
-      explanation = "One or more card colour identities could not be checked."
+      explanation = "One or more Commander deck-construction rules or colour identities could not be verified."
 
     } else if !report.constructionIssues.isEmpty {
 
