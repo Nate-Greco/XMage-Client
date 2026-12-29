@@ -122,6 +122,18 @@ pub struct UserLoginResult {
     pub user_data_accepted: Option<bool>,
 }
 
+/// Borrowed inputs for the stock XMage user-login sequence.
+#[derive(Clone, Debug)]
+pub struct UserLoginRequest<'a> {
+    pub username: &'a str,
+    pub password: &'a str,
+    pub player_session_id: &'a str,
+    pub restore_session_id: Option<&'a str>,
+    pub version: &'a ClientMageVersion,
+    pub user_id_str: Option<&'a str>,
+    pub user_data: &'a MageUserData,
+}
+
 impl RpcResponse {
     pub fn is_exception(&self) -> bool {
         self.envelope.is_exception
@@ -831,21 +843,15 @@ impl MageServerRpcSession {
     /// connectSetUserData. Admin login and callback setup remain separate.
     pub fn login_user(
         &mut self,
-        username: &str,
-        password: &str,
-        player_session_id: &str,
-        restore_session_id: Option<&str>,
-        version: &ClientMageVersion,
-        user_id_str: Option<&str>,
-        user_data: &MageUserData,
+        request: UserLoginRequest<'_>,
     ) -> Result<UserLoginResult, RpcError> {
         let connect_user_response = self.connect_user(
-            username,
-            password,
-            player_session_id,
-            restore_session_id,
-            version,
-            user_id_str,
+            request.username,
+            request.password,
+            request.player_session_id,
+            request.restore_session_id,
+            request.version,
+            request.user_id_str,
         )?;
         if connect_user_response.is_exception() {
             return Err(RpcError::ServerException {
@@ -863,12 +869,13 @@ impl MageServerRpcSession {
             }
         }
 
-        let (server_state_response, server_state) = self.get_compatible_server_state(version)?;
+        let (server_state_response, server_state) =
+            self.get_compatible_server_state(request.version)?;
         let user_data_response = self.connect_set_user_data(
-            player_session_id,
-            user_data,
-            &version.user_data_version_string(),
-            user_id_str,
+            request.player_session_id,
+            request.user_data,
+            &request.version.user_data_version_string(),
+            request.user_id_str,
         )?;
         if user_data_response.is_exception() {
             return Err(RpcError::ServerException {
@@ -1650,16 +1657,17 @@ mod tests {
         .unwrap();
         let mut session = MageServerRpcSession::new(connection, "transport-session");
         let version = ClientMageVersion::new(1, 4, 64, "client-build", "V1");
+        let user_data = MageUserData::default();
         let error = session
-            .login_user(
-                "guest",
-                "bad-password",
-                "player-session",
-                None,
-                &version,
-                None,
-                &MageUserData::default(),
-            )
+            .login_user(UserLoginRequest {
+                username: "guest",
+                password: "bad-password",
+                player_session_id: "player-session",
+                restore_session_id: None,
+                version: &version,
+                user_id_str: None,
+                user_data: &user_data,
+            })
             .unwrap_err();
         assert!(matches!(error, RpcError::AuthenticationRejected));
         server.join().unwrap();
