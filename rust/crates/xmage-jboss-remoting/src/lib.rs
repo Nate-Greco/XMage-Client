@@ -8,8 +8,10 @@
 
 #![forbid(unsafe_code)]
 
+pub mod connection;
 pub mod frame;
 
+pub use connection::{ConnectionError, RemotingConnection};
 pub use frame::{
     DecodedFrame, FrameError, LEGACY_VERSIONS, REMOTING_CLOSING, REMOTING_VERSION_2_2,
     RemotingRecord, closing_block, decode_next_remoting_record, decode_remoting_stream,
