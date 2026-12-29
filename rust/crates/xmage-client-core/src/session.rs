@@ -682,6 +682,246 @@ mod tests {
     }
 
     #[test]
+    fn renews_callback_lease_with_client_holder_on_lease_session() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut connection =
+                RemotingConnection::handshake(stream, Duration::from_secs(2), limits()).unwrap();
+
+            let request = connection.receive_record().unwrap();
+            let RemotingRecord::Message {
+                payload, decoded, ..
+            } = request
+            else {
+                panic!("expected callback lease renewal InvocationRequest");
+            };
+            let request =
+                xmage_jboss_remoting::decode_invocation_request(&decoded.graph, payload).unwrap();
+            assert_eq!(request.session_id.as_deref(), Some("lease-session"));
+            assert!(request.subsystem.is_none());
+            assert!(request.return_payload.is_none());
+            let Some(ValueNode::String(argument)) =
+                decoded.graph.node(request.argument.expect("lease argument"))
+            else {
+                panic!("lease renewal argument should be a Java String");
+            };
+            assert_eq!(argument.try_to_string().as_deref(), Some("$PING$"));
+            assert!(request.request_payload.is_some());
+
+            let response = InvocationBuilder::new()
+                .build_response(Some("lease-session"), false, None, None)
+                .unwrap();
+            response.send(&mut connection).unwrap();
+        });
+
+        let connection = RemotingConnection::connect(
+            address,
+            Duration::from_secs(2),
+            Duration::from_secs(2),
+            limits(),
+        )
+        .unwrap();
+        let mut session = MageServerRpcSession::new(connection, "transport-session");
+        let lease = CallbackLease::new(
+            "lease-session",
+            "lease-pinger",
+            "callback-session",
+            5_000,
+        );
+        assert_eq!(lease.renewal_interval(), Duration::from_secs(5));
+
+        let response = session
+            .renew_callback_lease(&lease, 1_735_000_000_123)
+            .unwrap();
+        assert!(!response.is_exception());
+
+        server.join().unwrap();
+    }
+
+    fn nested_lease_period_response(period_ms: i64) -> RpcResponse {
+        use xmage_java_ser::{ClassData, ClassDescriptor, ClassField, GraphBuilder, JavaString};
+
+        fn define_class(
+            builder: &mut GraphBuilder,
+            name: &str,
+            fields: Vec<ClassField>,
+            flags: u8,
+        ) -> xmage_java_ser::ClassId {
+            let class_id = builder.reserve_class().unwrap();
+            builder
+                .define_class(
+                    class_id,
+                    ClassDescriptor {
+                        name: name.to_owned(),
+                        serial_version_uid: 0,
+                        flags,
+                        fields,
+                        proxy_interfaces: vec![],
+                        annotations: vec![],
+                        superclass: None,
+                    },
+                )
+                .unwrap();
+            class_id
+        }
+
+        let mut builder = GraphBuilder::new();
+        let long_class = define_class(
+            &mut builder,
+            "java.lang.Long",
+            vec![ClassField {
+                name: "value".into(),
+                type_code: b'J',
+                signature: None,
+            }],
+            0x02,
+        );
+        let map_class = define_class(
+            &mut builder,
+            "java.util.HashMap",
+            vec![
+                ClassField {
+                    name: "loadFactor".into(),
+                    type_code: b'F',
+                    signature: None,
+                },
+                ClassField {
+                    name: "threshold".into(),
+                    type_code: b'I',
+                    signature: None,
+                },
+            ],
+            0x03,
+        );
+        let response_class = define_class(
+            &mut builder,
+            "org.jboss.remoting.InvocationResponse",
+            vec![
+                ClassField {
+                    name: "isException".into(),
+                    type_code: b'Z',
+                    signature: None,
+                },
+                ClassField {
+                    name: "payload".into(),
+                    type_code: b'L',
+                    signature: Some("Ljava/lang/Object;".into()),
+                },
+                ClassField {
+                    name: "result".into(),
+                    type_code: b'L',
+                    signature: Some("Ljava/lang/Object;".into()),
+                },
+                ClassField {
+                    name: "sessionId".into(),
+                    type_code: b'L',
+                    signature: Some("Ljava/lang/String;".into()),
+                },
+            ],
+            0x02,
+        );
+
+        let long_node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                long_node,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: long_class,
+                        fields: vec![FieldValue::Primitive(PrimitiveValue::Long(period_ms))],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let key_node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                key_node,
+                ValueNode::String(JavaString::from("clientLeasePeriod")),
+            )
+            .unwrap();
+
+        let map_node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                map_node,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: map_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Float(0.75)),
+                            FieldValue::Primitive(PrimitiveValue::Int(12)),
+                        ],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 16, 0, 0, 0, 1]),
+                            CustomData::Value(key_node),
+                            CustomData::Value(long_node),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let nested_response = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                nested_response,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: response_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                            FieldValue::Reference(Some(map_node)),
+                            FieldValue::Reference(None),
+                            FieldValue::Reference(None),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+        builder.add_root(nested_response).unwrap();
+
+        RpcResponse {
+            graph: builder.finish().unwrap(),
+            envelope: InvocationResponseView {
+                session_id: Some("lease-session".into()),
+                is_exception: false,
+                result: Some(nested_response),
+                payload: None,
+            },
+        }
+    }
+
+    #[test]
+    fn callback_lease_uses_negotiated_period_from_nested_bootstrap_response() {
+        let response = nested_lease_period_response(2_500);
+        assert_eq!(response.negotiated_lease_period_ms(), Some(2_500));
+
+        let lease = CallbackLease::from_bootstrap_response(
+            "lease-session",
+            "lease-pinger",
+            "callback-session",
+            &response,
+        );
+        assert_eq!(lease.lease_period_ms(), 2_500);
+        assert_eq!(lease.renewal_interval(), Duration::from_millis(2_500));
+
+        let fallback = CallbackLease::from_bootstrap_response(
+            "lease-session",
+            "lease-pinger",
+            "callback-session",
+            &nested_lease_period_response(0),
+        );
+        assert_eq!(fallback.lease_period_ms(), DEFAULT_CALLBACK_LEASE_PERIOD_MS);
+    }
+
+    #[test]
     fn registers_opens_and_removes_bisocket_callback_listener() {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let address = listener.local_addr().unwrap();
