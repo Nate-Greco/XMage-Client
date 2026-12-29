@@ -98,9 +98,9 @@ public struct ScryfallBulkImageImporter: Sendable {
 
 private struct BulkCardRecord: Decodable {
     let id: String
-    let name: String
-    let setCode: String
-    let collectorNumber: String
+    let name: String?
+    let setCode: String?
+    let collectorNumber: String?
     let imageURIs: BulkImageURIs?
     let cardFaces: [BulkCardFace]?
 
