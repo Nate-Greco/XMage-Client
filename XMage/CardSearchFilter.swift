@@ -137,9 +137,11 @@ enum DCKLineParser {
 
         let referenceStart = remaining.index(after: remaining.startIndex)
         let rawReference = String(remaining[referenceStart..<closingBracket])
+        guard !rawReference.isEmpty else { return nil }
         let referenceParts = rawReference.split(separator: ":", maxSplits: 1)
+        guard let firstReferencePart = referenceParts.first else { return nil }
 
-        let setCode = String(referenceParts[0])
+        let setCode = String(firstReferencePart)
             .trimmingCharacters(in: .whitespaces)
         let cardNumber = referenceParts.count > 1
             ? String(referenceParts[1]).trimmingCharacters(in: .whitespaces)
