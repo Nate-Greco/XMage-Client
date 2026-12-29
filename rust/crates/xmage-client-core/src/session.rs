@@ -2684,9 +2684,11 @@ mod tests {
             callback.read_exact(&mut callback_listener_id).unwrap();
             assert_eq!(callback_listener_id, b"listener-integrated");
 
-            let callback_connection =
-                RemotingConnection::handshake(callback, Duration::from_secs(2), limits()).unwrap();
-            drop(callback_connection);
+            let mut callback_stream_header = [0u8; 4];
+            callback.read_exact(&mut callback_stream_header).unwrap();
+            assert_eq!(callback_stream_header, [0xac, 0xed, 0x00, 0x05]);
+            callback.write_all(&callback_stream_header).unwrap();
+            callback.flush().unwrap();
         });
 
         let primary = RemotingConnection::connect(
