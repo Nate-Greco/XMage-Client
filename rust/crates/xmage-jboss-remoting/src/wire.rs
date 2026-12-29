@@ -1346,29 +1346,19 @@ mod tests {
     #[test]
     fn builds_internal_secondary_locator_request_with_null_params() {
         let message = InvocationBuilder::new()
-            .build_internal_invocation_request(
-                "getSecondaryInvokerLocator",
-                &[],
-                None,
-                None,
-                &[],
-            )
+            .build_internal_invocation_request("getSecondaryInvokerLocator", &[], None, None, &[])
             .unwrap();
         let decoded = xmage_java_ser::decode_stream(
             &message.encode(DecodeLimits::default()).unwrap(),
             DecodeLimits::default(),
         )
         .unwrap();
-        let request =
-            decode_invocation_request(&decoded.graph, decoded.graph.roots()[0]).unwrap();
+        let request = decode_invocation_request(&decoded.graph, decoded.graph.roots()[0]).unwrap();
         assert!(request.session_id.is_none());
         assert!(request.subsystem.is_none());
 
-        let invocation = decode_internal_invocation(
-            &decoded.graph,
-            request.argument.unwrap(),
-        )
-        .unwrap();
+        let invocation =
+            decode_internal_invocation(&decoded.graph, request.argument.unwrap()).unwrap();
         assert_eq!(invocation.method_name, "getSecondaryInvokerLocator");
         assert!(invocation.parameters.is_empty());
     }
@@ -1392,11 +1382,11 @@ mod tests {
             DecodeLimits::default(),
         )
         .unwrap();
-        let request =
-            decode_invocation_request(&decoded.graph, decoded.graph.roots()[0]).unwrap();
+        let request = decode_invocation_request(&decoded.graph, decoded.graph.roots()[0]).unwrap();
         assert_eq!(request.session_id.as_deref(), Some("lease-session"));
         assert!(request.subsystem.is_none());
-        let Some(ValueNode::String(argument)) = decoded.graph.node(request.argument.unwrap()) else {
+        let Some(ValueNode::String(argument)) = decoded.graph.node(request.argument.unwrap())
+        else {
             panic!("lease bootstrap arg should be the direct Java String $PING$");
         };
         assert_eq!(argument, &JavaString::from("$PING$"));
