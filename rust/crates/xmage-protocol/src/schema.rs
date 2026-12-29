@@ -107,11 +107,23 @@ pub enum SchemaError {
     },
     MissingSourceMetadata,
     MissingJarDigests,
-    InvalidJarDigest { jar: String },
-    ClassCountMismatch { declared: usize, actual: usize },
+    InvalidJarDigest {
+        jar: String,
+    },
+    ClassCountMismatch {
+        declared: usize,
+        actual: usize,
+    },
     DuplicateClass(String),
-    InvalidFieldTypeCode { class: String, field: String, code: String },
-    CallbackCatalogMismatch { expected: Vec<String>, actual: Vec<String> },
+    InvalidFieldTypeCode {
+        class: String,
+        field: String,
+        code: String,
+    },
+    CallbackCatalogMismatch {
+        expected: Vec<String>,
+        actual: Vec<String>,
+    },
     DuplicateServerMethod(String),
 }
 
@@ -134,7 +146,10 @@ impl fmt::Display for SchemaError {
                 formatter.write_str("XMage schema has no input JAR SHA-256 digests")
             }
             Self::InvalidJarDigest { jar } => {
-                write!(formatter, "XMage schema has an invalid SHA-256 digest for {jar}")
+                write!(
+                    formatter,
+                    "XMage schema has an invalid SHA-256 digest for {jar}"
+                )
             }
             Self::ClassCountMismatch { declared, actual } => write!(
                 formatter,
@@ -152,7 +167,10 @@ impl fmt::Display for SchemaError {
                 "XMage callback enum does not match pinned catalog (expected {expected:?}, got {actual:?})"
             ),
             Self::DuplicateServerMethod(signature) => {
-                write!(formatter, "XMage MageServer schema repeats method {signature}")
+                write!(
+                    formatter,
+                    "XMage MageServer schema repeats method {signature}"
+                )
             }
         }
     }
@@ -162,8 +180,8 @@ impl std::error::Error for SchemaError {}
 
 impl WireSchema {
     pub fn parse(bytes: &[u8]) -> Result<Self, SchemaError> {
-        let schema: Self = serde_json::from_slice(bytes)
-            .map_err(|error| SchemaError::Json(error.to_string()))?;
+        let schema: Self =
+            serde_json::from_slice(bytes).map_err(|error| SchemaError::Json(error.to_string()))?;
         schema.validate()?;
         Ok(schema)
     }
@@ -264,7 +282,9 @@ impl WireSchema {
     }
 
     pub fn server_methods(&self, name: &str) -> impl Iterator<Item = &MageServerMethodSchema> {
-        self.mage_server.iter().filter(move |method| method.name == name)
+        self.mage_server
+            .iter()
+            .filter(move |method| method.name == name)
     }
 }
 
@@ -340,7 +360,10 @@ mod tests {
 
         assert!(schema.is_complete());
         assert_eq!(
-            schema.class("mage.interfaces.callback.ClientCallback").unwrap().serial_version_uid,
+            schema
+                .class("mage.interfaces.callback.ClientCallback")
+                .unwrap()
+                .serial_version_uid,
             1
         );
         assert_eq!(schema.callback("GAME_SELECT").unwrap().name, "GAME_SELECT");
@@ -391,7 +414,9 @@ mod tests {
     #[test]
     fn preserves_extraction_errors_without_treating_them_as_validated_coverage() {
         let mut schema = minimal_schema();
-        schema.errors.insert("mage.view.Optional".into(), "not found".into());
+        schema
+            .errors
+            .insert("mage.view.Optional".into(), "not found".into());
         schema.validate().unwrap();
         assert!(!schema.is_complete());
     }
