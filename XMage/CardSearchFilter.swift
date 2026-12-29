@@ -151,7 +151,7 @@ struct CommanderDeckCard: Equatable {
 
 struct CommanderDeckValidationResult: Equatable {
     let issues: [String]
-    let colorIdentityVerified: Bool
+    let constructionRulesVerified: Bool
 }
 
 enum CommanderDeckValidator {
@@ -159,7 +159,7 @@ enum CommanderDeckValidator {
         _ cards: [CommanderDeckCard]
     ) -> CommanderDeckValidationResult {
         var issues: [String] = []
-        var colorIdentityVerified = true
+        var constructionRulesVerified = true
 
         let mainDeck = cards.filter { !$0.isSideboard && $0.quantity > 0 }
         let sideboard = cards.filter { $0.isSideboard && $0.quantity > 0 }
@@ -259,12 +259,38 @@ enum CommanderDeckValidator {
             )
         }
 
+        let commanderRuleTexts = commanders.map { $0.rulesText.lowercased() }
+        let hasCommanderDeckRuleText = commanderRuleTexts.contains {
+            $0.contains("a deck with this commander")
+        }
+        let allowsAnyColorIdentity = commanderRuleTexts.contains {
+            $0.contains("a deck with this commander")
+                && $0.contains("any color identity")
+        }
+        let allowsAnyBasicLandCards = commanderRuleTexts.contains {
+            $0.contains("a deck with this commander")
+                && $0.contains("any basic land cards")
+        }
+        let hasUnsupportedCommanderRule = hasCommanderDeckRuleText
+            && !allowsAnyColorIdentity
+            && !allowsAnyBasicLandCards
+
+        if hasUnsupportedCommanderRule {
+            constructionRulesVerified = false
+            for commander in commanders where commander.rulesText
+                .localizedCaseInsensitiveContains("a deck with this commander") {
+                issues.append(
+                    "Commander-specific deck construction text on \(commander.name) is not implemented."
+                )
+            }
+        }
+
         if !commanders.isEmpty && commanders.count <= 2 {
             var commanderIdentity: Set<String> = []
 
             for commander in commanders {
                 guard let identity = commander.colorIdentity else {
-                    colorIdentityVerified = false
+                    constructionRulesVerified = false
                     issues.append(
                         "Colour identity could not be verified for commander \(commander.name)."
                     )
@@ -282,16 +308,23 @@ enum CommanderDeckValidator {
                 for card in mainDeck where !commanderNames.contains(
                     card.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
                 ) {
-                    guard let identity = card.colorIdentity else {
-                        colorIdentityVerified = false
-                        issues.append(
-                            "Colour identity could not be verified for \(card.name)."
-                        )
-                        continue
+                    let cardIdentity: Set<String>
+                    if allowsAnyColorIdentity {
+                        cardIdentity = []
+                    } else {
+                        guard let identity = card.colorIdentity else {
+                            constructionRulesVerified = false
+                            issues.append(
+                                "Colour identity could not be verified for \(card.name)."
+                            )
+                            continue
+                        }
+                        cardIdentity = normalizedIdentity(identity)
                     }
 
-                    let cardIdentity = normalizedIdentity(identity)
-                    let basicLandColors = basicLandTypeColors(card.typeLine)
+                    let basicLandColors = (
+                        allowsAnyBasicLandCards && isBasicLand(card.typeLine)
+                    ) ? [] : basicLandTypeColors(card.typeLine)
                     let incompatibleColors = cardIdentity
                         .union(basicLandColors)
                         .subtracting(commanderIdentity)
@@ -308,7 +341,7 @@ enum CommanderDeckValidator {
 
         return CommanderDeckValidationResult(
             issues: issues,
-            colorIdentityVerified: colorIdentityVerified
+            constructionRulesVerified: constructionRulesVerified
         )
     }
 
