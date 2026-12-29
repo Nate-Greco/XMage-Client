@@ -22,8 +22,10 @@ pub use callback_order::{
 };
 pub use xmage_java_ser as java_serialization;
 pub use xmage_jboss_remoting as jboss_remoting;
+pub use xmage_jboss_remoting::{
+    MageUserData, SkipPriorityStepsSettings, UserSkipPriorityStepsSettings,
+};
 pub use xmage_protocol::{CallbackCategory, CallbackMethod, CallbackOrigin};
-pub use xmage_jboss_remoting::{MageUserData, SkipPriorityStepsSettings, UserSkipPriorityStepsSettings};
 
 pub use session::{
     CallbackLease, ClientMageVersion, MageServerRpcSession, RpcError, RpcResponse, ServerStateView,
