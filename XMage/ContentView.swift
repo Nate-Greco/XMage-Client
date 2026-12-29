@@ -103,6 +103,237 @@ struct CardPrinting: Identifiable, Hashable, Sendable {
   }
 }
 
+
+private enum ScryfallPrintingVerifier {
+
+  private struct PrintingReference: Hashable {
+    let setCode: String
+    let cardNumber: String
+
+    var key: String {
+      "\(setCode.lowercased())|\(cardNumber.lowercased())"
+    }
+  }
+
+  private struct CollectionIdentifier: Encodable {
+    let set: String
+    let collectorNumber: String
+
+    enum CodingKeys: String, CodingKey {
+      case set
+      case collectorNumber = "collector_number"
+    }
+  }
+
+  private struct CollectionRequest: Encodable {
+    let identifiers: [CollectionIdentifier]
+  }
+
+  private struct CardsResponse: Decodable {
+    let data: [PrintingRecord]
+  }
+
+  private struct PrintingRecord: Decodable {
+    let name: String
+    let set: String
+    let collectorNumber: String
+    let rarity: String?
+
+    enum CodingKeys: String, CodingKey {
+      case name
+      case set
+      case collectorNumber = "collector_number"
+      case rarity
+    }
+
+    var referenceKey: String {
+      "\(set.lowercased())|\(collectorNumber.lowercased())"
+    }
+  }
+
+  static func corrections(
+    for selectedCards: [SelectedCard]
+  ) async -> [UUID: CardPrinting] {
+
+    let references = Array(
+      Set(
+        selectedCards.map {
+          PrintingReference(
+            setCode: $0.selectedSet,
+            cardNumber: $0.selectedCardNumber
+          )
+        }
+      )
+    )
+    .sorted {
+      $0.key.localizedStandardCompare($1.key) == .orderedAscending
+    }
+
+    guard !references.isEmpty else {
+      return [:]
+    }
+
+    var corrections: [UUID: CardPrinting] = [:]
+    var correctedByNameAndSet: [String: PrintingRecord] = [:]
+
+    for start in stride(from: 0, to: references.count, by: 75) {
+      let end = min(start + 75, references.count)
+      let batch = Array(references[start..<end])
+
+      guard let records = try? await fetchCollection(batch) else {
+        continue
+      }
+
+      let actualByReference = Dictionary(
+        records.map { ($0.referenceKey, $0) },
+        uniquingKeysWith: { first, _ in first }
+      )
+
+      for reference in batch {
+        guard let actual = actualByReference[reference.key] else {
+          continue
+        }
+
+        let affectedCards = selectedCards.filter {
+          $0.selectedSet.caseInsensitiveCompare(reference.setCode) == .orderedSame
+            && $0.selectedCardNumber.caseInsensitiveCompare(reference.cardNumber) == .orderedSame
+            && !namesMatch($0.card.name, actual.name)
+        }
+
+        for selectedCard in affectedCards {
+          let cacheKey = "\(selectedCard.card.name.lowercased())|\(reference.setCode.lowercased())"
+
+          let correctedRecord: PrintingRecord
+          if let cached = correctedByNameAndSet[cacheKey] {
+            correctedRecord = cached
+          } else {
+            guard let found = await findPrinting(
+              cardName: selectedCard.card.name,
+              preferredSet: reference.setCode
+            ) else {
+              continue
+            }
+
+            correctedByNameAndSet[cacheKey] = found
+            correctedRecord = found
+          }
+
+          let existingPrinting = selectedCard.card.printings.first {
+            $0.setCode.caseInsensitiveCompare(correctedRecord.set) == .orderedSame
+              && $0.cardNumber.caseInsensitiveCompare(correctedRecord.collectorNumber) == .orderedSame
+          }
+
+          corrections[selectedCard.id] = CardPrinting(
+            setCode: correctedRecord.set.uppercased(),
+            cardNumber: correctedRecord.collectorNumber,
+            rarity: correctedRecord.rarity ?? existingPrinting?.rarity ?? "rare",
+            isNightCard: existingPrinting?.isNightCard ?? false
+          )
+        }
+      }
+    }
+
+    return corrections
+  }
+
+  private static func fetchCollection(
+    _ references: [PrintingReference]
+  ) async throws -> [PrintingRecord] {
+
+    let identifiers = references.map {
+      CollectionIdentifier(
+        set: $0.setCode.lowercased(),
+        collectorNumber: $0.cardNumber
+      )
+    }
+
+    var request = URLRequest(
+      url: URL(string: "https://api.scryfall.com/cards/collection")!
+    )
+    request.httpMethod = "POST"
+    request.setValue("application/json", forHTTPHeaderField: "Accept")
+    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    request.setValue("XMage-Client/1.0", forHTTPHeaderField: "User-Agent")
+    request.timeoutInterval = 15
+    request.httpBody = try JSONEncoder().encode(
+      CollectionRequest(identifiers: identifiers)
+    )
+
+    let (data, response) = try await URLSession.shared.data(for: request)
+    guard let httpResponse = response as? HTTPURLResponse,
+          (200..<300).contains(httpResponse.statusCode) else {
+      throw URLError(.badServerResponse)
+    }
+
+    return try JSONDecoder().decode(CardsResponse.self, from: data).data
+  }
+
+  private static func findPrinting(
+    cardName: String,
+    preferredSet: String
+  ) async -> PrintingRecord? {
+
+    if let inSet = try? await search(
+      cardName: cardName,
+      setCode: preferredSet
+    ),
+       let match = inSet.first(where: { namesMatch($0.name, cardName) }) {
+      return match
+    }
+
+    if let anywhere = try? await search(
+      cardName: cardName,
+      setCode: nil
+    ) {
+      return anywhere.first(where: { namesMatch($0.name, cardName) })
+    }
+
+    return nil
+  }
+
+  private static func search(
+    cardName: String,
+    setCode: String?
+  ) async throws -> [PrintingRecord] {
+
+    var query = "!" + "\"\(cardName)\""
+    if let setCode {
+      query += " set:\(setCode.lowercased())"
+    }
+
+    var components = URLComponents(
+      string: "https://api.scryfall.com/cards/search"
+    )!
+    components.queryItems = [
+      URLQueryItem(name: "q", value: query),
+      URLQueryItem(name: "unique", value: "prints"),
+      URLQueryItem(name: "order", value: "released"),
+      URLQueryItem(name: "dir", value: "desc")
+    ]
+
+    var request = URLRequest(url: components.url!)
+    request.setValue("application/json", forHTTPHeaderField: "Accept")
+    request.setValue("XMage-Client/1.0", forHTTPHeaderField: "User-Agent")
+    request.timeoutInterval = 15
+
+    let (data, response) = try await URLSession.shared.data(for: request)
+    guard let httpResponse = response as? HTTPURLResponse,
+          (200..<300).contains(httpResponse.statusCode) else {
+      throw URLError(.badServerResponse)
+    }
+
+    return try JSONDecoder().decode(CardsResponse.self, from: data).data
+  }
+
+  private static func namesMatch(_ lhs: String, _ rhs: String) -> Bool {
+    lhs.trimmingCharacters(in: .whitespacesAndNewlines).compare(
+      rhs.trimmingCharacters(in: .whitespacesAndNewlines),
+      options: [.caseInsensitive, .diacriticInsensitive],
+      locale: Locale(identifier: "en_US_POSIX")
+    ) == .orderedSame
+  }
+}
+
 struct Card: Identifiable {
   let id: String
   let name: String
@@ -132,7 +363,7 @@ struct Card: Identifiable {
 
 struct SelectedCard: Identifiable {
   let id: UUID
-  let card: Card
+  var card: Card
   var quantity: Int
   var selectedSet: String
   var selectedCardNumber: String
@@ -4264,6 +4495,51 @@ struct DeckBuilderView: View {
       }
     }
 
+    let printingCorrections = await ScryfallPrintingVerifier.corrections(
+      for: importedCards
+    )
+    var printingCorrectionMessages: [String] = []
+
+    for index in importedCards.indices {
+      guard let correctedPrinting = printingCorrections[importedCards[index].id] else {
+        continue
+      }
+
+      let previousSet = importedCards[index].selectedSet
+      let previousNumber = importedCards[index].selectedCardNumber
+
+      guard correctedPrinting.setCode.caseInsensitiveCompare(previousSet) != .orderedSame
+          || correctedPrinting.cardNumber.caseInsensitiveCompare(previousNumber) != .orderedSame
+      else {
+        continue
+      }
+
+      var correctedCard = importedCards[index].card
+      correctedCard.printings.removeAll {
+        $0.setCode.caseInsensitiveCompare(previousSet) == .orderedSame
+          && $0.cardNumber.caseInsensitiveCompare(previousNumber) == .orderedSame
+      }
+
+      if let existingIndex = correctedCard.printings.firstIndex(where: {
+        $0.setCode.caseInsensitiveCompare(correctedPrinting.setCode) == .orderedSame
+          && $0.cardNumber.caseInsensitiveCompare(correctedPrinting.cardNumber) == .orderedSame
+      }) {
+        correctedCard.printings[existingIndex] = correctedPrinting
+      } else {
+        correctedCard.printings.append(correctedPrinting)
+      }
+
+      importedCards[index].card = correctedCard
+      importedCards[index].selectedSet = correctedPrinting.setCode
+      importedCards[index].selectedCardNumber = correctedPrinting.cardNumber
+      importedCards[index].fileReference =
+        "\(correctedPrinting.setCode):\(correctedPrinting.cardNumber)"
+
+      printingCorrectionMessages.append(
+        "\(previousSet):\(previousNumber) \(correctedCard.name) → \(correctedPrinting.setCode):\(correctedPrinting.cardNumber)"
+      )
+    }
+
     // Commander entries take precedence over same-name main-deck copies.
     var commanderNames = Set<String>()
     var duplicateCommanderIDs = Set<UUID>()
@@ -4318,13 +4594,28 @@ struct DeckBuilderView: View {
       quantityDrafts[card.id] = String(card.quantity)
     }
 
-    if !errors.isEmpty {
+    if !errors.isEmpty || !printingCorrectionMessages.isEmpty {
+      var report = "Successfully imported \(importedCards.count) card entries."
 
-      importErrorReport = """
-        Successfully imported \(importedCards.count) card entries.
+      if !printingCorrectionMessages.isEmpty {
+        report += """
+
+        
+        Corrected mismatched printing references using Scryfall:
+        \(printingCorrectionMessages.joined(separator: "\n"))
+        """
+      }
+
+      if !errors.isEmpty {
+        report += """
+
+        
         \(errors.count) import error(s):
         \(errors.joined(separator: "\n\n"))
         """
+      }
+
+      importErrorReport = report
     }
   }
 
