@@ -170,4 +170,45 @@ final class CardSearchFilterTests: XCTestCase {
             printings: printings
         ))
     }
+    func testCardColourAndColourIdentityAreIndependent() {
+        let plainsColourFilter = CardSearchFilter(selectedColors: ["White"])
+        let plainsIdentityFilter = CardSearchFilter(selectedColorIdentity: ["White"])
+
+        XCTAssertFalse(plainsColourFilter.matchesCard(
+            name: "Plains",
+            types: ["Basic", "Land"],
+            colors: [],
+            colorIdentity: ["White"],
+            printings: printings
+        ))
+
+        XCTAssertTrue(plainsIdentityFilter.matchesCard(
+            name: "Plains",
+            types: ["Basic", "Land"],
+            colors: [],
+            colorIdentity: ["White"],
+            printings: printings
+        ))
+    }
+
+    func testColourlessColourIdentityIsIndependentFromCardColour() {
+        let identityFilter = CardSearchFilter(selectedColorIdentity: ["Colorless"])
+
+        XCTAssertFalse(identityFilter.matchesCard(
+            name: "Plains",
+            types: ["Basic", "Land"],
+            colors: [],
+            colorIdentity: ["White"],
+            printings: printings
+        ))
+
+        XCTAssertTrue(identityFilter.matchesCard(
+            name: "Wastes",
+            types: ["Basic", "Land"],
+            colors: [],
+            colorIdentity: [],
+            printings: printings
+        ))
+    }
+
 }

@@ -11,7 +11,6 @@
     ],
   },
   "files": [
-    { "path": "cards.json", "target-membership": [ "XMage/resources" ] },
     { "kind": "folder", "path": "XMage", "target-membership": [ "XMage" ] },
     {
       "kind": "group",
@@ -53,7 +52,24 @@
             "",
           ],
         },
+
         "resources",
+        {
+          "kind": "script",
+          "name": "Build Card SQLite Database",
+          "shell": "/bin/sh",
+          "input-files": [
+            "$(SRCROOT)/cards.json",
+            "$(SRCROOT)/scripts/build_card_database.py",
+          ],
+          "output-files": [
+            "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/cards.sqlite",
+          ],
+          "script": [
+            "set -eu",
+            "python3 \"${SRCROOT}/scripts/build_card_database.py\" --input \"${SRCROOT}/cards.json\" --output \"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/cards.sqlite\"",
+          ],
+        },
       ],
       "build-settings": {
         "ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME": "AccentColor",

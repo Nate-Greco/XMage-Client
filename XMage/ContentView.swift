@@ -80,7 +80,7 @@ struct XMageRawCard: Codable {
 
 // MARK: - App Data Models
 
-struct CardPrinting: Identifiable, Hashable {
+struct CardPrinting: Identifiable, Hashable, Sendable {
   var id: String { "\(setCode):\(cardNumber)" }
 
   let setCode: String
@@ -602,160 +602,6 @@ enum DeckLegalityChecker {
   }
 }
 
-// MARK: - Database Loader
-
-enum CardDatabaseLoader {
-
-  static func loadFromBundle() async throws -> [Card] {
-
-    guard let url = Bundle.main.url(
-      forResource: "cards",
-      withExtension: "json"
-    ) else {
-      throw NSError(
-        domain: "CardDatabase",
-        code: 404,
-        userInfo: [
-          NSLocalizedDescriptionKey:
-            "cards.json was not found in the app bundle."
-        ]
-      )
-    }
-
-    return try await Task.detached(
-      priority: .userInitiated
-    ) {
-
-      let data = try Data(contentsOf: url)
-
-      let rawCards = try JSONDecoder().decode(
-        [XMageRawCard].self,
-        from: data
-      )
-
-      var grouped: [
-        String: (sample: XMageRawCard, printings: [CardPrinting])
-      ] = [:]
-
-      for raw in rawCards {
-
-        if raw.nightCard == true || raw.splitCardHalf == true {
-          continue
-        }
-
-        let printing = CardPrinting(
-          setCode: raw.setCode,
-          cardNumber: raw.cardNumber,
-          rarity: raw.rarity ?? "",
-          isNightCard: raw.nightCard ?? false
-        )
-
-        if grouped[raw.name] != nil {
-          grouped[raw.name]?.printings.append(printing)
-        } else {
-          grouped[raw.name] = (
-            sample: raw,
-            printings: [printing]
-          )
-        }
-      }
-
-      let loadedCards: [Card] = grouped.values.map { entry in
-
-        let sample: XMageRawCard = entry.sample
-
-        let formattedMana = (sample.manaCosts ?? "")
-          .replacingOccurrences(of: "@@@", with: "")
-
-        let supers = (sample.supertypes ?? "")
-          .components(separatedBy: "@@@")
-          .filter { !$0.isEmpty }
-
-        let types = (sample.types ?? "")
-          .components(separatedBy: "@@@")
-          .filter { !$0.isEmpty }
-
-        let colors = [
-          ("White", sample.white == true),
-          ("Blue", sample.blue == true),
-          ("Black", sample.black == true),
-          ("Red", sample.red == true),
-          ("Green", sample.green == true)
-        ]
-        .compactMap { $0.1 ? $0.0 : nil }
-
-        let subs = (sample.subtypes ?? "")
-          .components(separatedBy: "@@@")
-          .filter { !$0.isEmpty }
-
-        let mainTypes = (supers + types)
-          .map { $0.capitalized }
-          .joined(separator: " ")
-
-        let typeLine = subs.isEmpty
-          ? mainTypes
-          : "\(mainTypes) — \(subs.joined(separator: " "))"
-
-        let rulesText = (sample.rules ?? "")
-          .components(separatedBy: "@@@")
-          .filter { !$0.isEmpty }
-          .joined(separator: "\n")
-          .replacingOccurrences(of: "{this}", with: sample.name)
-          .replacingOccurrences(of: "<br>", with: "\n")
-          .replacingOccurrences(of: "<i>", with: "")
-          .replacingOccurrences(of: "</i>", with: "")
-
-        let statsLine: String? = {
-
-          let isCreatureOrVehicle = types.contains {
-            $0.caseInsensitiveCompare("Creature") == .orderedSame
-              || $0.caseInsensitiveCompare("Vehicle") == .orderedSame
-          }
-
-          if isCreatureOrVehicle,
-             let power = sample.power,
-             let toughness = sample.toughness,
-             !power.isEmpty,
-             !toughness.isEmpty {
-            return "\(power)/\(toughness)"
-          }
-
-          if let loyalty = sample.startingLoyalty,
-             !loyalty.isEmpty {
-            return "Loyalty: \(loyalty)"
-          }
-
-          if let defense = sample.startingDefense,
-             !defense.isEmpty {
-            return "Defense: \(defense)"
-          }
-
-          return nil
-        }()
-
-        return Card(
-          id: sample.name,
-          name: sample.name,
-          manaCost: formattedMana,
-          typeLine: typeLine,
-          rulesText: rulesText,
-          statsLine: statsLine,
-          types: types,
-          colors: colors,
-          printings: entry.printings
-        )
-      }
-
-      // Only one return is needed here.
-
-      return loadedCards.sorted {
-        $0.name.localizedCaseInsensitiveCompare($1.name)
-          == .orderedAscending
-      }
-
-    }.value
-  }
-}
 
 // MARK: - Local Card Artwork
 
@@ -1182,7 +1028,7 @@ struct DeckDocument: FileDocument {
 @MainActor
 final class DeckAppModel: ObservableObject {
     @Published var selectedCards: [SelectedCard] = []
-    @Published var allCards: [Card] = []
+    @Published var cardCount = 0
     @Published var isLoadingCards = true
     @Published var loadError: String?
     @Published var deckName = "Untitled"
@@ -1192,9 +1038,172 @@ final class DeckAppModel: ObservableObject {
     @Published var selectedCardTypes: Set<String> = []
     @Published var selectedRarities: Set<String> = []
     @Published var selectedColors: Set<String> = []
+    @Published var selectedColorIdentity: Set<String> = []
     @Published var isFullSearchMode = false
-}
+    @Published var setCodes: [String] = []
+    @Published var quickSearchResults: [Card] = []
+    @Published var fullSearchResults: [Card] = []
+    @Published var fullSearchResultCount = 0
+    @Published var isSearching = false
+    @Published var isLoadingMoreSearchResults = false
+    @Published var searchError: String?
 
+    private var database: CardDatabase?
+    private var cancellables = Set<AnyCancellable>()
+    private var searchTask: Task<Void, Never>?
+    private var searchGeneration = 0
+
+    init() {
+        Publishers.CombineLatest(
+            Publishers.CombineLatest4(
+                $searchText,
+                $selectedSetFilter,
+                $selectedCardTypes,
+                $selectedRarities
+            ),
+            Publishers.CombineLatest($selectedColors, $selectedColorIdentity)
+        )
+        .debounce(for: .milliseconds(120), scheduler: DispatchQueue.main)
+        .sink { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.refreshSearchResults()
+            }
+        }
+        .store(in: &cancellables)
+    }
+
+    func loadDatabase() async throws {
+        guard database == nil else { return }
+
+        let loadedDatabase = try CardDatabaseLoader.openFromBundle()
+        database = loadedDatabase
+
+        async let loadedCount = loadedDatabase.cardCount()
+        async let loadedSets = loadedDatabase.setCodes()
+
+        cardCount = try await loadedCount
+        setCodes = try await loadedSets
+        isLoadingCards = false
+        refreshSearchResults()
+    }
+
+    func refreshSearchResults() {
+        guard let database else { return }
+
+        searchGeneration += 1
+        let generation = searchGeneration
+        let filter = CardSearchFilter(
+            query: searchText,
+            selectedSet: selectedSetFilter == "All Sets" ? nil : selectedSetFilter,
+            selectedTypes: selectedCardTypes,
+            selectedRarities: selectedRarities,
+            selectedColors: selectedColors,
+            selectedColorIdentity: selectedColorIdentity
+        )
+        let databaseFilter = CardDatabaseSearch(filter: filter)
+        let shouldLoadFullResults = isFullSearchMode
+
+        searchTask?.cancel()
+        isSearching = true
+        isLoadingMoreSearchResults = false
+        searchError = nil
+        quickSearchResults = []
+
+        if shouldLoadFullResults {
+            fullSearchResults = []
+            fullSearchResultCount = 0
+        }
+
+        searchTask = Task { [weak self] in
+            do {
+                let quickRecords = try await database.search(databaseFilter, limit: 8)
+                let quickCards = try quickRecords.map {
+                    try CardDatabaseLoader.makeCard(from: $0)
+                }
+
+                guard let self,
+                      generation == self.searchGeneration,
+                      !Task.isCancelled else { return }
+
+                self.quickSearchResults = quickCards
+
+                if shouldLoadFullResults {
+                    async let totalCount = database.countMatches(databaseFilter)
+                    let fullRecords = try await database.search(databaseFilter, limit: 100)
+                    let fullCount = try await totalCount
+                    let fullCards = try fullRecords.map {
+                        try CardDatabaseLoader.makeCard(from: $0)
+                    }
+
+                    guard generation == self.searchGeneration,
+                          !Task.isCancelled else { return }
+
+                    self.fullSearchResults = fullCards
+                    self.fullSearchResultCount = fullCount
+                }
+
+                self.isSearching = false
+            } catch {
+                guard let self,
+                      generation == self.searchGeneration,
+                      !Task.isCancelled else { return }
+
+                self.isSearching = false
+                self.searchError = error.localizedDescription
+            }
+        }
+    }
+
+    func card(named name: String) async throws -> Card? {
+        guard let database else {
+            return nil
+        }
+        guard let record = try await database.card(named: name) else {
+            return nil
+        }
+        return try CardDatabaseLoader.makeCard(from: record)
+    }
+
+    func loadMoreFullSearchResults() {
+        guard let database,
+              !isLoadingMoreSearchResults,
+              fullSearchResults.count < fullSearchResultCount else { return }
+
+        let generation = searchGeneration
+        let offset = fullSearchResults.count
+        let filter = CardSearchFilter(
+            query: searchText,
+            selectedSet: selectedSetFilter == "All Sets" ? nil : selectedSetFilter,
+            selectedTypes: selectedCardTypes,
+            selectedRarities: selectedRarities,
+            selectedColors: selectedColors,
+            selectedColorIdentity: selectedColorIdentity
+        )
+        let databaseFilter = CardDatabaseSearch(filter: filter)
+
+        isLoadingMoreSearchResults = true
+        Task { [weak self] in
+            do {
+                let records = try await database.search(
+                    databaseFilter,
+                    limit: 100,
+                    offset: offset
+                )
+                let cards = try records.map {
+                    try CardDatabaseLoader.makeCard(from: $0)
+                }
+
+                guard let self, generation == self.searchGeneration else { return }
+                self.fullSearchResults.append(contentsOf: cards)
+                self.isLoadingMoreSearchResults = false
+            } catch {
+                guard let self, generation == self.searchGeneration else { return }
+                self.isLoadingMoreSearchResults = false
+                self.searchError = error.localizedDescription
+            }
+        }
+    }
+}
 
 // MARK: - Home Screen
 
@@ -1223,7 +1232,7 @@ struct ContentView: View {
                     .multilineTextAlignment(.center)
             } else {
                 Text(
-                    "\(totalCards) cards • \(model.allCards.count) unique cards loaded"
+                    "\(totalCards) cards • \(model.cardCount) unique cards loaded"
                 )
                 .font(.title3)
                 .foregroundStyle(.secondary)
@@ -1251,19 +1260,19 @@ struct ContentView: View {
             }
             .buttonStyle(.borderedProminent)
             .disabled(
-                model.isLoadingCards || model.allCards.isEmpty
+                model.isLoadingCards || model.cardCount == 0
             )
         }
         .padding(32)
         .frame(minWidth: 500, minHeight: 400)
         .task {
-            guard model.allCards.isEmpty,
+            guard model.cardCount == 0,
                   model.isLoadingCards else {
                 return
             }
 
             do {
-                model.allCards = try await CardDatabaseLoader.loadFromBundle()
+                try await model.loadDatabase()
                 model.isLoadingCards = false
             } catch {
                 model.loadError = error.localizedDescription
@@ -1288,8 +1297,11 @@ struct DeckBuilderWindowHost: View {
             selectedCardTypes: $model.selectedCardTypes,
             selectedRarities: $model.selectedRarities,
             selectedColors: $model.selectedColors,
+            selectedColorIdentity: $model.selectedColorIdentity,
             isFullSearchMode: $model.isFullSearchMode,
-            cards: model.allCards
+            quickSearchResults: model.quickSearchResults,
+            isSearching: model.isSearching,
+            lookupCard: { name in try await model.card(named: name) }
         )
         .background(InitialWindowSizer())
     }
@@ -1327,7 +1339,7 @@ struct CardSearchWindowView: View {
  private let rarities = ["Common","Uncommon","Rare","Mythic Rare","Special"]
  private let columns = [GridItem(.adaptive(minimum: 175, maximum: 220), spacing: 16)]
  private var sets: [String] {
-  Array(Set(model.allCards.flatMap { $0.printings.map(\.setCode) })).sorted()
+  model.setCodes
  }
  private var searchFilter: CardSearchFilter {
   CardSearchFilter(
@@ -1335,7 +1347,8 @@ struct CardSearchWindowView: View {
    selectedSet: model.selectedSetFilter == "All Sets" ? nil : model.selectedSetFilter,
    selectedTypes: model.selectedCardTypes,
    selectedRarities: model.selectedRarities,
-   selectedColors: model.selectedColors
+   selectedColors: model.selectedColors,
+   selectedColorIdentity: model.selectedColorIdentity
   )
  }
  private func printings(_ card: Card) -> [CardPrinting] {
@@ -1345,16 +1358,7 @@ struct CardSearchWindowView: View {
   return card.printings.filter { matchedIDs.contains("\($0.setCode):\($0.cardNumber)") }
  }
  private var results: [Card] {
-  model.allCards.filter { card in
-   searchFilter.matchesCard(
-    name: card.name,
-    types: card.types,
-    colors: card.colors,
-    printings: card.printings.map {
-     CardSearchPrinting(setCode: $0.setCode, cardNumber: $0.cardNumber, rarity: $0.rarity)
-    }
-   )
-  }
+  model.isFullSearchMode ? model.fullSearchResults : model.quickSearchResults
  }
  private func typeBinding(_ t: String) -> Binding<Bool> {
   Binding(get: { model.selectedCardTypes.contains(t) }, set: { v in if v { model.selectedCardTypes.insert(t) } else { model.selectedCardTypes.remove(t) } })
@@ -1365,32 +1369,48 @@ struct CardSearchWindowView: View {
  private func colorBinding(_ color: String) -> Binding<Bool> {
   Binding(get: { model.selectedColors.contains(color) }, set: { v in if v { model.selectedColors.insert(color) } else { model.selectedColors.remove(color) } })
  }
+ private func colorIdentityBinding(_ color: String) -> Binding<Bool> {
+  Binding(get: { model.selectedColorIdentity.contains(color) }, set: { v in if v { model.selectedColorIdentity.insert(color) } else { model.selectedColorIdentity.remove(color) } })
+ }
  private var filters: some View {
   Menu {
-   Section("Colors") { ForEach(colors,id:\.self) { Toggle($0,isOn:colorBinding($0)).toggleStyle(.checkbox) } }
+   Section("Colours") { ForEach(colors,id:\.self) { Toggle($0,isOn:colorBinding($0)).toggleStyle(.checkbox) } }
+   Section("Colour Identity") { ForEach(colors,id:\.self) { Toggle($0,isOn:colorIdentityBinding($0)).toggleStyle(.checkbox) } }
    Section("Card Types") { ForEach(types,id:\.self) { Toggle($0,isOn:typeBinding($0)).toggleStyle(.checkbox) } }
    Section("Rarity") { ForEach(rarities,id:\.self) { Toggle($0,isOn:rarityBinding($0)).toggleStyle(.checkbox) } }
    Divider()
-   Button("Clear Filters") { model.selectedColors.removeAll(); model.selectedCardTypes.removeAll(); model.selectedRarities.removeAll() }
-  } label: { Label("Filters (\(model.selectedColors.count + model.selectedCardTypes.count + model.selectedRarities.count))",systemImage:"line.3.horizontal.decrease.circle") }
+   Button("Clear Filters") { model.selectedColors.removeAll(); model.selectedColorIdentity.removeAll(); model.selectedCardTypes.removeAll(); model.selectedRarities.removeAll() }
+  } label: { Label("Filters (\(model.selectedColors.count + model.selectedColorIdentity.count + model.selectedCardTypes.count + model.selectedRarities.count))",systemImage:"line.3.horizontal.decrease.circle") }
  }
  var body: some View {
   VStack(spacing:0) {
    HStack(spacing:10) {
-    TextField("Search \(model.allCards.count) cards...",text:$model.searchText).textFieldStyle(.roundedBorder).font(.title3).onSubmit { model.isFullSearchMode = true }
+    TextField("Search \(model.cardCount) cards...",text:$model.searchText).textFieldStyle(.roundedBorder).font(.title3).onSubmit { model.isFullSearchMode = true }
     Picker("Set",selection:$model.selectedSetFilter) { Text("All Sets").tag("All Sets"); ForEach(sets,id:\.self) { Text($0).tag($0) } }.frame(width:145)
     filters
     Button("Done") { model.isFullSearchMode = false; dismiss() }.keyboardShortcut(.cancelAction)
    }.padding(16)
    Divider()
    if model.isFullSearchMode { fullResults } else { quickResults }
-  }.frame(minWidth:model.isFullSearchMode ? 1000:620,minHeight:model.isFullSearchMode ? 680:450).background(Color(nsColor:.windowBackgroundColor))
+  }
+  .frame(minWidth:model.isFullSearchMode ? 1000:620,minHeight:model.isFullSearchMode ? 680:450)
+  .background(Color(nsColor:.windowBackgroundColor))
+  .onAppear { model.refreshSearchResults() }
+  .onChange(of: model.isFullSearchMode) { _, isFullSearch in
+   if isFullSearch { model.refreshSearchResults() }
+  }
  }
  private var quickResults: some View {
   VStack(alignment:.leading,spacing:10) {
    HStack { Text("Quick Add").font(.title2.weight(.semibold)); Spacer(); Text("\(model.selectedCards.reduce(0){$0+$1.quantity}) cards in deck").font(.caption).foregroundStyle(.secondary) }.padding(.horizontal,16).padding(.top,12)
    if model.searchText.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty {
     ContentUnavailableView("Search for a card",systemImage:"magnifyingglass",description:Text("Type a card name. Press Return to open full search results.")).frame(maxWidth:.infinity,maxHeight:.infinity)
+   } else if model.isSearching && results.isEmpty {
+    ProgressView("Searching card database...")
+     .frame(maxWidth:.infinity,maxHeight:.infinity)
+   } else if let searchError = model.searchError {
+    ContentUnavailableView("Search failed",systemImage:"exclamationmark.triangle",description:Text(searchError))
+     .frame(maxWidth:.infinity,maxHeight:.infinity)
    } else if results.isEmpty {
     ContentUnavailableView("No matching cards",systemImage:"magnifyingglass",description:Text("Try another name or adjust your filters.")).frame(maxWidth:.infinity,maxHeight:.infinity)
    } else {
@@ -1444,8 +1464,42 @@ struct CardSearchWindowView: View {
 
  private var fullResults: some View {
   VStack(alignment:.leading,spacing:10) {
-   HStack { Text("Search Results").font(.title2.weight(.semibold)); Spacer(); Text("\(results.count) cards").font(.caption).foregroundStyle(.secondary) }.padding(.horizontal,16).padding(.top,12)
-   ScrollView { LazyVGrid(columns:columns,alignment:.leading,spacing:16) { ForEach(results) { c in artworkCard(c) } }.padding(16) }
+   HStack {
+    Text("Search Results").font(.title2.weight(.semibold))
+    Spacer()
+    Text("\(model.fullSearchResultCount) cards").font(.caption).foregroundStyle(.secondary)
+   }.padding(.horizontal,16).padding(.top,12)
+
+   if model.isSearching && model.fullSearchResults.isEmpty {
+    ProgressView("Searching card database...")
+     .frame(maxWidth:.infinity,maxHeight:.infinity)
+   } else if let searchError = model.searchError {
+    ContentUnavailableView("Search failed",systemImage:"exclamationmark.triangle",description:Text(searchError))
+     .frame(maxWidth:.infinity,maxHeight:.infinity)
+   } else if model.fullSearchResults.isEmpty {
+    ContentUnavailableView("No matching cards",systemImage:"magnifyingglass",description:Text("Try another name or adjust your filters."))
+     .frame(maxWidth:.infinity,maxHeight:.infinity)
+   } else {
+    ScrollView {
+     LazyVGrid(columns:columns,alignment:.leading,spacing:16) {
+      ForEach(model.fullSearchResults) { c in artworkCard(c) }
+     }.padding(16)
+
+     if model.fullSearchResults.count < model.fullSearchResultCount {
+      Button {
+       model.loadMoreFullSearchResults()
+      } label: {
+       if model.isLoadingMoreSearchResults {
+        ProgressView()
+       } else {
+        Text("Load More Results")
+       }
+      }
+      .disabled(model.isLoadingMoreSearchResults)
+      .padding(.bottom,16)
+     }
+    }
+   }
   }
  }
  private func artworkCard(_ card: Card) -> some View {
@@ -1585,9 +1639,12 @@ struct DeckBuilderView: View {
     @Binding var selectedCardTypes: Set<String>
     @Binding var selectedRarities: Set<String>
     @Binding var selectedColors: Set<String>
+    @Binding var selectedColorIdentity: Set<String>
     @Binding var isFullSearchMode: Bool
 
-    let cards: [Card]
+    let quickSearchResults: [Card]
+    let isSearching: Bool
+    let lookupCard: (String) async throws -> Card?
 
     @Environment(\.openWindow) private var openWindow
 
@@ -1622,31 +1679,6 @@ struct DeckBuilderView: View {
     selectedCards.reduce(0) {
       $0 + $1.quantity
     }
-  }
-
-  private var quickSearchResults: [Card] {
-    let filter = CardSearchFilter(
-      query: searchText,
-      selectedSet: selectedSetFilter == "All Sets" ? nil : selectedSetFilter,
-      selectedTypes: selectedCardTypes,
-      selectedRarities: selectedRarities,
-      selectedColors: selectedColors
-    )
-
-    return Array(cards.lazy.filter { card in
-      filter.matchesCard(
-        name: card.name,
-        types: card.types,
-        colors: card.colors,
-        printings: card.printings.map {
-          CardSearchPrinting(
-            setCode: $0.setCode,
-            cardNumber: $0.cardNumber,
-            rarity: $0.rarity
-          )
-        }
-      )
-    }.prefix(8))
   }
 
   private var selectedCardGroups: [
@@ -1768,7 +1800,9 @@ struct DeckBuilderView: View {
           )
           .searchSuggestions {
             if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-              if quickSearchResults.isEmpty {
+              if quickSearchResults.isEmpty && isSearching {
+                ProgressView()
+              } else if quickSearchResults.isEmpty {
                 Text("No matching cards")
                   .foregroundStyle(.secondary)
               } else {
@@ -1908,7 +1942,8 @@ struct DeckBuilderView: View {
       selectedSet: selectedSetFilter == "All Sets" ? nil : selectedSetFilter,
       selectedTypes: selectedCardTypes,
       selectedRarities: selectedRarities,
-      selectedColors: selectedColors
+      selectedColors: selectedColors,
+      selectedColorIdentity: selectedColorIdentity
     )
 
     let matchingPrintings = filter.matchingPrintings(
@@ -2614,7 +2649,7 @@ struct DeckBuilderView: View {
         )
 
           deckName = url.deletingPathExtension().lastPathComponent
-          importDeck(from: text)
+          Task { await importDeck(from: text) }
 
       } catch {
 
@@ -2631,17 +2666,12 @@ struct DeckBuilderView: View {
 
   private func importDeck(
     from text: String
-  ) {
+  ) async {
 
     var importedCards: [SelectedCard] = []
     var errors: [String] = []
 
-    let cardLookup = Dictionary(
-      cards.map {
-        ($0.name.lowercased(), $0)
-      },
-      uniquingKeysWith: { first, _ in first }
-    )
+    var cardLookup: [String: Card] = [:]
 
     let lines = text.components(separatedBy: .newlines)
 
@@ -2687,13 +2717,28 @@ struct DeckBuilderView: View {
         continue
       }
 
-      guard let matchingCard = cardLookup[name.lowercased()] else {
+      let lookupKey = name.lowercased()
+      let matchingCard: Card
 
-        errors.append(
-          "Line \(lineNumber): Card not found in database: \(name)"
-        )
+      if let cachedCard = cardLookup[lookupKey] {
+        matchingCard = cachedCard
+      } else {
+        do {
+          guard let loadedCard = try await lookupCard(name) else {
+            errors.append(
+              "Line \(lineNumber): Card not found in database: \(name)"
+            )
+            continue
+          }
 
-        continue
+          cardLookup[lookupKey] = loadedCard
+          matchingCard = loadedCard
+        } catch {
+          errors.append(
+            "Line \(lineNumber): Could not look up \(name): \(error.localizedDescription)"
+          )
+          continue
+        }
       }
 
       let matchedPrinting =
