@@ -154,16 +154,18 @@ impl GraphBuilder {
         id: ClassId,
         descriptor: ClassDescriptor,
     ) -> Result<(), GraphError> {
-        let Some(slot) = self.classes.get_mut(id.0 as usize) else {
+        if id.0 as usize >= self.classes.len() {
             return Err(GraphError::InvalidClassId(id));
-        };
-        if slot.is_some() {
-            return Err(GraphError::ClassAlreadyDefined(id));
         }
         if let Some(parent) = descriptor.superclass {
             if parent.0 as usize >= self.classes.len() {
                 return Err(GraphError::InvalidClassId(parent));
             }
+        }
+
+        let slot = &mut self.classes[id.0 as usize];
+        if slot.is_some() {
+            return Err(GraphError::ClassAlreadyDefined(id));
         }
         *slot = Some(descriptor);
         Ok(())
