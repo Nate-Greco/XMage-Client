@@ -6,6 +6,7 @@
 
 pub mod callback;
 pub mod callback_order;
+pub mod session;
 
 pub use callback::CallbackEnvelope;
 pub use callback_order::{
@@ -15,3 +16,5 @@ pub use callback_order::{
 pub use xmage_java_ser as java_serialization;
 pub use xmage_jboss_remoting as jboss_remoting;
 pub use xmage_protocol::{CallbackCategory, CallbackMethod, CallbackOrigin};
+
+pub use session::{MageServerRpcSession, RpcError, RpcResponse};
