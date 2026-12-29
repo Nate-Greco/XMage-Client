@@ -383,7 +383,7 @@ final class CardSearchFilterTests: XCTestCase {
                 quantity: 1,
                 typeLine: "Legendary Creature — Wizard",
                 rulesText: "",
-                colorIdentity: ["U"],
+                colorIdentity: ["W", "U"],
                 isCommander: true,
                 isSideboard: false
             ),
@@ -588,6 +588,139 @@ final class CardSearchFilterTests: XCTestCase {
             isSideboard: false,
             isCommander: true
         ))
+    }
+
+    func testCommanderDeckAcceptsReciprocalPartnerWithPair() {
+        var deck = [
+            CommanderDeckCard(
+                name: "Alpha",
+                quantity: 1,
+                typeLine: "Legendary Creature — Human",
+                rulesText: "Partner with Beta (When this creature enters the battlefield, target player draws a card.)",
+                colorIdentity: ["W"],
+                isCommander: true,
+                isSideboard: false
+            ),
+            CommanderDeckCard(
+                name: "Beta",
+                quantity: 1,
+                typeLine: "Legendary Creature — Wizard",
+                rulesText: "Partner with Alpha (When this creature enters the battlefield, scry 2.)",
+                colorIdentity: ["U"],
+                isCommander: true,
+                isSideboard: false
+            )
+        ]
+        deck.append(contentsOf: (1...98).map { index in
+            CommanderDeckCard(
+                name: "Named Partner Deck Card \(index)",
+                quantity: 1,
+                typeLine: "Sorcery",
+                rulesText: "",
+                colorIdentity: ["W", "U"],
+                isCommander: false,
+                isSideboard: false
+            )
+        })
+
+        let result = CommanderDeckValidator.validate(deck)
+
+        XCTAssertFalse(result.issues.contains { $0.contains("valid partner ability") })
+    }
+
+    func testCommanderDeckAcceptsDoctorsCompanionPair() {
+        var deck = [
+            CommanderDeckCard(
+                name: "The Doctor",
+                quantity: 1,
+                typeLine: "Legendary Creature — Time Lord Doctor",
+                rulesText: "",
+                colorIdentity: ["U"],
+                isCommander: true,
+                isSideboard: false
+            ),
+            CommanderDeckCard(
+                name: "Companion",
+                quantity: 1,
+                typeLine: "Creature — Human",
+                rulesText: "Doctor's companion",
+                colorIdentity: ["W"],
+                isCommander: true,
+                isSideboard: false
+            )
+        ]
+        deck.append(contentsOf: (1...98).map { index in
+            CommanderDeckCard(
+                name: "Doctor Deck Card \(index)",
+                quantity: 1,
+                typeLine: "Sorcery",
+                rulesText: "",
+                colorIdentity: ["W", "U"],
+                isCommander: false,
+                isSideboard: false
+            )
+        })
+
+        let result = CommanderDeckValidator.validate(deck)
+
+        XCTAssertFalse(result.issues.contains { $0.contains("valid partner ability") })
+        XCTAssertFalse(result.issues.contains { $0.contains("not a card that can be your commander") })
+    }
+
+    func testCommanderDeckAllowsPlaneswalkerThatSaysItCanBeCommander() {
+        var deck = makeCommanderDeck()
+        let commander = deck[0]
+        deck[0] = CommanderDeckCard(
+            name: commander.name,
+            quantity: 1,
+            typeLine: "Legendary Planeswalker — Test",
+            rulesText: "This card can be your commander.",
+            colorIdentity: commander.colorIdentity,
+            isCommander: true,
+            isSideboard: false
+        )
+
+        let result = CommanderDeckValidator.validate(deck)
+
+        XCTAssertFalse(result.issues.contains { $0.contains("not a card that can be your commander") })
+    }
+
+    func testCommanderDeckRejectsUnrelatedSecondCommander() {
+        var deck = [
+            CommanderDeckCard(
+                name: "First",
+                quantity: 1,
+                typeLine: "Legendary Creature — Human",
+                rulesText: "",
+                colorIdentity: ["W"],
+                isCommander: true,
+                isSideboard: false
+            ),
+            CommanderDeckCard(
+                name: "Second",
+                quantity: 1,
+                typeLine: "Legendary Creature — Wizard",
+                rulesText: "",
+                colorIdentity: ["U"],
+                isCommander: true,
+                isSideboard: false
+            )
+        ]
+        deck.append(contentsOf: (1...98).map { index in
+            CommanderDeckCard(
+                name: "Unpaired Deck Card \(index)",
+                quantity: 1,
+                typeLine: "Sorcery",
+                rulesText: "",
+                colorIdentity: ["W", "U"],
+                isCommander: false,
+                isSideboard: false
+            )
+        })
+
+        let result = CommanderDeckValidator.validate(deck)
+
+        XCTAssertTrue(result.issues.contains { $0.contains("valid partner ability") })
     }
 
     private func makeCommanderDeck() -> [CommanderDeckCard] {
