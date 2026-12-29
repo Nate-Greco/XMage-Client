@@ -7,5 +7,5 @@ commit = "3be7f624c3b3154d96cc4ba8433f24c8c4cf835e"
 published_at = "2026-12-27"
 
 [schema]
-status = "catalog-only"
-generated_from = "not-yet-generated"
+status = "extractor-and-validator-ready"
+generated_from = "pending-pinned-server-jars"
