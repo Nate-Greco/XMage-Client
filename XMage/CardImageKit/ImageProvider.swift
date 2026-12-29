@@ -6,6 +6,7 @@ public protocol ImageProvider: Sendable {
 
 public protocol ScryfallImageCatalog: Sendable {
     func imageRecord(for printingID: PrintingID, faceIndex: Int) async throws -> ScryfallImageRecord?
+    func printingID(setCode: String, collectorNumber: String, cardName: String) async throws -> PrintingID?
 }
 
 public protocol ScryfallImageCatalogWriter: ScryfallImageCatalog {
@@ -35,19 +36,28 @@ public struct ScryfallImageRecord: Sendable, Equatable {
     public let imageURIs: ScryfallImageURIs
     public let artCropURI: URL?
     public let borderCropURI: URL?
+    public let cardName: String?
+    public let setCode: String?
+    public let collectorNumber: String?
 
     public init(
         printingID: PrintingID,
         faceIndex: Int = 0,
         imageURIs: ScryfallImageURIs = .init(),
         artCropURI: URL? = nil,
-        borderCropURI: URL? = nil
+        borderCropURI: URL? = nil,
+        cardName: String? = nil,
+        setCode: String? = nil,
+        collectorNumber: String? = nil
     ) {
         self.printingID = printingID
         self.faceIndex = faceIndex
         self.imageURIs = imageURIs
         self.artCropURI = artCropURI
         self.borderCropURI = borderCropURI
+        self.cardName = cardName
+        self.setCode = setCode
+        self.collectorNumber = collectorNumber
     }
 }
 
@@ -72,6 +82,16 @@ public actor InMemoryScryfallImageCatalog: ScryfallImageCatalogWriter {
 
     public func imageRecord(for printingID: PrintingID, faceIndex: Int) -> ScryfallImageRecord? {
         records[Self.key(printingID, faceIndex)]
+    }
+
+    public func printingID(setCode: String, collectorNumber: String, cardName: String) -> PrintingID? {
+        let matches = records.values.filter {
+            $0.faceIndex == 0
+                && $0.setCode?.caseInsensitiveCompare(setCode) == .orderedSame
+                && $0.collectorNumber?.caseInsensitiveCompare(collectorNumber) == .orderedSame
+                && $0.cardName?.caseInsensitiveCompare(cardName) == .orderedSame
+        }
+        return matches.count == 1 ? matches[0].printingID : nil
     }
 
     private static func key(_ printingID: PrintingID, _ faceIndex: Int) -> String {
