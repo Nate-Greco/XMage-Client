@@ -99,7 +99,10 @@ stock no-argument null params convention, Java HashMap custom data, direct
 string control arguments and InvokerLocator DTO decoding. The client-core
 MageServerRpcSession serializes calls over one established primary connection,
 validates response session IDs and retains the response graph for later DTO
-decoding.
+decoding. Its typed connect_user helper builds the six-argument connectUser
+call from the pinned catalog, constructs MageVersion in the same object graph,
+and keeps the player session ID distinct from the transport session ID. Boolean
+results can be read without converting the graph to JSON.
 
 The internal-call surface can request getSecondaryInvokerLocator, send the
 initial $PING$ callback-lease request, and renew that lease using the JBoss
@@ -120,9 +123,9 @@ CREATE_CALLBACK_SOCKET commands, and opens action-4 callback sockets. Callback
 sockets perform their own Java stream handshake, recognize standalone
 transport-ACK blocks, echo ACKs, and surface versioned callback records.
 
-This is still not a complete JBoss Remoting 2 client session. connectUser is
-buildable from the generated schema but authentication/bootstrap orchestration
-is not yet integrated. MageServerRpcSession can register, open and remove the
+This is still not a complete JBoss Remoting 2 client session. The connectUser
+RPC helper is implemented, but higher-level authentication/bootstrap
+orchestration is not yet integrated. MageServerRpcSession can register, open and remove the
 callback listener using the stock CALLBACK requests. receive_callback extracts
 the nested ClientCallback value, preserves its exact raw JBoss record, decodes
 plain or bounded GZIP-wrapped payloads, and sends the required InvocationResponse
