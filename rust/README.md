@@ -53,8 +53,9 @@ session IDs, can request the secondary InvokerLocator, establish the initial cal
 lease $PING$, inspect the nested response for the server-negotiated
 clientLeasePeriod, and renew via the JBoss ClientHolderKey map; register/open/
 remove a callback listener; and decode callback pushes. CallbackLease exposes
-the server-derived renewal interval while leaving timer scheduling to the
-application runtime. Shutdown removes the listener, closes caller-owned
+the server-derived renewal interval. SessionRuntime schedules renewals using
+the monotonic instant when the initial $PING$ succeeded, and resets the next
+deadline from the RPC worker's actual successful renewal-completion time. Shutdown removes the listener, closes caller-owned
 Bisocket sockets, sends the holder-detach $DISCONNECT$, then releases the
 invoker lease with the second $DISCONNECT$. Callback listener registration/open/removal follows the stock
 CALLBACK request flow. Callback decoding preserves exact raw JBoss record bytes,
@@ -94,8 +95,11 @@ must continue driving poll from its event loop, report ordinary RPC failures,
 and connect login/logout/app-background lifecycle events to the runtime. Explicit shutdown sends removeListener, closes callback sockets,
 releases the ClientHolder/lease, then closes the primary RPC socket; dropping the
 runtime closes local callback sockets but cannot guarantee server cleanup.
-CallbackLeaseSchedule exposes monotonic renewal deadlines and retry deferral for
-an application-owned timer; the core does not spawn a background thread.
+CallbackLeaseSchedule exposes the monotonic deadline policy used by
+SessionRuntime. Pass the initial lease-bootstrap Instant to SessionRuntime::start
+as lease_established_at, rather than the later time when user login finishes.
+The runtime does not spawn a separate timer thread; the app drives poll from
+its own event loop.
 login_user_with_callback_transport follows the stock SessionImpl order: register
 the callback listener and wait for the action-4 socket before connectUser.
 recover_callback_transport removes the stale listener over the independent
