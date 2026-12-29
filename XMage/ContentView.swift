@@ -1901,7 +1901,8 @@ struct DeckBuilderView: View {
       .frame(minWidth: 0, idealWidth: 650, maxWidth: .infinity, maxHeight: .infinity)
 
       formatPanel
-        .frame(width: 285, minHeight: 0, maxHeight: .infinity)
+        .frame(width: 285)
+        .frame(minHeight: 0, maxHeight: .infinity)
     }
     .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
     .padding(20)
@@ -2065,7 +2066,7 @@ struct DeckBuilderView: View {
           .frame(maxWidth: .infinity, alignment: .topLeading)
           .padding(.bottom, 4)
         }
-        .frame(minHeight: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
         .scrollIndicators(.visible)
       }
     }
