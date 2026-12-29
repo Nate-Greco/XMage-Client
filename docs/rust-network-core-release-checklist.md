@@ -44,7 +44,9 @@ Do not mark the client release-ready until every required item is checked.
   ordering state through callback-channel recovery.
 - [x] Add terminal-vs-reconnect error classification; ambiguous RPC I/O timeouts
   require reconnect rather than unsafe replay.
-- [x] Add deterministic deadline-policy tests and loopback worker-priority tests.
+- [x] Anchor the first renewal deadline to the initial lease-bootstrap time and
+  later deadlines to the actual successful renewal-completion time.
+- [x] Add deterministic gap-deadline tests and loopback worker-priority tests.
 - [ ] Wire runtime cancellation and shutdown into Swift login, logout, server
   disconnect, app backgrounding and process termination.
 - [ ] Add bounded retry/backoff policy for callback-channel reconnect and an
