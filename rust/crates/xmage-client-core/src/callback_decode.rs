@@ -173,11 +173,11 @@ pub fn decode_callback_invocation(
     raw_record_bytes: Vec<u8>,
     limits: DecodeLimits,
 ) -> Result<DecodedClientCallback, CallbackDecodeError> {
-    let callback_node = find_client_callback(graph, invocation_root, 0, limits.max_depth)?
+    let callback_node = find_client_callback(&graph, invocation_root, 0, limits.max_depth)?
         .ok_or(CallbackDecodeError::MissingCallbackObject)?;
 
-    let class_data = require_object_class(graph, callback_node, CLIENT_CALLBACK)?;
-    let message_id = match field_value(graph, class_data, CLIENT_CALLBACK, "messageId")? {
+    let class_data = require_object_class(&graph, callback_node, CLIENT_CALLBACK)?;
+    let message_id = match field_value(&graph, class_data, CLIENT_CALLBACK, "messageId")? {
         FieldValue::Primitive(PrimitiveValue::Int(value)) => *value,
         _ => {
             return Err(CallbackDecodeError::WrongFieldType {
@@ -187,7 +187,7 @@ pub fn decode_callback_invocation(
         }
     };
 
-    let method_node = reference_field(graph, class_data, CLIENT_CALLBACK, "method")?
+    let method_node = reference_field(&graph, class_data, CLIENT_CALLBACK, "method")?
         .ok_or(CallbackDecodeError::InvalidCallbackMethod)?;
     let method_name = match graph.node(method_node) {
         Some(ValueNode::Enum { class, constant }) => {
@@ -205,7 +205,7 @@ pub fn decode_callback_invocation(
     };
 
     let object_id = match reference_field(graph, class_data, CLIENT_CALLBACK, "objectId")? {
-        Some(node) => Some(decode_uuid(graph, node)?),
+        Some(node) => Some(decode_uuid(&graph, node)?),
         None => None,
     };
 
@@ -213,8 +213,8 @@ pub fn decode_callback_invocation(
     let (payload_graph, payload_node, payload_was_compressed, decompressed_payload_bytes) =
         match data_node {
             None => (graph, None, false, 0),
-            Some(node) if has_class(graph, node, ZIPPED_OBJECT) => {
-                let compressed = zipped_object_bytes(graph, node)?;
+            Some(node) if has_class(&graph, node, ZIPPED_OBJECT) => {
+                let compressed = zipped_object_bytes(&graph, node)?;
                 let decompressed = decompress_callback_payload(&compressed, limits)?;
                 let decompressed_len = decompressed.len();
                 let mut inner_limits = limits;
