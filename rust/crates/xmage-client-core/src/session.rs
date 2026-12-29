@@ -9,7 +9,9 @@ use std::fmt;
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use xmage_java_ser::{ArrayElements, CustomData, FieldValue, NodeId, ObjectGraph, PrimitiveValue, ValueNode};
+use xmage_java_ser::{
+    ArrayElements, CustomData, FieldValue, NodeId, ObjectGraph, PrimitiveValue, ValueNode,
+};
 use xmage_jboss_remoting::{
     CALLBACK_SUBSYSTEM, ConnectionError, InvocationBuilder, InvocationResponseView,
     InvokerLocatorView, RemotingConnection, RemotingMessage, RemotingRecord, RpcArgument,
@@ -31,7 +33,10 @@ pub enum RpcError {
         expected: ClientMageVersion,
         actual: ClientMageVersion,
     },
-    SessionIdMismatch { expected: String, actual: String },
+    SessionIdMismatch {
+        expected: String,
+        actual: String,
+    },
 }
 
 impl fmt::Display for RpcError {
@@ -367,7 +372,10 @@ fn object_field<'a>(
         if descriptor.name != class_name {
             continue;
         }
-        let index = descriptor.fields.iter().position(|field| field.name == field_name)?;
+        let index = descriptor
+            .fields
+            .iter()
+            .position(|field| field.name == field_name)?;
         return data.fields.get(index);
     }
     None
@@ -476,7 +484,7 @@ fn decode_server_state(graph: &ObjectGraph, node: NodeId) -> Option<ServerStateV
         test_mode: primitive_bool(graph, node, CLASS, "testMode")?,
         deck_types: string_array(graph, deck_types_node)?,
         draft_cubes: string_array(graph, draft_cubes_node)?,
-        game_types: reference_field(graph, node, CLASS, "gameTypes") ,
+        game_types: reference_field(graph, node, CLASS, "gameTypes"),
         player_types: reference_field(graph, node, CLASS, "playerTypes"),
         tournament_types: reference_field(graph, node, CLASS, "tournamentTypes"),
         version: decode_mage_version(graph, version_node)?,
@@ -607,7 +615,9 @@ impl MageServerRpcSession {
     /// typed view decodes version/content flags and string arrays.
     pub fn get_server_state(&mut self) -> Result<(RpcResponse, ServerStateView), RpcError> {
         let response = self.call("getServerState", &[])?;
-        let state = response.server_state().ok_or(RpcError::InvalidServerState)?;
+        let state = response
+            .server_state()
+            .ok_or(RpcError::InvalidServerState)?;
         Ok((response, state))
     }
 
@@ -923,11 +933,31 @@ mod tests {
             &mut builder,
             "mage.utils.MageVersion",
             vec![
-                ClassField { name: "major".into(), type_code: b'I', signature: None },
-                ClassField { name: "minor".into(), type_code: b'I', signature: None },
-                ClassField { name: "release".into(), type_code: b'I', signature: None },
-                ClassField { name: "buildTime".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
-                ClassField { name: "releaseInfo".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                ClassField {
+                    name: "major".into(),
+                    type_code: b'I',
+                    signature: None,
+                },
+                ClassField {
+                    name: "minor".into(),
+                    type_code: b'I',
+                    signature: None,
+                },
+                ClassField {
+                    name: "release".into(),
+                    type_code: b'I',
+                    signature: None,
+                },
+                ClassField {
+                    name: "buildTime".into(),
+                    type_code: b'L',
+                    signature: Some("Ljava/lang/String;".into()),
+                },
+                ClassField {
+                    name: "releaseInfo".into(),
+                    type_code: b'L',
+                    signature: Some("Ljava/lang/String;".into()),
+                },
             ],
             0x02,
         );
@@ -935,103 +965,141 @@ mod tests {
             &mut builder,
             "mage.interfaces.ServerState",
             vec![
-                ClassField { name: "cardsContentVersion".into(), type_code: b'J', signature: None },
-                ClassField { name: "expansionsContentVersion".into(), type_code: b'J', signature: None },
-                ClassField { name: "testMode".into(), type_code: b'Z', signature: None },
-                ClassField { name: "deckTypes".into(), type_code: b'[', signature: Some("[Ljava/lang/String;".into()) },
-                ClassField { name: "draftCubes".into(), type_code: b'[', signature: Some("[Ljava/lang/String;".into()) },
-                ClassField { name: "gameTypes".into(), type_code: b'L', signature: Some("Ljava/util/List;".into()) },
-                ClassField { name: "playerTypes".into(), type_code: b'[', signature: Some("[Lmage/players/PlayerType;".into()) },
-                ClassField { name: "tournamentTypes".into(), type_code: b'L', signature: Some("Ljava/util/List;".into()) },
-                ClassField { name: "version".into(), type_code: b'L', signature: Some("Lmage/utils/MageVersion;".into()) },
+                ClassField {
+                    name: "cardsContentVersion".into(),
+                    type_code: b'J',
+                    signature: None,
+                },
+                ClassField {
+                    name: "expansionsContentVersion".into(),
+                    type_code: b'J',
+                    signature: None,
+                },
+                ClassField {
+                    name: "testMode".into(),
+                    type_code: b'Z',
+                    signature: None,
+                },
+                ClassField {
+                    name: "deckTypes".into(),
+                    type_code: b'[',
+                    signature: Some("[Ljava/lang/String;".into()),
+                },
+                ClassField {
+                    name: "draftCubes".into(),
+                    type_code: b'[',
+                    signature: Some("[Ljava/lang/String;".into()),
+                },
+                ClassField {
+                    name: "gameTypes".into(),
+                    type_code: b'L',
+                    signature: Some("Ljava/util/List;".into()),
+                },
+                ClassField {
+                    name: "playerTypes".into(),
+                    type_code: b'[',
+                    signature: Some("[Lmage/players/PlayerType;".into()),
+                },
+                ClassField {
+                    name: "tournamentTypes".into(),
+                    type_code: b'L',
+                    signature: Some("Ljava/util/List;".into()),
+                },
+                ClassField {
+                    name: "version".into(),
+                    type_code: b'L',
+                    signature: Some("Lmage/utils/MageVersion;".into()),
+                },
             ],
             0x02,
         );
-        let string_array_class = define_class(
-            &mut builder,
-            "[Ljava.lang.String;",
-            vec![],
-            0x02,
-        );
+        let string_array_class = define_class(&mut builder, "[Ljava.lang.String;", vec![], 0x02);
 
         let deck_type = builder.reserve_node().unwrap();
-        builder.define_node(
-            deck_type,
-            ValueNode::String(JavaString::from("Standard")),
-        ).unwrap();
+        builder
+            .define_node(deck_type, ValueNode::String(JavaString::from("Standard")))
+            .unwrap();
         let deck_array = builder.reserve_node().unwrap();
-        builder.define_node(
-            deck_array,
-            ValueNode::Array {
-                class: string_array_class,
-                elements: ArrayElements::References(vec![Some(deck_type)]),
-            },
-        ).unwrap();
+        builder
+            .define_node(
+                deck_array,
+                ValueNode::Array {
+                    class: string_array_class,
+                    elements: ArrayElements::References(vec![Some(deck_type)]),
+                },
+            )
+            .unwrap();
 
         let cube = builder.reserve_node().unwrap();
-        builder.define_node(
-            cube,
-            ValueNode::String(JavaString::from("Vintage Cube")),
-        ).unwrap();
+        builder
+            .define_node(cube, ValueNode::String(JavaString::from("Vintage Cube")))
+            .unwrap();
         let cube_array = builder.reserve_node().unwrap();
-        builder.define_node(
-            cube_array,
-            ValueNode::Array {
-                class: string_array_class,
-                elements: ArrayElements::References(vec![Some(cube)]),
-            },
-        ).unwrap();
+        builder
+            .define_node(
+                cube_array,
+                ValueNode::Array {
+                    class: string_array_class,
+                    elements: ArrayElements::References(vec![Some(cube)]),
+                },
+            )
+            .unwrap();
 
         let build_time = builder.reserve_node().unwrap();
-        builder.define_node(
-            build_time,
-            ValueNode::String(JavaString::from("server-build")),
-        ).unwrap();
+        builder
+            .define_node(
+                build_time,
+                ValueNode::String(JavaString::from("server-build")),
+            )
+            .unwrap();
         let release_info = builder.reserve_node().unwrap();
-        builder.define_node(
-            release_info,
-            ValueNode::String(JavaString::from("V1")),
-        ).unwrap();
+        builder
+            .define_node(release_info, ValueNode::String(JavaString::from("V1")))
+            .unwrap();
 
         let version_node = builder.reserve_node().unwrap();
-        builder.define_node(
-            version_node,
-            ValueNode::Object {
-                class_data: vec![ClassData {
-                    class: version_class,
-                    fields: vec![
-                        FieldValue::Primitive(PrimitiveValue::Int(1)),
-                        FieldValue::Primitive(PrimitiveValue::Int(4)),
-                        FieldValue::Primitive(PrimitiveValue::Int(64)),
-                        FieldValue::Reference(Some(build_time)),
-                        FieldValue::Reference(Some(release_info)),
-                    ],
-                    custom_data: vec![],
-                }],
-            },
-        ).unwrap();
+        builder
+            .define_node(
+                version_node,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: version_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Int(1)),
+                            FieldValue::Primitive(PrimitiveValue::Int(4)),
+                            FieldValue::Primitive(PrimitiveValue::Int(64)),
+                            FieldValue::Reference(Some(build_time)),
+                            FieldValue::Reference(Some(release_info)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
 
         let server_state_node = builder.reserve_node().unwrap();
-        builder.define_node(
-            server_state_node,
-            ValueNode::Object {
-                class_data: vec![ClassData {
-                    class: server_state_class,
-                    fields: vec![
-                        FieldValue::Primitive(PrimitiveValue::Long(111)),
-                        FieldValue::Primitive(PrimitiveValue::Long(222)),
-                        FieldValue::Primitive(PrimitiveValue::Boolean(true)),
-                        FieldValue::Reference(Some(deck_array)),
-                        FieldValue::Reference(Some(cube_array)),
-                        FieldValue::Reference(None),
-                        FieldValue::Reference(None),
-                        FieldValue::Reference(None),
-                        FieldValue::Reference(Some(version_node)),
-                    ],
-                    custom_data: vec![],
-                }],
-            },
-        ).unwrap();
+        builder
+            .define_node(
+                server_state_node,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: server_state_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Long(111)),
+                            FieldValue::Primitive(PrimitiveValue::Long(222)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Reference(Some(deck_array)),
+                            FieldValue::Reference(Some(cube_array)),
+                            FieldValue::Reference(None),
+                            FieldValue::Reference(None),
+                            FieldValue::Reference(None),
+                            FieldValue::Reference(Some(version_node)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
         builder.add_root(server_state_node).unwrap();
 
         RpcResponse {
@@ -1064,10 +1132,18 @@ mod tests {
         let client = ClientMageVersion::new(1, 4, 64, "client-build", "V1");
         assert!(client.is_compatible_with(&state.version));
         assert!(!client.is_compatible_with(&ClientMageVersion::new(
-            1, 4, 64, "different-build", "V1-beta1"
+            1,
+            4,
+            64,
+            "different-build",
+            "V1-beta1"
         )));
         assert!(!client.is_compatible_with(&ClientMageVersion::new(
-            1, 4, 65, "same-qualifier", "V1"
+            1,
+            4,
+            65,
+            "same-qualifier",
+            "V1"
         )));
     }
 
