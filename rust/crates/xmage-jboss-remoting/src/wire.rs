@@ -480,15 +480,18 @@ impl InvocationBuilder {
         for (index, (argument, signature)) in parameters.iter().zip(signature).enumerate() {
             params.push(self.add_rpc_argument(signature, argument, index)?);
         }
-        let parameter_array = self.add_reference_array(OBJECT_ARRAY, params)?;
+        // The stock JBoss NameBasedInvocation constructor stores null when
+        // the parameter array is empty; preserve that distinction on the wire.
+        let parameter_array = if params.is_empty() {
+            None
+        } else {
+            Some(self.add_reference_array(OBJECT_ARRAY, params)?)
+        };
         let signature_array = self.add_string_array(signature)?;
 
         let remote_fields = HashMap::from([
             ("methodName".to_owned(), FieldValue::Reference(Some(method))),
-            (
-                "params".to_owned(),
-                FieldValue::Reference(Some(parameter_array)),
-            ),
+            ("params".to_owned(), FieldValue::Reference(parameter_array)),
         ]);
         let name_fields = HashMap::from([(
             "sig".to_owned(),
@@ -1054,6 +1057,31 @@ mod tests {
             panic!("requestPayload should be a HashMap");
         };
         assert_eq!(class_data.last().unwrap().custom_data.len(), 5);
+    }
+
+    #[test]
+    fn zero_argument_name_based_invocation_uses_null_parameter_array() {
+        let message = InvocationBuilder::new()
+            .build_mage_server_call("noArgs", &[], &[], "session", &[])
+            .unwrap();
+        let decoded = xmage_java_ser::decode_stream(
+            &message.encode(DecodeLimits::default()).unwrap(),
+            DecodeLimits::default(),
+        )
+        .unwrap();
+        let request = decode_invocation_request(&decoded.graph, decoded.graph.roots()[0]).unwrap();
+        let invocation = request.argument.unwrap();
+        let (class_data, _) = class_data_for(&decoded.graph, invocation).unwrap();
+
+        assert_eq!(
+            reference_field(
+                &decoded.graph,
+                class_data,
+                REMOTE_INVOCATION,
+                "params"
+            ),
+            Ok(None)
+        );
     }
 
     #[test]
