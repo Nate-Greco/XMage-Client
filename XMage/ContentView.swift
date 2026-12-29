@@ -726,35 +726,6 @@ enum DeckLegalityChecker {
   }
 }
 
-: exceedsCopyLimit
-        )
-      )
-    }
-
-    // Check minimum deck size.
-
-    if let rule = format.constructionRule,
-       mainDeckTotal < rule.minimumCards {
-      issues.append(
-        "Main deck needs at least \(rule.minimumCards) cards. Currently: \(mainDeckTotal)."
-      )
-    }
-
-    return DeckLegalityReport(
-      cardResults: cardResults.sorted {
-        $0.name.localizedCaseInsensitiveCompare($1.name)
-          == .orderedAscending
-      },
-      constructionIssues: issues,
-      totalCards: totalCards,
-      mainDeckCards: mainDeckTotal,
-      sideboardCards: sideboardTotal,
-      formatSupportsCardLegality: true,
-      constructionRulesImplemented: constructionRulesImplemented
-    )
-  }
-}
-
 // MARK: - Local Card Artwork
 
 enum CardArtworkResolver {
