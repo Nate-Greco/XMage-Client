@@ -626,8 +626,8 @@ enum DeckLegalityChecker {
           manaValue: selectedCard.card.manaValue,
           colorIdentity: identity,
           isLeader: selectedCard.isCommander,
-          requiresFaceManaValueCheck: selectedCard.card.requiresFaceManaValueCheck,
-          isSideboard: selectedCard.isSideboard
+          isSideboard: selectedCard.isSideboard,
+          requiresFaceManaValueCheck: selectedCard.card.requiresFaceManaValueCheck
         )
       }
 
