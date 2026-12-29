@@ -14,6 +14,7 @@ pub use callback::CallbackEnvelope;
 pub use callback_dispatch::{
     CallbackDispatchDisposition, CallbackDispatchError, CallbackDispatchErrorKind,
     CallbackDispatchLimits, CallbackDispatchResult, CallbackDispatcher, CallbackGapResult,
+    CallbackPollError,
 };
 pub use callback_order::{
     CallbackReorderBuffer, GapDisposition, GapResult, OfferDisposition, OfferError, OfferResult,
