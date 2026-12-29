@@ -82,7 +82,7 @@ jobs:
               assert integrity == "ok", integrity
               assert card_count > 0, "Card table is empty"
               assert printing_count >= card_count, "Printing table is unexpectedly small"
-              assert version == 2, f"Unsupported schema version: {version}"
+              assert version == 3, f"Unsupported schema version: {version}"
           PY
 
       - name: Run card search filter unit tests
