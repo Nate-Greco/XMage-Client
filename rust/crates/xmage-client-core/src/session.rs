@@ -2925,20 +2925,21 @@ mod tests {
             45678,
             "wrong-callback-session",
         );
-        let mismatch = session
-            .login_user_with_callback_transport(
-                mismatched,
-                UserLoginRequest {
-                    username: "guest",
-                    password: "password",
-                    player_session_id: "callback-session",
-                    restore_session_id: None,
-                    version: &version,
-                    user_id_str: None,
-                    user_data: &preferences,
-                },
-            )
-            .unwrap_err();
+        let mismatch = match session.login_user_with_callback_transport(
+            mismatched,
+            UserLoginRequest {
+                username: "guest",
+                password: "password",
+                player_session_id: "callback-session",
+                restore_session_id: None,
+                version: &version,
+                user_id_str: None,
+                user_data: &preferences,
+            },
+        ) {
+            Err(error) => error,
+            Ok(_) => panic!("mismatched callback/player session IDs must be rejected"),
+        };
         assert!(matches!(
             mismatch.failure,
             UserSessionStartFailure::CallbackSessionIdMismatch
