@@ -628,6 +628,7 @@ enum TinyLeadersDeckValidator {
                 issues.append(
                     "\(leader.name) is not an eligible Tiny Leader. The leader must be a legendary creature or a planeswalker."
                 )
+                illegalNames.insert(leaderName)
             }
             if bannedLeaders.contains(leaderName) {
                 issues.append("\(leader.name) is banned as a Tiny Leader.")
