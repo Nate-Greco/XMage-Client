@@ -49,6 +49,14 @@ actor CardDatabase {
         handle = database
         try execute("PRAGMA query_only = ON")
         try execute("PRAGMA temp_store = MEMORY")
+        try execute("PRAGMA cache_size = -32768")
+        try execute("PRAGMA mmap_size = 268435456")
+    }
+
+    deinit {
+        if let handle {
+            sqlite3_close(handle)
+        }
     }
 
     func cardCount() throws -> Int {
