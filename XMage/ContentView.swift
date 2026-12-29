@@ -200,7 +200,7 @@ private enum ScryfallPrintingVerifier {
     }
 
     var verified: [UUID: VerifiedPrinting] = [:]
-    var resolvedByNameAndSet: [String: PrintingRecord] = [:]
+    var resolvedByPrintingReference: [String: PrintingRecord] = [:]
 
     for start in stride(from: 0, to: references.count, by: 75) {
       let end = min(start + 75, references.count)
@@ -235,7 +235,7 @@ private enum ScryfallPrintingVerifier {
           } else {
             let cacheKey = "\(selectedCard.card.name.lowercased())|\(reference.setCode.lowercased())|\(reference.cardNumber.lowercased())"
 
-            if let cached = resolvedByNameAndSet[cacheKey] {
+            if let cached = resolvedByPrintingReference[cacheKey] {
               resolvedRecord = cached
             } else {
               guard let found = await findPrinting(
@@ -246,7 +246,7 @@ private enum ScryfallPrintingVerifier {
                 continue
               }
 
-              resolvedByNameAndSet[cacheKey] = found
+              resolvedByPrintingReference[cacheKey] = found
               resolvedRecord = found
             }
           }
@@ -4631,7 +4631,7 @@ struct DeckBuilderView: View {
         rawReference = canonicalReference
       }
 
-      // Resolve an unspecified number from the filtered printing list only.
+      // Resolve an unspecified number from the canonical, filtered printing list.
       let matchedPrinting = cardNumber == nil
         ? matchingCard.selectablePrintings.first(where: {
             $0.setCode.caseInsensitiveCompare(setCode) == .orderedSame
