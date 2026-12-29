@@ -15,6 +15,12 @@ on:
       - "schema/**"
       - ".github/workflows/rust-core.yml"
 
+# Formatter commits push back to this branch. Cancel stale runs so they cannot
+# race while rebasing their formatting commit onto a newer source change.
+concurrency:
+  group: rust-core-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: write
 
