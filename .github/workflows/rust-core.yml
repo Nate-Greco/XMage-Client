@@ -20,6 +20,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Verify JDK serialization golden fixtures
+        run: |
+          mkdir -p "$RUNNER_TEMP/xmage-fixtures"
+          javac -d "$RUNNER_TEMP/xmage-fixtures" rust/crates/xmage-java-ser/tests/java/Fixtures.java
+          java -cp "$RUNNER_TEMP/xmage-fixtures" Fixtures "$RUNNER_TEMP/xmage-fixtures" > "$RUNNER_TEMP/golden.hex"
+          diff -u rust/crates/xmage-java-ser/tests/data/golden.hex "$RUNNER_TEMP/golden.hex"
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
