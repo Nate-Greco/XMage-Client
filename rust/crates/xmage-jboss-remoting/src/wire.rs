@@ -741,11 +741,13 @@ impl InvocationBuilder {
             ("callbackServerProtocol".to_owned(), "bisocket".to_owned()),
             ("callbackServerHost".to_owned(), callback_host.to_owned()),
         ];
+        let request_payload = Some(self.add_hash_map(&request_metadata)?);
         self.finish_invocation_request(
             Some(argument),
             Some(callback_session_id),
             Some("CALLBACK"),
-            &request_metadata,
+            request_payload,
+            None,
             Some(locator),
         )
     }
@@ -784,11 +786,10 @@ impl InvocationBuilder {
         argument: Option<NodeId>,
         session_id: Option<&str>,
         subsystem: Option<&str>,
-        request_metadata: &[(String, String)],
+        request_payload: Option<NodeId>,
+        return_payload: Option<NodeId>,
         locator: Option<NodeId>,
     ) -> Result<RemotingMessage, WireError> {
-        let request_payload = self.add_hash_map(request_metadata)?;
-        let return_payload = self.add_hash_map(&[])?;
         let session_node = match session_id {
             Some(value) => Some(self.add_string(value)?),
             None => None,
@@ -798,14 +799,15 @@ impl InvocationBuilder {
             None => None,
         };
         let fields = HashMap::from([
-            ("arg".to_owned(), FieldValue::Reference(Some(argument))),
+            ("arg".to_owned(), FieldValue::Reference(argument)),
+            ("locator".to_owned(), FieldValue::Reference(locator)),
             (
                 "requestPayload".to_owned(),
-                FieldValue::Reference(Some(request_payload)),
+                FieldValue::Reference(request_payload),
             ),
             (
                 "returnPayload".to_owned(),
-                FieldValue::Reference(Some(return_payload)),
+                FieldValue::Reference(return_payload),
             ),
             ("sessionId".to_owned(), FieldValue::Reference(session_node)),
             (
@@ -839,21 +841,18 @@ impl InvocationBuilder {
         request_metadata: &[(String, String)],
     ) -> Result<RemotingMessage, WireError> {
         let invocation = self.add_name_based_invocation(method_name, parameters, signature)?;
-        let request_payload = self.add_hash_map(request_metadata)?;
-        let return_payload = self.add_hash_map(&[])?;
+        let request_payload = Some(self.add_hash_map(request_metadata)?);
         let session = self.add_string(session_id)?;
         let subsystem = self.add_string("MAGE.INTERFACES.MAGESERVER")?;
 
         let fields = HashMap::from([
             ("arg".to_owned(), FieldValue::Reference(Some(invocation))),
+            ("locator".to_owned(), FieldValue::Reference(None)),
             (
                 "requestPayload".to_owned(),
-                FieldValue::Reference(Some(request_payload)),
+                FieldValue::Reference(request_payload),
             ),
-            (
-                "returnPayload".to_owned(),
-                FieldValue::Reference(Some(return_payload)),
-            ),
+            ("returnPayload".to_owned(), FieldValue::Reference(None)),
             ("sessionId".to_owned(), FieldValue::Reference(Some(session))),
             (
                 "subsystem".to_owned(),
@@ -1652,17 +1651,13 @@ mod tests {
     }
 
     #[test]
-    fn empty_hashmaps_use_java_default_initial_capacity() {
+    fn initial_lease_ping_uses_explicit_empty_return_payload_map() {
         let message = InvocationBuilder::new()
-            .build_mage_server_call(
-                "ping",
-                &[
-                    RpcArgument::String("player".into()),
-                    RpcArgument::String("session".into()),
-                ],
-                &["java.lang.String".into(), "java.lang.String".into()],
-                "transport-session",
-                &[],
+            .build_string_argument_request(
+                "$PING$",
+                Some("lease-session"),
+                None,
+                &[("leasePingerId".into(), "lease-pinger".into())],
             )
             .unwrap();
         let decoded = xmage_java_ser::decode_stream(
@@ -1671,6 +1666,8 @@ mod tests {
         )
         .unwrap();
         let request = decode_invocation_request(&decoded.graph, decoded.graph.roots()[0]).unwrap();
+        assert!(request.argument.is_some());
+        assert!(request.request_payload.is_some());
         let Some(ValueNode::Object { class_data }) =
             decoded.graph.node(request.return_payload.unwrap())
         else {
