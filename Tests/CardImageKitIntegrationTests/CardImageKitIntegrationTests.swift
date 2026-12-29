@@ -290,6 +290,50 @@ final class CardImageKitTests: XCTestCase {
         XCTAssertNotNil(backFace)
     }
 
+    func testApplicationImageStorageDownloadsOnceAndCachesExactPrinting() async throws {
+        let root = try temporaryDirectory()
+        let downloader = CountingDownloader(data: try onePixelPNG())
+        let storage = try CardImageStorage(rootURL: root, downloader: downloader)
+        let printing = CardImageIdentity.printingID(
+            cardName: "Hulking Raptor",
+            setCode: "PMEI",
+            collectorNumber: "2026-7"
+        )
+        let imageURL = URL(string: "https://img.example/hulking-raptor.jpg")!
+
+        let first = try await storage.image(
+            for: printing,
+            imageURL: imageURL,
+            targetWidth: 400,
+            targetHeight: 560
+        )
+        let second = try await storage.image(
+            for: printing,
+            imageURL: imageURL,
+            targetWidth: 400,
+            targetHeight: 560
+        )
+
+        XCTAssertEqual(first.id, second.id)
+        let downloadCount = await downloader.downloadCount
+        XCTAssertEqual(downloadCount, 1)
+    }
+
+    func testCardImageIdentitySeparatesDifferentCollectorNumbers() {
+        let hulkingRaptor = CardImageIdentity.printingID(
+            cardName: "Hulking Raptor",
+            setCode: "PMEI",
+            collectorNumber: "2026-7"
+        )
+        let spiderMan = CardImageIdentity.printingID(
+            cardName: "Spider-Man, Peter Parker",
+            setCode: "PMEI",
+            collectorNumber: "2026-9"
+        )
+
+        XCTAssertNotEqual(hulkingRaptor, spiderMan)
+    }
+
     func testGameplayModeQueuesBackgroundImageDownloads() async throws {
         let scheduler = DownloadScheduler(maximumConcurrentDownloads: 1)
         await scheduler.setMode(.gameplay)
