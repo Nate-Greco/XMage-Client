@@ -166,9 +166,8 @@ pub struct UserSessionStartError {
 impl fmt::Display for UserSessionStartError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.failure {
-            UserSessionStartFailure::CallbackSessionIdMismatch => formatter.write_str(
-                "callback transport session ID must match the XMage player session ID",
-            ),
+            UserSessionStartFailure::CallbackSessionIdMismatch => formatter
+                .write_str("callback transport session ID must match the XMage player session ID"),
             UserSessionStartFailure::CallbackRegistration(error) => {
                 write!(formatter, "callback listener registration failed: {error}")
             }
@@ -180,14 +179,16 @@ impl fmt::Display for UserSessionStartError {
             }
         }?;
         if let Some(cleanup) = &self.cleanup_error {
-            write!(formatter, "; callback listener cleanup also failed: {cleanup}")?;
+            write!(
+                formatter,
+                "; callback listener cleanup also failed: {cleanup}"
+            )?;
         }
         Ok(())
     }
 }
 
 impl std::error::Error for UserSessionStartError {}
-
 
 /// Borrowed inputs for the stock XMage user-login sequence.
 #[derive(Clone, Debug)]
@@ -1178,7 +1179,7 @@ impl MageServerRpcSession {
                         stream_open_response,
                     },
                 ))
-            },
+            }
             Err(error) => {
                 transport.shutdown();
                 Err(error)
