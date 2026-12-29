@@ -23,6 +23,14 @@ const ACTION_CALLBACK_SOCKET: u8 = 4;
 const SERVER_PING: u8 = 1;
 const SERVER_CREATE_CALLBACK_SOCKET: u8 = 4;
 
+fn decode_command(command: u8) -> Result<BisocketCommand, BisocketError> {
+    match command {
+        SERVER_PING => Ok(BisocketCommand::Ping),
+        SERVER_CREATE_CALLBACK_SOCKET => Ok(BisocketCommand::CreateCallbackSocket),
+        other => Err(BisocketError::UnexpectedCommand(other)),
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BisocketCommand {
     Ping,
@@ -123,10 +131,33 @@ impl BisocketControl {
     pub fn receive_command(&mut self) -> Result<BisocketCommand, BisocketError> {
         let mut command = [0u8; 1];
         self.stream.read_exact(&mut command)?;
-        match command[0] {
-            SERVER_PING => Ok(BisocketCommand::Ping),
-            SERVER_CREATE_CALLBACK_SOCKET => Ok(BisocketCommand::CreateCallbackSocket),
-            other => Err(BisocketError::UnexpectedCommand(other)),
+        decode_command(command[0])
+    }
+
+    /// Try to read one server control command without blocking.
+    pub fn try_receive_command(&mut self) -> Result<Option<BisocketCommand>, BisocketError> {
+        self.stream.set_nonblocking(true)?;
+        let result = (|| {
+            let mut command = [0u8; 1];
+            loop {
+                match self.stream.read(&mut command) {
+                    Ok(0) => {
+                        return Err(BisocketError::Io(io::Error::from(
+                            io::ErrorKind::UnexpectedEof,
+                        )));
+                    }
+                    Ok(_) => return decode_command(command[0]).map(Some),
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Ok(None),
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(error) => return Err(BisocketError::Io(error)),
+                }
+            }
+        })();
+        let restore = self.stream.set_nonblocking(false);
+        match (result, restore) {
+            (Err(error), _) => Err(error),
+            (Ok(_), Err(error)) => Err(BisocketError::Io(error)),
+            (Ok(value), Ok(())) => Ok(value),
         }
     }
 
@@ -170,28 +201,50 @@ impl CallbackSocket {
     pub fn receive_record_with_raw_bytes(
         &mut self,
     ) -> Result<(RemotingRecord, Bytes), BisocketError> {
+        self.receive_record_impl(false)?
+            .ok_or(BisocketError::Connection(ConnectionError::Closed))
+    }
+
+    /// Try to receive one application callback without blocking.
+    pub fn try_receive_record_with_raw_bytes(
+        &mut self,
+    ) -> Result<Option<(RemotingRecord, Bytes)>, BisocketError> {
+        self.receive_record_impl(true)
+    }
+
+    fn receive_record_impl(
+        &mut self,
+        nonblocking: bool,
+    ) -> Result<Option<(RemotingRecord, Bytes)>, BisocketError> {
         loop {
-            let (record, raw) = self.connection.receive_callback_record_with_raw_bytes()?;
+            let received = if nonblocking {
+                self.connection.try_receive_callback_record_with_raw_bytes()?
+            } else {
+                Some(self.connection.receive_callback_record_with_raw_bytes()?)
+            };
+            let Some((record, raw)) = received else {
+                return Ok(None);
+            };
             match record {
                 CallbackRecord::TransportAck { .. } => {
                     self.connection.send_transport_ack()?;
                 }
                 CallbackRecord::Closing { bytes_consumed } => {
-                    return Ok((RemotingRecord::Closing { bytes_consumed }, raw));
+                    return Ok(Some((RemotingRecord::Closing { bytes_consumed }, raw)));
                 }
                 CallbackRecord::Message {
                     version,
                     payload,
                     decoded,
                 } => {
-                    return Ok((
+                    return Ok(Some((
                         RemotingRecord::Message {
                             version,
                             payload,
                             decoded,
                         },
                         raw,
-                    ));
+                    )));
                 }
             }
         }
