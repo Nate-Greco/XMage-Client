@@ -98,3 +98,68 @@ struct CardSearchFilter {
             && !matchingPrintings(printings).isEmpty
     }
 }
+
+
+struct ParsedDCKLine: Equatable {
+    let quantity: Int
+    let setCode: String
+    let cardNumber: String?
+    let rawReference: String
+    let name: String
+    let isSideboard: Bool
+}
+
+enum DCKLineParser {
+    static func parse(_ rawLine: String) -> ParsedDCKLine? {
+        let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !line.isEmpty else { return nil }
+
+        let isSideboard = line.uppercased().hasPrefix("SB:")
+        let workingLine = isSideboard
+            ? String(line.dropFirst(3)).trimmingCharacters(in: .whitespaces)
+            : line
+
+        let parts = workingLine.split(
+            separator: " ",
+            maxSplits: 1,
+            omittingEmptySubsequences: true
+        )
+
+        guard parts.count == 2, let quantity = Int(parts[0]) else {
+            return nil
+        }
+
+        let remaining = String(parts[1])
+        guard remaining.first == "[",
+              let closingBracket = remaining.firstIndex(of: "]") else {
+            return nil
+        }
+
+        let referenceStart = remaining.index(after: remaining.startIndex)
+        let rawReference = String(remaining[referenceStart..<closingBracket])
+        let referenceParts = rawReference.split(separator: ":", maxSplits: 1)
+
+        let setCode = String(referenceParts[0])
+            .trimmingCharacters(in: .whitespaces)
+        let cardNumber = referenceParts.count > 1
+            ? String(referenceParts[1]).trimmingCharacters(in: .whitespaces)
+            : nil
+
+        let nameStart = remaining.index(after: closingBracket)
+        let name = String(remaining[nameStart...])
+            .trimmingCharacters(in: .whitespaces)
+
+        guard !setCode.isEmpty, !name.isEmpty else {
+            return nil
+        }
+
+        return ParsedDCKLine(
+            quantity: quantity,
+            setCode: setCode,
+            cardNumber: cardNumber,
+            rawReference: rawReference,
+            name: name,
+            isSideboard: isSideboard
+        )
+    }
+}
