@@ -7,6 +7,9 @@ pub mod callback;
 pub mod codegen;
 pub mod schema;
 
+#[path = "../../../../schema/xmage-wire-1.4.64-V1.rs"]
+pub mod generated;
+
 pub use callback::{
     CALLBACK_METHOD_COUNT, CallbackCategory, CallbackMethod, CallbackOrigin, SERVER_CALLBACK_COUNT,
 };
