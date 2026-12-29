@@ -19,7 +19,8 @@ use xmage_jboss_remoting::{BisocketError, ConnectionError, InvocationBuilder, Rp
 
 use crate::callback_decode::{CallbackReceiveError, DecodedClientCallback};
 use crate::callback_dispatch::{
-    CallbackDispatchError, CallbackDispatchResult, CallbackGapResult, CallbackPollError,
+    CallbackDispatchError, CallbackDispatchErrorKind, CallbackDispatchResult, CallbackGapResult,
+    CallbackPollError,
 };
 use crate::callback_order::ReorderError;
 use crate::callback_transport::{
@@ -1143,6 +1144,23 @@ fn refresh_gap_deadline(
     }
 }
 
+fn refresh_gap_deadline(
+    pending_callbacks: usize,
+    expected_message_id: i64,
+    timeout: Duration,
+    now: Instant,
+    tracked_expected: &mut Option<i64>,
+    deadline: &mut Option<Instant>,
+) {
+    if pending_callbacks == 0 {
+        *tracked_expected = None;
+        *deadline = None;
+    } else if *tracked_expected != Some(expected_message_id) || deadline.is_none() {
+        *tracked_expected = Some(expected_message_id);
+        *deadline = Some(now.checked_add(timeout).unwrap_or(now));
+    }
+}
+
 fn callback_error_is_backpressure(error: &CallbackTransportError) -> bool {
     matches!(
         error,
@@ -1211,8 +1229,28 @@ impl Drop for SessionRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bytes::Bytes;
     use std::net::TcpListener;
     use std::thread;
+    use xmage_java_ser::ObjectGraph;
+
+    use crate::callback::CallbackEnvelope;
+
+    fn test_callback(message_id: i32) -> DecodedClientCallback {
+        DecodedClientCallback {
+            envelope: CallbackEnvelope::new(
+                "GAME_SELECT",
+                message_id,
+                None,
+                Bytes::from_static(b"callback"),
+                None,
+            ),
+            payload_graph: ObjectGraph::default(),
+            payload_node: None,
+            payload_was_compressed: false,
+            decompressed_payload_bytes: 0,
+        }
+    }
 
     fn read_rpc_method_and_first_string(
         connection: &mut xmage_jboss_remoting::RemotingConnection,
@@ -1362,6 +1400,73 @@ mod tests {
         drop(control_tx);
         worker.join().unwrap();
         server.join().unwrap();
+    }
+
+    #[test]
+    fn gap_deadline_restarts_when_the_missing_message_id_changes() {
+        let start = Instant::now();
+        let timeout = Duration::from_secs(2);
+        let mut tracked_expected = None;
+        let mut deadline = None;
+
+        refresh_gap_deadline(
+            1,
+            1,
+            timeout,
+            start,
+            &mut tracked_expected,
+            &mut deadline,
+        );
+        assert_eq!(tracked_expected, Some(1));
+        assert_eq!(deadline, Some(start + timeout));
+
+        // The same gap does not keep extending just because poll() runs.
+        refresh_gap_deadline(
+            1,
+            1,
+            timeout,
+            start + Duration::from_millis(500),
+            &mut tracked_expected,
+            &mut deadline,
+        );
+        assert_eq!(deadline, Some(start + timeout));
+
+        // When the old missing ID arrives and exposes a new gap, start a full
+        // deadline window for that new expected ID.
+        refresh_gap_deadline(
+            1,
+            3,
+            timeout,
+            start + Duration::from_millis(500),
+            &mut tracked_expected,
+            &mut deadline,
+        );
+        assert_eq!(tracked_expected, Some(3));
+        assert_eq!(deadline, Some(start + Duration::from_millis(2_500)));
+
+        refresh_gap_deadline(
+            0,
+            3,
+            timeout,
+            start + Duration::from_secs(1),
+            &mut tracked_expected,
+            &mut deadline,
+        );
+        assert_eq!(tracked_expected, None);
+        assert_eq!(deadline, None);
+    }
+
+    #[test]
+    fn callback_dispatch_backpressure_does_not_require_session_recovery() {
+        let error = CallbackTransportError::CallbackPoll(CallbackPollError::Dispatch(
+            CallbackDispatchError {
+                kind: CallbackDispatchErrorKind::QueueFull { limit: 1 },
+                callback: Box::new(test_callback(2)),
+            },
+        ));
+
+        assert!(callback_error_is_backpressure(&error));
+        assert!(!callback_error_needs_recovery(&error));
     }
 
     #[test]
