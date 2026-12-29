@@ -2544,7 +2544,7 @@ struct DeckBuilderView: View {
           .font(.caption)
           .foregroundStyle(.secondary)
         Spacer()
-        Text("\(commanderTotal) card")
+        Text("\(commanderTotal) \(commanderTotal == 1 ? "card" : "cards")")
           .font(.caption)
           .foregroundStyle(.secondary)
       }
@@ -3393,7 +3393,7 @@ struct DeckBuilderView: View {
         .font(.caption)
         .foregroundStyle(.secondary)
 
-      Text("Commander: \(report.commanderCards) • Main deck: \(report.mainDeckCards) • Sideboard: \(report.sideboardCards)")
+      Text("\(model.selectedFormat == .tinyLeaders ? "Tiny Leader" : "Commander"): \(report.commanderCards) • Main deck: \(report.mainDeckCards) • Sideboard: \(report.sideboardCards)")
         .font(.caption2)
         .foregroundStyle(.secondary)
     }
