@@ -244,8 +244,7 @@ pub fn receive_callback(
         return Err(CallbackReceiveError::Closed);
     };
 
-    let request_class_data =
-        require_object_class(&decoded.graph, payload, INVOCATION_REQUEST)?;
+    let request_class_data = require_object_class(&decoded.graph, payload, INVOCATION_REQUEST)?;
     let session_id = string_reference(
         &decoded.graph,
         reference_field(
@@ -255,27 +254,14 @@ pub fn receive_callback(
             "sessionId",
         )?,
     )?;
-    let oneway = request_payload_flag(
-        &decoded.graph,
-        request_class_data,
-        "oneway",
-    )?
-    .is_some_and(|value| value.eq_ignore_ascii_case("true") || value == "1");
+    let oneway = request_payload_flag(&decoded.graph, request_class_data, "oneway")?
+        .is_some_and(|value| value.eq_ignore_ascii_case("true") || value == "1");
 
-    let callback = decode_callback_invocation(
-        &decoded.graph,
-        payload,
-        raw_record_bytes,
-        limits,
-    )?;
+    let callback = decode_callback_invocation(&decoded.graph, payload, raw_record_bytes, limits)?;
 
     if !oneway {
-        let response = InvocationBuilder::new().build_response(
-            session_id.as_deref(),
-            false,
-            None,
-            None,
-        )?;
+        let response =
+            InvocationBuilder::new().build_response(session_id.as_deref(), false, None, None)?;
         socket.send_message(&response.graph, &response.stream_items())?;
     }
 
@@ -290,13 +276,15 @@ fn string_reference(
         return Ok(None);
     };
     match graph.node(node) {
-        Some(ValueNode::String(value)) => value
-            .try_to_string()
-            .map(Some)
-            .ok_or(CallbackDecodeError::WrongFieldType {
-                class: "java.lang.String".into(),
-                field: "value".into(),
-            }),
+        Some(ValueNode::String(value)) => {
+            value
+                .try_to_string()
+                .map(Some)
+                .ok_or(CallbackDecodeError::WrongFieldType {
+                    class: "java.lang.String".into(),
+                    field: "value".into(),
+                })
+        }
         _ => Err(CallbackDecodeError::WrongFieldType {
             class: "java.lang.String".into(),
             field: "value".into(),
@@ -314,7 +302,8 @@ fn request_payload_flag(
         request_class_data,
         INVOCATION_REQUEST,
         "requestPayload",
-    )? else {
+    )?
+    else {
         return Ok(None);
     };
     let Some(ValueNode::Object { class_data }) = graph.node(payload) else {
