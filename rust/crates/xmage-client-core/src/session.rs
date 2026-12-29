@@ -700,10 +700,7 @@ mod tests {
             };
             let request =
                 xmage_jboss_remoting::decode_invocation_request(&decoded.graph, payload).unwrap();
-            assert_eq!(
-                request.session_id.as_deref(),
-                Some("transport-session")
-            );
+            assert_eq!(request.session_id.as_deref(), Some("transport-session"));
             assert_eq!(
                 request.subsystem.as_deref(),
                 Some("MAGE.INTERFACES.MAGESERVER")
@@ -743,10 +740,17 @@ mod tests {
             let Some(ValueNode::Object { class_data }) = decoded.graph.node(version_node) else {
                 panic!("connectUser MageVersion should be a Java DTO");
             };
-            let version_class = decoded.graph.class(class_data.last().unwrap().class).unwrap();
+            let version_class = decoded
+                .graph
+                .class(class_data.last().unwrap().class)
+                .unwrap();
             assert_eq!(version_class.name, "mage.utils.MageVersion");
             assert_eq!(
-                version_class.fields.iter().map(|field| field.name.as_str()).collect::<Vec<_>>(),
+                version_class
+                    .fields
+                    .iter()
+                    .map(|field| field.name.as_str())
+                    .collect::<Vec<_>>(),
                 ["major", "minor", "release", "buildTime", "releaseInfo"]
             );
 
