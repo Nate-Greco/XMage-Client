@@ -1289,6 +1289,30 @@ final class TinyLeadersDeckValidatorTests: XCTestCase {
         XCTAssertTrue(result.unverifiedCardNames.contains("unknown identity"))
     }
 
+    func testTinyLeadersBannedLeaderCanStillBeIncludedInDeck() {
+        XCTAssertEqual(
+            TinyLeadersDeckValidator.isCardCompatible(
+                name: "Erayo, Soratami Ascendant",
+                manaValue: 2,
+                colorIdentity: ["U"],
+                leaderColorIdentity: ["U"]
+            ),
+            true
+        )
+    }
+
+    func testTinyLeadersSearchLeavesMultiFaceManaValueUnverified() {
+        XCTAssertNil(
+            TinyLeadersDeckValidator.isCardCompatible(
+                name: "Split Card",
+                manaValue: 4,
+                colorIdentity: ["U"],
+                leaderColorIdentity: ["U"],
+                requiresFaceManaValueCheck: true
+            )
+        )
+    }
+
     func testTinyLeadersSearchCompatibilityUsesManaValueBanListAndLeaderIdentity() {
         XCTAssertEqual(
             TinyLeadersDeckValidator.isCardCompatible(
