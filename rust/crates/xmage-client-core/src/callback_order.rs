@@ -118,6 +118,15 @@ impl<T> CallbackReorderBuffer<T> {
         self.pending.is_empty()
     }
 
+    /// Whether offering this message ID would retain a new callback. Stale
+    /// callbacks and IDs already waiting behind a gap are ignored by the
+    /// ordering layer and therefore do not consume dispatcher capacity.
+    pub fn would_retain(&self, message_id: i32) -> bool {
+        let received = i64::from(message_id);
+        received >= self.next_expected
+            && !(received > self.next_expected && self.pending.contains_key(&message_id))
+    }
+
     pub fn pending_bytes(&self) -> usize {
         self.pending_bytes
     }
