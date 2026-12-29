@@ -105,9 +105,11 @@ call from the pinned catalog, constructs MageVersion in the same object graph,
 and keeps the player session ID distinct from the transport session ID. Boolean
 results can be read without converting the graph to JSON. get_server_state
 decodes ServerState's version, test-mode/content-version fields and string
-arrays, while its game/player/tournament collection values remain NodeIds into
-the same response graph. get_compatible_server_state mirrors MageVersion's
-strict major/minor/release/releaseInfo check and deliberately ignores buildTime.
+arrays. It also provides typed GameTypeView and TournamentTypeView values plus
+forward-compatible PlayerType enum names; the original collection NodeIds stay
+available in the same response graph for fields the typed view does not yet
+model. get_compatible_server_state mirrors MageVersion's strict
+major/minor/release/releaseInfo check and deliberately ignores buildTime.
 MageUserData and the nested UserSkipPrioritySteps/SkipPrioritySteps settings
 have schema-driven builders; their Default implementation mirrors the pinned
 Java UserData.getDefaultUserDataView() defaults. connect_set_user_data sends
