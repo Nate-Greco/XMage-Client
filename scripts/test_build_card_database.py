@@ -218,6 +218,43 @@ class CardDatabaseBuilderTests(unittest.TestCase):
                 self.assertIn("idx_printings_set", indexes)
                 self.assertIn("idx_printings_rarity", indexes)
 
+    def test_manually_excluded_printings_are_not_available(self) -> None:
+        excluded_name, excluded_set = next(iter(build_card_database.EXCLUDED_PRINTINGS))
+        source_cards = [
+            raw_card(excluded_name, excluded_set, "1", "Rare"),
+            raw_card(excluded_name, excluded_set, "2", "Rare"),
+            raw_card(excluded_name, "TST", "3", "Uncommon"),
+        ]
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "cards.json"
+            destination = root / "cards.sqlite"
+            source.write_text(json.dumps(source_cards), encoding="utf-8")
+
+            build_card_database.build_database(source, destination)
+
+            with sqlite3.connect(destination) as database:
+                self.assertEqual(
+                    database.execute(
+                        "SELECT COUNT(*) FROM cards WHERE id = ?",
+                        (excluded_name,),
+                    ).fetchone()[0],
+                    1,
+                )
+                self.assertEqual(
+                    database.execute(
+                        "SELECT set_code, card_number FROM printings WHERE card_id = ?",
+                        (excluded_name,),
+                    ).fetchall(),
+                    [("TST", "3")],
+                )
+
+        self.assertTrue(build_card_database.is_excluded_printing(
+            excluded_name.upper(),
+            excluded_set.lower(),
+        ))
+
     def test_streaming_parser_handles_a_large_json_string(self) -> None:
         large_rules = "A" * (2 * 1024 * 1024)
         payload = [raw_card("Large Text Card", "TST", "1", "Rare")]

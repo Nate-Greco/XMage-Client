@@ -39,6 +39,18 @@ def normalized_text(value: str) -> str:
     decomposed = unicodedata.normalize("NFD", value).casefold()
     return "".join(character for character in decomposed if not unicodedata.combining(character))
 
+# Explicitly suppressed set printings are omitted from the printing selector.
+EXCLUDED_PRINTINGS = {
+    ("hulking raptor", "pmei"),
+}
+
+
+def is_excluded_printing(name: str, set_code: str) -> bool:
+    return (
+        normalized_text(name),
+        set_code.strip().casefold(),
+    ) in EXCLUDED_PRINTINGS
+
 
 def trigrams(value: str) -> set[str]:
     characters = list(value)
@@ -297,6 +309,10 @@ def build_database(source_path: Path, output_path: Path) -> None:
                         ((gram, name) for gram in trigrams(folded_name)),
                     )
                     card_count += 1
+
+                set_code = str(raw.get("SETCODE") or "")
+                if is_excluded_printing(name, set_code):
+                    continue
 
                 rarity = str(raw.get("RARITY") or "")
                 connection.execute(
