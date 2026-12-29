@@ -1,10 +1,13 @@
-//! JBoss Remoting 2 wire envelope primitives for XMage.
+//! JBoss Remoting 2 wire and socket primitives for XMage.
 //!
-//! This crate intentionally does not own XMage callback or game DTO semantics.
-//! The initial slice decodes a complete version-prefixed Java object stream and
-//! exposes the byte-level prefix markers used by the stock client. Persistent
-//! TCP connection handling, request DTO encoding, callback sockets and leases
-//! are separate follow-on work.
+//! This crate deliberately does not own XMage callback DTO or game-state
+//! semantics. It implements versioned object-stream framing, a persistent
+//! primary TCP connection, the raw Bisocket control socket, identified callback
+//! sockets and callback transport acknowledgements. RPC invocation/session
+//! setup, connection pooling, leases and reconnect remain higher-layer work.
+//!
+//! This is a transport foundation, not evidence of full live-server
+//! interoperability; the pinned XMage integration suite is still outstanding.
 
 #![forbid(unsafe_code)]
 
