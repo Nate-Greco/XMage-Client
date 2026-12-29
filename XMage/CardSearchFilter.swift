@@ -238,28 +238,6 @@ enum CommanderDeckValidator {
             }
         }
 
-        let groupedCards = Dictionary(
-            grouping: mainDeck,
-            by: { $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-        )
-
-        for entries in groupedCards.values {
-            guard let first = entries.first else {
-                continue
-            }
-
-            let quantity = entries.reduce(0) { $0 + $1.quantity }
-            guard quantity > 1,
-                  !isBasicLand(first.typeLine),
-                  !allowsAnyNumberOfCopies(first.rulesText) else {
-                continue
-            }
-
-            issues.append(
-                "\(first.name): \(quantity) copies, but Commander is singleton."
-            )
-        }
-
         let commanderRuleTexts = commanders.map { $0.rulesText.lowercased() }
         let hasCommanderDeckRuleText = commanderRuleTexts.contains {
             $0.contains("a deck with this commander")
@@ -285,7 +263,33 @@ enum CommanderDeckValidator {
             }
         }
 
-        if !commanders.isEmpty && commanders.count <= 2 {
+        let groupedCards = Dictionary(
+            grouping: mainDeck,
+            by: { $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        )
+
+        if !hasUnsupportedCommanderRule {
+        for entries in groupedCards.values {
+            guard let first = entries.first else {
+                continue
+            }
+
+            let quantity = entries.reduce(0) { $0 + $1.quantity }
+            guard quantity > 1,
+                  !isBasicLand(first.typeLine),
+                  !allowsAnyNumberOfCopies(first.rulesText) else {
+                continue
+            }
+
+            issues.append(
+                "\(first.name): \(quantity) copies, but Commander is singleton."
+            )
+        }
+        }
+
+        if !hasUnsupportedCommanderRule
+            && !commanders.isEmpty
+            && commanders.count <= 2 {
             var commanderIdentity: Set<String> = []
 
             for commander in commanders {
