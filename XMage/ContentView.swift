@@ -1267,9 +1267,7 @@ private enum AppCardImageStorage {
     let rootURL = applicationSupport
       .appendingPathComponent("XMage", isDirectory: true)
       .appendingPathComponent("CardImages", isDirectory: true)
-    let derivativeRoot = rootURL.appendingPathComponent("Derived", isDirectory: true)
-
-    guard let processor = try? ImageIODownsampler(rootURL: derivativeRoot) else {
+    guard let processor = try? ImageIODownsampler(rootURL: rootURL) else {
       return nil
     }
     return try? CardImageStorage(rootURL: rootURL, processor: processor)
