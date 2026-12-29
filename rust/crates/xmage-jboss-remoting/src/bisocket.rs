@@ -161,24 +161,36 @@ impl CallbackSocket {
     }
 
     pub fn receive_record(&mut self) -> Result<RemotingRecord, BisocketError> {
+        self.receive_record_with_raw().map(|(record, _raw)| record)
+    }
+
+    /// Receive one application callback together with its exact serialized
+    /// record bytes. Standalone transport ACKs are answered and omitted.
+    pub fn receive_record_with_raw(
+        &mut self,
+    ) -> Result<(RemotingRecord, Vec<u8>), BisocketError> {
         loop {
-            match self.connection.receive_callback_record()? {
+            let (record, raw) = self.connection.receive_callback_record_with_raw()?;
+            match record {
                 CallbackRecord::TransportAck { .. } => {
                     self.connection.send_transport_ack()?;
                 }
                 CallbackRecord::Closing { bytes_consumed } => {
-                    return Ok(RemotingRecord::Closing { bytes_consumed });
+                    return Ok((RemotingRecord::Closing { bytes_consumed }, raw));
                 }
                 CallbackRecord::Message {
                     version,
                     payload,
                     decoded,
                 } => {
-                    return Ok(RemotingRecord::Message {
-                        version,
-                        payload,
-                        decoded,
-                    });
+                    return Ok((
+                        RemotingRecord::Message {
+                            version,
+                            payload,
+                            decoded,
+                        },
+                        raw,
+                    ));
                 }
             }
         }
