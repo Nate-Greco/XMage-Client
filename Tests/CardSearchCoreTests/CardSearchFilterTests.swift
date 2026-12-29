@@ -261,7 +261,8 @@ final class CardSearchFilterTests: XCTestCase {
             cardNumber: "123",
             rawReference: "M21:123",
             name: "Example Card",
-            isSideboard: false
+            isSideboard: false,
+            isCommander: false
         ))
     }
 
@@ -274,6 +275,8 @@ final class CardSearchFilterTests: XCTestCase {
         XCTAssertEqual(compact?.isSideboard, true)
         XCTAssertEqual(compact?.quantity, 1)
         XCTAssertEqual(compact?.name, "Example Card")
+        XCTAssertEqual(spaced?.isCommander, false)
+        XCTAssertEqual(compact?.isCommander, false)
     }
 
     func testDCKParserRejectsMalformedEntries() {
@@ -281,6 +284,336 @@ final class CardSearchFilterTests: XCTestCase {
         XCTAssertNil(DCKLineParser.parse("3 M21 Example Card"))
         XCTAssertNil(DCKLineParser.parse("1 [] Example Card"))
         XCTAssertNil(DCKLineParser.parse(""))
+    }
+
+    func testCommanderDeckAcceptsValidHundredCardSingletonDeck() {
+        let result = CommanderDeckValidator.validate(makeCommanderDeck())
+
+        XCTAssertTrue(result.issues.isEmpty, result.issues.joined(separator: "\n"))
+        XCTAssertTrue(result.colorIdentityVerified)
+    }
+
+    func testCommanderDeckRequiresExactlyOneHundredMainDeckCards() {
+        var deck = makeCommanderDeck()
+        deck.removeLast()
+
+        let result = CommanderDeckValidator.validate(deck)
+
+        XCTAssertTrue(result.issues.contains {
+            $0.contains("exactly 100 cards")
+        })
+    }
+
+    func testCommanderDeckRejectsSideboardCards() {
+        var deck = makeCommanderDeck()
+        let first = deck[1]
+        deck[1] = CommanderDeckCard(
+            name: first.name,
+            quantity: first.quantity,
+            typeLine: first.typeLine,
+            rulesText: first.rulesText,
+            colorIdentity: first.colorIdentity,
+            isCommander: first.isCommander,
+            isSideboard: true
+        )
+
+        let result = CommanderDeckValidator.validate(deck)
+
+        XCTAssertTrue(result.issues.contains { $0.contains("cannot contain a sideboard") })
+    }
+
+    func testCommanderDeckRequiresDesignatedCommander() {
+        let deck = makeCommanderDeck().map { card in
+            CommanderDeckCard(
+                name: card.name,
+                quantity: card.quantity,
+                typeLine: card.typeLine,
+                rulesText: card.rulesText,
+                colorIdentity: card.colorIdentity,
+                isCommander: false,
+                isSideboard: card.isSideboard
+            )
+        }
+
+        let result = CommanderDeckValidator.validate(deck)
+
+        XCTAssertTrue(result.issues.contains { $0.contains("Select at least one commander") })
+    }
+
+    func testCommanderMustBeLegendaryCreatureOrExplicitlyAllowed() {
+        var deck = makeCommanderDeck()
+        let commander = deck[0]
+        deck[0] = CommanderDeckCard(
+            name: commander.name,
+            quantity: commander.quantity,
+            typeLine: "Creature — Wizard",
+            rulesText: "",
+            colorIdentity: commander.colorIdentity,
+            isCommander: true,
+            isSideboard: false
+        )
+
+        let result = CommanderDeckValidator.validate(deck)
+
+        XCTAssertTrue(result.issues.contains { $0.contains("not a card that can be your commander") })
+    }
+
+    func testCommanderDeckEnforcesSingletonRule() {
+        var deck = makeCommanderDeck()
+        let duplicate = deck[1]
+        deck[2] = CommanderDeckCard(
+            name: duplicate.name,
+            quantity: 1,
+            typeLine: duplicate.typeLine,
+            rulesText: duplicate.rulesText,
+            colorIdentity: duplicate.colorIdentity,
+            isCommander: false,
+            isSideboard: false
+        )
+
+        let result = CommanderDeckValidator.validate(deck)
+
+        XCTAssertTrue(result.issues.contains { $0.contains("Commander is singleton") })
+    }
+
+    func testCommanderDeckAllowsBasicLandDuplicates() {
+        var deck = [
+            CommanderDeckCard(
+                name: "Commander",
+                quantity: 1,
+                typeLine: "Legendary Creature — Wizard",
+                rulesText: "",
+                colorIdentity: ["U"],
+                isCommander: true,
+                isSideboard: false
+            ),
+            CommanderDeckCard(
+                name: "Plains",
+                quantity: 12,
+                typeLine: "Basic Land — Plains",
+                rulesText: "",
+                colorIdentity: ["W"],
+                isCommander: false,
+                isSideboard: false
+            ),
+            CommanderDeckCard(
+                name: "Snow-Covered Island",
+                quantity: 8,
+                typeLine: "Basic Snow Land — Island",
+                rulesText: "",
+                colorIdentity: ["U"],
+                isCommander: false,
+                isSideboard: false
+            )
+        ]
+        deck.append(contentsOf: (1...79).map { index in
+            CommanderDeckCard(
+                name: "Unique Card \(index)",
+                quantity: 1,
+                typeLine: "Sorcery",
+                rulesText: "",
+                colorIdentity: ["U"],
+                isCommander: false,
+                isSideboard: false
+            )
+        })
+
+        let result = CommanderDeckValidator.validate(deck)
+
+        XCTAssertFalse(result.issues.contains { $0.contains("singleton") })
+    }
+
+    func testCommanderDeckAllowsCardsWithAnyNumberRuleText() {
+        var deck = [
+            CommanderDeckCard(
+                name: "Commander",
+                quantity: 1,
+                typeLine: "Legendary Creature — Wizard",
+                rulesText: "",
+                colorIdentity: ["U"],
+                isCommander: true,
+                isSideboard: false
+            ),
+            CommanderDeckCard(
+                name: "Persistent Petitioners",
+                quantity: 10,
+                typeLine: "Creature — Human Advisor",
+                rulesText: "A deck can have any number of cards named Persistent Petitioners.",
+                colorIdentity: ["U"],
+                isCommander: false,
+                isSideboard: false
+            )
+        ]
+        deck.append(contentsOf: (1...89).map { index in
+            CommanderDeckCard(
+                name: "Unique Card \(index)",
+                quantity: 1,
+                typeLine: "Sorcery",
+                rulesText: "",
+                colorIdentity: ["U"],
+                isCommander: false,
+                isSideboard: false
+            )
+        })
+
+        let result = CommanderDeckValidator.validate(deck)
+
+        XCTAssertFalse(result.issues.contains { $0.contains("singleton") })
+    }
+
+    func testCommanderDeckRejectsCardsOutsideCommanderColorIdentity() {
+        var deck = makeCommanderDeck()
+        let card = deck[1]
+        deck[1] = CommanderDeckCard(
+            name: card.name,
+            quantity: card.quantity,
+            typeLine: card.typeLine,
+            rulesText: card.rulesText,
+            colorIdentity: ["R"],
+            isCommander: false,
+            isSideboard: false
+        )
+
+        let result = CommanderDeckValidator.validate(deck)
+
+        XCTAssertTrue(result.issues.contains { $0.contains("outside the commander identity") })
+    }
+
+    func testCommanderDeckUsesCombinedIdentityForLegalPartnerCommanders() {
+        var deck = [
+            CommanderDeckCard(
+                name: "Blue Partner",
+                quantity: 1,
+                typeLine: "Legendary Creature — Wizard",
+                rulesText: "Partner",
+                colorIdentity: ["U"],
+                isCommander: true,
+                isSideboard: false
+            ),
+            CommanderDeckCard(
+                name: "Red Partner",
+                quantity: 1,
+                typeLine: "Legendary Creature — Warrior",
+                rulesText: "Partner",
+                colorIdentity: ["R"],
+                isCommander: true,
+                isSideboard: false
+            )
+        ]
+        deck.append(contentsOf: (1...98).map { index in
+            CommanderDeckCard(
+                name: "Partner Deck Card \(index)",
+                quantity: 1,
+                typeLine: "Sorcery",
+                rulesText: "",
+                colorIdentity: ["U", "R"],
+                isCommander: false,
+                isSideboard: false
+            )
+        })
+
+        let result = CommanderDeckValidator.validate(deck)
+
+        XCTAssertFalse(result.issues.contains { $0.contains("valid partner ability") })
+        XCTAssertFalse(result.issues.contains { $0.contains("outside the commander identity") })
+    }
+
+    func testCommanderDeckAcceptsChooseABackgroundPair() {
+        var deck = [
+            CommanderDeckCard(
+                name: "Background Commander",
+                quantity: 1,
+                typeLine: "Legendary Creature — Human",
+                rulesText: "Choose a Background",
+                colorIdentity: ["W"],
+                isCommander: true,
+                isSideboard: false
+            ),
+            CommanderDeckCard(
+                name: "Helpful Background",
+                quantity: 1,
+                typeLine: "Legendary Enchantment — Background",
+                rulesText: "",
+                colorIdentity: ["U"],
+                isCommander: true,
+                isSideboard: false
+            )
+        ]
+        deck.append(contentsOf: (1...98).map { index in
+            CommanderDeckCard(
+                name: "Background Deck Card \(index)",
+                quantity: 1,
+                typeLine: "Sorcery",
+                rulesText: "",
+                colorIdentity: ["W", "U"],
+                isCommander: false,
+                isSideboard: false
+            )
+        })
+
+        let result = CommanderDeckValidator.validate(deck)
+
+        XCTAssertFalse(result.issues.contains { $0.contains("valid partner ability") })
+        XCTAssertFalse(result.issues.contains { $0.contains("not a card that can be your commander") })
+    }
+
+    func testCommanderDeckMarksMissingColorIdentityAsUnverified() {
+        var deck = makeCommanderDeck()
+        let card = deck[1]
+        deck[1] = CommanderDeckCard(
+            name: card.name,
+            quantity: card.quantity,
+            typeLine: card.typeLine,
+            rulesText: card.rulesText,
+            colorIdentity: nil,
+            isCommander: false,
+            isSideboard: false
+        )
+
+        let result = CommanderDeckValidator.validate(deck)
+
+        XCTAssertFalse(result.colorIdentityVerified)
+        XCTAssertTrue(result.issues.contains { $0.contains("could not be verified") })
+    }
+
+    func testDCKParserReadsCommanderEntries() {
+        let parsed = DCKLineParser.parse("CMDR: 1 [CMM:123] Example Commander")
+
+        XCTAssertEqual(parsed, ParsedDCKLine(
+            quantity: 1,
+            setCode: "CMM",
+            cardNumber: "123",
+            rawReference: "CMM:123",
+            name: "Example Commander",
+            isSideboard: false,
+            isCommander: true
+        ))
+    }
+
+    private func makeCommanderDeck() -> [CommanderDeckCard] {
+        var deck = [
+            CommanderDeckCard(
+                name: "Commander",
+                quantity: 1,
+                typeLine: "Legendary Creature — Wizard",
+                rulesText: "",
+                colorIdentity: ["U"],
+                isCommander: true,
+                isSideboard: false
+            )
+        ]
+        deck.append(contentsOf: (1...99).map { index in
+            CommanderDeckCard(
+                name: "Deck Card \(index)",
+                quantity: 1,
+                typeLine: "Sorcery",
+                rulesText: "",
+                colorIdentity: ["U"],
+                isCommander: false,
+                isSideboard: false
+            )
+        })
+        return deck
     }
 
 }
