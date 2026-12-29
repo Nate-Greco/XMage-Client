@@ -493,6 +493,7 @@ impl SessionRuntime {
         now: Instant,
     ) -> Result<Self, SessionRuntimeStartError> {
         if !connected.callback_transport.listener_registered()
+            || !connected.callback_transport.has_callback_socket()
             || connected.callback_transport.callback_session_id() != lease.callback_session_id()
             || primary_rpc.session_id() != lease.callback_session_id()
         {
