@@ -168,7 +168,7 @@ impl DecodedClientCallback {
 /// CallbackSocket::receive_record_with_raw, excluding only the ObjectStream
 /// header negotiated when the socket was opened.
 pub fn decode_callback_invocation(
-    graph: &ObjectGraph,
+    graph: ObjectGraph,
     invocation_root: NodeId,
     raw_record_bytes: Vec<u8>,
     limits: DecodeLimits,
@@ -212,7 +212,7 @@ pub fn decode_callback_invocation(
     let data_node = reference_field(graph, class_data, CLIENT_CALLBACK, "data")?;
     let (payload_graph, payload_node, payload_was_compressed, decompressed_payload_bytes) =
         match data_node {
-            None => (graph.clone(), None, false, 0),
+            None => (graph, None, false, 0),
             Some(node) if has_class(graph, node, ZIPPED_OBJECT) => {
                 let compressed = zipped_object_bytes(graph, node)?;
                 let decompressed = decompress_callback_payload(&compressed, limits)?;
@@ -223,7 +223,7 @@ pub fn decode_callback_invocation(
                 let payload = decoded.graph.roots().first().copied();
                 (decoded.graph, payload, true, decompressed_len)
             }
-            Some(node) => (graph.clone(), Some(node), false, 0),
+            Some(node) => (graph, Some(node), false, 0),
         };
 
     let envelope = CallbackEnvelope::new(
@@ -273,7 +273,7 @@ pub fn receive_callback(
     let oneway = request_payload_flag(&decoded.graph, request_class_data, "oneway")?
         .is_some_and(|value| value.eq_ignore_ascii_case("true") || value == "1");
 
-    let callback = decode_callback_invocation(&decoded.graph, payload, raw_record_bytes, limits)?;
+    let callback = decode_callback_invocation(decoded.graph, payload, raw_record_bytes, limits)?;
 
     if !oneway {
         let response =
@@ -850,7 +850,7 @@ mod tests {
         let raw = vec![0x77, 0x01, 0x16, 0x79, 0x73];
 
         let decoded =
-            decode_callback_invocation(&graph, root, raw.clone(), DecodeLimits::default()).unwrap();
+            decode_callback_invocation(graph, root, raw.clone(), DecodeLimits::default()).unwrap();
 
         assert_eq!(decoded.envelope.method_name(), "GAME_SELECT");
         assert_eq!(decoded.envelope.message_id(), 73);
@@ -918,7 +918,7 @@ mod tests {
         let graph = outer.finish().unwrap();
 
         let decoded = decode_callback_invocation(
-            &graph,
+            graph,
             root,
             b"raw-jboss-record".to_vec(),
             DecodeLimits::default(),
@@ -1332,7 +1332,7 @@ mod tests {
             ..DecodeLimits::default()
         };
         assert!(matches!(
-            decode_callback_invocation(&graph, root, vec![], limits),
+            decode_callback_invocation(graph, root, vec![], limits),
             Err(CallbackDecodeError::DecompressionBudget(
                 DecodeError::DecompressedTooLarge { .. }
             ))
