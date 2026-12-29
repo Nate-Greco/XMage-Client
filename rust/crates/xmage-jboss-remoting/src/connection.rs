@@ -1,0 +1,391 @@
+//! Persistent TCP connection carrying JBoss Remoting 2 object-stream records.
+//!
+//! The stream header is exchanged once per socket. Each subsequent message is
+//! an independent version/reset/object record. The reader handles partial TCP
+//! frames and retains trailing records already read from the socket.
+
+use std::io::{self, Read, Write};
+use std::net::{SocketAddr, Shutdown, TcpStream};
+use std::time::Duration;
+
+use bytes::{Buf, BytesMut};
+use xmage_java_ser::{
+    DecodeLimits, JavaSerError, ObjectGraph, StreamItem, encode_stream,
+};
+
+use crate::frame::{
+    FrameError, REMOTING_CLOSING, RemotingRecord, closing_block, decode_next_remoting_record,
+};
+
+const STREAM_HEADER: [u8; 4] = [0xac, 0xed, 0x00, 0x05];
+const READ_CHUNK_SIZE: usize = 8 * 1024;
+
+#[derive(Debug)]
+pub enum ConnectionError {
+    Io(io::Error),
+    Frame(FrameError),
+    Serialization(JavaSerError),
+    InvalidStreamHeader,
+    MessageTooLarge { limit: usize, actual: usize },
+    Closed,
+}
+
+impl std::fmt::Display for ConnectionError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Io(error) => write!(formatter, "remoting socket I/O: {error}"),
+            Self::Frame(error) => write!(formatter, "invalid remoting record: {error:?}"),
+            Self::Serialization(error) => {
+                write!(formatter, "remoting serialization: {error:?}")
+            }
+            Self::InvalidStreamHeader => {
+                formatter.write_str("peer sent an invalid Java serialization stream header")
+            }
+            Self::MessageTooLarge { limit, actual } => {
+                write!(formatter, "remoting message exceeds {limit} bytes ({actual})")
+            }
+            Self::Closed => formatter.write_str("remoting connection is closed"),
+        }
+    }
+}
+
+impl std::error::Error for ConnectionError {}
+
+impl From<io::Error> for ConnectionError {
+    fn from(error: io::Error) -> Self {
+        if matches!(
+            error.kind(),
+            io::ErrorKind::UnexpectedEof
+                | io::ErrorKind::ConnectionReset
+                | io::ErrorKind::ConnectionAborted
+                | io::ErrorKind::BrokenPipe
+        ) {
+            Self::Closed
+        } else {
+            Self::Io(error)
+        }
+    }
+}
+
+impl From<FrameError> for ConnectionError {
+    fn from(error: FrameError) -> Self {
+        Self::Frame(error)
+    }
+}
+
+impl From<JavaSerError> for ConnectionError {
+    fn from(error: JavaSerError) -> Self {
+        Self::Serialization(error)
+    }
+}
+
+/// One authenticated or unauthenticated JBoss socket. Exactly one task should
+/// own a connection at a time; serialize requests through its mutable API.
+pub struct RemotingConnection {
+    stream: TcpStream,
+    input: BytesMut,
+    limits: DecodeLimits,
+    max_buffered_bytes: usize,
+}
+
+impl RemotingConnection {
+    /// Dial a primary or secondary JBoss Remoting socket.
+    pub fn connect(
+        address: SocketAddr,
+        connect_timeout: Duration,
+        io_timeout: Duration,
+        limits: DecodeLimits,
+    ) -> Result<Self, ConnectionError> {
+        let stream = TcpStream::connect_timeout(&address, connect_timeout)?;
+        Self::handshake(stream, io_timeout, limits)
+    }
+
+    /// Wrap a connected socket and exchange the Java ObjectStream headers.
+    /// Both peers write their header before reading the other side's header.
+    pub fn handshake(
+        mut stream: TcpStream,
+        io_timeout: Duration,
+        limits: DecodeLimits,
+    ) -> Result<Self, ConnectionError> {
+        stream.set_nodelay(true)?;
+        stream.set_read_timeout(Some(io_timeout))?;
+        stream.set_write_timeout(Some(io_timeout))?;
+
+        stream.write_all(&STREAM_HEADER)?;
+        stream.flush()?;
+
+        let mut remote_header = [0u8; 4];
+        stream.read_exact(&mut remote_header)?;
+        if remote_header != STREAM_HEADER {
+            return Err(ConnectionError::InvalidStreamHeader);
+        }
+
+        let max_buffered_bytes = limits
+            .max_message_bytes
+            .checked_add(READ_CHUNK_SIZE)
+            .unwrap_or(usize::MAX);
+
+        Ok(Self {
+            stream,
+            input: BytesMut::with_capacity(READ_CHUNK_SIZE),
+            limits,
+            max_buffered_bytes,
+        })
+    }
+
+    pub fn peer_addr(&self) -> Option<SocketAddr> {
+        self.stream.peer_addr().ok()
+    }
+
+    pub fn local_addr(&self) -> Option<SocketAddr> {
+        self.stream.local_addr().ok()
+    }
+
+    pub fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        self.stream.set_read_timeout(timeout)
+    }
+
+    pub fn set_write_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        self.stream.set_write_timeout(timeout)
+    }
+
+    /// Send one serialized Java stream containing a single JBoss message.
+    ///
+    /// The four-byte ObjectOutputStream header is removed because it was already
+    /// exchanged during the socket handshake. The encoded message still carries
+    /// its required Remoting version block and TC_RESET.
+    pub fn send_serialized_stream(&mut self, serialized: &[u8]) -> Result<(), ConnectionError> {
+        if serialized.len() < STREAM_HEADER.len()
+            || serialized[..STREAM_HEADER.len()] != STREAM_HEADER
+        {
+            return Err(ConnectionError::InvalidStreamHeader);
+        }
+
+        let body = &serialized[STREAM_HEADER.len()..];
+        if body.len() > self.limits.max_message_bytes {
+            return Err(ConnectionError::MessageTooLarge {
+                limit: self.limits.max_message_bytes,
+                actual: body.len(),
+            });
+        }
+
+        self.stream.write_all(body)?;
+        self.stream.flush()?;
+        Ok(())
+    }
+
+    /// Encode and send a graph/stream-item message. This is the normal path for
+    /// protocol request builders; the socket writer is the sole stream owner.
+    pub fn send_message(
+        &mut self,
+        graph: &ObjectGraph,
+        items: &[StreamItem],
+    ) -> Result<(), ConnectionError> {
+        let serialized = encode_stream(graph, items, self.limits)?;
+        self.send_serialized_stream(&serialized)
+    }
+
+    /// Read exactly one record from the persistent stream. Partial frames cause
+    /// another bounded socket read; any bytes after this record remain buffered.
+    pub fn receive_record(&mut self) -> Result<RemotingRecord, ConnectionError> {
+        loop {
+            if !self.input.is_empty() {
+                match decode_next_remoting_record(&self.input, self.limits) {
+                    Ok(record) => {
+                        let consumed = match &record {
+                            RemotingRecord::Closing { bytes_consumed } => *bytes_consumed,
+                            RemotingRecord::Message { decoded, .. } => decoded.bytes_consumed,
+                        };
+                        self.input.advance(consumed);
+                        return Ok(record);
+                    }
+                    Err(FrameError::Serialization(JavaSerError::UnexpectedEof)) => {}
+                    Err(error) => return Err(ConnectionError::Frame(error)),
+                }
+            }
+
+            let mut chunk = [0u8; READ_CHUNK_SIZE];
+            let read = self.stream.read(&mut chunk)?;
+            if read == 0 {
+                return Err(ConnectionError::Closed);
+            }
+
+            let new_len = self.input.len().saturating_add(read);
+            if new_len > self.max_buffered_bytes {
+                return Err(ConnectionError::MessageTooLarge {
+                    limit: self.max_buffered_bytes,
+                    actual: new_len,
+                });
+            }
+            self.input.extend_from_slice(&chunk[..read]);
+        }
+    }
+
+    /// Write JBoss's pooled-connection closing marker before shutting down.
+    pub fn send_closing(&mut self) -> Result<(), ConnectionError> {
+        self.stream.write_all(&closing_block())?;
+        self.stream.flush()?;
+        Ok(())
+    }
+
+    pub fn shutdown(&self) {
+        let _ = self.stream.shutdown(Shutdown::Both);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+    use std::thread;
+    use xmage_java_ser::{GraphBuilder, JavaString, NodeId, ValueNode};
+
+    fn limits() -> DecodeLimits {
+        DecodeLimits::default()
+    }
+
+    fn message(text: &str) -> (ObjectGraph, Vec<StreamItem>) {
+        let mut builder = GraphBuilder::new();
+        let id = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                id,
+                ValueNode::String(JavaString::from(text)),
+            )
+            .unwrap();
+        let graph = builder.finish().unwrap();
+        (graph, vec![
+            StreamItem::BlockData(vec![22]),
+            StreamItem::Reset,
+            StreamItem::Object(NodeId(0)),
+        ])
+    }
+
+    fn pair() -> (TcpStream, TcpStream) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let client = TcpStream::connect(address).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        (client, server)
+    }
+
+    #[test]
+    fn exchanges_java_stream_headers_before_remoting_records() {
+        let (client, mut server) = pair();
+        let server_thread = thread::spawn(move || {
+            let mut peer_header = [0u8; 4];
+            server.read_exact(&mut peer_header).unwrap();
+            assert_eq!(peer_header, STREAM_HEADER);
+            server.write_all(&STREAM_HEADER).unwrap();
+            server.flush().unwrap();
+        });
+
+        let connection =
+            RemotingConnection::handshake(client, Duration::from_secs(2), limits()).unwrap();
+        assert!(connection.peer_addr().is_some());
+        server_thread.join().unwrap();
+    }
+
+    #[test]
+    fn sends_and_receives_records_over_one_persistent_socket() {
+        let (client, mut server) = pair();
+        let (out_graph, out_items) = message("request");
+        let (in_graph, in_items) = message("response");
+        let response = encode_stream(&in_graph, &in_items, limits()).unwrap();
+        let response_body = response[STREAM_HEADER.len()..].to_vec();
+
+        let server_thread = thread::spawn(move || {
+            let mut client_header = [0u8; 4];
+            server.read_exact(&mut client_header).unwrap();
+            assert_eq!(client_header, STREAM_HEADER);
+            server.write_all(&STREAM_HEADER).unwrap();
+            server.flush().unwrap();
+
+            let mut request_header = [0u8; 3];
+            server.read_exact(&mut request_header).unwrap();
+            assert_eq!(request_header, [0x77, 0x01, 22]);
+
+            // The reset and string are read as the same serialized object stream.
+            let request_record = decode_next_remoting_record(
+                &[request_header.as_slice(), &[0x79, 0x74, 0x00, 0x07, b'r', b'e', b'q', b'u', b'e', b's', b't']].concat(),
+                limits(),
+            )
+            .unwrap();
+            assert!(matches!(request_record, RemotingRecord::Message { .. }));
+
+            server.write_all(&response_body).unwrap();
+            server.flush().unwrap();
+        });
+
+        let mut connection =
+            RemotingConnection::handshake(client, Duration::from_secs(2), limits()).unwrap();
+        connection.send_message(&out_graph, &out_items).unwrap();
+
+        let RemotingRecord::Message {
+            version,
+            payload,
+            decoded,
+        } = connection.receive_record().unwrap()
+        else {
+            panic!("expected response record");
+        };
+        assert_eq!(version, 22);
+        assert_eq!(decoded.graph.roots(), &[payload]);
+        assert!(matches!(
+            decoded.graph.node(payload),
+            Some(ValueNode::String(value)) if value.try_to_string().as_deref() == Some("response")
+        ));
+
+        server_thread.join().unwrap();
+    }
+
+    #[test]
+    fn retains_coalesced_next_record_bytes() {
+        let first = encode_stream(&message("a").0, &message("a").1, limits()).unwrap();
+        let second = encode_stream(&message("b").0, &message("b").1, limits()).unwrap();
+        let mut combined = first[STREAM_HEADER.len()..].to_vec();
+        combined.extend_from_slice(&second[STREAM_HEADER.len()..]);
+
+        let first_record = decode_next_remoting_record(&combined, limits()).unwrap();
+        let consumed = match first_record {
+            RemotingRecord::Message { decoded, .. } => decoded.bytes_consumed,
+            RemotingRecord::Closing { .. } => panic!("not closing"),
+        };
+        let rest = &combined[consumed..];
+        let second_record = decode_next_remoting_record(rest, limits()).unwrap();
+        assert!(matches!(second_record, RemotingRecord::Message { .. }));
+    }
+
+    #[test]
+    fn rejects_invalid_peer_stream_header() {
+        let (client, mut server) = pair();
+        let server_thread = thread::spawn(move || {
+            let mut peer_header = [0u8; 4];
+            server.read_exact(&mut peer_header).unwrap();
+            server.write_all(&[0, 0, 0, 0]).unwrap();
+        });
+
+        let result = RemotingConnection::handshake(client, Duration::from_secs(2), limits());
+        assert!(matches!(result, Err(ConnectionError::InvalidStreamHeader)));
+        server_thread.join().unwrap();
+    }
+
+    #[test]
+    fn sends_connection_closing_marker() {
+        let (client, mut server) = pair();
+        let server_thread = thread::spawn(move || {
+            let mut peer_header = [0u8; 4];
+            server.read_exact(&mut peer_header).unwrap();
+            server.write_all(&STREAM_HEADER).unwrap();
+            let mut marker = [0u8; 4];
+            server.read_exact(&mut marker).unwrap();
+            assert_eq!(marker, [0x77, 0x02, REMOTING_CLOSING, REMOTING_CLOSING]);
+        });
+
+        let mut connection =
+            RemotingConnection::handshake(client, Duration::from_secs(2), limits()).unwrap();
+        connection.send_closing().unwrap();
+        connection.shutdown();
+        server_thread.join().unwrap();
+    }
+}
