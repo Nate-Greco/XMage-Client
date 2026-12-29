@@ -413,6 +413,28 @@ impl MageServerRpcSession {
         self.exchange(message, Some(lease.lease_session_id()))
     }
 
+    /// Orderly server-side lease shutdown. Remove the callback listener first,
+    /// close the caller-owned Bisocket sockets, then call this method to detach
+    /// the callback ClientHolder and finally release the invoker lease.
+    pub fn disconnect_callback_lease(
+        &mut self,
+        lease: &CallbackLease,
+    ) -> Result<(RpcResponse, RpcResponse), RpcError> {
+        let detach = InvocationBuilder::new().build_callback_holder_disconnect_request(
+            lease.lease_session_id(),
+            lease.callback_session_id(),
+            lease.lease_period_ms(),
+            lease.callback_config(),
+        )?;
+        let holder_response = self.exchange(detach, Some(lease.lease_session_id()))?;
+
+        let disconnect = InvocationBuilder::new()
+            .build_lease_disconnect_request(lease.lease_session_id())?;
+        let lease_response = self.exchange(disconnect, Some(lease.lease_session_id()))?;
+
+        Ok((holder_response, lease_response))
+    }
+
     /// Register the client callback listener after the caller has already
     /// connected the raw action-2 Bisocket control socket using this listener ID.
     ///
@@ -678,6 +700,87 @@ mod tests {
             .unwrap();
 
         assert!(!response.is_exception());
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn disconnects_callback_holder_before_releasing_invoker_lease() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut connection =
+                RemotingConnection::handshake(stream, Duration::from_secs(2), limits()).unwrap();
+
+            for expected_index in 0..2 {
+                let request = connection.receive_record().unwrap();
+                let RemotingRecord::Message {
+                    payload, decoded, ..
+                } = request
+                else {
+                    panic!("expected lease disconnect InvocationRequest");
+                };
+                let request =
+                    xmage_jboss_remoting::decode_invocation_request(&decoded.graph, payload)
+                        .unwrap();
+                assert_eq!(request.session_id.as_deref(), Some("lease-session"));
+                assert!(request.return_payload.is_none());
+                assert!(matches!(
+                    decoded.graph.node(request.argument.unwrap()),
+                    Some(ValueNode::String(value))
+                        if value.try_to_string().as_deref() == Some("$DISCONNECT$")
+                ));
+                let Some(ValueNode::Object { class_data }) =
+                    decoded.graph.node(request.request_payload.unwrap())
+                else {
+                    panic!("disconnect requestPayload should be a HashMap");
+                };
+                let custom_data = &class_data.last().unwrap().custom_data;
+                if expected_index == 0 {
+                    assert_eq!(custom_data.len(), 5);
+                    let holder_nodes: Vec<_> = custom_data
+                        .iter()
+                        .filter_map(|item| match item {
+                            CustomData::Value(node) => Some(*node),
+                            _ => None,
+                        })
+                        .collect();
+                    assert!(holder_nodes.iter().any(|node| matches!(
+                        decoded.graph.node(*node),
+                        Some(ValueNode::Object { class_data })
+                            if decoded.graph.class(class_data.last().unwrap().class)
+                                .is_some_and(|class| class.name == "org.jboss.remoting.ClientHolder")
+                    )));
+                } else {
+                    assert_eq!(custom_data.len(), 3);
+                }
+
+                let response = InvocationBuilder::new()
+                    .build_response(Some("lease-session"), false, None, None)
+                    .unwrap();
+                response.send(&mut connection).unwrap();
+            }
+        });
+
+        let connection = RemotingConnection::connect(
+            address,
+            Duration::from_secs(2),
+            Duration::from_secs(2),
+            limits(),
+        )
+        .unwrap();
+        let mut session = MageServerRpcSession::new(connection, "transport-session");
+        let lease = CallbackLease::new(
+            "lease-session",
+            "lease-pinger",
+            "callback-session",
+            5_000,
+        );
+        let (holder, disconnected) = session.disconnect_callback_lease(&lease).unwrap();
+        assert!(!holder.is_exception());
+        assert!(!disconnected.is_exception());
+
         server.join().unwrap();
     }
 
