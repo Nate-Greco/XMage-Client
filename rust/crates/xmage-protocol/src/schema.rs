@@ -430,6 +430,39 @@ mod tests {
     }
 
     #[test]
+    fn validates_the_checked_in_pinned_xmage_schema() {
+        let schema = WireSchema::parse(include_bytes!(
+            "../../../../schema/xmage-wire-1.4.64-V1.json"
+        ))
+        .expect("checked-in XMage wire schema should validate");
+
+        assert_eq!(schema.mage_version.as_deref(), Some(EXPECTED_MAGE_VERSION));
+        assert_eq!(schema.class_count, 161);
+        assert_eq!(schema.mage_server.len(), 70);
+        assert_eq!(schema.callback_methods.len(), 43);
+        assert!(schema.is_complete());
+    }
+
+    #[test]
+    fn checked_in_static_descriptors_match_the_pinned_xmage_release() {
+        assert_eq!(crate::generated::XMAGE_VERSION, EXPECTED_MAGE_VERSION);
+        assert_eq!(crate::generated::SCHEMA_VERSION, EXPECTED_SCHEMA_VERSION);
+        assert_eq!(crate::generated::JAVA_CLASS_COUNT, 161);
+        assert_eq!(crate::generated::MAGE_SERVER_METHOD_COUNT, 70);
+        assert_eq!(crate::generated::CALLBACK_METHOD_COUNT, CALLBACK_METHOD_COUNT);
+
+        assert!(crate::generated::JAVA_CLASSES.iter().any(|class| {
+            class.name == "mage.interfaces.callback.ClientCallback"
+        }));
+        assert!(crate::generated::JAVA_CLASSES.iter().any(|class| {
+            class.name == "mage.view.GameView"
+        }));
+        assert!(crate::generated::MAGE_SERVER_METHODS.iter().any(|method| {
+            method.name == "connectUser"
+        }));
+    }
+
+    #[test]
     fn validates_the_real_pinned_schema_when_ci_supplies_it() {
         let Ok(path) = std::env::var("XMAGE_SCHEMA_PATH") else {
             return;
