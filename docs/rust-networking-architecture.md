@@ -5,11 +5,13 @@ pinned schema extraction/validation/codegen, persistent TCP and Bisocket
 control/callback primitives, schema-driven JBoss invocation envelopes, an
 established-session MageServer RPC client, callback-first stock user startup,
 coordinated action-2/addListener/action-4 callback bootstrap and recovery with
-listener re-registration, primary RPC reconnection with a fresh callback-first
+listener re-registration, primary RPC reconnection with fresh callback-first
 user login, bounded ordered callback dispatch, negotiated JBoss ClientHolder
-renewal and monotonic lease schedule policy are implemented. Admin login,
-application timer execution, typed game/prompt models, Swift FFI and live-server
-interoperability remain planned.
+renewal and monotonic lease schedule policy are implemented and CI-tested.
+This is not yet a release-ready playable client: the application runtime,
+typed game/prompt/lobby models, Swift FFI integration and live-server
+interoperability remain outstanding. Track release acceptance in
+docs/rust-network-core-release-checklist.md.
 
 ## Runtime shape
 
