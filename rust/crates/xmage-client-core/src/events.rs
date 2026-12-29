@@ -1137,16 +1137,6 @@ fn enum_field(
     }
 }
 
-fn enum_field(
-    graph: &ObjectGraph,
-    node: NodeId,
-    expected_class: &str,
-    field_name: &str,
-) -> Option<String> {
-    let node = reference_field(graph, node, expected_class, field_name)?;
-    enum_node(graph, node)
-}
-
 fn int_field(
     graph: &ObjectGraph,
     node: NodeId,
