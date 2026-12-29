@@ -1058,18 +1058,63 @@ impl MageServerRpcSession {
             callback_port,
             &callback_session_id,
         ) {
-            Ok((add_listener_response, stream_open_response)) => Ok((
-                transport,
-                CallbackTransportRegistration {
-                    add_listener_response,
-                    stream_open_response,
-                },
-            )),
+            Ok((add_listener_response, stream_open_response)) => {
+                transport.set_listener_registered(true);
+                Ok((
+                    transport,
+                    CallbackTransportRegistration {
+                        add_listener_response,
+                        stream_open_response,
+                    },
+                ))
+            },
             Err(error) => {
                 transport.shutdown();
                 Err(error)
             }
         }
+    }
+
+    /// Recover an established callback transport after its action-2 control
+    /// socket is no longer usable. The server listener is removed over the
+    /// independent primary RPC connection, the action-2 socket is reconnected,
+    /// and addListener plus CALLBACK stream-open are repeated.
+    ///
+    /// The transport keeps its bounded dispatcher and expected message ID, so
+    /// callbacks already queued before the outage are not discarded. If the
+    /// removeListener step succeeds but a later step fails, the registration
+    /// flag is retained as false and this method can be retried safely.
+    pub fn recover_callback_transport(
+        &mut self,
+        transport: &mut CallbackTransport,
+    ) -> Result<CallbackTransportRegistration, RpcError> {
+        if transport.listener_registered() {
+            let response = self.remove_callback_listener(
+                transport.listener_id(),
+                transport.callback_session_id(),
+            )?;
+            if response.is_exception() {
+                return Err(RpcError::ServerException {
+                    operation: "removeListener before callback recovery",
+                    response: Box::new(response),
+                });
+            }
+            transport.set_listener_registered(false);
+        }
+
+        transport.reconnect_control()?;
+
+        let registration = self.register_callback_listener(
+            transport.listener_id(),
+            transport.callback_host(),
+            transport.callback_port(),
+            transport.callback_session_id(),
+        )?;
+        transport.set_listener_registered(true);
+        Ok(CallbackTransportRegistration {
+            add_listener_response: registration.0,
+            stream_open_response: registration.1,
+        })
     }
 
     /// Remove a registered callback listener before closing its control and
