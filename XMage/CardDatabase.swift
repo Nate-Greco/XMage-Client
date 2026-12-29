@@ -608,6 +608,7 @@ enum CardDatabaseLoader {
             id: raw.name,
             name: raw.name,
             manaCost: formattedMana,
+            manaValue: raw.manaValue,
             typeLine: typeLine,
             rulesText: rulesText,
             statsLine: statsLine,
