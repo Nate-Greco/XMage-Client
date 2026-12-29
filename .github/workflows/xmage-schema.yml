@@ -48,6 +48,7 @@ jobs:
           print("export XMAGE_ASSET_SHA256=" + shlex.quote(distribution["sha256"]))
           PY
           )"
+          echo "XMAGE_RELEASE=$XMAGE_RELEASE" >> "$GITHUB_ENV"
           curl --fail --location --retry 3 --silent --show-error \
             "$XMAGE_ASSET_URL" -o "$RUNNER_TEMP/xmage-release.zip"
           echo "$XMAGE_ASSET_SHA256  $RUNNER_TEMP/xmage-release.zip" | sha256sum --check
