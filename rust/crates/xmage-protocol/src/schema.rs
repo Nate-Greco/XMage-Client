@@ -449,17 +449,26 @@ mod tests {
         assert_eq!(crate::generated::SCHEMA_VERSION, EXPECTED_SCHEMA_VERSION);
         assert_eq!(crate::generated::JAVA_CLASS_COUNT, 161);
         assert_eq!(crate::generated::MAGE_SERVER_METHOD_COUNT, 70);
-        assert_eq!(crate::generated::CALLBACK_METHOD_COUNT, CALLBACK_METHOD_COUNT);
+        assert_eq!(
+            crate::generated::CALLBACK_METHOD_COUNT,
+            crate::CALLBACK_METHOD_COUNT
+        );
 
-        assert!(crate::generated::JAVA_CLASSES.iter().any(|class| {
-            class.name == "mage.interfaces.callback.ClientCallback"
-        }));
-        assert!(crate::generated::JAVA_CLASSES.iter().any(|class| {
-            class.name == "mage.view.GameView"
-        }));
-        assert!(crate::generated::MAGE_SERVER_METHODS.iter().any(|method| {
-            method.name == "connectUser"
-        }));
+        assert!(
+            crate::generated::JAVA_CLASSES
+                .iter()
+                .any(|class| { class.name == "mage.interfaces.callback.ClientCallback" })
+        );
+        assert!(
+            crate::generated::JAVA_CLASSES
+                .iter()
+                .any(|class| { class.name == "mage.view.GameView" })
+        );
+        assert!(
+            crate::generated::MAGE_SERVER_METHODS
+                .iter()
+                .any(|method| { method.name == "connectUser" })
+        );
     }
 
     #[test]
