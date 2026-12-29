@@ -336,19 +336,20 @@ fn request_payload_flag(
         {
             continue;
         }
-        let values: Vec<Option<NodeId>> = data
-            .custom_data
-            .iter()
-            .filter_map(|item| match item {
-                CustomData::Value(node) => Some(Some(*node)),
-                CustomData::Null => Some(None),
-                CustomData::Block(_) => None,
-            })
-            .collect();
+        // HashMap custom data is a flat key/value sequence. Walk it in
+        // pairs directly rather than allocating a temporary Vec per callback.
+        let mut values = data.custom_data.iter().filter_map(|item| match item {
+            CustomData::Value(node) => Some(Some(*node)),
+            CustomData::Null => Some(None),
+            CustomData::Block(_) => None,
+        });
 
-        for pair in values.chunks_exact(2) {
-            if string_reference(graph, pair[0])?.as_deref() == Some(name) {
-                return string_reference(graph, pair[1]);
+        while let Some(key) = values.next() {
+            let Some(value) = values.next() else {
+                break;
+            };
+            if string_reference(graph, key)?.as_deref() == Some(name) {
+                return string_reference(graph, value);
             }
         }
         return Ok(None);
