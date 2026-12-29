@@ -240,7 +240,8 @@ private enum ScryfallPrintingVerifier {
             } else {
               guard let found = await findPrinting(
                 cardName: selectedCard.card.name,
-                preferredSet: reference.setCode
+                preferredSet: reference.setCode,
+                preferredCollectorNumber: reference.cardNumber
               ) else {
                 continue
               }
@@ -312,25 +313,23 @@ private enum ScryfallPrintingVerifier {
 
   private static func findPrinting(
     cardName: String,
-    preferredSet: String
+    preferredSet: String,
+    preferredCollectorNumber: String
   ) async -> PrintingRecord? {
-
-    if let inSet = try? await search(
+    guard let inSet = try? await search(
       cardName: cardName,
       setCode: preferredSet
-    ),
-       let match = inSet.first(where: { namesMatch($0.name, cardName) }) {
-      return match
+    ) else {
+      return nil
     }
 
-    if let anywhere = try? await search(
-      cardName: cardName,
-      setCode: nil
-    ) {
-      return anywhere.first(where: { namesMatch($0.name, cardName) })
+    // A name match is insufficient. Only accept the exact set and collector
+    // number requested by the deck, otherwise show a placeholder.
+    return inSet.first {
+      namesMatch($0.name, cardName)
+        && $0.set.caseInsensitiveCompare(preferredSet) == .orderedSame
+        && $0.collectorNumber.caseInsensitiveCompare(preferredCollectorNumber) == .orderedSame
     }
-
-    return nil
   }
 
   private static func search(
@@ -1254,156 +1253,52 @@ private struct BalancedStackColumnsLayout: Layout {
   }
 }
 
-// MARK: - Local Card Artwork
+// MARK: - Managed Card Artwork
 
-enum CardArtworkResolver {
+private enum AppCardImageStorage {
+  static let shared: CardImageStorage? = {
+    guard let applicationSupport = FileManager.default.urls(
+      for: .applicationSupportDirectory,
+      in: .userDomainMask
+    ).first else {
+      return nil
+    }
 
-  private static let imageCache: NSCache<NSURL, NSImage> = {
-    let cache = NSCache<NSURL, NSImage>()
-    cache.countLimit = 0
-    cache.totalCostLimit = 0
-    return cache
+    let rootURL = applicationSupport
+      .appendingPathComponent("XMage", isDirectory: true)
+      .appendingPathComponent("CardImages", isDirectory: true)
+    guard let processor = try? ImageIODownsampler(rootURL: rootURL) else {
+      return nil
+    }
+    return try? CardImageStorage(rootURL: rootURL, processor: processor)
   }()
 
-  private static let resolvedURLCache: NSCache<NSString, NSURL> = {
-    let cache = NSCache<NSString, NSURL>()
-    cache.countLimit = 0
-    cache.totalCostLimit = 0
-    return cache
-  }()
+  private static let decodedImages = AppleDecodedImageCache(
+    totalCostLimit: 192 * 1_024 * 1_024
+  )
 
-  private static func normalizedName(_ value: String) -> String {
-    value
-      .decomposedStringWithCanonicalMapping
-      .folding(
-        options: [.diacriticInsensitive, .caseInsensitive],
-        locale: .current
-      )
-      .split(whereSeparator: \.isWhitespace)
-      .joined(separator: " ")
-  }
-
-  private static func normalizedCollectorNumber(_ value: String) -> String {
-    let value = value
-      .decomposedStringWithCanonicalMapping
-      .folding(
-        options: [.diacriticInsensitive, .caseInsensitive],
-        locale: .current
-      )
-      .filter { $0.isLetter || $0.isNumber }
-
-    let digits = value.prefix { $0.isNumber }
-    let suffix = value.dropFirst(digits.count)
-    let trimmedDigits = String(digits.drop(while: { $0 == "0" }))
-    return (trimmedDigits.isEmpty && !digits.isEmpty ? "0" : trimmedDigits)
-      + String(suffix)
-  }
-
-  // Match a printing by its exact card name, set directory, and collector
-  // number. Punctuation is preserved in card names to avoid collisions such
-  // as "A-B" and "AB". Ambiguous matches intentionally return no image.
-  static func imageURL(
-    cardName: String,
-    setCode: String,
-    cardNumber: String
-  ) -> URL? {
-    guard let resourceURL = Bundle.main.resourceURL else {
-      return nil
-    }
-
-    let setDirectory = resourceURL
-      .appendingPathComponent("Card_Images", isDirectory: true)
-      .appendingPathComponent("images", isDirectory: true)
-      .appendingPathComponent(setCode, isDirectory: true)
-
-    let targetName = normalizedName(cardName)
-    let targetNumber = normalizedCollectorNumber(cardNumber)
-    let cacheKey = "\(setCode.lowercased())|\(targetName)|\(targetNumber)" as NSString
-    if let cachedURL = resolvedURLCache.object(forKey: cacheKey) {
-      return cachedURL as URL
-    }
-
-    guard let files = try? FileManager.default.contentsOfDirectory(
-      at: setDirectory,
-      includingPropertiesForKeys: nil,
-      options: [.skipsHiddenFiles]
-    ) else {
-      return nil
-    }
-
-    let artworkFiles = files.filter {
-      $0.lastPathComponent.lowercased().hasSuffix(".full.jpg")
-    }
-
-    let numberedMatches = artworkFiles.filter { url in
-      let stem = String(url.lastPathComponent.dropLast(".full.jpg".count))
-
-      guard let separator = stem.lastIndex(of: ".") else {
-        return false
-      }
-
-      let namePart = String(stem[..<separator])
-      let numberPart = String(stem[stem.index(after: separator)...])
-
-      return normalizedName(namePart) == targetName
-        && normalizedCollectorNumber(numberPart) == targetNumber
-    }
-
-    if numberedMatches.count == 1, let exact = numberedMatches.first {
-      resolvedURLCache.setObject(exact as NSURL, forKey: cacheKey)
-      return exact
-    }
-
-    // More than one exact candidate means the local image pack is ambiguous.
-    // Do not silently choose the first one and risk displaying another card.
-    guard numberedMatches.isEmpty else {
-      return nil
-    }
-
-    // Some image packs contain a single unnumbered file per card.
-    let unnumberedMatches = artworkFiles.filter { url in
-      let stem = String(url.lastPathComponent.dropLast(".full.jpg".count))
-      return normalizedName(stem) == targetName
-    }
-
-    if unnumberedMatches.count == 1, let unnumbered = unnumberedMatches.first {
-      resolvedURLCache.setObject(unnumbered as NSURL, forKey: cacheKey)
-      return unnumbered
-    }
-
-    return nil
-  }
-
-  static func image(at url: URL) -> NSImage? {
-    let key = url as NSURL
-    if let cached = imageCache.object(forKey: key) {
-      return cached
-    }
-
-    guard let image = NSImage(contentsOf: url) else {
-      return nil
-    }
-
-    imageCache.setObject(image, forKey: key)
-    return image
-  }
-
-  static func downloadImage(at url: URL) async -> NSImage? {
-    let key = url as NSURL
-    if let cached = imageCache.object(forKey: key) {
-      return cached
-    }
+  static func image(
+    for printingID: PrintingID,
+    url: URL,
+    targetWidth: Int,
+    targetHeight: Int,
+    priority: ImagePriority
+  ) async -> NSImage? {
+    guard let shared else { return nil }
 
     do {
-      let (data, response) = try await URLSession.shared.data(from: url)
-      guard let httpResponse = response as? HTTPURLResponse,
-            (200..<300).contains(httpResponse.statusCode),
-            let image = NSImage(data: data) else {
-        return nil
-      }
-
-      imageCache.setObject(image, forKey: key)
-      return image
+      let stored = try await shared.image(
+        for: printingID,
+        imageURL: url,
+        targetWidth: targetWidth,
+        targetHeight: targetHeight,
+        priority: priority
+      )
+      let cgImage = try decodedImages.image(for: stored)
+      return NSImage(
+        cgImage: cgImage,
+        size: NSSize(width: cgImage.width, height: cgImage.height)
+      )
     } catch {
       return nil
     }
@@ -1416,27 +1311,40 @@ private struct ManaCostPart: Identifiable {
   let isSymbol: Bool
 }
 
-private enum ManaSymbolResolver {
+private struct ManaSymbolBadge: View {
+  let symbol: String
 
-  static func imageURL(for token: String) -> URL? {
+  private var baseSymbol: String {
+    String(symbol.uppercased().split(separator: "/").first ?? Substring(symbol.uppercased()))
+  }
 
-    guard let resources = Bundle.main.resourceURL else {
-      return nil
+  private var backgroundColor: Color {
+    switch baseSymbol {
+    case "W": return Color(red: 0.94, green: 0.91, blue: 0.76)
+    case "U": return Color(red: 0.30, green: 0.55, blue: 0.82)
+    case "B": return Color(red: 0.25, green: 0.23, blue: 0.28)
+    case "R": return Color(red: 0.80, green: 0.30, blue: 0.25)
+    case "G": return Color(red: 0.25, green: 0.55, blue: 0.36)
+    case "C": return Color(red: 0.67, green: 0.69, blue: 0.70)
+    default: return Color(red: 0.82, green: 0.82, blue: 0.80)
     }
+  }
 
-    let filename = token.uppercased()
-      .replacingOccurrences(of: "/", with: "") + ".png"
+  private var foregroundColor: Color {
+    baseSymbol == "B" || baseSymbol == "U" || baseSymbol == "R" || baseSymbol == "G"
+      ? .white
+      : .black
+  }
 
-    let url = resources
-      .appendingPathComponent("Card_Images", isDirectory: true)
-      .appendingPathComponent("images", isDirectory: true)
-      .appendingPathComponent("symbols", isDirectory: true)
-      .appendingPathComponent("png", isDirectory: true)
-      .appendingPathComponent(filename)
-
-    return FileManager.default.fileExists(atPath: url.path)
-      ? url
-      : nil
+  var body: some View {
+    Text(symbol.uppercased())
+      .font(.system(size: 8, weight: .bold, design: .rounded))
+      .minimumScaleFactor(0.55)
+      .lineLimit(1)
+      .foregroundStyle(foregroundColor)
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .background(backgroundColor, in: Circle())
+      .overlay(Circle().stroke(Color.black.opacity(0.24), lineWidth: 0.6))
   }
 }
 
@@ -1520,20 +1428,8 @@ struct ManaCostView: View {
       ForEach(parts) { part in
 
         if part.isSymbol {
-
-          if let url = ManaSymbolResolver.imageURL(for: part.value),
-             let image = NSImage(contentsOf: url) {
-
-            Image(nsImage: image)
-              .resizable()
-              .interpolation(.high)
-              .aspectRatio(contentMode: .fit)
-              .frame(width: symbolSize, height: symbolSize)
-
-          } else {
-            Text("{\(part.value)}")
-          }
-
+          ManaSymbolBadge(symbol: part.value)
+            .frame(width: symbolSize, height: symbolSize)
         } else {
           Text(part.value)
         }
@@ -1545,8 +1441,10 @@ struct ManaCostView: View {
 
 private struct RemoteCardArtwork: View {
   let url: URL
+  let printingID: PrintingID
   var width: CGFloat? = nil
   var height: CGFloat? = nil
+  var priority: ImagePriority = .browserVisible
 
   @State private var image: NSImage?
   @State private var didLoad = false
@@ -1570,11 +1468,18 @@ private struct RemoteCardArtwork: View {
       }
     }
     .frame(width: width, height: height)
-    .task(id: url) {
-      // Never leave the previous card visible while a new printing loads.
+    .task(id: "\(printingID.rawValue)|\(url.absoluteString)") {
       image = nil
       didLoad = false
-      let loadedImage = await CardArtworkResolver.downloadImage(at: url)
+      let targetWidth = max(1, Int(((width ?? 150) * 2).rounded()))
+      let targetHeight = max(1, Int(((height ?? 210) * 2).rounded()))
+      let loadedImage = await AppCardImageStorage.image(
+        for: printingID,
+        url: url,
+        targetWidth: targetWidth,
+        targetHeight: targetHeight,
+        priority: priority
+      )
       guard !Task.isCancelled else { return }
       image = loadedImage
       didLoad = true
@@ -1605,11 +1510,7 @@ struct CardArtworkHoverModifier: ViewModifier {
       return nil
     }
 
-    return CardArtworkResolver.imageURL(
-      cardName: card.name,
-      setCode: printing.setCode,
-      cardNumber: printing.cardNumber
-    )
+    return printing.scryfallImageURL
   }
 
   func body(content: Content) -> some View {
@@ -1641,27 +1542,39 @@ struct CardArtworkPreview: View {
   let imageURL: URL?
   let remoteImageURL: URL?
 
+  private var printingID: PrintingID? {
+    guard let setCode, let cardNumber else { return nil }
+    return CardImageIdentity.printingID(
+      cardName: card.name,
+      setCode: setCode,
+      collectorNumber: cardNumber
+    )
+  }
+
   var body: some View {
 
     VStack(spacing: 10) {
 
-      if let remoteImageURL {
-        RemoteCardArtwork(
-          url: remoteImageURL,
-          width: 260,
-          height: 365
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-
-      } else if let imageURL,
-                let image = CardArtworkResolver.image(at: imageURL) {
-
-        Image(nsImage: image)
-          .resizable()
-          .aspectRatio(contentMode: .fit)
-          .frame(width: 260, height: 365)
+      if let printingID {
+        if let remoteImageURL {
+          RemoteCardArtwork(
+            url: remoteImageURL,
+            printingID: printingID,
+            width: 260,
+            height: 365
+          )
           .clipShape(RoundedRectangle(cornerRadius: 10))
-
+        } else if let imageURL {
+          RemoteCardArtwork(
+            url: imageURL,
+            printingID: printingID,
+            width: 260,
+            height: 365
+          )
+          .clipShape(RoundedRectangle(cornerRadius: 10))
+        } else {
+          textCardPreview
+        }
       } else {
         textCardPreview
       }
@@ -2651,11 +2564,12 @@ struct CardSearchWindowView: View {
  }
  private func artworkCard(_ card: Card) -> some View {
   let printing = printings(card).first
-  let imageURL = printing.flatMap { selectedPrinting in
-   CardArtworkResolver.imageURL(
+  let imageURL = printing?.scryfallImageURL
+  let printingID = printing.map {
+   CardImageIdentity.printingID(
     cardName: card.name,
-    setCode: selectedPrinting.setCode,
-    cardNumber: selectedPrinting.cardNumber
+    setCode: $0.setCode,
+    collectorNumber: $0.cardNumber
    )
   }
 
@@ -2665,11 +2579,8 @@ struct CardSearchWindowView: View {
      add(card)
     } label: {
      Group {
-      if let imageURL, let image = CardArtworkResolver.image(at: imageURL) {
-       Image(nsImage: image)
-        .resizable()
-        .interpolation(.high)
-        .aspectRatio(contentMode: .fit)
+      if let imageURL, let printingID {
+       RemoteCardArtwork(url: imageURL, printingID: printingID)
         .frame(maxWidth: .infinity)
         .clipShape(RoundedRectangle(cornerRadius: 8))
       } else {
@@ -3468,24 +3379,35 @@ struct DeckBuilderView: View {
   }
 
   private func deckArtworkURL(for selectedCard: SelectedCard) -> URL? {
-    CardArtworkResolver.imageURL(
+    selectedCard.card.printings.first {
+      $0.setCode.caseInsensitiveCompare(selectedCard.selectedSet) == .orderedSame
+        && $0.cardNumber.caseInsensitiveCompare(selectedCard.selectedCardNumber) == .orderedSame
+    }?.scryfallImageURL
+  }
+
+  private func deckPrintingID(for selectedCard: SelectedCard) -> PrintingID {
+    CardImageIdentity.printingID(
       cardName: selectedCard.card.name,
       setCode: selectedCard.selectedSet,
-      cardNumber: selectedCard.selectedCardNumber
+      collectorNumber: selectedCard.selectedCardNumber
     )
   }
 
   private func deckArtwork(for selectedCard: SelectedCard) -> some View {
     Group {
       if let remoteURL = selectedCard.verifiedArtworkURL {
-        RemoteCardArtwork(url: remoteURL)
+        RemoteCardArtwork(
+          url: remoteURL,
+          printingID: deckPrintingID(for: selectedCard),
+          priority: .activeDeck
+        )
       } else if !selectedCard.requiresVerifiedArtwork,
-                let imageURL = deckArtworkURL(for: selectedCard),
-                let image = CardArtworkResolver.image(at: imageURL) {
-        Image(nsImage: image)
-          .resizable()
-          .interpolation(.high)
-          .aspectRatio(contentMode: .fit)
+                let imageURL = deckArtworkURL(for: selectedCard) {
+        RemoteCardArtwork(
+          url: imageURL,
+          printingID: deckPrintingID(for: selectedCard),
+          priority: .activeDeck
+        )
           .frame(maxWidth: .infinity)
       } else {
         ZStack(alignment: .topLeading) {

@@ -29,30 +29,6 @@
       "build-phases": [
         "compile-sources",
         "frameworks",
-        {
-          "kind": "script",
-          "name": "Run Script",
-          "log-environment-variables": true,
-          "shell": "/bin/sh",
-          "script": [
-            "# Type a script or drag a script file from your workspace to insert its path.",
-            "# Type a script or drag a script file from your workspace to insert its path.",
-            "SOURCE=\"${CARD_IMAGES_SOURCE:-$HOME/Desktop/Card_Images}\"",
-            "DESTINATION=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/Card_Images\"",
-            "",
-            "if [ ! -d \"$SOURCE\" ]; then",
-            "    echo \"warning: Card_Images not found at $SOURCE; skipping optional artwork copy.\"",
-            "    exit 0",
-            "fi",
-            "",
-            "mkdir -p \"$DESTINATION\"",
-            "ditto \"$SOURCE\" \"$DESTINATION\"",
-            "",
-            "echo \"Card images copied successfully.\"",
-            "",
-          ],
-        },
-
         "resources",
         {
           "kind": "script",
