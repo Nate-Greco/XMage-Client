@@ -4084,18 +4084,69 @@ struct DeckBuilderView: View {
     for selectedCard: SelectedCard,
     to printing: CardPrinting
   ) {
-
     guard let index = selectedCards.firstIndex(
       where: { $0.id == selectedCard.id }
     ) else {
       return
     }
 
+    // A verified image belongs to one exact printing. Never carry that URL
+    // across a set/collector-number change, even when the card name is equal.
     selectedCards[index].selectedSet = printing.setCode
     selectedCards[index].selectedCardNumber = printing.cardNumber
-
     selectedCards[index].fileReference =
       "\(printing.setCode):\(printing.cardNumber)"
+    selectedCards[index].verifiedArtworkURL = nil
+    selectedCards[index].requiresVerifiedArtwork = true
+
+    let requestedCard = selectedCards[index]
+    let requestedSet = printing.setCode
+    let requestedNumber = printing.cardNumber
+
+    // Re-resolve the exact selected printing. The identity guard below prevents
+    // a slower response for an earlier selection from replacing a newer one.
+    Task { @MainActor in
+      let verifications = await ScryfallPrintingVerifier.verifiedPrintings(
+        for: [requestedCard]
+      )
+      guard let verification = verifications[requestedCard.id],
+            let currentIndex = selectedCards.firstIndex(
+              where: { $0.id == requestedCard.id }
+            ) else {
+        return
+      }
+
+      guard selectedCards[currentIndex].selectedSet.caseInsensitiveCompare(requestedSet) == .orderedSame,
+            selectedCards[currentIndex].selectedCardNumber.caseInsensitiveCompare(requestedNumber) == .orderedSame else {
+        return
+      }
+
+      let correctedPrinting = verification.printing
+      selectedCards[currentIndex].verifiedArtworkURL = verification.imageURL
+
+      if verification.correctedReference {
+        var correctedCard = selectedCards[currentIndex].card
+        correctedCard.printings.removeAll {
+          $0.setCode.caseInsensitiveCompare(requestedSet) == .orderedSame
+            && $0.cardNumber.caseInsensitiveCompare(requestedNumber) == .orderedSame
+        }
+
+        if let existingIndex = correctedCard.printings.firstIndex(where: {
+          $0.setCode.caseInsensitiveCompare(correctedPrinting.setCode) == .orderedSame
+            && $0.cardNumber.caseInsensitiveCompare(correctedPrinting.cardNumber) == .orderedSame
+        }) {
+          correctedCard.printings[existingIndex] = correctedPrinting
+        } else {
+          correctedCard.printings.append(correctedPrinting)
+        }
+
+        selectedCards[currentIndex].card = correctedCard
+        selectedCards[currentIndex].selectedSet = correctedPrinting.setCode
+        selectedCards[currentIndex].selectedCardNumber = correctedPrinting.cardNumber
+        selectedCards[currentIndex].fileReference =
+          "\(correctedPrinting.setCode):\(correctedPrinting.cardNumber)"
+      }
+    }
   }
 
   // MARK: Format Panel
