@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bytes.workspace = true
 xmage-java-ser.workspace = true
 
 [lib]
