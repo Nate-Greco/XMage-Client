@@ -477,6 +477,53 @@ enum DeckLegalityChecker {
     cards: [SelectedCard],
     format: MTGFormatOption
   ) async throws -> DeckLegalityReport {
+    let legalityData: [String: [String: String]]
+
+    if format.scryfallKey != nil {
+      let names = Array(Set(cards.map { $0.card.name }))
+      legalityData = try await ScryfallLegalityService.shared.legalities(
+        for: names
+      )
+    } else {
+      legalityData = [:]
+    }
+
+    return makeReport(
+      cards: cards,
+      format: format,
+      legalityData: legalityData
+    )
+  }
+
+  // Fetch Scryfall legality data once, then build a report for every format.
+  // The format rows can therefore show their status without being selected.
+  static func checkAllFormats(
+    cards: [SelectedCard]
+  ) async throws -> [MTGFormatOption: DeckLegalityReport] {
+    let names = Array(Set(cards.map { $0.card.name }))
+    let legalityData = try await ScryfallLegalityService.shared.legalities(
+      for: names
+    )
+
+    return Dictionary(
+      uniqueKeysWithValues: MTGFormatOption.allCases.map { format in
+        (
+          format,
+          makeReport(
+            cards: cards,
+            format: format,
+            legalityData: legalityData
+          )
+        )
+      }
+    )
+  }
+
+  private static func makeReport(
+    cards: [SelectedCard],
+    format: MTGFormatOption,
+    legalityData: [String: [String: String]]
+  ) -> DeckLegalityReport {
 
     // Group printings by card name so different printings
     // contribute to the same copy count.
@@ -488,10 +535,6 @@ enum DeckLegalityChecker {
 
     let quantities = groupedCards.mapValues { entries in
       entries.reduce(0) { $0 + $1.quantity }
-    }
-
-    let names = groupedCards.values.compactMap {
-      $0.first?.card.name
     }
 
     let mainDeckTotal = cards
@@ -521,19 +564,15 @@ enum DeckLegalityChecker {
     // Formats without a Scryfall legality key cannot be checked.
 
     guard let formatKey = format.scryfallKey else {
-
       let unknownResults: [CardLegalityResult] =
         groupedCards.values.compactMap { entries in
-
           guard let first = entries.first else {
             return nil
           }
 
           return CardLegalityResult(
             name: first.card.name,
-            quantity: entries.reduce(0) {
-              $0 + $1.quantity
-            },
+            quantity: entries.reduce(0) { $0 + $1.quantity },
             status: .unknown,
             exceedsCopyLimit: false
           )
@@ -550,14 +589,9 @@ enum DeckLegalityChecker {
       )
     }
 
-    let legalityData = try await ScryfallLegalityService.shared.legalities(
-      for: names
-    )
-
     var cardResults: [CardLegalityResult] = []
 
     for (normalizedName, entries) in groupedCards {
-
       guard let first = entries.first else {
         continue
       }
@@ -570,13 +604,10 @@ enum DeckLegalityChecker {
       switch legality ?? "unknown" {
       case "legal":
         status = .legal
-
       case "restricted":
         status = .restricted
-
       case "not_legal", "banned":
         status = .illegal
-
       default:
         status = .unknown
       }
@@ -591,7 +622,6 @@ enum DeckLegalityChecker {
       if let rule = format.constructionRule,
          (status == .legal || status == .restricted),
          !isBasicLand {
-
         let copyLimit = status == .restricted
           ? 1
           : rule.maximumCopies
@@ -619,7 +649,6 @@ enum DeckLegalityChecker {
 
     if let rule = format.constructionRule,
        mainDeckTotal < rule.minimumCards {
-
       issues.append(
         "Main deck needs at least \(rule.minimumCards) cards. Currently: \(mainDeckTotal)."
       )
@@ -639,7 +668,6 @@ enum DeckLegalityChecker {
     )
   }
 }
-
 
 // MARK: - Local Card Artwork
 
@@ -1840,9 +1868,13 @@ struct DeckBuilderView: View {
 
   // MARK: Legality State
 
-  @State private var legalityReport: DeckLegalityReport?
+  @State private var legalityReportsByFormat: [MTGFormatOption: DeckLegalityReport] = [:]
   @State private var isCheckingLegality = false
   @State private var legalityError: String?
+
+  private var legalityReport: DeckLegalityReport? {
+    legalityReportsByFormat[model.selectedFormat]
+  }
 
   private let selectedCardTypeOrder = [
     "Lands",
@@ -1927,13 +1959,13 @@ struct DeckBuilderView: View {
       .sorted()
       .joined(separator: "|")
 
-    return "\(model.selectedFormat.rawValue):\(deck)"
+    return deck
   }
 
   private func refreshLegality() async {
 
     guard !selectedCards.isEmpty else {
-      legalityReport = nil
+      legalityReportsByFormat = [:]
       legalityError = nil
       isCheckingLegality = false
       return
@@ -1947,25 +1979,22 @@ struct DeckBuilderView: View {
     }
 
     do {
-
-      let report = try await DeckLegalityChecker.check(
-        cards: selectedCards,
-        format: model.selectedFormat
+      let reports = try await DeckLegalityChecker.checkAllFormats(
+        cards: selectedCards
       )
 
       guard !Task.isCancelled else {
         return
       }
 
-      legalityReport = report
+      legalityReportsByFormat = reports
 
     } catch {
-
       guard !Task.isCancelled else {
         return
       }
 
-      legalityReport = nil
+      legalityReportsByFormat = [:]
       legalityError = error.localizedDescription
     }
   }
@@ -2615,7 +2644,7 @@ struct DeckBuilderView: View {
         .font(.title2)
         .fontWeight(.semibold)
 
-      Text("Select a format to check compatibility.")
+      Text("Red: illegal cards • Yellow: deck rules • Green: legal • Gray: unverified")
         .font(.caption)
         .foregroundStyle(.secondary)
 
@@ -2645,33 +2674,76 @@ struct DeckBuilderView: View {
     .clipShape(RoundedRectangle(cornerRadius: 10))
   }
 
+  private func formatStatus(
+    for format: MTGFormatOption
+  ) -> (color: Color, symbol: String)? {
+
+    guard let report = legalityReportsByFormat[format] else {
+      return nil
+    }
+
+    if !report.illegalCards.isEmpty {
+      return (.red, "xmark.circle.fill")
+    }
+
+    if !report.copyLimitViolations.isEmpty
+        || !report.constructionIssues.isEmpty {
+      return (.yellow, "exclamationmark.triangle.fill")
+    }
+
+    if !report.formatSupportsCardLegality
+        || !report.constructionRulesImplemented
+        || !report.unknownCards.isEmpty {
+      return (.secondary, "questionmark.circle")
+    }
+
+    return (.green, "checkmark.circle.fill")
+  }
+
   private func formatRow(
     _ format: MTGFormatOption
   ) -> some View {
 
-    Button {
+    let isSelected = model.selectedFormat == format
+    let status = formatStatus(for: format)
+    let rowBackground = status.map {
+      $0.color.opacity(0.14)
+    } ?? (isSelected ? Color.accentColor.opacity(0.15) : Color.clear)
+    let rowBorder = isSelected
+      ? Color.accentColor
+      : (status.map { $0.color.opacity(0.35) } ?? Color.clear)
 
+    return Button {
       model.selectedFormat = format
-
     } label: {
-
       HStack {
-
         Text(format.title)
           .font(
             .system(
               size: 13,
-              weight: model.selectedFormat == format
-                ? .semibold
-                : .regular
+              weight: isSelected ? .semibold : .regular
             )
           )
           .foregroundStyle(.primary)
 
         Spacer()
 
-        if model.selectedFormat == format {
+        if let status {
+          Image(systemName: status.symbol)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(status.color)
+            .accessibilityLabel(
+              status.symbol == "xmark.circle.fill"
+                ? "Illegal cards"
+                : status.symbol == "exclamationmark.triangle.fill"
+                  ? "Deck construction issue"
+                  : status.symbol == "checkmark.circle.fill"
+                    ? "Legal"
+                    : "Unverified"
+            )
+        }
 
+        if isSelected {
           Image(systemName: "checkmark")
             .font(.caption.weight(.bold))
             .foregroundStyle(Color.accentColor)
@@ -2679,12 +2751,12 @@ struct DeckBuilderView: View {
       }
       .padding(.horizontal, 10)
       .padding(.vertical, 7)
-      .background(
-        model.selectedFormat == format
-          ? Color.accentColor.opacity(0.15)
-          : Color.clear
-      )
+      .background(rowBackground)
       .clipShape(RoundedRectangle(cornerRadius: 6))
+      .overlay(
+        RoundedRectangle(cornerRadius: 6)
+          .stroke(rowBorder, lineWidth: isSelected ? 1.2 : 0.6)
+      )
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
