@@ -7,8 +7,16 @@ commit = "3be7f624c3b3154d96cc4ba8433f24c8c4cf835e"
 published_at = "2026-12-27"
 
 [schema]
-status = "extractor-and-validator-ready"
-generated_from = "pending-pinned-server-jars"
+status = "generated-and-validated"
+generated_from = "mage-full_1.4.64-dev_2026-12-27_18-17.zip"
+schema_file = "../schema/xmage-wire-1.4.64-V1.json"
+rust_descriptors_file = "../schema/xmage-wire-1.4.64-V1.rs"
+schema_version = 1
+jdk_version = "21.0.13.1"
+serializable_classes = 161
+mage_server_methods = 70
+callback_methods = 43
+extraction_errors = 0
 
 [distribution]
 asset = "mage-full_1.4.64-dev_2026-12-27_18-17.zip"
