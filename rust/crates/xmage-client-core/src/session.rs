@@ -2825,12 +2825,25 @@ mod tests {
                         assert_eq!(invocation.method_name, expected);
                     }
                 } else {
-                    let invocation = xmage_jboss_remoting::decode_name_based_invocation(
-                        &decoded.graph,
-                        request.argument.unwrap(),
-                    )
-                    .unwrap();
-                    assert_eq!(invocation.method_name, expected);
+                    let argument = request.argument.unwrap();
+                    let invocation_name =
+                        match xmage_jboss_remoting::decode_name_based_invocation(
+                            &decoded.graph,
+                            argument,
+                        ) {
+                            Ok(invocation) => invocation.method_name,
+                            Err(_) => xmage_jboss_remoting::decode_internal_invocation(
+                                &decoded.graph,
+                                argument,
+                            )
+                            .unwrap()
+                            .method_name,
+                        };
+                    assert_eq!(
+                        invocation_name,
+                        expected,
+                        "unexpected remoting method while waiting for {expected}"
+                    );
                 }
 
                 if expected == "getServerState" {
