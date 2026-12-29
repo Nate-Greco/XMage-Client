@@ -160,6 +160,7 @@ enum CommanderDeckValidator {
     ) -> CommanderDeckValidationResult {
         var issues: [String] = []
         var constructionRulesVerified = true
+        var commanderIdentityVerified = true
 
         let mainDeck = cards.filter { !$0.isSideboard && $0.quantity > 0 }
         let sideboard = cards.filter { $0.isSideboard && $0.quantity > 0 }
@@ -272,8 +273,7 @@ enum CommanderDeckValidator {
                 && $0.contains("any basic land cards")
         }
         let hasUnsupportedCommanderRule = hasCommanderDeckRuleText
-            && !allowsAnyColorIdentity
-            && !allowsAnyBasicLandCards
+            && !(allowsAnyColorIdentity && allowsAnyBasicLandCards)
 
         if hasUnsupportedCommanderRule {
             constructionRulesVerified = false
@@ -291,6 +291,7 @@ enum CommanderDeckValidator {
             for commander in commanders {
                 guard let identity = commander.colorIdentity else {
                     constructionRulesVerified = false
+                    commanderIdentityVerified = false
                     issues.append(
                         "Colour identity could not be verified for commander \(commander.name)."
                     )
@@ -300,7 +301,7 @@ enum CommanderDeckValidator {
                 commanderIdentity.formUnion(normalizedIdentity(identity))
             }
 
-            if colorIdentityVerified {
+            if commanderIdentityVerified {
                 let commanderNames = Set(commanders.map {
                     $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
                 })
