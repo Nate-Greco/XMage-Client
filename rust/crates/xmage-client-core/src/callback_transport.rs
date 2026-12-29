@@ -116,6 +116,15 @@ impl From<CallbackPollError> for CallbackTransportError {
     }
 }
 
+/// Result from one nonblocking poll of both Bisocket channels.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct CallbackTransportPoll {
+    /// A server PING or callback-socket creation request, if one was ready.
+    pub control_command: Option<BisocketCommand>,
+    /// One newly decoded callback, if a complete record was ready and queued.
+    pub callback: Option<CallbackDispatchResult>,
+}
+
 /// An established callback transport. One task should own it and poll both
 /// control commands and callback records; no background reader is spawned.
 pub struct CallbackTransport {
@@ -232,9 +241,50 @@ impl CallbackTransport {
         Ok(command)
     }
 
-    /// Receive and enqueue one callback from the active callback socket.
-    /// The bounded dispatcher returns an over-capacity callback intact in its
-    /// error, allowing the caller to apply backpressure without dropping it.
+    /// Try to receive one control command. A newly requested action-4 socket
+    /// is opened and replaces the old callback socket before returning.
+    pub fn try_receive_control_command(
+        &mut self,
+    ) -> Result<Option<BisocketCommand>, CallbackTransportError> {
+        let command = self.control.try_receive_command()?;
+        if command == Some(BisocketCommand::CreateCallbackSocket) {
+            let replacement = self.control.open_callback_socket()?;
+            if let Some(previous) = self.callback_socket.replace(replacement) {
+                previous.shutdown();
+            }
+        }
+        Ok(command)
+    }
+
+    /// Try to receive one callback from the active callback socket.
+    pub fn try_receive_one(
+        &mut self,
+    ) -> Result<Option<CallbackDispatchResult>, CallbackTransportError> {
+        let Some(socket) = self.callback_socket.as_mut() else {
+            return Ok(None);
+        };
+        self.dispatcher
+            .try_receive_one(socket, self.decode_limits)
+            .map_err(CallbackTransportError::CallbackPoll)
+    }
+
+    /// Poll control and callback channels once without blocking for network
+    /// data. This lets a single session task service both sockets and its lease
+    /// deadline without a dedicated thread per channel.
+    ///
+    /// Opening a server-requested action-4 socket still performs its bounded
+    /// connect and Java-stream handshake using the configured timeouts.
+    pub fn poll_once(&mut self) -> Result<CallbackTransportPoll, CallbackTransportError> {
+        let control_command = self.try_receive_control_command()?;
+        let callback = self.try_receive_one()?;
+        Ok(CallbackTransportPoll {
+            control_command,
+            callback,
+        })
+    }
+
+    /// Receive and enqueue one callback, blocking until a complete record is
+    /// available. Use try_receive_one or poll_once from an application event loop.
     pub fn receive_one(&mut self) -> Result<CallbackDispatchResult, CallbackTransportError> {
         let socket = self
             .callback_socket
