@@ -629,7 +629,7 @@ public final class SchemaExtract {
         }
 
         private static void newline(StringBuilder output, int depth) {
-            output.append('\\n').append("  ".repeat(Math.max(0, depth)));
+            output.append('\n').append("  ".repeat(Math.max(0, depth)));
         }
 
         private static void writeString(StringBuilder output, String value) {
@@ -637,15 +637,15 @@ public final class SchemaExtract {
             for (int i = 0; i < value.length(); i++) {
                 char ch = value.charAt(i);
                 switch (ch) {
-                    case '"' -> output.append("\\\\\\"");
-                    case '\\\\' -> output.append("\\\\\\\\");
-                    case '\\b' -> output.append("\\\\b");
-                    case '\\f' -> output.append("\\\\f");
-                    case '\\n' -> output.append("\\\\n");
-                    case '\\r' -> output.append("\\\\r");
-                    case '\\t' -> output.append("\\\\t");
+                    case '"' -> output.append("\\\"");
+                    case '\\' -> output.append("\\\\");
+                    case '\b' -> output.append("\\b");
+                    case '\f' -> output.append("\\f");
+                    case '\n' -> output.append("\\n");
+                    case '\r' -> output.append("\\r");
+                    case '\t' -> output.append("\\t");
                     default -> {
-                        if (ch < 0x20) output.append(String.format("\\\\u%04x", (int) ch));
+                        if (ch < 0x20) output.append(String.format("\\u%04x", (int) ch));
                         else output.append(ch);
                     }
                 }
