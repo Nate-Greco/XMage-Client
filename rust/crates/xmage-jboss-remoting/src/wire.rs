@@ -315,9 +315,15 @@ impl InvocationBuilder {
         let fields = HashMap::from([
             ("protocol".to_owned(), FieldValue::Reference(Some(protocol))),
             ("host".to_owned(), FieldValue::Reference(Some(host))),
-            ("port".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(port))),
+            (
+                "port".to_owned(),
+                FieldValue::Primitive(PrimitiveValue::Int(port)),
+            ),
             ("path".to_owned(), FieldValue::Reference(Some(path))),
-            ("parameters".to_owned(), FieldValue::Reference(Some(parameters))),
+            (
+                "parameters".to_owned(),
+                FieldValue::Reference(Some(parameters)),
+            ),
         ]);
         self.add_object(
             INVOKER_LOCATOR,
