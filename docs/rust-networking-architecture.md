@@ -54,10 +54,17 @@ within a stream epoch; clear handle tables exactly when TC_RESET is read.
 
 ### XMage schema and DTOs
 
-xmage-protocol owns generated descriptions of Java serializable classes,
-enums and MageServer method signatures for one exact XMage tag. A generator
-must record the upstream commit, jar names, schema digest and generation tool
-version.
+xmage-protocol owns the callback catalog and a validated model of the generated
+Java class descriptors, enums and MageServer method signatures. The Java
+extractor uses ObjectStreamClass and reflection against a supplied server JAR
+directory, and records SHA-256 for every input JAR. The Rust validator enforces
+the 1.4.64-V1 release pin, schema version, class counts, field type codes,
+callback catalog parity and unique RPC signatures. Extraction errors remain
+visible and prevent the schema being described as complete.
+
+The extractor and validator are implemented, but no schema has yet been
+produced from the pinned 1.4.64-V1 server distribution. That generated artifact
+must include the upstream commit, jar names, digests and generator/JDK versions.
 
 Keep generated DTO shape separate from handwritten conversions and app types.
 Unknown classes/fields must remain in the decoded graph. Missing optional fields
