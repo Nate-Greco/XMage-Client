@@ -10,7 +10,8 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use xmage_java_ser::{
-    ArrayElements, CustomData, FieldValue, NodeId, ObjectGraph, PrimitiveValue, ValueNode,
+    ArrayElements, CustomData, DecodeLimits, FieldValue, NodeId, ObjectGraph, PrimitiveValue,
+    ValueNode,
 };
 use xmage_jboss_remoting::{
     BisocketError, CALLBACK_SUBSYSTEM, ConnectionError, InvocationBuilder, InvocationResponseView,
@@ -140,6 +141,37 @@ pub struct CallbackTransportRegistration {
     pub stream_open_response: RpcResponse,
 }
 
+/// Connection parameters used to create a fresh primary JBoss RPC socket.
+#[derive(Clone, Copy, Debug)]
+pub struct MageServerConnectionConfig {
+    pub address: SocketAddr,
+    pub connect_timeout: Duration,
+    pub io_timeout: Duration,
+    pub decode_limits: DecodeLimits,
+}
+
+impl MageServerConnectionConfig {
+    pub fn new(address: SocketAddr) -> Self {
+        Self {
+            address,
+            connect_timeout: Duration::from_secs(10),
+            io_timeout: Duration::from_secs(30),
+            decode_limits: DecodeLimits::default(),
+        }
+    }
+
+    pub fn with_timeouts(mut self, connect_timeout: Duration, io_timeout: Duration) -> Self {
+        self.connect_timeout = connect_timeout;
+        self.io_timeout = io_timeout;
+        self
+    }
+
+    pub fn with_decode_limits(mut self, decode_limits: DecodeLimits) -> Self {
+        self.decode_limits = decode_limits;
+        self
+    }
+}
+
 /// Callback transport and login state after stock-order XMage startup.
 pub struct ConnectedUserSession {
     pub callback_transport: CallbackTransport,
@@ -150,6 +182,7 @@ pub struct ConnectedUserSession {
 /// Stage at which combined callback setup and user login failed.
 #[derive(Debug)]
 pub enum UserSessionStartFailure {
+    PrimaryConnection(Box<RpcError>),
     CallbackSessionIdMismatch,
     CallbackRegistration(Box<RpcError>),
     CallbackSocket(Box<CallbackTransportError>),
@@ -166,6 +199,9 @@ pub struct UserSessionStartError {
 impl fmt::Display for UserSessionStartError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.failure {
+            UserSessionStartFailure::PrimaryConnection(error) => {
+                write!(formatter, "primary RPC reconnect failed: {error}")
+            }
             UserSessionStartFailure::CallbackSessionIdMismatch => formatter
                 .write_str("callback transport session ID must match the XMage player session ID"),
             UserSessionStartFailure::CallbackRegistration(error) => {
@@ -967,6 +1003,51 @@ impl MageServerRpcSession {
                 })
             }
         }
+    }
+
+    /// Reconnect after the primary RPC socket has been lost, discard the
+    /// stale local callback transport, and perform a fresh callback-first
+    /// user startup on a new primary TCP connection.
+    ///
+    /// This does not retry credentials or retain them across calls: the caller
+    /// supplies a fresh UserLoginRequest. The old callback sockets are closed
+    /// locally; because the primary socket is presumed lost, removeListener
+    /// cannot be sent and the server-side lease is left to expire normally.
+    pub fn reconnect_user_session_after_primary_loss(
+        &mut self,
+        primary_config: MageServerConnectionConfig,
+        mut old_callback_transport: CallbackTransport,
+        callback_config: CallbackTransportConfig,
+        request: UserLoginRequest<'_>,
+    ) -> Result<ConnectedUserSession, UserSessionStartError> {
+        old_callback_transport.shutdown();
+
+        if callback_config.callback_session_id != request.player_session_id {
+            return Err(UserSessionStartError {
+                failure: UserSessionStartFailure::CallbackSessionIdMismatch,
+                cleanup_error: None,
+            });
+        }
+
+        let connection = RemotingConnection::connect(
+            primary_config.address,
+            primary_config.connect_timeout,
+            primary_config.io_timeout,
+            primary_config.decode_limits,
+        )
+        .map_err(|error| UserSessionStartError {
+            failure: UserSessionStartFailure::PrimaryConnection(Box::new(
+                RpcError::Connection(error),
+            )),
+            cleanup_error: None,
+        })?;
+
+        // The callback client's new JBoss session ID becomes the primary
+        // request identity for the entire post-bootstrap MageServer session.
+        self.connection = connection;
+        self.session_id = callback_config.callback_session_id.clone();
+
+        self.login_user_with_callback_transport(callback_config, request)
     }
 
     /// Perform the stock XMage user-login sequence on this serialized RPC
