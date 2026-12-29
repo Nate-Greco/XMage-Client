@@ -306,8 +306,6 @@ mod tests {
     use std::net::{TcpListener, TcpStream};
     use std::thread;
 
-    use xmage_java_ser::DecodeLimits;
-
     fn read_action(stream: &mut TcpStream) -> (u8, String) {
         let mut header = [0u8; 3];
         stream.read_exact(&mut header).unwrap();
