@@ -76,8 +76,12 @@ the callback listener and wait for the action-4 socket before connectUser.
 recover_callback_transport removes the stale listener over the independent
 primary RPC connection, reconnects the action-2 control socket, and re-registers
 the callback stream. It retains the ordered dispatcher and its queued callbacks.
-Recovery requires the primary RPC session to remain usable; reconnecting a lost
-primary session or re-authenticating the user is a separate lifecycle operation.
+When the primary RPC socket is lost, reconnect_user_session_after_primary_loss
+closes the stale local callback sockets, dials a new primary TCP connection from
+MageServerConnectionConfig, and performs a fresh callback-first login with a
+caller-supplied UserLoginRequest. The new callback Client session ID becomes
+the primary request identity. Because the old primary path is unavailable,
+the abandoned server-side callback lease is left to expire normally.
 Mapping callback payloads into typed live game, prompt, lobby and table
 application events, admin login, connection pools and live-server
 interoperability remain outstanding. The pinned 1.4.64-V1 schema
