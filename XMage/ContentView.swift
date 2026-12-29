@@ -135,18 +135,21 @@ struct SelectedCard: Identifiable {
   var selectedSet: String
   var selectedCardNumber: String
   var fileReference: String
+  var isSideboard: Bool
 
   init(
     card: Card,
     quantity: Int,
     selectedSet: String,
     selectedCardNumber: String? = nil,
-    fileReference: String? = nil
+    fileReference: String? = nil,
+    isSideboard: Bool = false
   ) {
     self.id = UUID()
     self.card = card
     self.quantity = quantity
     self.selectedSet = selectedSet
+    self.isSideboard = isSideboard
 
     let resolvedNumber =
       selectedCardNumber
@@ -233,6 +236,19 @@ enum MTGFormatOption: String, CaseIterable, Identifiable, Equatable {
     }
   }
 
+  // Sideboard limits are asserted only for formats with implemented
+  // constructed-deck rules in this client.
+  var sideboardLimit: Int? {
+    switch self {
+    case .standard, .pioneer, .modern, .legacy, .vintage, .pauper,
+         .historic, .timeless, .explorer, .alchemy, .penny,
+         .premodern, .oldschool:
+      return 15
+    default:
+      return nil
+    }
+  }
+
   // These are the construction rules currently implemented.
   // Other formats remain unverified until their actual rules are added.
 
@@ -288,6 +304,8 @@ struct DeckLegalityReport {
   let cardResults: [CardLegalityResult]
   let constructionIssues: [String]
   let totalCards: Int
+  let mainDeckCards: Int
+  let sideboardCards: Int
   let formatSupportsCardLegality: Bool
   let constructionRulesImplemented: Bool
 
@@ -476,12 +494,29 @@ enum DeckLegalityChecker {
       $0.first?.card.name
     }
 
-    let totalCards = cards.reduce(0) {
-      $0 + $1.quantity
-    }
+    let mainDeckTotal = cards
+      .filter { !$0.isSideboard }
+      .reduce(0) { $0 + $1.quantity }
+
+    let sideboardTotal = cards
+      .filter(\.isSideboard)
+      .reduce(0) { $0 + $1.quantity }
+
+    let totalCards = mainDeckTotal + sideboardTotal
+    let sideboardRulesImplemented =
+      sideboardTotal == 0 || format.sideboardLimit != nil
 
     let constructionRulesImplemented =
-      format.constructionRule != nil
+      format.constructionRule != nil && sideboardRulesImplemented
+
+    var issues: [String] = []
+
+    if let sideboardLimit = format.sideboardLimit,
+       sideboardTotal > sideboardLimit {
+      issues.append(
+        "Sideboard has \(sideboardTotal) cards, maximum \(sideboardLimit)."
+      )
+    }
 
     // Formats without a Scryfall legality key cannot be checked.
 
@@ -506,8 +541,10 @@ enum DeckLegalityChecker {
 
       return DeckLegalityReport(
         cardResults: unknownResults,
-        constructionIssues: [],
+        constructionIssues: issues,
         totalCards: totalCards,
+        mainDeckCards: mainDeckTotal,
+        sideboardCards: sideboardTotal,
         formatSupportsCardLegality: false,
         constructionRulesImplemented: constructionRulesImplemented
       )
@@ -518,7 +555,6 @@ enum DeckLegalityChecker {
     )
 
     var cardResults: [CardLegalityResult] = []
-    var issues: [String] = []
 
     for (normalizedName, entries) in groupedCards {
 
@@ -582,10 +618,10 @@ enum DeckLegalityChecker {
     // Check minimum deck size.
 
     if let rule = format.constructionRule,
-       totalCards < rule.minimumCards {
+       mainDeckTotal < rule.minimumCards {
 
       issues.append(
-        "Deck needs at least \(rule.minimumCards) cards. Currently: \(totalCards)."
+        "Main deck needs at least \(rule.minimumCards) cards. Currently: \(mainDeckTotal)."
       )
     }
 
@@ -596,6 +632,8 @@ enum DeckLegalityChecker {
       },
       constructionIssues: issues,
       totalCards: totalCards,
+      mainDeckCards: mainDeckTotal,
+      sideboardCards: sideboardTotal,
       formatSupportsCardLegality: true,
       constructionRulesImplemented: constructionRulesImplemented
     )
@@ -1028,6 +1066,7 @@ struct DeckDocument: FileDocument {
 @MainActor
 final class DeckAppModel: ObservableObject {
     @Published var selectedCards: [SelectedCard] = []
+    @Published var isAddingToSideboard = false
     @Published var cardCount = 0
     @Published var isLoadingCards = true
     @Published var loadError: String?
@@ -1299,6 +1338,7 @@ struct DeckBuilderWindowHost: View {
             selectedColors: $model.selectedColors,
             selectedColorIdentity: $model.selectedColorIdentity,
             isFullSearchMode: $model.isFullSearchMode,
+            isAddingToSideboard: $model.isAddingToSideboard,
             quickSearchResults: model.quickSearchResults,
             isSearching: model.isSearching,
             lookupCard: { name in try await model.card(named: name) }
@@ -1579,12 +1619,25 @@ struct CardSearchWindowView: View {
  }
 
  private func add(_ c: Card) {
-  guard let p=printings(c).first else { return }
-  if let i=model.selectedCards.firstIndex(where:{$0.card.id==c.id && $0.selectedSet==p.setCode && $0.selectedCardNumber==p.cardNumber}) {
-   model.selectedCards[i].quantity += 1; model.quantityDrafts[model.selectedCards[i].id]=String(model.selectedCards[i].quantity)
+  guard let p = printings(c).first else { return }
+  if let i = model.selectedCards.firstIndex(where: {
+    $0.card.id == c.id
+      && $0.selectedSet == p.setCode
+      && $0.selectedCardNumber == p.cardNumber
+      && $0.isSideboard == model.isAddingToSideboard
+  }) {
+    model.selectedCards[i].quantity += 1
+    model.quantityDrafts[model.selectedCards[i].id] = String(model.selectedCards[i].quantity)
   } else {
-   let item=SelectedCard(card:c,quantity:1,selectedSet:p.setCode,selectedCardNumber:p.cardNumber)
-   model.selectedCards.append(item); model.quantityDrafts[item.id]="1"
+    let item = SelectedCard(
+      card: c,
+      quantity: 1,
+      selectedSet: p.setCode,
+      selectedCardNumber: p.cardNumber,
+      isSideboard: model.isAddingToSideboard
+    )
+    model.selectedCards.append(item)
+    model.quantityDrafts[item.id] = "1"
   }
  }
 }
@@ -1641,6 +1694,7 @@ struct DeckBuilderView: View {
     @Binding var selectedColors: Set<String>
     @Binding var selectedColorIdentity: Set<String>
     @Binding var isFullSearchMode: Bool
+    @Binding var isAddingToSideboard: Bool
 
     let quickSearchResults: [Card]
     let isSearching: Bool
@@ -1681,12 +1735,24 @@ struct DeckBuilderView: View {
     }
   }
 
+  private var mainDeckTotal: Int {
+    selectedCards.filter { !$0.isSideboard }.reduce(0) { $0 + $1.quantity }
+  }
+
+  private var sideboardTotal: Int {
+    selectedCards.filter(\.isSideboard).reduce(0) { $0 + $1.quantity }
+  }
+
   private var selectedCardGroups: [
     (type: String, cards: [SelectedCard])
   ] {
 
+    let visibleCards = selectedCards.filter {
+      $0.isSideboard == isAddingToSideboard
+    }
+
     let grouped = Dictionary(
-      grouping: selectedCards
+      grouping: visibleCards
     ) {
       cardTypeGroup(for: $0.card)
     }
@@ -1983,6 +2049,7 @@ struct DeckBuilderView: View {
       $0.card.id == card.id
         && $0.selectedSet == printing.setCode
         && $0.selectedCardNumber == printing.cardNumber
+        && $0.isSideboard == isAddingToSideboard
     }) {
       selectedCards[index].quantity += 1
       quantityDrafts[selectedCards[index].id] = String(selectedCards[index].quantity)
@@ -1991,7 +2058,8 @@ struct DeckBuilderView: View {
         card: card,
         quantity: 1,
         selectedSet: printing.setCode,
-        selectedCardNumber: printing.cardNumber
+        selectedCardNumber: printing.cardNumber,
+        isSideboard: isAddingToSideboard
       )
       selectedCards.append(selectedCard)
       quantityDrafts[selectedCard.id] = "1"
@@ -2014,12 +2082,20 @@ struct DeckBuilderView: View {
 
         Spacer()
 
-        Text("\(totalCards) cards")
+        Text("\(totalCards) cards total")
           .foregroundStyle(.secondary)
       }
-      if selectedCards.isEmpty {
 
-        Text("No cards selected.")
+      Picker("Deck section", selection: $isAddingToSideboard) {
+        Text("Main Deck (\(mainDeckTotal))").tag(false)
+        Text("Sideboard (\(sideboardTotal))").tag(true)
+      }
+      .pickerStyle(.segmented)
+      .frame(maxWidth: 380)
+
+      if selectedCardGroups.isEmpty {
+
+        Text(isAddingToSideboard ? "Sideboard is empty." : "No cards in the main deck.")
           .foregroundStyle(.secondary)
           .frame(
             maxWidth: .infinity,
@@ -2132,6 +2208,16 @@ struct DeckBuilderView: View {
 
       Spacer()
 
+      Button {
+        moveCardToOtherSection(selectedCard)
+      } label: {
+        Image(systemName: "arrow.left.arrow.right.circle")
+          .font(.title2)
+          .foregroundStyle(.secondary)
+      }
+      .buttonStyle(.plain)
+      .help(isAddingToSideboard ? "Move to Main Deck" : "Move to Sideboard")
+
       removeButton(for: selectedCard)
 
       quantityField(for: selectedCard)
@@ -2194,6 +2280,31 @@ struct DeckBuilderView: View {
     }
     .menuStyle(.borderlessButton)
     .frame(width: 190)
+  }
+
+  private func moveCardToOtherSection(_ selectedCard: SelectedCard) {
+    guard let sourceIndex = selectedCards.firstIndex(where: { $0.id == selectedCard.id }) else {
+      return
+    }
+
+    let destinationIsSideboard = !selectedCards[sourceIndex].isSideboard
+    let destinationMatch = selectedCards.firstIndex(where: {
+      $0.id != selectedCard.id
+        && $0.card.id == selectedCard.card.id
+        && $0.selectedSet == selectedCard.selectedSet
+        && $0.selectedCardNumber == selectedCard.selectedCardNumber
+        && $0.isSideboard == destinationIsSideboard
+    })
+
+    if let destinationIndex = destinationMatch {
+      let destinationID = selectedCards[destinationIndex].id
+      selectedCards[destinationIndex].quantity += selectedCards[sourceIndex].quantity
+      quantityDrafts[destinationID] = String(selectedCards[destinationIndex].quantity)
+      quantityDrafts.removeValue(forKey: selectedCard.id)
+      selectedCards.remove(at: sourceIndex)
+    } else {
+      selectedCards[sourceIndex].isSideboard = destinationIsSideboard
+    }
   }
 
   private func removeButton(
@@ -2619,7 +2730,7 @@ struct DeckBuilderView: View {
         .font(.caption)
         .foregroundStyle(.secondary)
 
-      Text("\(report.totalCards) cards")
+      Text("Main deck: \(report.mainDeckCards) • Sideboard: \(report.sideboardCards)")
         .font(.caption2)
         .foregroundStyle(.secondary)
     }
@@ -2732,6 +2843,7 @@ struct DeckBuilderView: View {
       }
 
       let quantity = parsed.quantity
+      let isSideboard = parsed.isSideboard
       let setCode = parsed.setCode
       let cardNumber = parsed.cardNumber
       let rawReference = parsed.rawReference
@@ -2785,7 +2897,7 @@ struct DeckBuilderView: View {
       let displaySet = matchedPrinting?.setCode ?? setCode
       let displayNumber = matchedPrinting?.cardNumber ?? cardNumber ?? "1"
 
-      let importKey = "\(matchingCard.id)|\(rawReference)"
+      let importKey = "\(matchingCard.id)|\(rawReference)|\(isSideboard ? "SB" : "MAIN")"
 
       if let existingIndex = importedCardIndices[importKey] {
         importedCards[existingIndex].quantity += quantity
@@ -2795,7 +2907,8 @@ struct DeckBuilderView: View {
           quantity: quantity,
           selectedSet: displaySet,
           selectedCardNumber: displayNumber,
-          fileReference: rawReference
+          fileReference: rawReference,
+          isSideboard: isSideboard
         )
 
         importedCardIndices[importKey] = importedCards.count
@@ -2846,11 +2959,13 @@ struct DeckBuilderView: View {
     setCode: String,
     cardNumber: String?,
     rawReference: String,
-    name: String
+    name: String,
+    isSideboard: Bool
   )? {
 
+    let isSideboard = line.uppercased().hasPrefix("SB:")
     let workingLine =
-      line.hasPrefix("SB:")
+      isSideboard
       ? String(line.dropFirst(3))
         .trimmingCharacters(in: .whitespaces)
       : line
@@ -2914,7 +3029,8 @@ struct DeckBuilderView: View {
       setCode,
       cardNumber,
       rawReference,
-      name
+      name,
+      isSideboard
     )
   }
   
@@ -2930,14 +3046,19 @@ struct DeckBuilderView: View {
   // MARK: Export
 
   private var exportDeckText: String {
-
-    selectedCards
+    let mainDeckLines = selectedCards
+      .filter { !$0.isSideboard }
       .map { selectedCard in
-
         "\(selectedCard.quantity) [\(selectedCard.fileReference)] \(selectedCard.card.name)"
-
       }
-      .joined(separator: "\n")
+
+    let sideboardLines = selectedCards
+      .filter(\.isSideboard)
+      .map { selectedCard in
+        "SB: \(selectedCard.quantity) [\(selectedCard.fileReference)] \(selectedCard.card.name)"
+      }
+
+    return (mainDeckLines + sideboardLines).joined(separator: "\n")
   }
 
   private func handleExport(
