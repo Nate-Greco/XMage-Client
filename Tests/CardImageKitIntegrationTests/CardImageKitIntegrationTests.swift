@@ -296,7 +296,7 @@ final class CardImageKitTests: XCTestCase {
         let probe = SchedulerProbe()
 
         let task = Task {
-            try await scheduler.withPermit(priority: .bulk) {
+            try await scheduler.withPermit(priority: .prefetch) {
                 await probe.markStarted()
             }
         }
