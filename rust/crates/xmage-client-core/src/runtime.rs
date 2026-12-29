@@ -130,8 +130,9 @@ pub fn classify_rpc_failure(error: &RpcError) -> RuntimeRpcFailureClass {
 }
 
 /// Runtime lifecycle. Reconnect is explicit because it requires fresh credentials.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum SessionRuntimeLifecycle {
+    #[default]
     Active,
     CallbackNeedsRecovery,
     ReconnectRequired,
@@ -140,11 +141,6 @@ pub enum SessionRuntimeLifecycle {
     Closed,
 }
 
-impl Default for SessionRuntimeLifecycle {
-    fn default() -> Self {
-        Self::Active
-    }
-}
 
 /// Lease-renewal transition emitted by a runtime poll.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -605,8 +601,11 @@ impl SessionRuntime {
     ) -> Result<SessionRuntimePoll, SessionRuntimeError> {
         self.ensure_active()?;
 
-        let mut result = SessionRuntimePoll::default();
-        result.lease_renewal = self.complete_renewal_if_ready(now)?;
+        let mut result = SessionRuntimePoll {
+            lease_renewal: self.complete_renewal_if_ready(now)?,
+            lifecycle: self.lifecycle,
+            ..SessionRuntimePoll::default()
+        };
         if self.lifecycle != SessionRuntimeLifecycle::Active {
             result.lifecycle = self.lifecycle;
             return Ok(result);
