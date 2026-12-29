@@ -1,10 +1,11 @@
 # Rust networking core architecture
 
 Status: isolated Rust workspace, bounded Java Serialization v5 graph reader/writer,
-callback catalog/reorder buffer, pinned schema extraction/validation/codegen,
-persistent TCP and Bisocket control/callback primitives, schema-driven JBoss
-invocation envelopes, and a single-socket MageServer RPC session are implemented.
-Full login, callback listener registration/dispatch, lease renewal, reconnect,
+pinned schema extraction/validation/codegen, persistent TCP and Bisocket
+control/callback primitives, schema-driven JBoss invocation envelopes, an
+established-session MageServer RPC client, callback listener lifecycle and
+lossless callback decoding, plus bounded message-ordered callback dispatch are
+implemented. Full login/authentication orchestration, lease renewal, reconnect,
 typed game/prompt models, Swift FFI and live-server interoperability remain planned.
 
 ## Runtime shape
@@ -12,8 +13,9 @@ typed game/prompt models, Swift FFI and live-server interoperability remain plan
 SwiftUI
   -> typed app intent / typed event (narrow FFI)
   -> xmage-client-core
-       - session lifecycle, auth, leases, reconnect
-       - callback ordering and event dispatch
+       - established RPC session and bootstrap primitives
+       - callback listener lifecycle, lossless decode, ordered bounded dispatch
+       - remaining: full auth, lease scheduling, reconnect
        - game/lobby/table application models
        - optional JSONL diagnostics
        - xmage-protocol (generated DTOs + handwritten callback taxonomy)
@@ -106,25 +108,36 @@ transport-ACK blocks, echo ACKs, and surface versioned callback records.
 
 This is still not a complete JBoss Remoting 2 client session. connectUser is
 buildable from the generated schema but authentication/bootstrap orchestration
-is not yet integrated. Listener registration with a callback InvokerLocator,
-callback processing/response handling, ClientHolder lease renewal and scheduling,
-connection pools, reconnect and live-server verification remain outstanding.
+is not yet integrated. MageServerRpcSession can register, open and remove the
+callback listener using the stock CALLBACK requests. receive_callback extracts
+the nested ClientCallback value, preserves its exact raw JBoss record, decodes
+plain or bounded GZIP-wrapped payloads, and sends the required InvocationResponse
+for non-oneway requests. CallbackDispatcher restores messageId order and bounds
+the combined ready/reorder queue by callback count and serialized/decompressed
+wire bytes. A single missing-ID callback is admitted to release a full reorder
+queue; other over-limit callbacks are returned intact to the caller so it can
+stop reading and apply backpressure rather than lose an event.
+
 The primary RPC path and callback path are independent: callbacks can arrive
-while an RPC is in flight.
+while an RPC is in flight. ClientHolder lease renewal/scheduling, connection
+pools, reconnect, full connectUser authentication orchestration and live-server
+verification remain outstanding.
 
 Use one writer owner per socket. Each request/response connection is serialized
 through its owner; do not concurrently write Java serialization records to one
-socket. Callback sockets feed a bounded channel, but a full channel must never
-silently discard a prompt, table transition or user action. Coalesce only
-verified replaceable full snapshots, and record any coalescing in diagnostics.
+socket. A rejected callback must be retained by the caller while it pauses
+reads or transitions the session to recovery. Coalesce only verified
+replaceable full snapshots, and record any coalescing in diagnostics.
 
 ### Session and callback ordering
 
-XMage assigns a per-session messageId to callbacks. Restore order before
-applying state. Reorder buffers must have explicit maximum entries, byte budget
-and gap timeout; a missing id must not stall the entire client forever. A
-late callback after a gap was skipped is diagnostic and must not roll state
-backwards.
+XMage assigns a per-session messageId to callbacks. CallbackDispatcher restores
+order before application delivery and bounds both the ready queue and
+out-of-order buffer. The caller owns the gap timer and explicitly invokes
+skip_expired_gap; every skipped range is reported, and a late callback after
+a skipped gap is classified as stale rather than rolling application state
+backwards. The count/byte cap reserves one callback admission for the current
+missing ID so queued future events cannot deadlock the reorder buffer.
 
 Callback categories are not sufficient to determine coalescing. In particular,
 GAME_UPDATE_AND_INFORM includes user-visible information and must not be
@@ -157,7 +170,8 @@ Every untrusted server-controlled decode has configurable limits:
 - maximum graph nodes, handles, array/list elements and nesting depth;
 - maximum total string and field-name bytes;
 - maximum JSON projection depth, nodes and encoded bytes;
-- maximum pending callback count and pending byte size;
+- maximum queued callback count and serialized/decompressed wire-byte size,
+  plus separate limits on the out-of-order pending buffer;
 - maximum in-flight RPCs and idle pooled connections.
 
 Use checked arithmetic before allocations. Never trust serialized collection
