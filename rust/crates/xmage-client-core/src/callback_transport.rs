@@ -132,7 +132,7 @@ pub struct CallbackTransport {
 impl CallbackTransport {
     pub(crate) fn connect(
         config: CallbackTransportConfig,
-    ) -> Result<Self, CallbackTransportError> {
+    ) -> Result<Self, BisocketError> {
         let control = BisocketControl::connect(
             config.secondary_addr,
             config.listener_id.clone(),
