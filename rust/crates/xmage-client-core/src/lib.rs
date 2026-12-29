@@ -19,3 +19,7 @@ pub use xmage_jboss_remoting as jboss_remoting;
 pub use xmage_protocol::{CallbackCategory, CallbackMethod, CallbackOrigin};
 
 pub use session::{MageServerRpcSession, RpcError, RpcResponse};
+
+pub use callback_decode::{
+    CallbackDecodeError, DecodedClientCallback, decode_callback_invocation,
+};
