@@ -86,10 +86,12 @@ action-4 socket is still connected and handshaken synchronously using bounded
 timeouts. The SessionRuntime owns lease-renewal RPC scheduling and callback gap
 deadlines once a CallbackLease has been established. It serializes ordinary app
 RPCs and prioritizes lease/control work, exposes bounded RPC handles and
-callback backpressure retry, and provides explicit reconnect and orderly
-shutdown APIs. The app must continue driving poll from its event loop, report
-ordinary RPC failures, and connect login/logout/app-background lifecycle events
-to the runtime. Explicit shutdown sends removeListener, closes callback sockets,
+callback backpressure retry, and provides explicit callback-channel recovery
+and orderly shutdown APIs. A lost primary RPC connection still requires the app
+to create a new connection, perform callback-first login with fresh
+credentials, bootstrap a new lease, and start a replacement runtime. The app
+must continue driving poll from its event loop, report ordinary RPC failures,
+and connect login/logout/app-background lifecycle events to the runtime. Explicit shutdown sends removeListener, closes callback sockets,
 releases the ClientHolder/lease, then closes the primary RPC socket; dropping the
 runtime closes local callback sockets but cannot guarantee server cleanup.
 CallbackLeaseSchedule exposes monotonic renewal deadlines and retry deferral for
