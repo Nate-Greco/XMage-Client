@@ -17,6 +17,7 @@ use crate::connection::{ConnectionError, RemotingConnection};
 const VERSION: u8 = 22;
 const INVOCATION_REQUEST: &str = "org.jboss.remoting.InvocationRequest";
 const INVOCATION_RESPONSE: &str = "org.jboss.remoting.InvocationResponse";
+const INVOKER_LOCATOR: &str = "org.jboss.remoting.InvokerLocator";
 const REMOTE_INVOCATION: &str = "org.jboss.remoting.invocation.RemoteInvocation";
 const NAME_BASED_INVOCATION: &str = "org.jboss.remoting.invocation.NameBasedInvocation";
 const HASH_MAP: &str = "java.util.HashMap";
@@ -195,6 +196,18 @@ pub struct NameBasedInvocationView {
     pub method_name: String,
     pub parameters: Vec<Option<NodeId>>,
     pub signature: Vec<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct InvokerLocatorView {
+    pub protocol: Option<String>,
+    pub host: Option<String>,
+    pub port: i32,
+    pub path: Option<String>,
+    pub original_url: Option<String>,
+    pub query: Option<String>,
+    pub uri: Option<String>,
+    pub parameters: Option<NodeId>,
 }
 
 #[derive(Default)]
@@ -594,6 +607,111 @@ impl InvocationBuilder {
         )
     }
 
+    fn add_internal_invocation(
+        &mut self,
+        method_name: &str,
+        parameters: &[RpcArgument],
+    ) -> Result<NodeId, WireError> {
+        let method = self.add_string(method_name)?;
+        let mut parameter_nodes = Vec::with_capacity(parameters.len());
+        for (index, argument) in parameters.iter().enumerate() {
+            let signature = match argument {
+                RpcArgument::Null => "java.lang.Object",
+                RpcArgument::String(_) => "java.lang.String",
+                RpcArgument::Boolean(_) => "java.lang.Boolean",
+                RpcArgument::Integer(_) => "java.lang.Integer",
+                RpcArgument::Long(_) => "java.lang.Long",
+                RpcArgument::Uuid(_) => "java.util.UUID",
+                RpcArgument::Existing(_) => "java.lang.Object",
+            };
+            parameter_nodes.push(self.add_rpc_argument(signature, argument, index)?);
+        }
+        let parameter_array = if parameter_nodes.is_empty() {
+            None
+        } else {
+            Some(self.add_reference_array(OBJECT_ARRAY, parameter_nodes)?)
+        };
+
+        let fields = HashMap::from([
+            ("methodName".to_owned(), FieldValue::Reference(Some(method))),
+            ("params".to_owned(), FieldValue::Reference(parameter_array)),
+        ]);
+        self.add_object(
+            "org.jboss.remoting.invocation.InternalInvocation",
+            vec![ClassValues {
+                name: REMOTE_INVOCATION.into(),
+                fields,
+                custom_data: vec![],
+            }],
+        )
+    }
+
+    /// Build an internal JBoss Remoting InvocationRequest, such as
+    /// getSecondaryInvokerLocator or addListener. These are not MageServer RPCs.
+    pub fn build_internal_invocation_request(
+        mut self,
+        method_name: &str,
+        parameters: &[RpcArgument],
+        session_id: Option<&str>,
+        subsystem: Option<&str>,
+        request_metadata: &[(String, String)],
+    ) -> Result<RemotingMessage, WireError> {
+        let argument = self.add_internal_invocation(method_name, parameters)?;
+        self.finish_invocation_request(argument, session_id, subsystem, request_metadata)
+    }
+
+    /// Build a JBoss invocation request whose arg is a direct Java String, for
+    /// control calls such as $PING$ and $DISCONNECT$.
+    pub fn build_string_argument_request(
+        mut self,
+        argument: &str,
+        session_id: Option<&str>,
+        subsystem: Option<&str>,
+        request_metadata: &[(String, String)],
+    ) -> Result<RemotingMessage, WireError> {
+        let argument = self.add_string(argument)?;
+        self.finish_invocation_request(argument, session_id, subsystem, request_metadata)
+    }
+
+    fn finish_invocation_request(
+        &mut self,
+        argument: NodeId,
+        session_id: Option<&str>,
+        subsystem: Option<&str>,
+        request_metadata: &[(String, String)],
+    ) -> Result<RemotingMessage, WireError> {
+        let request_payload = self.add_hash_map(request_metadata)?;
+        let return_payload = self.add_hash_map(&[])?;
+        let session_node = match session_id {
+            Some(value) => Some(self.add_string(value)?),
+            None => None,
+        };
+        let subsystem_node = match subsystem {
+            Some(value) => Some(self.add_string(value)?),
+            None => None,
+        };
+        let fields = HashMap::from([
+            ("arg".to_owned(), FieldValue::Reference(Some(argument))),
+            ("requestPayload".to_owned(), FieldValue::Reference(Some(request_payload))),
+            ("returnPayload".to_owned(), FieldValue::Reference(Some(return_payload))),
+            ("sessionId".to_owned(), FieldValue::Reference(session_node)),
+            ("subsystem".to_owned(), FieldValue::Reference(subsystem_node)),
+        ]);
+        let root = self.add_object(
+            INVOCATION_REQUEST,
+            vec![ClassValues {
+                name: INVOCATION_REQUEST.into(),
+                fields,
+                custom_data: vec![],
+            }],
+        )?;
+        self.graph.add_root(root)?;
+        Ok(RemotingMessage {
+            graph: self.graph.finish()?,
+            root,
+        })
+    }
+
     /// Build a MageServer InvocationRequest. request_metadata normally includes
     /// writeTimeout=10000 and generalizeSocketException=true.
     pub fn build_mage_server_call(
@@ -961,6 +1079,43 @@ pub fn decode_invocation_response(
         is_exception: bool_field(graph, data, INVOCATION_RESPONSE, "isException")?,
         result: reference_field(graph, data, INVOCATION_RESPONSE, "result")?,
         payload: reference_field(graph, data, INVOCATION_RESPONSE, "payload")?,
+    })
+}
+
+pub fn decode_invoker_locator(
+    graph: &ObjectGraph,
+    root: NodeId,
+) -> Result<InvokerLocatorView, WireError> {
+    let (data, name) = class_data_for(graph, root)?;
+    if name != INVOKER_LOCATOR {
+        return Err(WireError::WrongRootType {
+            expected: INVOKER_LOCATOR.into(),
+            actual: name,
+        });
+    }
+
+    let port = match field_value(graph, data, INVOKER_LOCATOR, "port")? {
+        FieldValue::Primitive(PrimitiveValue::Int(value)) => *value,
+        _ => {
+            return Err(WireError::WrongFieldType {
+                class: INVOKER_LOCATOR.into(),
+                field: "port".into(),
+            });
+        }
+    };
+
+    Ok(InvokerLocatorView {
+        protocol: string_node(graph, reference_field(graph, data, INVOKER_LOCATOR, "protocol")?)?,
+        host: string_node(graph, reference_field(graph, data, INVOKER_LOCATOR, "host")?)?,
+        port,
+        path: string_node(graph, reference_field(graph, data, INVOKER_LOCATOR, "path")?)?,
+        original_url: string_node(
+            graph,
+            reference_field(graph, data, INVOKER_LOCATOR, "originalURL")?,
+        )?,
+        query: string_node(graph, reference_field(graph, data, INVOKER_LOCATOR, "query")?)?,
+        uri: string_node(graph, reference_field(graph, data, INVOKER_LOCATOR, "uri")?)?,
+        parameters: reference_field(graph, data, INVOKER_LOCATOR, "parameters")?,
     })
 }
 
