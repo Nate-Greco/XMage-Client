@@ -60,16 +60,18 @@ connectUser, getServerState with strict version validation, then
 connectSetUserData with typed UserData preferences. It retains the response
 graphs (including the graph backing ServerState's NodeIds) and exposes whether
 the server accepted the preference update. MageVersion's wire version string
-includes the pinned server's build-time suffix when present.
+includes the pinned server's build-time suffix when present. ServerState also
+projects GameTypeView and TournamentTypeView choices into typed values and
+preserves PlayerType enum names without rejecting unknown future values.
 Secondary-locator discovery, callback-listener lifecycle and lease renewal
 remain explicit session APIs rather than one automatic connection manager.
-Mapping callback payloads into typed game, prompt, lobby and table application
-events, admin login, automatic lease timer scheduling, connection pools,
-reconnect and live-server interoperability remain outstanding. The pinned
+Mapping callback payloads into typed live game, prompt, lobby and table
+application events, admin login, automatic lease timer scheduling, connection
+pools, reconnect and live-server interoperability remain outstanding. The pinned
 1.4.64-V1 schema
 is checked in and validated: 161 serializable classes, 70 MageServer methods,
-43 callback entries and zero extraction errors. Typed game/prompt models and
-Swift FFI remain outstanding.
+43 callback entries and zero extraction errors. Typed live game/prompt models
+and Swift FFI remain outstanding.
 
 ## Upstream pin
 
