@@ -4,9 +4,10 @@ Status: isolated Rust workspace, bounded Java Serialization v5 graph reader/writ
 pinned schema extraction/validation/codegen, persistent TCP and Bisocket
 control/callback primitives, schema-driven JBoss invocation envelopes, an
 established-session MageServer RPC client, callback listener lifecycle and
-lossless callback decoding, plus bounded message-ordered callback dispatch are
-implemented. Full login/authentication orchestration, lease renewal, reconnect,
-typed game/prompt models, Swift FFI and live-server interoperability remain planned.
+lossless decoding, bounded message-ordered callback dispatch, and negotiated
+JBoss ClientHolder lease renewal are implemented. Full login/authentication
+orchestration, caller-owned lease timer scheduling, reconnect, typed game/prompt
+models, Swift FFI and live-server interoperability remain planned.
 
 ## Runtime shape
 
@@ -15,7 +16,8 @@ SwiftUI
   -> xmage-client-core
        - established RPC session and bootstrap primitives
        - callback listener lifecycle, lossless decode, ordered bounded dispatch
-       - remaining: full auth, lease scheduling, reconnect
+       - negotiated callback lease state and ClientHolder renewal
+       - remaining: full auth, lease timer scheduling, reconnect
        - game/lobby/table application models
        - optional JSONL diagnostics
        - xmage-protocol (generated DTOs + handwritten callback taxonomy)
@@ -99,9 +101,17 @@ MageServerRpcSession serializes calls over one established primary connection,
 validates response session IDs and retains the response graph for later DTO
 decoding.
 
-The internal-call surface can request getSecondaryInvokerLocator and send the
-initial $PING$ callback-lease request with its own session ID and metadata. The
-raw control socket uses the action-2 listener identity, reads server PING and
+The internal-call surface can request getSecondaryInvokerLocator, send the
+initial $PING$ callback-lease request, and renew that lease using the JBoss
+ClientHolder object. The bootstrap response's nested InvocationResponse payload
+is inspected for clientLeasePeriod; the pinned XMage server config sets this to
+5000 ms, and the CallbackLease state retains the negotiated value. Renewal
+requests carry leasePingerId, timeStamp and ClientHolderKey[callbackSessionId],
+with the JBoss callback connection configuration. The lease API exposes a
+renewal_interval but intentionally leaves timer ownership to the application
+runtime; it does not spawn a background thread. The wire descriptor is pinned
+to org.jboss.remoting.ClientHolder from the server's jboss-remoting 2.5.4.SP5
+dependency. The raw control socket uses the action-2 listener identity, reads server PING and
 CREATE_CALLBACK_SOCKET commands, and opens action-4 callback sockets. Callback
 sockets perform their own Java stream handshake, recognize standalone
 transport-ACK blocks, echo ACKs, and surface versioned callback records.
@@ -119,9 +129,10 @@ queue; other over-limit callbacks are returned intact to the caller so it can
 stop reading and apply backpressure rather than lose an event.
 
 The primary RPC path and callback path are independent: callbacks can arrive
-while an RPC is in flight. ClientHolder lease renewal/scheduling, connection
-pools, reconnect, full connectUser authentication orchestration and live-server
-verification remain outstanding.
+while an RPC is in flight. The negotiated ClientHolder lease renewal request is implemented; scheduling
+the recurring timer remains application-owned. Connection pools, reconnect,
+full connectUser authentication orchestration and live-server verification
+remain outstanding.
 
 Use one writer owner per socket. Each request/response connection is serialized
 through its owner; do not concurrently write Java serialization records to one
