@@ -14,11 +14,13 @@ use crate::callback_order::{CallbackReorderBuffer, GapDisposition, ReorderError,
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CallbackDispatchLimits {
-    /// Maximum number of callbacks retained across both the ready queue and
-    /// the out-of-order reorder buffer.
+    /// Maximum number of ordinary callbacks retained across both the ready
+    /// queue and reorder buffer. One additional callback may be admitted when
+    /// it fills a gap, preventing a full queue of later IDs from deadlocking.
     pub max_queued_callbacks: usize,
-    /// Maximum serialized wire bytes retained across both queues. Compressed
-    /// callbacks also account for their bounded decompressed stream size.
+    /// Maximum serialized wire bytes retained across both queues. A gap-filler
+    /// may exceed this by its own bounded size to release already-retained work.
+    /// Compressed callbacks also count their bounded decompressed stream size.
     pub max_queued_wire_bytes: usize,
     /// Limits for callbacks waiting on an earlier message ID.
     pub reorder: ReorderLimits,
@@ -149,10 +151,15 @@ impl CallbackDispatcher {
         let message_id = callback.envelope.message_id();
         let incoming_bytes = callback.retained_wire_bytes();
         let will_retain = self.reorder.would_retain(message_id);
+        let releases_gap = self.reorder.would_release_pending(message_id);
 
-        // Stale and duplicate messages do not consume capacity, even when the
-        // queue is full. New messages are rejected before mutating ordering state.
-        if will_retain && self.queued_callbacks >= self.limits.max_queued_callbacks {
+        // Stale and duplicate messages do not consume capacity. One missing
+        // message ID may bypass the limits to release callbacks already held
+        // behind its gap; this prevents a full reorder queue from deadlocking.
+        if will_retain
+            && !releases_gap
+            && self.queued_callbacks >= self.limits.max_queued_callbacks
+        {
             return Err(CallbackDispatchError {
                 kind: CallbackDispatchErrorKind::QueueFull {
                     limit: self.limits.max_queued_callbacks,
@@ -162,6 +169,7 @@ impl CallbackDispatcher {
         }
 
         if will_retain
+            && !releases_gap
             && incoming_bytes
                 > self
                     .limits
@@ -379,6 +387,7 @@ mod tests {
         assert_eq!(dispatcher.queued_len(), 1);
 
         dispatcher.offer(callback(1, b"first")).unwrap();
+        assert_eq!(dispatcher.queued_len(), 2);
         dispatcher.pop_ready();
         dispatcher.pop_ready();
 
