@@ -6,7 +6,7 @@
 //! into the retained graph so newer fields are never discarded or guessed.
 
 use xmage_java_ser::{
-    ArrayElements, ClassData, CustomData, FieldValue, NodeId, ObjectGraph, PrimitiveValue,
+    ArrayElements, CustomData, FieldValue, NodeId, ObjectGraph, PrimitiveValue,
     ValueNode,
 };
 use xmage_protocol::CallbackMethod;
@@ -796,7 +796,7 @@ fn double_field(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use xmage_java_ser::{ClassDescriptor, ClassField, GraphBuilder};
+    use xmage_java_ser::{ClassData, ClassDescriptor, ClassField, GraphBuilder};
 
     fn descriptor(name: &str, fields: &[ClassField]) -> ClassDescriptor {
         ClassDescriptor {
@@ -934,7 +934,7 @@ mod tests {
         assert_eq!(view.username.as_deref(), Some("Alice"));
         assert_eq!(view.message.as_deref(), Some("Good game"));
         assert_eq!(view.turn_info.as_deref(), Some("Turn 3"));
-        assert_eq!(event.callback().payload_graph.node(node).is_some(), true);
+        assert!(event.callback().payload_graph.node(node).is_some());
     }
 
     #[test]
