@@ -1074,12 +1074,7 @@ mod tests {
         let (class_data, _) = class_data_for(&decoded.graph, invocation).unwrap();
 
         assert_eq!(
-            reference_field(
-                &decoded.graph,
-                class_data,
-                REMOTE_INVOCATION,
-                "params"
-            ),
+            reference_field(&decoded.graph, class_data, REMOTE_INVOCATION, "params"),
             Ok(None)
         );
     }
