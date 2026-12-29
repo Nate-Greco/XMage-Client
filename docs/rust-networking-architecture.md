@@ -4,16 +4,16 @@ Status: isolated Rust workspace, bounded Java Serialization v5 graph reader/writ
 pinned schema extraction/validation/codegen, persistent TCP and Bisocket
 control/callback primitives, schema-driven JBoss invocation envelopes, an
 established-session MageServer RPC client, callback-first stock user startup,
-coordinated action-2/addListener/action-4 callback bootstrap and recovery with
-listener re-registration, primary RPC reconnection with fresh callback-first
-user login, bounded ordered callback dispatch, nonblocking single-owner polling
-of both callback channels, negotiated JBoss ClientHolder renewal and monotonic
-lease schedule policy are implemented and CI-tested. The callback poll checks
-each channel without waiting for socket data; a server-requested action-4
-connection still uses a bounded synchronous connect and ObjectStream handshake.
-This is not yet a release-ready playable client: the application runtime,
-typed game/prompt/lobby models, Swift FFI integration and live-server
-interoperability remain outstanding. Track release acceptance in
+coordinated action-2/addListener/action-4 callback bootstrap and recovery,
+primary RPC reconnection primitives, bounded ordered callback dispatch,
+nonblocking single-owner polling of both callback channels, and a
+SessionRuntime with a serialized priority RPC worker, lease renewal scheduling,
+gap deadlines, backpressure handling and orderly shutdown are implemented and
+CI-tested. The caller drives SessionRuntime::poll from its event loop; a
+server-requested action-4 connection still uses a bounded synchronous connect
+and ObjectStream handshake. This is not yet a release-ready playable client:
+typed game/prompt/lobby models, app lifecycle/Swift FFI integration and live
+server interoperability remain outstanding. Track release acceptance in
 docs/rust-network-core-release-checklist.md.
 
 ## Runtime shape
@@ -25,10 +25,11 @@ SwiftUI
        - coordinated Bisocket listener/control/callback bootstrap and recovery
        - lossless callback decode and ordered bounded dispatch
        - nonblocking single-owner poll of action-2 and action-4 channels
-       - negotiated lease state and monotonic renewal deadlines
+       - negotiated lease state, renewal retries and monotonic deadlines
+       - serialized priority RPC worker for app and control operations
+       - callback queue/backpressure and gap-deadline scheduling
        - primary RPC reconnect with fresh callback-first authentication
-       - remaining: admin auth, app timer/lease and gap-deadline execution,
-         lifecycle cancellation/shutdown orchestration
+       - remaining: admin auth, Swift lifecycle/FFI wiring and reconnect policy
        - game/lobby/table application models
        - optional JSONL diagnostics
        - xmage-protocol (generated DTOs + handwritten callback taxonomy)
@@ -132,9 +133,10 @@ ClientHolder object. The bootstrap response's nested InvocationResponse payload
 is inspected for clientLeasePeriod; the pinned XMage server config sets this to
 5000 ms, and the CallbackLease state retains the negotiated value. Renewal
 requests carry leasePingerId, timeStamp and ClientHolderKey[callbackSessionId],
-with the JBoss callback connection configuration. The lease API exposes a
-renewal_interval but intentionally leaves timer ownership to the application
-runtime; it does not spawn a background thread. Orderly shutdown is also
+with the JBoss callback connection configuration. The CallbackLease API exposes the server-negotiated renewal interval. The
+SessionRuntime owns the lease schedule after startup and sends renewals through
+its priority RPC worker while callback polling continues on the event-loop
+thread; it does not spawn a separate timer thread. Orderly shutdown is also
 explicit: removeListener on CALLBACK, close caller-owned control/callback
 sockets, send $DISCONNECT$ with the direct ClientHolderKey holder and timeout,
 then send a second $DISCONNECT$ with timeout only to release the invoker lease.
@@ -174,9 +176,13 @@ stop reading and apply backpressure rather than lose an event.
 
 The primary RPC path and callback path are independent: callbacks can arrive
 while an RPC is in flight. Negotiated ClientHolder renewal and the two-request
-orderly lease disconnect are implemented. CallbackLeaseSchedule exposes a
-monotonic deadline, due check, success reset and retry deferral; the application
-still owns the timer task and calls renew_callback_lease when due. Reopening an
+orderly lease disconnect are implemented. SessionRuntime serializes primary
+RPC access on one worker, polls both callback channels from the owner thread,
+schedules renewals and callback gap deadlines, and prioritizes control traffic
+over queued app RPCs. It uses capped exponential backoff only for errors
+classified as safe to retry; I/O timeouts and ambiguous stream failures require
+reconnection rather than request replay. The application must drive poll and
+report failures from ordinary RPC call handles. Reopening an
 action-4 callback socket on CREATE_CALLBACK_SOCKET is handled by
 CallbackTransport. Re-establishing a broken action-2 control connection and
 listener registration is supported while the primary RPC session remains
@@ -197,10 +203,11 @@ replaceable full snapshots, and record any coalescing in diagnostics.
 
 XMage assigns a per-session messageId to callbacks. CallbackDispatcher restores
 order before application delivery and bounds both the ready queue and
-out-of-order buffer. The caller owns the gap timer and explicitly invokes
-skip_expired_gap; every skipped range is reported, and a late callback after
-a skipped gap is classified as stale rather than rolling application state
-backwards. The count/byte cap reserves one callback admission for the current
+out-of-order buffer. SessionRuntime tracks a monotonic deadline for the current
+missing ID and explicitly invokes skip_expired_gap; if a gap is filled and a
+new gap appears, the new expected ID receives a fresh deadline. Every skipped
+range is reported, and a late callback after a skipped gap is classified as
+stale rather than rolling application state backwards. The count/byte cap reserves one callback admission for the current
 missing ID so queued future events cannot deadlock the reorder buffer.
 
 Callback categories are not sufficient to determine coalescing. In particular,
