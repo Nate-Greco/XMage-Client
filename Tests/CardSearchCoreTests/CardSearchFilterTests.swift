@@ -893,6 +893,56 @@ final class CardSearchFilterTests: XCTestCase {
         })
     }
 
+    func testCommanderDeckRequiresCommanderQuantityOne() {
+        var deck = makeCommanderDeck()
+        deck[0] = CommanderDeckCard(
+            name: "Commander",
+            quantity: 2,
+            typeLine: "Legendary Creature — Wizard",
+            rulesText: "",
+            colorIdentity: ["U"],
+            isCommander: true,
+            isSideboard: false
+        )
+        deck[1] = CommanderDeckCard(
+            name: "Deck Card 1",
+            quantity: 0,
+            typeLine: "Sorcery",
+            rulesText: "",
+            colorIdentity: ["U"],
+            isCommander: false,
+            isSideboard: false
+        )
+
+        let result = CommanderDeckValidator.validate(deck)
+
+        XCTAssertTrue(result.issues.contains {
+            $0.contains("must have a quantity of exactly one")
+        })
+    }
+
+    func testCommanderDeckRejectsMoreThanTwoDesignatedCommanders() {
+        var deck = makeCommanderDeck()
+        for index in 0..<3 {
+            let card = deck[index]
+            deck[index] = CommanderDeckCard(
+                name: card.name,
+                quantity: 1,
+                typeLine: "Legendary Creature — Wizard",
+                rulesText: "",
+                colorIdentity: ["U"],
+                isCommander: true,
+                isSideboard: false
+            )
+        }
+
+        let result = CommanderDeckValidator.validate(deck)
+
+        XCTAssertTrue(result.issues.contains {
+            $0.contains("one commander or a legal pair of two")
+        })
+    }
+
     private func makeCommanderDeck() -> [CommanderDeckCard] {
         var deck = [
             CommanderDeckCard(
