@@ -106,6 +106,14 @@ class CardDatabaseBuilderTests(unittest.TestCase):
                     ).fetchone()[0],
                     1,
                 )
+
+                stored_card_json = database.execute(
+                    "SELECT raw_json FROM cards WHERE id = ?",
+                    ("Boros Recruit",),
+                ).fetchone()[0]
+                stored_card = json.loads(stored_card_json)
+                self.assertEqual(stored_card["NAME"], "Boros Recruit")
+                self.assertNotIn("SPLITCARD", stored_card)
                 self.assertGreater(
                     database.execute(
                         "SELECT COUNT(*) FROM card_name_trigrams "
