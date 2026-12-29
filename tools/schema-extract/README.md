@@ -9,15 +9,20 @@ mage.interfaces.MageServer.
 
 From the repository root:
 
-    tools/schema-extract/run.sh /path/to/mage-server/lib
+    tools/schema-extract/run.sh /path/to/mage-server/lib schema/xmage-wire.json 1.4.64-V1
 
 Windows:
 
-    tools\\schema-extract\\run.cmd C:\\path\\to\\mage-server\\lib
+    tools\schema-extract\run.cmd C:\path\to\mage-server\lib schema\xmage-wire.json 1.4.64-V1
 
-The default output is schema/xmage-wire.json; pass a second argument to
-write somewhere else. Requirements are a JDK 17 or newer and Maven. The XMage
-server jars and their runtime dependencies must be in the supplied directory.
+The output path and pinned version are optional. Requirements are a JDK 17 or
+newer and Maven. The XMage server jars and their runtime dependencies must be
+in the supplied directory.
+
+When supplied, the third argument is the release label from
+rust/upstream-xmage.toml. This is deliberate: the release tag may carry a V1
+suffix while the Maven JAR filenames carry only the base artifact version. The
+input JAR SHA-256 values are recorded so the schema remains auditable.
 
 The JSON output includes class names, serialVersionUID, serialization flags,
 field signatures, enum constants, class hierarchy, custom serialization
