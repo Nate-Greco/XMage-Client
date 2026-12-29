@@ -468,6 +468,37 @@ actor ScryfallLegalityService {
       let decoded = try JSONDecoder().decode(
         ScryfallCollectionResponse.self,
         from: data
+      )
+
+      for card in decoded.data {
+        let key = normalizedName(card.name)
+        let cardData = ScryfallCardData(
+          legalities: card.legalities,
+          colorIdentity: card.colorIdentity
+        )
+        cache[key] = cardData
+        results[key] = cardData
+      }
+
+      // Cache cards that Scryfall did not find as unknown.
+      let returnedNames = Set(
+        decoded.data.map { normalizedName($0.name) }
+      )
+
+      for name in batch where !returnedNames.contains(name) {
+        let unknown = ScryfallCardData(
+          legalities: [:],
+          colorIdentity: nil
+        )
+        cache[name] = unknown
+        results[name] = unknown
+      }
+    }
+
+    return results
+  }
+}
+
 // MARK: - Deck Legality Checker
 
 enum DeckLegalityChecker {
