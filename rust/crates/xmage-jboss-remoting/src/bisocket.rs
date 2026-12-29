@@ -166,9 +166,7 @@ impl CallbackSocket {
 
     /// Receive one application callback together with its exact serialized
     /// record bytes. Standalone transport ACKs are answered and omitted.
-    pub fn receive_record_with_raw(
-        &mut self,
-    ) -> Result<(RemotingRecord, Vec<u8>), BisocketError> {
+    pub fn receive_record_with_raw(&mut self) -> Result<(RemotingRecord, Vec<u8>), BisocketError> {
         loop {
             let (record, raw) = self.connection.receive_callback_record_with_raw()?;
             match record {
