@@ -136,7 +136,11 @@ requests carry leasePingerId, timeStamp and ClientHolderKey[callbackSessionId],
 with the JBoss callback connection configuration. The CallbackLease API exposes the server-negotiated renewal interval. The
 SessionRuntime owns the lease schedule after startup and sends renewals through
 its priority RPC worker while callback polling continues on the event-loop
-thread; it does not spawn a separate timer thread. Orderly shutdown is also
+thread; it does not spawn a separate timer thread. Supply the monotonic Instant
+at which the initial $PING$ succeeded as lease_established_at when starting the
+runtime, because callback-first user login may consume part of the lease period.
+Subsequent deadlines are measured from the successful renewal response time
+recorded by the RPC worker. Orderly shutdown is also
 explicit: removeListener on CALLBACK, close caller-owned control/callback
 sockets, send $DISCONNECT$ with the direct ClientHolderKey holder and timeout,
 then send a second $DISCONNECT$ with timeout only to release the invoker lease.
