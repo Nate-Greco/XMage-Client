@@ -12,7 +12,7 @@ use bytes::{Buf, BytesMut};
 use xmage_java_ser::{DecodeLimits, JavaSerError, ObjectGraph, StreamItem, encode_stream};
 
 use crate::frame::{
-    FrameError, REMOTING_CLOSING, RemotingRecord, closing_block, decode_next_remoting_record,
+    FrameError, RemotingRecord, closing_block, decode_next_remoting_record,
 };
 
 const STREAM_HEADER: [u8; 4] = [0xac, 0xed, 0x00, 0x05];
@@ -127,10 +127,7 @@ impl RemotingConnection {
             return Err(ConnectionError::InvalidStreamHeader);
         }
 
-        let max_buffered_bytes = limits
-            .max_message_bytes
-            .checked_add(READ_CHUNK_SIZE)
-            .unwrap_or(usize::MAX);
+        let max_buffered_bytes = limits.max_message_bytes.saturating_add(READ_CHUNK_SIZE);
 
         Ok(Self {
             stream,
