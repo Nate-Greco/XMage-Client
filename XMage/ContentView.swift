@@ -1328,6 +1328,7 @@ struct DeckBuilderWindowHost: View {
 
     var body: some View {
         DeckBuilderView(
+            model: model,
             selectedCards: $model.selectedCards,
             deckName: $model.deckName,
             quantityDrafts: $model.quantityDrafts,
@@ -1347,33 +1348,9 @@ struct DeckBuilderWindowHost: View {
     }
 }
 
-// MARK: - Separate Card Search Window
-struct CardSearchWindowHost: View {
- @ObservedObject var model: DeckAppModel
- var body: some View { CardSearchWindowView(model: model).background(SearchWindowSizer(isExpanded: model.isFullSearchMode)) }
-}
-private struct SearchWindowSizer: NSViewRepresentable {
- let isExpanded: Bool
- func makeNSView(context: Context) -> SearchWindowFrameView { SearchWindowFrameView() }
- func updateNSView(_ view: SearchWindowFrameView, context: Context) { view.setExpanded(isExpanded) }
-}
-private final class SearchWindowFrameView: NSView {
- private var expanded: Bool?
- override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); resize() }
- func setExpanded(_ value: Bool) { guard expanded != value else { return }; expanded = value; resize() }
- private func resize() {
-  DispatchQueue.main.async { [weak self] in
-   guard let self, let w = self.window, let screen = w.screen ?? NSScreen.main else { return }
-   if self.expanded == true { w.setFrame(screen.visibleFrame, display: true, animate: true) }
-   else { let width: CGFloat = 760, height: CGFloat = 620
-    w.setFrame(NSRect(x: screen.visibleFrame.midX-width/2, y: screen.visibleFrame.midY-height/2, width: width, height: height), display: true, animate: true)
-   }
-  }
- }
-}
 struct CardSearchWindowView: View {
  @ObservedObject var model: DeckAppModel
- @Environment(\.dismiss) private var dismiss
+ let onDone: () -> Void
  private let colors = ["White", "Blue", "Black", "Red", "Green", "Colorless"]
  private let types = ["Creature","Instant","Sorcery","Artifact","Enchantment","Planeswalker","Land","Battle","Tribal","Kindred"]
  private let rarities = ["Common","Uncommon","Rare","Mythic Rare","Special"]
@@ -1427,8 +1404,12 @@ struct CardSearchWindowView: View {
    HStack(spacing:10) {
     TextField("Search \(model.cardCount) cards...",text:$model.searchText).textFieldStyle(.roundedBorder).font(.title3).onSubmit { model.isFullSearchMode = true }
     Picker("Set",selection:$model.selectedSetFilter) { Text("All Sets").tag("All Sets"); ForEach(sets,id:\.self) { Text($0).tag($0) } }.frame(width:145)
+    Picker("Add to",selection:$model.isAddingToSideboard) {
+     Text("Main Deck").tag(false)
+     Text("Sideboard").tag(true)
+    }.frame(width:130)
     filters
-    Button("Done") { model.isFullSearchMode = false; dismiss() }.keyboardShortcut(.cancelAction)
+    Button("Back to Deck") { onDone() }.keyboardShortcut(.cancelAction)
    }.padding(16)
    Divider()
    if model.isFullSearchMode { fullResults } else { quickResults }
@@ -1684,6 +1665,7 @@ private final class WindowSizeView: NSView {
 
 struct DeckBuilderView: View {
 
+    @ObservedObject var model: DeckAppModel
     @Binding var selectedCards: [SelectedCard]
     @Binding var deckName: String
     @Binding var quantityDrafts: [UUID: String]
@@ -1700,8 +1682,7 @@ struct DeckBuilderView: View {
     let isSearching: Bool
     let lookupCard: (String) async throws -> Card?
 
-    @Environment(\.openWindow) private var openWindow
-
+  @State private var showingCardSearch = false
   @State private var showingImporter = false
   @State private var showingExporter = false
 
@@ -1743,12 +1724,11 @@ struct DeckBuilderView: View {
     selectedCards.filter(\.isSideboard).reduce(0) { $0 + $1.quantity }
   }
 
-  private var selectedCardGroups: [
-    (type: String, cards: [SelectedCard])
-  ] {
-
+  private func selectedCardGroups(
+    isSideboard: Bool
+  ) -> [(type: String, cards: [SelectedCard])] {
     let visibleCards = selectedCards.filter {
-      $0.isSideboard == isAddingToSideboard
+      $0.isSideboard == isSideboard
     }
 
     let grouped = Dictionary(
@@ -1758,10 +1738,7 @@ struct DeckBuilderView: View {
     }
 
     return selectedCardTypeOrder.compactMap { type in
-
-      guard let cards = grouped[type],
-            !cards.isEmpty
-      else {
+      guard let cards = grouped[type], !cards.isEmpty else {
         return nil
       }
 
@@ -1850,43 +1827,55 @@ struct DeckBuilderView: View {
 
     var body: some View {
       NavigationStack {
-        mainContent
-          .frame(
-            minWidth: 1000,
-            maxWidth: .infinity,
-            minHeight: 750,
-            maxHeight: .infinity
-          )
-          .background(Color.white)
-          .navigationTitle(deckName)
-          .searchable(
-            text: $searchText,
-            placement: .toolbar,
-            prompt: "Search cards..."
-          )
-          .searchSuggestions {
-            if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-              if quickSearchResults.isEmpty && isSearching {
-                ProgressView()
-              } else if quickSearchResults.isEmpty {
-                Text("No matching cards")
-                  .foregroundStyle(.secondary)
-              } else {
-                ForEach(quickSearchResults) { card in
-                  Button {
-                    addQuickSearchCard(card)
-                  } label: {
-                    Text(card.name)
+        Group {
+          if showingCardSearch {
+            CardSearchWindowView(
+              model: model,
+              onDone: {
+                showingCardSearch = false
+                isFullSearchMode = false
+              }
+            )
+          } else {
+            mainContent
+              .searchable(
+                text: $searchText,
+                placement: .toolbar,
+                prompt: "Search cards..."
+              )
+              .searchSuggestions {
+                if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                  if quickSearchResults.isEmpty && isSearching {
+                    ProgressView()
+                  } else if quickSearchResults.isEmpty {
+                    Text("No matching cards")
+                      .foregroundStyle(.secondary)
+                  } else {
+                    ForEach(quickSearchResults) { card in
+                      Button {
+                        addQuickSearchCard(card)
+                      } label: {
+                        Text(card.name)
+                      }
+                      .buttonStyle(.plain)
+                      .submitScope()
+                    }
                   }
-                  .buttonStyle(.plain)
-                  .submitScope()
                 }
               }
-            }
+              .onSubmit(of: .search) {
+                openFullCardSearch()
+              }
           }
-          .onSubmit(of: .search) {
-            openFullCardSearch()
-          }
+        }
+        .frame(
+          minWidth: 1000,
+          maxWidth: .infinity,
+          minHeight: 750,
+          maxHeight: .infinity
+        )
+        .background(Color.white)
+        .navigationTitle(showingCardSearch ? "Card Search" : deckName)
           .fileImporter(
             isPresented: $showingImporter,
             allowedContentTypes: DeckDocument.readableContentTypes,
@@ -2006,6 +1995,14 @@ struct DeckBuilderView: View {
       .buttonStyle(.bordered)
 
       Button {
+        isAddingToSideboard = false
+        openFullCardSearch()
+      } label: {
+        Label("Search Cards", systemImage: "magnifyingglass")
+      }
+      .buttonStyle(.bordered)
+
+      Button {
         showingExporter = true
       } label: {
         Label("Export .dck", systemImage: "square.and.arrow.up")
@@ -2018,7 +2015,8 @@ struct DeckBuilderView: View {
 
   private func openFullCardSearch() {
     isFullSearchMode = true
-    openWindow(id: "card-search")
+    showingCardSearch = true
+    model.refreshSearchResults()
   }
 
   private func addQuickSearchCard(_ card: Card) {
@@ -2070,13 +2068,9 @@ struct DeckBuilderView: View {
   // MARK: Selected Cards  // MARK: Selected Cards
 
   private var selectedSection: some View {
-
-    VStack(alignment: .leading, spacing: 12) {
-
-        
-        Spacer(minLength: 2).frame(height: 2)
+    VStack(alignment: .leading, spacing: 10) {
       HStack {
-        Text("Selected Cards")
+        Text("Deck Contents")
           .font(.title2)
           .fontWeight(.semibold)
 
@@ -2086,50 +2080,71 @@ struct DeckBuilderView: View {
           .foregroundStyle(.secondary)
       }
 
-      Picker("Deck section", selection: $isAddingToSideboard) {
-        Text("Main Deck (\(mainDeckTotal))").tag(false)
-        Text("Sideboard (\(sideboardTotal))").tag(true)
+      HStack(alignment: .top, spacing: 12) {
+        deckZone(isSideboard: false)
+        deckZone(isSideboard: true)
       }
-      .pickerStyle(.segmented)
-      .frame(maxWidth: 380)
+      .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+    }
+    .frame(
+      minWidth: 0,
+      maxWidth: .infinity,
+      minHeight: 0,
+      maxHeight: .infinity,
+      alignment: .topLeading
+    )
+  }
 
-      if selectedCardGroups.isEmpty {
+  private func deckZone(isSideboard: Bool) -> some View {
+    let groups = selectedCardGroups(isSideboard: isSideboard)
+    let cardCount = isSideboard ? sideboardTotal : mainDeckTotal
 
-        Text(isAddingToSideboard ? "Sideboard is empty." : "No cards in the main deck.")
-          .foregroundStyle(.secondary)
-          .frame(
-            maxWidth: .infinity,
-            alignment: .topLeading
-          )
-          .padding(.top, 4)
+    return VStack(alignment: .leading, spacing: 8) {
+      HStack {
+        VStack(alignment: .leading, spacing: 2) {
+          Text(isSideboard ? "Sideboard" : "Main Deck")
+            .font(.headline)
+          Text("\(cardCount) cards")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
 
-        Spacer(minLength: 0)
+        Spacer(minLength: 4)
 
+        Button {
+          isAddingToSideboard = isSideboard
+          openFullCardSearch()
+        } label: {
+          Label("Add", systemImage: "plus")
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+      }
+
+      Divider()
+
+      if groups.isEmpty {
+        ContentUnavailableView(
+          isSideboard ? "Sideboard is empty" : "Main deck is empty",
+          systemImage: "rectangle.stack",
+          description: Text("Use Add to search for cards.")
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
       } else {
-
         ScrollView {
-          LazyVStack(
-            alignment: .leading,
-            spacing: 14
-          ) {
-            ForEach(selectedCardGroups, id: \.type) { group in
-
-              VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    Spacer()
+          LazyVStack(alignment: .leading, spacing: 12) {
+            ForEach(groups, id: \.type) { group in
+              VStack(alignment: .leading, spacing: 7) {
+                HStack {
                   Text(group.type)
-                    .font(.headline)
-
-                  Text(
-                    "\(group.cards.reduce(0) { $0 + $1.quantity })"
-                  )
-                  .font(.caption)
-                  .foregroundStyle(.secondary)
-
+                    .font(.subheadline.weight(.semibold))
                   Spacer()
+                  Text("\(group.cards.reduce(0) { $0 + $1.quantity })")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 }
                 .padding(.vertical, 5)
-                .padding(.horizontal, 9)
+                .padding(.horizontal, 8)
                 .background(Color.accentColor.opacity(0.10))
                 .clipShape(RoundedRectangle(cornerRadius: 6))
 
@@ -2142,17 +2157,13 @@ struct DeckBuilderView: View {
           .frame(maxWidth: .infinity, alignment: .topLeading)
           .padding(.bottom, 4)
         }
-        .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
         .scrollIndicators(.visible)
       }
     }
-    .frame(
-      minWidth: 0,
-      maxWidth: .infinity,
-      minHeight: 0,
-      maxHeight: .infinity,
-      alignment: .topLeading
-    )
+    .padding(10)
+    .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
+    .background(Color.gray.opacity(0.06))
+    .clipShape(RoundedRectangle(cornerRadius: 10))
   }
 
   // MARK: Card Legality Highlight
@@ -2186,14 +2197,13 @@ struct DeckBuilderView: View {
   private func selectedCardRow(
     _ selectedCard: SelectedCard
   ) -> some View {
-
     let highlight = legalityHighlight(for: selectedCard)
 
-    return HStack(spacing: 16) {
-
+    return VStack(alignment: .leading, spacing: 8) {
       Text(selectedCard.card.name)
-        .font(.headline)
-        .frame(width: 220, alignment: .leading)
+        .font(.subheadline.weight(.semibold))
+        .lineLimit(2)
+        .fixedSize(horizontal: false, vertical: true)
         .modifier(
           CardArtworkHoverModifier(
             card: selectedCard.card,
@@ -2205,33 +2215,38 @@ struct DeckBuilderView: View {
         )
 
       setMenu(for: selectedCard)
+        .frame(maxWidth: .infinity, alignment: .leading)
 
-      Spacer()
+      HStack(spacing: 6) {
+        Button {
+          moveCardToOtherSection(selectedCard)
+        } label: {
+          Label(
+            selectedCard.isSideboard ? "Move to Main" : "Move to Sideboard",
+            systemImage: "arrow.left.arrow.right"
+          )
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .lineLimit(1)
+        .help(selectedCard.isSideboard ? "Move to Main Deck" : "Move to Sideboard")
 
-      Button {
-        moveCardToOtherSection(selectedCard)
-      } label: {
-        Image(systemName: "arrow.left.arrow.right.circle")
-          .font(.title2)
-          .foregroundStyle(.secondary)
+        Spacer(minLength: 2)
+
+        removeButton(for: selectedCard)
+        quantityField(for: selectedCard)
+
+        Button {
+          incrementCard(selectedCard)
+        } label: {
+          Image(systemName: "plus.circle.fill")
+            .font(.title3)
+            .foregroundStyle(.green)
+        }
+        .buttonStyle(.plain)
       }
-      .buttonStyle(.plain)
-      .help(isAddingToSideboard ? "Move to Main Deck" : "Move to Sideboard")
-
-      removeButton(for: selectedCard)
-
-      quantityField(for: selectedCard)
-
-      Button {
-        incrementCard(selectedCard)
-      } label: {
-        Image(systemName: "plus.circle.fill")
-          .font(.title2)
-          .foregroundStyle(.green)
-      }
-      .buttonStyle(.plain)
     }
-    .padding(12)
+    .padding(9)
     .background(
       highlight.map {
         $0.opacity(0.18)
@@ -2331,7 +2346,7 @@ struct DeckBuilderView: View {
     )
     .textFieldStyle(.roundedBorder)
     .multilineTextAlignment(.center)
-    .frame(width: 55)
+    .frame(width: 48)
   }
 
   // MARK: Quantity Management
