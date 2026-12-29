@@ -156,9 +156,7 @@ impl CallbackDispatcher {
         // Stale and duplicate messages do not consume capacity. One missing
         // message ID may bypass the limits to release callbacks already held
         // behind its gap; this prevents a full reorder queue from deadlocking.
-        if will_retain
-            && !releases_gap
-            && self.queued_callbacks >= self.limits.max_queued_callbacks
+        if will_retain && !releases_gap && self.queued_callbacks >= self.limits.max_queued_callbacks
         {
             return Err(CallbackDispatchError {
                 kind: CallbackDispatchErrorKind::QueueFull {
