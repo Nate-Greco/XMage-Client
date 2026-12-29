@@ -1,0 +1,11 @@
+# Protocol schema source. Update this pin deliberately and regenerate the schema.
+[upstream]
+repository = "magefree/mage"
+release = "1.4.64-V1"
+tag = "xmage_1.4.64V1"
+commit = "3be7f624c3b3154d96cc4ba8433f24c8c4cf835e"
+published_at = "2026-12-27"
+
+[schema]
+status = "catalog-only"
+generated_from = "not-yet-generated"
