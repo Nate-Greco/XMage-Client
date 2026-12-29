@@ -520,10 +520,10 @@ fn decode_uuid(graph: &ObjectGraph, node: NodeId) -> Result<Uuid, CallbackDecode
     Ok(Uuid::from_u128((most << 64) | least))
 }
 
-fn zipped_object_bytes<'a>(
-    graph: &'a ObjectGraph,
+fn zipped_object_bytes(
+    graph: &ObjectGraph,
     node: NodeId,
-) -> Result<&'a [PrimitiveValue], CallbackDecodeError> {
+) -> Result<&[PrimitiveValue], CallbackDecodeError> {
     let Some(ValueNode::Object { class_data }) = graph.node(node) else {
         return Err(CallbackDecodeError::InvalidByteArray);
     };
@@ -612,6 +612,23 @@ fn decompress_callback_payload(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn java_byte_array_reader_preserves_unsigned_values_without_a_copy() {
+        let values = [
+            PrimitiveValue::Byte(-1),
+            PrimitiveValue::Byte(0),
+            PrimitiveValue::Byte(0x7f),
+        ];
+        let mut reader = JavaByteArrayReader {
+            values: &values,
+            offset: 0,
+        };
+        let mut output = [0u8; 4];
+        assert_eq!(reader.read(&mut output).unwrap(), 3);
+        assert_eq!(&output[..3], &[0xff, 0x00, 0x7f]);
+        assert_eq!(reader.read(&mut output).unwrap(), 0);
+    }
 
     use flate2::Compression;
     use flate2::write::GzEncoder;
