@@ -9,7 +9,7 @@ pub mod callback_order;
 
 pub use callback::CallbackEnvelope;
 pub use callback_order::{
-    CallbackReorderBuffer, GapDisposition, GapResult, OfferDisposition, OfferResult,
+    CallbackReorderBuffer, GapDisposition, GapResult, OfferDisposition, OfferError, OfferResult,
     ReorderError, ReorderLimits,
 };
 pub use xmage_protocol::{CallbackCategory, CallbackMethod, CallbackOrigin};

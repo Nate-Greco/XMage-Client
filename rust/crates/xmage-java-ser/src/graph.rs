@@ -112,6 +112,8 @@ pub enum GraphError {
     TooManyClasses,
     InvalidNodeId(NodeId),
     InvalidClassId(ClassId),
+    ClassAlreadyDefined(ClassId),
+    ClassNotDefined(ClassId),
     NodeAlreadyDefined(NodeId),
     NodeNotDefined(NodeId),
 }
@@ -120,7 +122,7 @@ pub enum GraphError {
 /// permits self-references and cycles while retaining one contiguous arena.
 #[derive(Default)]
 pub struct GraphBuilder {
-    classes: Vec<ClassDescriptor>,
+    classes: Vec<Option<ClassDescriptor>>,
     nodes: Vec<Option<ValueNode>>,
     roots: Vec<NodeId>,
 }
@@ -130,15 +132,40 @@ impl GraphBuilder {
         Self::default()
     }
 
-    pub fn add_class(&mut self, descriptor: ClassDescriptor) -> Result<ClassId, GraphError> {
+    /// Reserve a descriptor handle before its descriptor is completely read.
+    /// Java writes a class descriptor before recursively writing its superclass,
+    /// so this permits superclass handles to be forward references.
+    pub fn reserve_class(&mut self) -> Result<ClassId, GraphError> {
         let index = u32::try_from(self.classes.len()).map_err(|_| GraphError::TooManyClasses)?;
+        self.classes.push(None);
+        Ok(ClassId(index))
+    }
+
+    pub fn define_class(
+        &mut self,
+        id: ClassId,
+        descriptor: ClassDescriptor,
+    ) -> Result<(), GraphError> {
+        let Some(slot) = self.classes.get_mut(id.0 as usize) else {
+            return Err(GraphError::InvalidClassId(id));
+        };
+        if slot.is_some() {
+            return Err(GraphError::ClassAlreadyDefined(id));
+        }
         if let Some(parent) = descriptor.superclass {
             if parent.0 as usize >= self.classes.len() {
                 return Err(GraphError::InvalidClassId(parent));
             }
         }
-        self.classes.push(descriptor);
-        Ok(ClassId(index))
+        *slot = Some(descriptor);
+        Ok(())
+    }
+
+    /// Convenience path for descriptors whose superclass was already reserved.
+    pub fn add_class(&mut self, descriptor: ClassDescriptor) -> Result<ClassId, GraphError> {
+        let id = self.reserve_class()?;
+        self.define_class(id, descriptor)?;
+        Ok(id)
     }
 
     pub fn reserve_node(&mut self) -> Result<NodeId, GraphError> {
@@ -167,13 +194,18 @@ impl GraphBuilder {
     }
 
     pub fn finish(self) -> Result<ObjectGraph, GraphError> {
+        let mut classes = Vec::with_capacity(self.classes.len());
+        for (index, descriptor) in self.classes.into_iter().enumerate() {
+            classes.push(descriptor.ok_or(GraphError::ClassNotDefined(ClassId(index as u32)))?);
+        }
+
         let mut nodes = Vec::with_capacity(self.nodes.len());
         for (index, node) in self.nodes.into_iter().enumerate() {
             nodes.push(node.ok_or(GraphError::NodeNotDefined(NodeId(index as u32)))?);
         }
 
         let graph = ObjectGraph {
-            classes: self.classes,
+            classes,
             nodes,
             roots: self.roots,
         };
@@ -315,6 +347,30 @@ mod tests {
             panic!("expected object node");
         };
         assert_eq!(class_data[0].fields[0], class_data[0].fields[1]);
+    }
+
+    #[test]
+    fn class_descriptors_allow_forward_superclass_references() {
+        let mut builder = GraphBuilder::new();
+        let child = builder.reserve_class().unwrap();
+        let parent = builder.reserve_class().unwrap();
+
+        builder.define_class(child, ClassDescriptor {
+            superclass: Some(parent),
+            ..class("example.Child", &[])
+        }).unwrap();
+        builder.define_class(parent, class("example.Parent", &[])).unwrap();
+
+        let graph = builder.finish().unwrap();
+        assert_eq!(graph.class(child).unwrap().superclass, Some(parent));
+        assert_eq!(graph.class(parent).unwrap().name, "example.Parent");
+    }
+
+    #[test]
+    fn undefined_reserved_class_descriptors_are_rejected() {
+        let mut builder = GraphBuilder::new();
+        let id = builder.reserve_class().unwrap();
+        assert_eq!(builder.finish(), Err(GraphError::ClassNotDefined(id)));
     }
 
     #[test]

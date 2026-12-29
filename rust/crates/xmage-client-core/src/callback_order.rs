@@ -50,6 +50,14 @@ pub struct OfferResult<T> {
     pub delivered: Vec<T>,
 }
 
+/// The callback that could not be accepted is returned to the caller. This lets
+/// the session apply backpressure or reconnect without losing a prompt.
+#[derive(Debug, Eq, PartialEq)]
+pub struct OfferError<T> {
+    pub kind: ReorderError,
+    pub callback: T,
+}
+
 #[derive(Debug, Eq, PartialEq)]
 pub struct GapResult<T> {
     pub disposition: GapDisposition,
@@ -99,7 +107,7 @@ impl<T> CallbackReorderBuffer<T> {
     }
 
     /// Offer one callback. Only out-of-order callbacks enter the BTreeMap.
-    pub fn offer(&mut self, message_id: i32, callback: T) -> Result<OfferResult<T>, ReorderError> {
+    pub fn offer(&mut self, message_id: i32, callback: T) -> Result<OfferResult<T>, OfferError<T>> {
         let received = i64::from(message_id);
 
         if received < self.next_expected {
@@ -112,9 +120,12 @@ impl<T> CallbackReorderBuffer<T> {
         if received > self.next_expected {
             let distance = received - self.next_expected;
             if distance > i64::from(self.limits.max_gap) {
-                return Err(ReorderError::GapTooLarge {
-                    expected: self.next_expected,
-                    received: message_id,
+                return Err(OfferError {
+                    kind: ReorderError::GapTooLarge {
+                        expected: self.next_expected,
+                        received: message_id,
+                    },
+                    callback,
                 });
             }
 
@@ -126,8 +137,11 @@ impl<T> CallbackReorderBuffer<T> {
             }
 
             if self.pending.len() >= self.limits.max_pending {
-                return Err(ReorderError::BufferFull {
-                    capacity: self.limits.max_pending,
+                return Err(OfferError {
+                    kind: ReorderError::BufferFull {
+                        capacity: self.limits.max_pending,
+                    },
+                    callback,
                 });
             }
 
@@ -287,7 +301,10 @@ mod tests {
 
         assert_eq!(
             order.offer(5, 50),
-            Err(ReorderError::BufferFull { capacity: 2 })
+            Err(OfferError {
+                kind: ReorderError::BufferFull { capacity: 2 },
+                callback: 50,
+            })
         );
         assert_eq!(order.pending_len(), 2);
     }
@@ -297,9 +314,12 @@ mod tests {
         let mut order = buffer();
         assert_eq!(
             order.offer(6, 60),
-            Err(ReorderError::GapTooLarge {
-                expected: 1,
-                received: 6,
+            Err(OfferError {
+                kind: ReorderError::GapTooLarge {
+                    expected: 1,
+                    received: 6,
+                },
+                callback: 60,
             })
         );
         assert!(order.is_empty());
