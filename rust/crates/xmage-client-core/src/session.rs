@@ -11,8 +11,8 @@ use std::time::Duration;
 
 use xmage_java_ser::{ObjectGraph, ValueNode};
 use xmage_jboss_remoting::{
-    ConnectionError, InvocationBuilder, InvocationResponseView, RemotingConnection,
-    RemotingRecord, RpcArgument, WireError, decode_invocation_response,
+    ConnectionError, InvocationBuilder, InvocationResponseView, RemotingConnection, RemotingRecord,
+    RpcArgument, WireError, decode_invocation_response,
 };
 
 const DEFAULT_REQUEST_METADATA: &[(&str, &str)] = &[
@@ -147,11 +147,7 @@ impl MageServerRpcSession {
         method_name: &str,
         parameters: &[RpcArgument],
     ) -> Result<RpcResponse, RpcError> {
-        self.call_with_builder(
-            InvocationBuilder::new(),
-            method_name,
-            parameters,
-        )
+        self.call_with_builder(InvocationBuilder::new(), method_name, parameters)
     }
 
     /// Invoke a method with a caller-prepared builder so complex Java DTO
@@ -172,7 +168,9 @@ impl MageServerRpcSession {
 
         match self.connection.receive_record()? {
             RemotingRecord::Closing { .. } => Err(RpcError::ServerClosed),
-            RemotingRecord::Message { payload, decoded, .. } => {
+            RemotingRecord::Message {
+                payload, decoded, ..
+            } => {
                 let envelope = decode_invocation_response(&decoded.graph, payload)?;
 
                 if let Some(actual) = envelope.session_id.as_deref()
@@ -223,7 +221,10 @@ mod tests {
                 RemotingConnection::handshake(stream, Duration::from_secs(2), limits()).unwrap();
 
             let request = connection.receive_record().unwrap();
-            let RemotingRecord::Message { payload, decoded, .. } = request else {
+            let RemotingRecord::Message {
+                payload, decoded, ..
+            } = request
+            else {
                 panic!("expected MageServer InvocationRequest");
             };
             let request =
