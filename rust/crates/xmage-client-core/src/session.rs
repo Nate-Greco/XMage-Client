@@ -11,9 +11,9 @@ use std::time::Duration;
 
 use xmage_java_ser::{ObjectGraph, ValueNode};
 use xmage_jboss_remoting::{
-    ConnectionError, InvocationBuilder, InvocationResponseView, InvokerLocatorView, RemotingConnection,
-    RemotingMessage, RemotingRecord, RpcArgument, WireError, decode_invocation_response,
-    decode_invoker_locator,
+    ConnectionError, InvocationBuilder, InvocationResponseView, InvokerLocatorView,
+    RemotingConnection, RemotingMessage, RemotingRecord, RpcArgument, WireError,
+    decode_invocation_response, decode_invoker_locator,
 };
 
 const DEFAULT_REQUEST_METADATA: &[(&str, &str)] = &[
@@ -210,8 +210,7 @@ impl MageServerRpcSession {
     pub fn discover_secondary_locator(
         &mut self,
     ) -> Result<(RpcResponse, InvokerLocatorView), RpcError> {
-        let response =
-            self.call_internal("getSecondaryInvokerLocator", &[], None, None, &[])?;
+        let response = self.call_internal("getSecondaryInvokerLocator", &[], None, None, &[])?;
         let result = response.result().ok_or_else(|| {
             RpcError::Wire(WireError::MissingField {
                 class: "org.jboss.remoting.InvocationResponse".into(),
