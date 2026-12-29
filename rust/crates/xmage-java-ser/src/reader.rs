@@ -6,7 +6,7 @@
 
 use crate::graph::{
     ArrayElements, ClassData, ClassDescriptor, ClassField, ClassId, CustomData, FieldValue,
-    GraphBuilder, GraphError, NodeId, ObjectGraph, PrimitiveValue, ValueNode,
+    GraphBuilder, GraphError, JavaString, NodeId, ObjectGraph, PrimitiveValue, ValueNode,
 };
 use crate::limits::{DecodeBudget, DecodeError, DecodeLimits};
 
@@ -112,7 +112,7 @@ struct ObjectStreamReader<'a> {
 
 impl<'a> ObjectStreamReader<'a> {
     fn new(bytes: &'a [u8], limits: DecodeLimits) -> Result<Self, JavaSerError> {
-        let mut budget = DecodeBudget::new(limits);
+        let budget = DecodeBudget::new(limits);
         budget.check_message_bytes(bytes.len())?;
 
         let mut reader = Self {
@@ -135,35 +135,34 @@ impl<'a> ObjectStreamReader<'a> {
     }
 
     fn read_next_item(&mut self) -> Result<Option<StreamItem>, JavaSerError> {
-        loop {
-            if self.position == self.bytes.len() {
-                return Ok(None);
-            }
+        if self.position == self.bytes.len() {
+            return Ok(None);
+        }
 
-            let token = self.read_u8()?;
-            match token {
-                TC_RESET => {
-                    self.handles.clear();
-                    return Ok(Some(StreamItem::Reset));
+        let token = self.read_u8()?;
+        match token {
+            TC_RESET => {
+                self.handles.clear();
+                Ok(Some(StreamItem::Reset))
+            }
+            TC_BLOCKDATA => {
+                let length = usize::from(self.read_u8()?);
+                Ok(Some(StreamItem::BlockData(self.read_vec(length)?)))
+            }
+            TC_BLOCKDATALONG => {
+                let length = self.read_i32()?;
+                if length < 0 {
+                    return Err(JavaSerError::InvalidLength(i64::from(length)));
                 }
-                TC_BLOCKDATA => {
-                    let length = usize::from(self.read_u8()?);
-                    return Ok(Some(StreamItem::BlockData(self.read_vec(length)?)));
-                }
-                TC_BLOCKDATALONG => {
-                    let length = self.read_i32()?;
-                    if length < 0 {
-                        return Err(JavaSerError::InvalidLength(i64::from(length)));
-                    }
-                    return Ok(Some(StreamItem::BlockData(self.read_vec(length as usize)?)));
-                }
-                _ => {
-                    let node = self.read_value_with_token(token, 0)?;
-                    if let Some(id) = node {
-                        self.builder.add_root(id)?;
-                        return Ok(Some(StreamItem::Object(id)));
-                    }
-                    return Ok(Some(StreamItem::Null));
+                Ok(Some(StreamItem::BlockData(self.read_vec(length as usize)?)))
+            }
+            _ => {
+                let node = self.read_value_with_token(token, 0)?;
+                if let Some(id) = node {
+                    self.builder.add_root(id)?;
+                    Ok(Some(StreamItem::Object(id)))
+                } else {
+                    Ok(Some(StreamItem::Null))
                 }
             }
         }
@@ -491,7 +490,9 @@ impl<'a> ObjectStreamReader<'a> {
             .read_value(depth)?
             .ok_or(JavaSerError::InvalidStringReference)?;
         match self.builder.node_value(node) {
-            Some(ValueNode::String(value)) => Ok(value.clone()),
+            Some(ValueNode::String(value)) => {
+                value.try_to_string().ok_or(JavaSerError::InvalidUtf16)
+            }
             _ => Err(JavaSerError::InvalidStringReference),
         }
     }
@@ -531,7 +532,9 @@ impl<'a> ObjectStreamReader<'a> {
 
     fn read_utf(&mut self) -> Result<String, JavaSerError> {
         let length = usize::from(self.read_u16()?);
-        decode_modified_utf8(self.read_slice(length)?)
+        decode_modified_utf8(self.read_slice(length)?)?
+            .try_to_string()
+            .ok_or(JavaSerError::InvalidUtf16)
     }
 
     fn read_vec(&mut self, length: usize) -> Result<Vec<u8>, JavaSerError> {
@@ -737,12 +740,29 @@ mod tests {
         );
     }
 
+
+    #[test]
+    fn preserves_unpaired_surrogate_units_in_java_strings() {
+        let value = decode_modified_utf8(&[0xed, 0xa0, 0x80]).unwrap();
+        assert_eq!(value.as_utf16_units(), &[0xd800]);
+        assert_eq!(value.try_to_string(), None);
+    }
+
     #[test]
     fn decodes_modified_utf8_nul_and_surrogate_pair() {
-        assert_eq!(decode_modified_utf8(&[0xc0, 0x80]).unwrap(), "\0");
         assert_eq!(
-            decode_modified_utf8(&[0xed, 0xa0, 0xbd, 0xed, 0xb8, 0x80]).unwrap(),
-            "😀"
+            decode_modified_utf8(&[0xc0, 0x80])
+                .unwrap()
+                .try_to_string()
+                .as_deref(),
+            Some("\0")
+        );
+        assert_eq!(
+            decode_modified_utf8(&[0xed, 0xa0, 0xbd, 0xed, 0xb8, 0x80])
+                .unwrap()
+                .try_to_string()
+                .as_deref(),
+            Some("😀")
         );
     }
 }

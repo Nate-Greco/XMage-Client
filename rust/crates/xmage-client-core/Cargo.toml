@@ -7,6 +7,7 @@ rust-version.workspace = true
 [dependencies]
 bytes.workspace = true
 uuid.workspace = true
+xmage-java-ser.workspace = true
 xmage-protocol.workspace = true
 
 [lib]

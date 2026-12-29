@@ -14,7 +14,7 @@ mod reader;
 
 pub use graph::{
     ArrayElements, ClassData, ClassDescriptor, ClassField, ClassId, CustomData, FieldValue,
-    GraphBuilder, GraphError, NodeId, ObjectGraph, ValueNode,
+    GraphBuilder, GraphError, JavaString, NodeId, ObjectGraph, ValueNode,
 };
 pub use limits::{DecodeBudget, DecodeError, DecodeLimits};
 pub use reader::{DecodedStream, JavaSerError, StreamItem, decode_objects, decode_stream};

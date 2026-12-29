@@ -12,4 +12,5 @@ pub use callback_order::{
     CallbackReorderBuffer, GapDisposition, GapResult, OfferDisposition, OfferError, OfferResult,
     ReorderError, ReorderLimits,
 };
+pub use xmage_java_ser as java_serialization;
 pub use xmage_protocol::{CallbackCategory, CallbackMethod, CallbackOrigin};

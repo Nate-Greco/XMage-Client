@@ -71,12 +71,44 @@ pub enum ArrayElements {
     References(Vec<Option<NodeId>>),
 }
 
+/// Java strings are UTF-16 code units, not Rust UTF-8 strings. Keeping the
+/// units directly preserves values containing unpaired surrogate code units.
+#[derive(Clone, Debug, Default, Eq, Hash, PartialEq)]
+pub struct JavaString(Vec<u16>);
+
+impl JavaString {
+    pub fn from_utf16_units(units: Vec<u16>) -> Self {
+        Self(units)
+    }
+
+    pub fn as_utf16_units(&self) -> &[u16] {
+        &self.0
+    }
+
+    /// Returns None for a Java string containing an unpaired surrogate.
+    pub fn try_to_string(&self) -> Option<String> {
+        String::from_utf16(&self.0).ok()
+    }
+}
+
+impl From<&str> for JavaString {
+    fn from(value: &str) -> Self {
+        Self(value.encode_utf16().collect())
+    }
+}
+
+impl From<String> for JavaString {
+    fn from(value: String) -> Self {
+        Self(value.encode_utf16().collect())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum ValueNode {
-    String(String),
+    String(JavaString),
     Enum {
         class: ClassId,
-        constant: String,
+        constant: JavaString,
     },
     Object {
         class_data: Vec<ClassData>,
