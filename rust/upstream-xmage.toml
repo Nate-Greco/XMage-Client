@@ -9,3 +9,8 @@ published_at = "2026-12-27"
 [schema]
 status = "extractor-and-validator-ready"
 generated_from = "pending-pinned-server-jars"
+
+[distribution]
+asset = "mage-full_1.4.64-dev_2026-12-27_18-17.zip"
+asset_url = "https://github.com/magefree/mage/releases/download/xmage_1.4.64V1/mage-full_1.4.64-dev_2026-12-27_18-17.zip"
+sha256 = "6f1f25887399d59e7a6cfa6959590b0d8008c7765ae99ece827f318f9a68e8b4"
