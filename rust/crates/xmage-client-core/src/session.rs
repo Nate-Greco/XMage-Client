@@ -1223,7 +1223,10 @@ impl MageServerRpcSession {
             lease.lease_period_ms(),
             lease.callback_config(),
         )?;
-        self.exchange(message, ExpectedSessionId::Explicit(lease.lease_session_id()))
+        self.exchange(
+            message,
+            ExpectedSessionId::Explicit(lease.lease_session_id()),
+        )
     }
 
     /// Orderly server-side lease shutdown. Remove the callback listener first,
