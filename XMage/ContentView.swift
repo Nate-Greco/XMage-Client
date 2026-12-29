@@ -610,7 +610,7 @@ enum DeckLegalityChecker {
     let constructionRulesImplemented: Bool
     if format == .commander {
       constructionRulesImplemented =
-        commanderValidation?.colorIdentityVerified ?? false
+        commanderValidation?.constructionRulesVerified ?? false
     } else {
       let sideboardRulesImplemented =
         sideboardTotal == 0 || format.sideboardLimit != nil
