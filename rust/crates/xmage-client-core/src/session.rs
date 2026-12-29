@@ -947,10 +947,8 @@ impl MageServerRpcSession {
         // SessionImpl uses the callback client's JBoss session ID for all
         // subsequent MageServer calls. Save the previous ID so failed login
         // plus listener cleanup can roll the primary session back cleanly.
-        let previous_session_id = std::mem::replace(
-            &mut self.session_id,
-            request.player_session_id.to_owned(),
-        );
+        let previous_session_id =
+            std::mem::replace(&mut self.session_id, request.player_session_id.to_owned());
         match self.login_user(request) {
             Ok(login) => Ok(ConnectedUserSession {
                 callback_transport,
@@ -2862,12 +2860,7 @@ mod tests {
                         None
                     };
                     let response = InvocationBuilder::new()
-                        .build_response(
-                            Some("callback-session"),
-                            false,
-                            result,
-                            None,
-                        )
+                        .build_response(Some("callback-session"), false, result, None)
                         .unwrap();
                     response.send(&mut connection).unwrap();
                 }
