@@ -700,11 +700,17 @@ impl InvocationBuilder {
         request_metadata: &[(String, String)],
     ) -> Result<RemotingMessage, WireError> {
         let argument = self.add_internal_invocation(method_name, parameters)?;
+        let request_payload = if request_metadata.is_empty() {
+            None
+        } else {
+            Some(self.add_hash_map(request_metadata)?)
+        };
         self.finish_invocation_request(
             Some(argument),
             session_id,
             subsystem,
-            request_metadata,
+            request_payload,
+            None,
             None,
         )
     }
@@ -759,7 +765,14 @@ impl InvocationBuilder {
         self,
         callback_session_id: &str,
     ) -> Result<RemotingMessage, WireError> {
-        self.finish_invocation_request(None, Some(callback_session_id), Some("CALLBACK"), &[], None)
+        self.finish_invocation_request(
+            None,
+            Some(callback_session_id),
+            Some("CALLBACK"),
+            None,
+            None,
+            None,
+        )
     }
 
     /// Build a JBoss invocation request whose arg is a direct Java String, for
@@ -772,11 +785,14 @@ impl InvocationBuilder {
         request_metadata: &[(String, String)],
     ) -> Result<RemotingMessage, WireError> {
         let argument = self.add_string(argument)?;
+        let request_payload = Some(self.add_hash_map(request_metadata)?);
+        let return_payload = Some(self.add_hash_map(&[])?);
         self.finish_invocation_request(
             Some(argument),
             session_id,
             subsystem,
-            request_metadata,
+            request_payload,
+            return_payload,
             None,
         )
     }
