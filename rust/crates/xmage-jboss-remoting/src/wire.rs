@@ -524,18 +524,12 @@ impl InvocationBuilder {
         )
     }
 
-    /// Build the periodic JBoss lease renewal request. This is distinct from
-    /// the initial $PING$ bootstrap: renewal includes ClientHolderKey[CSID]
-    /// and leaves InvocationRequest.returnPayload null, matching JBoss 2.5.4.SP5.
-    pub fn build_lease_ping_request(
-        mut self,
-        lease_session_id: &str,
-        lease_pinger_id: &str,
-        timestamp_ms: u128,
+    fn add_client_holder(
+        &mut self,
         callback_session_id: &str,
         lease_period_ms: i64,
         callback_config: &[(String, String)],
-    ) -> Result<RemotingMessage, WireError> {
+    ) -> Result<NodeId, WireError> {
         let config = self.add_hash_map(callback_config)?;
         let callback_session = self.add_string(callback_session_id)?;
         let holder_fields = HashMap::from([
@@ -549,13 +543,32 @@ impl InvocationBuilder {
                 FieldValue::Reference(Some(callback_session)),
             ),
         ]);
-        let holder = self.add_object(
+        self.add_object(
             CLIENT_HOLDER,
             vec![ClassValues {
                 name: CLIENT_HOLDER.into(),
                 fields: holder_fields,
                 custom_data: vec![],
             }],
+        )
+    }
+
+    /// Build the periodic JBoss lease renewal request. This is distinct from
+    /// the initial $PING$ bootstrap: renewal includes ClientHolderKey[CSID]
+    /// and leaves InvocationRequest.returnPayload null, matching JBoss 2.5.4.SP5.
+    pub fn build_lease_ping_request(
+        mut self,
+        lease_session_id: &str,
+        lease_pinger_id: &str,
+        timestamp_ms: u128,
+        callback_session_id: &str,
+        lease_period_ms: i64,
+        callback_config: &[(String, String)],
+    ) -> Result<RemotingMessage, WireError> {
+        let holder = self.add_client_holder(
+            callback_session_id,
+            lease_period_ms,
+            callback_config,
         )?;
 
         let holders = self.add_hash_map_nodes(&[(callback_session_id.to_owned(), holder)])?;
@@ -568,6 +581,56 @@ impl InvocationBuilder {
         ])?;
         let argument = self.add_string("$PING$")?;
 
+        self.finish_invocation_request(
+            Some(argument),
+            Some(lease_session_id),
+            None,
+            Some(request_payload),
+            None,
+            None,
+        )
+    }
+
+    /// First half of orderly JBoss lease shutdown: detach one callback session
+    /// by passing its ClientHolder directly under ClientHolderKey.
+    pub fn build_callback_holder_disconnect_request(
+        mut self,
+        lease_session_id: &str,
+        callback_session_id: &str,
+        lease_period_ms: i64,
+        callback_config: &[(String, String)],
+    ) -> Result<RemotingMessage, WireError> {
+        let holder = self.add_client_holder(
+            callback_session_id,
+            lease_period_ms,
+            callback_config,
+        )?;
+        let timeout = self.add_string("30000")?;
+        let request_payload = self.add_hash_map_nodes(&[
+            ("ClientHolderKey".to_owned(), holder),
+            ("timeout".to_owned(), timeout),
+        ])?;
+        let argument = self.add_string("$DISCONNECT$")?;
+        self.finish_invocation_request(
+            Some(argument),
+            Some(lease_session_id),
+            None,
+            Some(request_payload),
+            None,
+            None,
+        )
+    }
+
+    /// Final half of orderly JBoss lease shutdown: disconnect the invoker
+    /// lease after its callback ClientHolder has been detached.
+    pub fn build_lease_disconnect_request(
+        mut self,
+        lease_session_id: &str,
+    ) -> Result<RemotingMessage, WireError> {
+        let timeout = self.add_string("30000")?;
+        let request_payload =
+            self.add_hash_map_nodes(&[("timeout".to_owned(), timeout)])?;
+        let argument = self.add_string("$DISCONNECT$")?;
         self.finish_invocation_request(
             Some(argument),
             Some(lease_session_id),
@@ -1571,6 +1634,90 @@ mod tests {
                     if value.try_to_string().as_deref() == Some(expected.1.as_str())
             ));
         }
+    }
+
+    #[test]
+    fn builds_both_jboss_lease_disconnect_requests_with_distinct_holder_shapes() {
+        let config = vec![
+            ("enableLease".into(), "true".into()),
+            ("writeTimeout".into(), "10000".into()),
+        ];
+        let holder_message = InvocationBuilder::new()
+            .build_callback_holder_disconnect_request(
+                "invoker-session",
+                "callback-session",
+                5_000,
+                &config,
+            )
+            .unwrap();
+        let decoded = xmage_java_ser::decode_stream(
+            &holder_message.encode(DecodeLimits::default()).unwrap(),
+            DecodeLimits::default(),
+        )
+        .unwrap();
+        let request =
+            decode_invocation_request(&decoded.graph, decoded.graph.roots()[0]).unwrap();
+        assert_eq!(request.session_id.as_deref(), Some("invoker-session"));
+        assert!(request.return_payload.is_none());
+        let Some(ValueNode::String(argument)) =
+            decoded.graph.node(request.argument.expect("disconnect argument"))
+        else {
+            panic!("disconnect argument should be a direct Java String");
+        };
+        assert_eq!(argument.try_to_string().as_deref(), Some("$DISCONNECT$"));
+
+        let entries =
+            string_map_entries(&decoded.graph, request.request_payload.unwrap());
+        let payload = entries
+            .iter()
+            .map(|(key, node)| (key.as_str(), *node))
+            .collect::<HashMap<_, _>>();
+        assert!(matches!(
+            decoded.graph.node(payload["timeout"]),
+            Some(ValueNode::String(value))
+                if value.try_to_string().as_deref() == Some("30000")
+        ));
+        let Some(ValueNode::Object { class_data }) =
+            decoded.graph.node(payload["ClientHolderKey"])
+        else {
+            panic!("first disconnect ClientHolderKey should be a direct object");
+        };
+        assert_eq!(
+            decoded
+                .graph
+                .class(class_data.last().unwrap().class)
+                .unwrap()
+                .name,
+            CLIENT_HOLDER
+        );
+
+        let lease_message = InvocationBuilder::new()
+            .build_lease_disconnect_request("invoker-session")
+            .unwrap();
+        let lease_decoded = xmage_java_ser::decode_stream(
+            &lease_message.encode(DecodeLimits::default()).unwrap(),
+            DecodeLimits::default(),
+        )
+        .unwrap();
+        let lease_request =
+            decode_invocation_request(&lease_decoded.graph, lease_decoded.graph.roots()[0])
+                .unwrap();
+        assert_eq!(
+            lease_request.session_id.as_deref(),
+            Some("invoker-session")
+        );
+        assert!(lease_request.return_payload.is_none());
+        let lease_entries = string_map_entries(
+            &lease_decoded.graph,
+            lease_request.request_payload.unwrap(),
+        );
+        assert_eq!(lease_entries.len(), 1);
+        assert_eq!(lease_entries[0].0, "timeout");
+        assert!(matches!(
+            lease_decoded.graph.node(lease_entries[0].1),
+            Some(ValueNode::String(value))
+                if value.try_to_string().as_deref() == Some("30000")
+        ));
     }
 
     #[test]
