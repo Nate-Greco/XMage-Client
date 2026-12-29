@@ -1612,7 +1612,7 @@ struct DeckBuilderView: View {
       selectedRarities: selectedRarities
     )
 
-    let matchingCards = cards.filter { card in
+    return Array(cards.lazy.filter { card in
       filter.matchesCard(
         name: card.name,
         types: card.types,
@@ -1624,9 +1624,7 @@ struct DeckBuilderView: View {
           )
         }
       )
-    }
-
-    return Array(matchingCards.prefix(8))
+    }.prefix(8))
   }
 
   private var selectedCardGroups: [
@@ -1960,6 +1958,8 @@ struct DeckBuilderView: View {
       selectedCards.append(selectedCard)
       quantityDrafts[selectedCard.id] = "1"
     }
+
+    isQuickSearchFocused = true
   }
 
   // MARK: Selected Cards  // MARK: Selected Cards
