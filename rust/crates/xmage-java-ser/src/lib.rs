@@ -17,7 +17,7 @@ pub use graph::{
     GraphBuilder, GraphError, NodeId, ObjectGraph, ValueNode,
 };
 pub use limits::{DecodeBudget, DecodeError, DecodeLimits};
-pub use reader::{decode_objects, decode_stream, DecodedStream, JavaSerError, StreamItem};
+pub use reader::{DecodedStream, JavaSerError, StreamItem, decode_objects, decode_stream};
 
 pub const STREAM_MAGIC: u16 = 0xaced;
 pub const STREAM_VERSION: u16 = 5;

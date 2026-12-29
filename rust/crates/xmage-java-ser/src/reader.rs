@@ -78,10 +78,7 @@ pub struct DecodedStream {
     pub items: Vec<StreamItem>,
 }
 
-pub fn decode_stream(
-    bytes: &[u8],
-    limits: DecodeLimits,
-) -> Result<DecodedStream, JavaSerError> {
+pub fn decode_stream(bytes: &[u8], limits: DecodeLimits) -> Result<DecodedStream, JavaSerError> {
     let mut reader = ObjectStreamReader::new(bytes, limits)?;
     let mut items = Vec::new();
 
@@ -95,10 +92,7 @@ pub fn decode_stream(
     })
 }
 
-pub fn decode_objects(
-    bytes: &[u8],
-    limits: DecodeLimits,
-) -> Result<ObjectGraph, JavaSerError> {
+pub fn decode_objects(bytes: &[u8], limits: DecodeLimits) -> Result<ObjectGraph, JavaSerError> {
     Ok(decode_stream(bytes, limits)?.graph)
 }
 
@@ -161,9 +155,7 @@ impl<'a> ObjectStreamReader<'a> {
                     if length < 0 {
                         return Err(JavaSerError::InvalidLength(i64::from(length)));
                     }
-                    return Ok(Some(StreamItem::BlockData(
-                        self.read_vec(length as usize)?,
-                    )));
+                    return Ok(Some(StreamItem::BlockData(self.read_vec(length as usize)?)));
                 }
                 _ => {
                     let node = self.read_value_with_token(token, 0)?;
@@ -209,10 +201,7 @@ impl<'a> ObjectStreamReader<'a> {
         }
     }
 
-    fn read_class_descriptor(
-        &mut self,
-        depth: usize,
-    ) -> Result<Option<ClassId>, JavaSerError> {
+    fn read_class_descriptor(&mut self, depth: usize) -> Result<Option<ClassId>, JavaSerError> {
         self.budget.check_depth(depth)?;
         let token = self.read_u8()?;
         match token {
@@ -230,10 +219,7 @@ impl<'a> ObjectStreamReader<'a> {
         }
     }
 
-    fn read_new_class_descriptor(
-        &mut self,
-        depth: usize,
-    ) -> Result<ClassId, JavaSerError> {
+    fn read_new_class_descriptor(&mut self, depth: usize) -> Result<ClassId, JavaSerError> {
         self.budget.check_depth(depth)?;
         let name = self.read_utf()?;
         self.budget.charge_string_bytes(name.len())?;
@@ -280,10 +266,7 @@ impl<'a> ObjectStreamReader<'a> {
         Ok(id)
     }
 
-    fn read_new_proxy_descriptor(
-        &mut self,
-        depth: usize,
-    ) -> Result<ClassId, JavaSerError> {
+    fn read_new_proxy_descriptor(&mut self, depth: usize) -> Result<ClassId, JavaSerError> {
         self.budget.check_depth(depth)?;
         let id = self.builder.reserve_class()?;
         self.push_handle(Handle::Class(id))?;
@@ -374,7 +357,8 @@ impl<'a> ObjectStreamReader<'a> {
             });
         }
 
-        self.builder.define_node(node, ValueNode::Object { class_data })?;
+        self.builder
+            .define_node(node, ValueNode::Object { class_data })?;
         Ok(node)
     }
 
@@ -402,10 +386,10 @@ impl<'a> ObjectStreamReader<'a> {
 
         let component = descriptor.name.as_bytes().get(1).copied();
         let elements = match component {
-            Some(b'Z' | b'B' | b'C' | b'S' | b'I' | b'J' | b'F' | b'D') => {
+            Some(code @ (b'Z' | b'B' | b'C' | b'S' | b'I' | b'J' | b'F' | b'D')) => {
                 let mut values = Vec::with_capacity(length);
                 for _ in 0..length {
-                    values.push(self.read_primitive(component.unwrap())?);
+                    values.push(self.read_primitive(code)?);
                 }
                 ArrayElements::Primitive(values)
             }
@@ -419,13 +403,8 @@ impl<'a> ObjectStreamReader<'a> {
             _ => return Err(JavaSerError::UnsupportedClassFlags(descriptor.flags)),
         };
 
-        self.builder.define_node(
-            node,
-            ValueNode::Array {
-                class,
-                elements,
-            },
-        )?;
+        self.builder
+            .define_node(node, ValueNode::Array { class, elements })?;
         Ok(node)
     }
 
@@ -577,27 +556,39 @@ impl<'a> ObjectStreamReader<'a> {
     }
 
     fn read_u16(&mut self) -> Result<u16, JavaSerError> {
-        Ok(u16::from_be_bytes(self.read_slice(2)?.try_into().expect("two bytes")))
+        Ok(u16::from_be_bytes(
+            self.read_slice(2)?.try_into().expect("two bytes"),
+        ))
     }
 
     fn read_i16(&mut self) -> Result<i16, JavaSerError> {
-        Ok(i16::from_be_bytes(self.read_slice(2)?.try_into().expect("two bytes")))
+        Ok(i16::from_be_bytes(
+            self.read_slice(2)?.try_into().expect("two bytes"),
+        ))
     }
 
     fn read_u32(&mut self) -> Result<u32, JavaSerError> {
-        Ok(u32::from_be_bytes(self.read_slice(4)?.try_into().expect("four bytes")))
+        Ok(u32::from_be_bytes(
+            self.read_slice(4)?.try_into().expect("four bytes"),
+        ))
     }
 
     fn read_i32(&mut self) -> Result<i32, JavaSerError> {
-        Ok(i32::from_be_bytes(self.read_slice(4)?.try_into().expect("four bytes")))
+        Ok(i32::from_be_bytes(
+            self.read_slice(4)?.try_into().expect("four bytes"),
+        ))
     }
 
     fn read_u64(&mut self) -> Result<u64, JavaSerError> {
-        Ok(u64::from_be_bytes(self.read_slice(8)?.try_into().expect("eight bytes")))
+        Ok(u64::from_be_bytes(
+            self.read_slice(8)?.try_into().expect("eight bytes"),
+        ))
     }
 
     fn read_i64(&mut self) -> Result<i64, JavaSerError> {
-        Ok(i64::from_be_bytes(self.read_slice(8)?.try_into().expect("eight bytes")))
+        Ok(i64::from_be_bytes(
+            self.read_slice(8)?.try_into().expect("eight bytes"),
+        ))
     }
 }
 
@@ -663,26 +654,23 @@ mod tests {
     #[test]
     fn reads_jdk_string_stream() {
         let bytes = [
-            0xac, 0xed, 0x00, 0x05, 0x74, 0x00, 0x05,
-            b'h', b'e', b'l', b'l', b'o',
+            0xac, 0xed, 0x00, 0x05, 0x74, 0x00, 0x05, b'h', b'e', b'l', b'l', b'o',
         ];
         let stream = decode_stream(&bytes, DecodeLimits::default()).unwrap();
         assert_eq!(stream.items, [StreamItem::Object(NodeId(0))]);
         assert_eq!(stream.graph.roots(), [NodeId(0)]);
-        assert_eq!(stream.graph.node(NodeId(0)), Some(&ValueNode::String("hello".into())));
+        assert_eq!(
+            stream.graph.node(NodeId(0)),
+            Some(&ValueNode::String("hello".into()))
+        );
     }
 
     #[test]
     fn reads_serializable_object_with_primitive_field() {
         let bytes = [
-            0xac, 0xed, 0x00, 0x05,
-            0x73, 0x72,
-            0x00, 0x0c, b'd', b'e', b'm', b'o', b'.', b'C', b'o', b'u', b'n', b't', b'e', b'r',
-            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
-            0x02, 0x00, 0x01,
-            b'I', 0x00, 0x01, b'n',
-            0x78, 0x70,
-            0x00, 0x00, 0x00, 0x2a,
+            0xac, 0xed, 0x00, 0x05, 0x73, 0x72, 0x00, 0x0c, b'd', b'e', b'm', b'o', b'.', b'C',
+            b'o', b'u', b'n', b't', b'e', b'r', 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+            0x02, 0x00, 0x01, b'I', 0x00, 0x01, b'n', 0x78, 0x70, 0x00, 0x00, 0x00, 0x2a,
         ];
 
         let graph = decode_objects(&bytes, DecodeLimits::default()).unwrap();
@@ -699,32 +687,27 @@ mod tests {
     #[test]
     fn resolves_self_reference_using_early_object_handle() {
         let bytes = [
-            0xac, 0xed, 0x00, 0x05,
-            0x73, 0x72,
-            0x00, 0x09, b'd', b'e', b'm', b'o', b'.', b'N', b'o', b'd', b'e',
-            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
-            0x02, 0x00, 0x01,
-            b'L', 0x00, 0x04, b's', b'e', b'l', b'f',
-            0x74, 0x00, 0x0b, b'L', b'd', b'e', b'm', b'o', b'.', b'N', b'o', b'd', b'e', b';',
-            0x78, 0x70,
-            0x71, 0x00, 0x7e, 0x00, 0x02,
+            0xac, 0xed, 0x00, 0x05, 0x73, 0x72, 0x00, 0x09, b'd', b'e', b'm', b'o', b'.', b'N',
+            b'o', b'd', b'e', 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x02, 0x00, 0x01,
+            b'L', 0x00, 0x04, b's', b'e', b'l', b'f', 0x74, 0x00, 0x0b, b'L', b'd', b'e', b'm',
+            b'o', b'.', b'N', b'o', b'd', b'e', b';', 0x78, 0x70, 0x71, 0x00, 0x7e, 0x00, 0x02,
         ];
 
         let graph = decode_objects(&bytes, DecodeLimits::default()).unwrap();
         let Some(ValueNode::Object { class_data }) = graph.node(NodeId(0)) else {
             panic!("expected object");
         };
-        assert_eq!(class_data[0].fields, [FieldValue::Reference(Some(NodeId(0)))]);
+        assert_eq!(
+            class_data[0].fields,
+            [FieldValue::Reference(Some(NodeId(0)))]
+        );
     }
 
     #[test]
     fn retains_block_data_and_reset_order() {
         let bytes = [
-            0xac, 0xed, 0x00, 0x05,
-            0x77, 0x02, 0xaa, 0xbb,
-            0x74, 0x00, 0x01, b'x',
-            0x79,
-            0x74, 0x00, 0x01, b'x',
+            0xac, 0xed, 0x00, 0x05, 0x77, 0x02, 0xaa, 0xbb, 0x74, 0x00, 0x01, b'x', 0x79, 0x74,
+            0x00, 0x01, b'x',
         ];
         let stream = decode_stream(&bytes, DecodeLimits::default()).unwrap();
         assert_eq!(
