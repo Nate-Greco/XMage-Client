@@ -1689,6 +1689,7 @@ struct DeckBuilderWindowHost: View {
 struct CardSearchWindowView: View {
  @ObservedObject var model: DeckAppModel
  let onDone: () -> Void
+ @State private var searchQuantityDrafts: [String: String] = [:]
  private let colors = ["White", "Blue", "Black", "Red", "Green", "Colorless"]
  private let types = ["Creature","Instant","Sorcery","Artifact","Enchantment","Planeswalker","Land","Battle","Tribal","Kindred"]
  private let rarities = ["Common","Uncommon","Rare","Mythic Rare","Special"]
@@ -1834,10 +1835,10 @@ struct CardSearchWindowView: View {
   }
  }
  private func quickRow(_ card: Card) -> some View {
-  Button {
-   add(card)
-  } label: {
-   HStack(spacing: 12) {
+  HStack(spacing: 12) {
+   Button {
+    add(card)
+   } label: {
     VStack(alignment: .leading, spacing: 4) {
      HStack(spacing: 8) {
       Text(card.name)
@@ -1860,20 +1861,189 @@ struct CardSearchWindowView: View {
        .foregroundStyle(.secondary)
      }
     }
-
-    Spacer()
-
-    Image(systemName: "plus.circle.fill")
-     .font(.title2)
-     .foregroundStyle(.green)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .contentShape(Rectangle())
    }
-   .padding(10)
-   .frame(maxWidth: .infinity, alignment: .leading)
-   .background(Color.gray.opacity(0.09))
-   .clipShape(RoundedRectangle(cornerRadius: 8))
-   .contentShape(Rectangle())
+   .buttonStyle(.plain)
+
+   searchQuantityControl(for: card)
   }
-  .buttonStyle(.plain)
+  .padding(10)
+  .frame(maxWidth: .infinity, alignment: .leading)
+  .background(Color.gray.opacity(0.09))
+  .clipShape(RoundedRectangle(cornerRadius: 8))
+ }
+
+ private func searchQuantityKey(for card: Card, isSideboard: Bool) -> String {
+  "\(isSideboard ? "sideboard" : "main"):\(card.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())"
+ }
+
+ private func selectedQuantity(for card: Card, isSideboard: Bool) -> Int {
+  model.selectedCards
+   .filter {
+    $0.card.name.caseInsensitiveCompare(card.name) == .orderedSame
+     && $0.isSideboard == isSideboard
+     && !$0.isCommander
+   }
+   .reduce(0) { $0 + $1.quantity }
+ }
+
+ private func searchQuantityBinding(
+  for card: Card,
+  isSideboard: Bool
+ ) -> Binding<String> {
+  let key = searchQuantityKey(for: card, isSideboard: isSideboard)
+  return Binding(
+   get: {
+    searchQuantityDrafts[key] ?? String(selectedQuantity(for: card, isSideboard: isSideboard))
+   },
+   set: { newValue in
+    searchQuantityDrafts[key] = newValue
+   }
+  )
+ }
+
+ private func commitSearchQuantity(for card: Card, isSideboard: Bool) {
+  let key = searchQuantityKey(for: card, isSideboard: isSideboard)
+  guard let value = Int(searchQuantityDrafts[key] ?? ""),
+        value >= 0 else {
+   searchQuantityDrafts[key] = String(selectedQuantity(for: card, isSideboard: isSideboard))
+   return
+  }
+
+  setSearchQuantity(value, for: card, isSideboard: isSideboard)
+  searchQuantityDrafts[key] = String(selectedQuantity(for: card, isSideboard: isSideboard))
+ }
+
+ private func setSearchQuantity(
+  _ quantity: Int,
+  for card: Card,
+  isSideboard: Bool
+ ) {
+  guard quantity >= 0 else { return }
+
+  let matchingIDs = model.selectedCards
+   .filter {
+    $0.card.name.caseInsensitiveCompare(card.name) == .orderedSame
+     && $0.isSideboard == isSideboard
+     && !$0.isCommander
+   }
+   .map(\.id)
+
+  if quantity == 0 {
+   let ids = Set(matchingIDs)
+   model.selectedCards.removeAll { ids.contains($0.id) }
+   for id in matchingIDs {
+    model.quantityDrafts.removeValue(forKey: id)
+   }
+  } else if let firstID = matchingIDs.first,
+            let firstIndex = model.selectedCards.firstIndex(where: { $0.id == firstID }) {
+   model.selectedCards[firstIndex].quantity = quantity
+   model.quantityDrafts[firstID] = String(quantity)
+
+   let duplicateIDs = Set(matchingIDs.dropFirst())
+   model.selectedCards.removeAll { duplicateIDs.contains($0.id) }
+   for id in duplicateIDs {
+    model.quantityDrafts.removeValue(forKey: id)
+   }
+  } else if let printing = printings(card).first {
+   let item = SelectedCard(
+    card: card,
+    quantity: quantity,
+    selectedSet: printing.setCode,
+    selectedCardNumber: printing.cardNumber,
+    isSideboard: isSideboard
+   )
+   model.selectedCards.append(item)
+   model.quantityDrafts[item.id] = String(quantity)
+  }
+
+  searchQuantityDrafts[searchQuantityKey(for: card, isSideboard: isSideboard)] =
+   String(selectedQuantity(for: card, isSideboard: isSideboard))
+ }
+
+ private func searchQuantityEditor(
+  for card: Card,
+  label: String,
+  isSideboard: Bool
+ ) -> some View {
+  let quantity = selectedQuantity(for: card, isSideboard: isSideboard)
+
+  return HStack(spacing: 3) {
+   Text(label)
+    .font(.system(size: 9, weight: .semibold))
+    .frame(width: 23, alignment: .leading)
+
+   Button {
+    setSearchQuantity(quantity - 1, for: card, isSideboard: isSideboard)
+   } label: {
+    Image(systemName: "minus")
+     .font(.system(size: 9, weight: .bold))
+     .frame(width: 15, height: 17)
+   }
+   .buttonStyle(.plain)
+   .disabled(quantity == 0)
+   .opacity(quantity == 0 ? 0.35 : 1)
+
+   TextField(
+    "0",
+    text: searchQuantityBinding(for: card, isSideboard: isSideboard)
+   )
+   .textFieldStyle(.plain)
+   .font(.system(size: 10, weight: .semibold, design: .monospaced))
+   .multilineTextAlignment(.center)
+   .frame(width: 26)
+   .padding(.vertical, 2)
+   .background(Color.primary.opacity(0.08))
+   .clipShape(RoundedRectangle(cornerRadius: 3))
+   .onSubmit {
+    commitSearchQuantity(for: card, isSideboard: isSideboard)
+   }
+
+   Button {
+    setSearchQuantity(quantity + 1, for: card, isSideboard: isSideboard)
+   } label: {
+    Image(systemName: "plus")
+     .font(.system(size: 9, weight: .bold))
+     .frame(width: 15, height: 17)
+   }
+   .buttonStyle(.plain)
+  }
+  .foregroundStyle(.primary)
+  .padding(.horizontal, 5)
+  .padding(.vertical, 4)
+  .background(.regularMaterial)
+  .clipShape(RoundedRectangle(cornerRadius: 5))
+ }
+
+ private func searchQuantityControl(for card: Card) -> some View {
+  let mainQuantity = selectedQuantity(for: card, isSideboard: false)
+  let sideboardQuantity = selectedQuantity(for: card, isSideboard: true)
+
+  return Group {
+   if mainQuantity == 0 && sideboardQuantity == 0 {
+    Button {
+     add(card)
+    } label: {
+     Image(systemName: "plus.circle.fill")
+      .font(.title2)
+      .foregroundStyle(.green)
+      .padding(3)
+      .background(.regularMaterial, in: Circle())
+    }
+    .buttonStyle(.plain)
+    .help("Add one copy to \(model.isAddingToSideboard ? "Sideboard" : "Main Deck")")
+   } else {
+    VStack(alignment: .trailing, spacing: 3) {
+     if mainQuantity > 0 || !model.isAddingToSideboard {
+      searchQuantityEditor(for: card, label: "Main", isSideboard: false)
+     }
+     if sideboardQuantity > 0 || model.isAddingToSideboard {
+      searchQuantityEditor(for: card, label: "SB", isSideboard: true)
+     }
+    }
+   }
+  }
  }
 
  private var fullResults: some View {
@@ -1943,79 +2113,90 @@ struct CardSearchWindowView: View {
    )
   }
 
-  return Button {
-   add(card)
-  } label: {
-   VStack(alignment: .leading, spacing: 7) {
-    if let imageURL, let image = NSImage(contentsOf: imageURL) {
-     Image(nsImage: image)
-      .resizable()
-      .interpolation(.high)
-      .aspectRatio(contentMode: .fit)
-      .frame(maxWidth: .infinity)
-      .clipShape(RoundedRectangle(cornerRadius: 8))
-    } else {
-     ZStack {
-      RoundedRectangle(cornerRadius: 8)
-       .fill(Color.gray.opacity(0.15))
+  return VStack(alignment: .leading, spacing: 7) {
+   ZStack(alignment: .topTrailing) {
+    Button {
+     add(card)
+    } label: {
+     Group {
+      if let imageURL, let image = NSImage(contentsOf: imageURL) {
+       Image(nsImage: image)
+        .resizable()
+        .interpolation(.high)
+        .aspectRatio(contentMode: .fit)
+        .frame(maxWidth: .infinity)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+      } else {
+       ZStack {
+        RoundedRectangle(cornerRadius: 8)
+         .fill(Color.gray.opacity(0.15))
 
-      VStack(spacing: 8) {
-       Image(systemName: "rectangle.portrait")
-        .font(.largeTitle)
+        VStack(spacing: 8) {
+         Image(systemName: "rectangle.portrait")
+          .font(.largeTitle)
 
-       Text(card.name)
-        .font(.headline)
-        .multilineTextAlignment(.center)
+         Text(card.name)
+          .font(.headline)
+          .multilineTextAlignment(.center)
 
-       Text("Artwork unavailable")
-        .font(.caption)
-        .foregroundStyle(.secondary)
+         Text("Artwork unavailable")
+          .font(.caption)
+          .foregroundStyle(.secondary)
+        }
+        .padding(12)
+       }
+       .aspectRatio(5.0 / 7.0, contentMode: .fit)
       }
-      .padding(12)
      }
-     .aspectRatio(5.0 / 7.0, contentMode: .fit)
+     .contentShape(Rectangle())
     }
+    .buttonStyle(.plain)
 
-    Text(card.name)
-     .font(.headline)
-     .lineLimit(2)
-     .foregroundStyle(.primary)
-
-    HStack {
-     if !card.manaCost.isEmpty {
-      ManaCostView(manaCost: card.manaCost, symbolSize: 13)
-     }
-
-     Spacer()
-
-     if let printing {
-      Text(CardSearchFilter.normalizedRarity(printing.rarity))
-       .font(.caption2)
-       .foregroundStyle(.secondary)
-     }
-    }
-
-    Text(card.typeLine)
-     .font(.caption2)
-     .foregroundStyle(.secondary)
-     .lineLimit(2)
+    searchQuantityControl(for: card)
+     .padding(6)
    }
-   .padding(9)
-   .frame(maxWidth: .infinity, alignment: .leading)
-   .background(Color.gray.opacity(0.08))
-   .clipShape(RoundedRectangle(cornerRadius: 10))
-   .contentShape(Rectangle())
+
+   Text(card.name)
+    .font(.headline)
+    .lineLimit(2)
+    .foregroundStyle(.primary)
+
+   HStack {
+    if !card.manaCost.isEmpty {
+     ManaCostView(manaCost: card.manaCost, symbolSize: 13)
+    }
+
+    Spacer()
+
+    if let printing {
+     Text(CardSearchFilter.normalizedRarity(printing.rarity))
+      .font(.caption2)
+      .foregroundStyle(.secondary)
+    }
+   }
+
+   Text(card.typeLine)
+    .font(.caption2)
+    .foregroundStyle(.secondary)
+    .lineLimit(2)
   }
-  .buttonStyle(.plain)
+  .padding(9)
+  .frame(maxWidth: .infinity, alignment: .leading)
+  .background(Color.gray.opacity(0.08))
+  .clipShape(RoundedRectangle(cornerRadius: 10))
  }
 
  private func add(_ c: Card) {
+  add(c, isSideboard: model.isAddingToSideboard)
+ }
+
+ private func add(_ c: Card, isSideboard: Bool) {
   guard let p = printings(c).first else { return }
   if let i = model.selectedCards.firstIndex(where: {
-    $0.card.id == c.id
+    $0.card.name.caseInsensitiveCompare(c.name) == .orderedSame
       && $0.selectedSet == p.setCode
       && $0.selectedCardNumber == p.cardNumber
-      && $0.isSideboard == model.isAddingToSideboard
+      && $0.isSideboard == isSideboard
       && !$0.isCommander
   }) {
     model.selectedCards[i].quantity += 1
@@ -2026,11 +2207,14 @@ struct CardSearchWindowView: View {
       quantity: 1,
       selectedSet: p.setCode,
       selectedCardNumber: p.cardNumber,
-      isSideboard: model.isAddingToSideboard
+      isSideboard: isSideboard
     )
     model.selectedCards.append(item)
     model.quantityDrafts[item.id] = "1"
   }
+
+  searchQuantityDrafts[searchQuantityKey(for: c, isSideboard: isSideboard)] =
+   String(selectedQuantity(for: c, isSideboard: isSideboard))
  }
 }
 
