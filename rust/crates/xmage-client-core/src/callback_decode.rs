@@ -1108,7 +1108,8 @@ mod tests {
             assert_eq!(read_bisocket_action(&mut control_stream), 2);
             control_stream.write_all(&[4]).unwrap();
 
-            let (callback_stream, _) = listener.accept().unwrap();
+            let (mut callback_stream, _) = listener.accept().unwrap();
+            assert_eq!(read_bisocket_action(&mut callback_stream), 4);
             let mut callback =
                 RemotingConnection::handshake(callback_stream, Duration::from_secs(2), limits)
                     .unwrap();
