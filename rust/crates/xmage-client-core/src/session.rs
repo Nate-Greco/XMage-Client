@@ -165,7 +165,8 @@ impl MageServerRpcSession {
             &self.session_id,
             &self.request_metadata,
         )?;
-        self.exchange(message, Some(&self.session_id))
+        let expected_session_id = self.session_id.clone();
+        self.exchange(message, Some(&expected_session_id))
     }
 
     /// Invoke a JBoss internal method such as getSecondaryInvokerLocator or
