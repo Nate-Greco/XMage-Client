@@ -122,9 +122,15 @@ pub struct CallbackTransport {
     control: BisocketControl,
     callback_socket: Option<CallbackSocket>,
     dispatcher: CallbackDispatcher,
+    secondary_addr: SocketAddr,
+    connect_timeout: Duration,
+    io_timeout: Duration,
     decode_limits: DecodeLimits,
     listener_id: String,
+    callback_host: String,
+    callback_port: u16,
     callback_session_id: String,
+    listener_registered: bool,
 }
 
 impl CallbackTransport {
@@ -141,9 +147,15 @@ impl CallbackTransport {
             control,
             callback_socket: None,
             dispatcher: CallbackDispatcher::new(config.first_message_id, config.dispatch_limits),
+            secondary_addr: config.secondary_addr,
+            connect_timeout: config.connect_timeout,
+            io_timeout: config.io_timeout,
             decode_limits: config.decode_limits,
             listener_id: config.listener_id,
+            callback_host: config.callback_host,
+            callback_port: config.callback_port,
             callback_session_id: config.callback_session_id,
+            listener_registered: false,
         })
     }
 
@@ -153,6 +165,42 @@ impl CallbackTransport {
 
     pub fn callback_session_id(&self) -> &str {
         &self.callback_session_id
+    }
+
+    pub fn callback_host(&self) -> &str {
+        &self.callback_host
+    }
+
+    pub fn callback_port(&self) -> u16 {
+        self.callback_port
+    }
+
+    pub fn listener_registered(&self) -> bool {
+        self.listener_registered
+    }
+
+    pub(crate) fn set_listener_registered(&mut self, registered: bool) {
+        self.listener_registered = registered;
+    }
+
+    /// Rebuild the action-2 control connection using its original endpoint and
+    /// timeouts. The action-4 socket is closed first, but the callback dispatcher
+    /// is retained so queued messages and the ordering cursor survive recovery.
+    pub(crate) fn reconnect_control(&mut self) -> Result<(), BisocketError> {
+        if let Some(callback) = self.callback_socket.take() {
+            callback.shutdown();
+        }
+        self.control.shutdown();
+
+        let replacement = BisocketControl::connect(
+            self.secondary_addr,
+            self.listener_id.clone(),
+            self.connect_timeout,
+            self.io_timeout,
+            self.decode_limits,
+        )?;
+        self.control = replacement;
+        Ok(())
     }
 
     pub fn control_peer_addr(&self) -> Option<SocketAddr> {
