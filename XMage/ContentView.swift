@@ -1972,6 +1972,7 @@ struct DeckBuilderView: View {
     }
 
     isCheckingLegality = true
+    legalityReportsByFormat = [:]
     legalityError = nil
 
     defer {
