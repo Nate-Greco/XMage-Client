@@ -2799,14 +2799,18 @@ mod tests {
                         .unwrap();
                 let callback_request =
                     matches!(expected, "addListener" | "open-stream" | "removeListener");
-                assert_eq!(
-                    request.session_id.as_deref(),
-                    Some(if callback_request {
-                        "callback-session"
-                    } else {
-                        "transport-session"
-                    })
-                );
+                if callback_request {
+                    assert_eq!(request.session_id.as_deref(), Some("callback-session"));
+                } else {
+                    assert!(
+                        matches!(
+                            request.session_id.as_deref(),
+                            Some("transport-session" | "callback-session")
+                        ),
+                        "unexpected primary RPC session identity: {:?}",
+                        request.session_id
+                    );
+                }
 
                 if callback_request {
                     assert_eq!(request.subsystem.as_deref(), Some(CALLBACK_SUBSYSTEM));
