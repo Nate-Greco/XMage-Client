@@ -98,11 +98,16 @@ public struct ScryfallBulkImageImporter: Sendable {
 
 private struct BulkCardRecord: Decodable {
     let id: String
+    let name: String
+    let setCode: String
+    let collectorNumber: String
     let imageURIs: BulkImageURIs?
     let cardFaces: [BulkCardFace]?
 
     enum CodingKeys: String, CodingKey {
-        case id
+        case id, name
+        case setCode = "set"
+        case collectorNumber = "collector_number"
         case imageURIs = "image_uris"
         case cardFaces = "card_faces"
     }
@@ -117,7 +122,10 @@ private struct BulkCardRecord: Decodable {
                     faceIndex: index,
                     imageURIs: uris.renditions,
                     artCropURI: uris.artCrop,
-                    borderCropURI: uris.borderCrop
+                    borderCropURI: uris.borderCrop,
+                    cardName: name,
+                    setCode: setCode,
+                    collectorNumber: collectorNumber
                 )
             }
         }
@@ -127,7 +135,10 @@ private struct BulkCardRecord: Decodable {
             faceIndex: 0,
             imageURIs: uris.renditions,
             artCropURI: uris.artCrop,
-            borderCropURI: uris.borderCrop
+            borderCropURI: uris.borderCrop,
+            cardName: name,
+            setCode: setCode,
+            collectorNumber: collectorNumber
         )]
     }
 }
