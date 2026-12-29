@@ -13,10 +13,13 @@ use xmage_java_ser::{
     ArrayElements, CustomData, FieldValue, NodeId, ObjectGraph, PrimitiveValue, ValueNode,
 };
 use xmage_jboss_remoting::{
-    CALLBACK_SUBSYSTEM, ConnectionError, InvocationBuilder, InvocationResponseView,
-    InvokerLocatorView, MageUserData, RemotingConnection, RemotingMessage, RemotingRecord,
-    RpcArgument, WireError, decode_invocation_response, decode_invoker_locator,
+    CALLBACK_SUBSYSTEM, BisocketError, ConnectionError, InvocationBuilder,
+    InvocationResponseView, InvokerLocatorView, MageUserData, RemotingConnection,
+    RemotingMessage, RemotingRecord, RpcArgument, WireError, decode_invocation_response,
+    decode_invoker_locator,
 };
+
+use crate::callback_transport::{CallbackTransport, CallbackTransportConfig};
 
 const DEFAULT_REQUEST_METADATA: &[(&str, &str)] = &[
     ("writeTimeout", "10000"),
@@ -26,6 +29,7 @@ const DEFAULT_REQUEST_METADATA: &[(&str, &str)] = &[
 #[derive(Debug)]
 pub enum RpcError {
     Connection(ConnectionError),
+    Bisocket(BisocketError),
     Wire(WireError),
     ServerClosed,
     InvalidServerState,
@@ -51,6 +55,7 @@ impl fmt::Display for RpcError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Connection(error) => write!(formatter, "{error}"),
+            Self::Bisocket(error) => write!(formatter, "{error}"),
             Self::Wire(error) => write!(formatter, "{error}"),
             Self::ServerClosed => formatter.write_str("XMage closed the RPC connection"),
             Self::InvalidServerState => {
@@ -93,6 +98,12 @@ impl From<ConnectionError> for RpcError {
     }
 }
 
+impl From<BisocketError> for RpcError {
+    fn from(value: BisocketError) -> Self {
+        Self::Bisocket(value)
+    }
+}
+
 impl From<WireError> for RpcError {
     fn from(value: WireError) -> Self {
         Self::Wire(value)
@@ -120,6 +131,12 @@ pub struct UserLoginResult {
     /// XMage's stock client does not gate login on this Boolean, but exposing
     /// it lets callers inspect the result of applying the preferences.
     pub user_data_accepted: Option<bool>,
+}
+
+/// Responses from addListener and the follow-up empty CALLBACK stream request.
+pub struct CallbackTransportRegistration {
+    pub add_listener_response: RpcResponse,
+    pub stream_open_response: RpcResponse,
 }
 
 /// Borrowed inputs for the stock XMage user-login sequence.
@@ -1018,6 +1035,68 @@ impl MageServerRpcSession {
         Ok((holder_response, lease_response))
     }
 
+    /// Establish the raw action-2 control socket, register the callback
+    /// listener through the primary RPC connection, and retain the transport
+    /// for server-requested action-4 callback sockets.
+    ///
+    /// Registration is performed only after the control socket identifies
+    /// itself with the same listener ID. The returned transport owns the
+    /// control socket; call close_callback_transport to removeListener before
+    /// closing the local sockets.
+    pub fn establish_callback_transport(
+        &mut self,
+        config: CallbackTransportConfig,
+    ) -> Result<(CallbackTransport, CallbackTransportRegistration), RpcError> {
+        let listener_id = config.listener_id.clone();
+        let callback_host = config.callback_host.clone();
+        let callback_port = config.callback_port;
+        let callback_session_id = config.callback_session_id.clone();
+
+        let mut transport = CallbackTransport::connect(config)?;
+        match self.register_callback_listener(
+            &listener_id,
+            &callback_host,
+            callback_port,
+            &callback_session_id,
+        ) {
+            Ok((add_listener_response, stream_open_response)) => {
+                Ok((
+                    transport,
+                    CallbackTransportRegistration {
+                        add_listener_response,
+                        stream_open_response,
+                    },
+                ))
+            }
+            Err(error) => {
+                transport.shutdown();
+                Err(error)
+            }
+        }
+    }
+
+    /// Remove a registered callback listener before closing its control and
+    /// callback sockets. The transport is consumed even when removal fails so
+    /// local resources cannot accidentally remain active after this call.
+    pub fn close_callback_transport(
+        &mut self,
+        mut transport: CallbackTransport,
+    ) -> Result<RpcResponse, RpcError> {
+        let removal = self.remove_callback_listener(
+            transport.listener_id(),
+            transport.callback_session_id(),
+        );
+        transport.shutdown();
+        let response = removal?;
+        if response.is_exception() {
+            return Err(RpcError::ServerException {
+                operation: "removeListener",
+                response: Box::new(response),
+            });
+        }
+        Ok(response)
+    }
+
     /// Register the client callback listener after the caller has already
     /// connected the raw action-2 Bisocket control socket using this listener ID.
     ///
@@ -1038,10 +1117,23 @@ impl MageServerRpcSession {
             callback_session_id,
         )?;
         let add_listener_response = self.exchange(add_listener, Some(callback_session_id))?;
+        if add_listener_response.is_exception() {
+            return Err(RpcError::ServerException {
+                operation: "addListener",
+                response: Box::new(add_listener_response),
+            });
+        }
 
         let open_stream =
             InvocationBuilder::new().build_callback_stream_open_request(callback_session_id)?;
         let stream_open_response = self.exchange(open_stream, Some(callback_session_id))?;
+        if stream_open_response.is_exception() {
+            let _ = self.remove_callback_listener(listener_id, callback_session_id);
+            return Err(RpcError::ServerException {
+                operation: "open callback stream",
+                response: Box::new(stream_open_response),
+            });
+        }
 
         Ok((add_listener_response, stream_open_response))
     }
