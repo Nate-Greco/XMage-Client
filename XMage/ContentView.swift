@@ -1366,7 +1366,7 @@ struct CardSearchWindowView: View {
  }
  private var filters: some View {
   Menu {
-   Section("Colors") { ForEach(colors,id:\.self) { Toggle($0,isOn:colorBinding($0)).toggleStyle(.checkbox) } }
+   Section("Card Colors / Mana Produced") { ForEach(colors,id:\.self) { Toggle($0,isOn:colorBinding($0)).toggleStyle(.checkbox) } }
    Section("Card Types") { ForEach(types,id:\.self) { Toggle($0,isOn:typeBinding($0)).toggleStyle(.checkbox) } }
    Section("Rarity") { ForEach(rarities,id:\.self) { Toggle($0,isOn:rarityBinding($0)).toggleStyle(.checkbox) } }
    Divider()
