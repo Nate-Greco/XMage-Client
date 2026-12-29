@@ -6,17 +6,69 @@ struct CardSearchPrinting: Equatable {
     let rarity: String
 }
 
+struct CanonicalCardPrinting: Equatable {
+    let setCode: String
+    let cardNumber: String
+}
+
 enum CardPrintingVisibility {
-    static func isSelectable(cardName: String, setCode: String) -> Bool {
+    private static let canonicalCardName = "Hulking Raptor"
+    private static let canonicalSetCode = "PMEI"
+    private static let canonicalCollectorNumber = "2026-7"
+    private static let canonicalImageURL = URL(
+        string: "https://scryfall.com/card/pmei/2026-7/hulking-raptor?format=image&version=normal"
+    )!
+
+    static func canonicalReference(
+        cardName: String,
+        setCode: String,
+        cardNumber: String?
+    ) -> CanonicalCardPrinting? {
         let normalizedName = cardName.trimmingCharacters(in: .whitespacesAndNewlines)
         let normalizedSet = setCode.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        // Manually suppressed printing group. Keep it hidden even when a
-        // verifier or imported deck appends printings to the in-memory Card.
-        return !(
-            normalizedName.caseInsensitiveCompare("Hulking Raptor") == .orderedSame
-                && normalizedSet.caseInsensitiveCompare("PMEI") == .orderedSame
+        guard normalizedName.caseInsensitiveCompare(canonicalCardName) == .orderedSame,
+              normalizedSet.caseInsensitiveCompare(canonicalSetCode) == .orderedSame else {
+            return nil
+        }
+
+        return CanonicalCardPrinting(
+            setCode: canonicalSetCode,
+            cardNumber: canonicalCollectorNumber
         )
+    }
+
+    static func isSelectable(
+        cardName: String,
+        setCode: String,
+        cardNumber: String
+    ) -> Bool {
+        guard let canonical = canonicalReference(
+            cardName: cardName,
+            setCode: setCode,
+            cardNumber: cardNumber
+        ) else {
+            return true
+        }
+
+        return cardNumber.caseInsensitiveCompare(canonical.cardNumber) == .orderedSame
+    }
+
+    static func imageURL(
+        cardName: String,
+        setCode: String,
+        cardNumber: String
+    ) -> URL? {
+        guard canonicalReference(
+            cardName: cardName,
+            setCode: setCode,
+            cardNumber: cardNumber
+        ) != nil,
+        isSelectable(cardName: cardName, setCode: setCode, cardNumber: cardNumber) else {
+            return nil
+        }
+
+        return canonicalImageURL
     }
 }
 
