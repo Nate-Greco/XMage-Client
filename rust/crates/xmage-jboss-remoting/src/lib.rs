@@ -24,7 +24,7 @@ pub use frame::{
     decode_next_remoting_record, decode_remoting_stream, message_prefix,
 };
 pub use wire::{
-    InvocationBuilder, InvocationRequestView, InvocationResponseView, NameBasedInvocationView,
+    InvocationBuilder, InvocationRequestView, InvocationResponseView, InvokerLocatorView, NameBasedInvocationView,
     RemotingMessage, RpcArgument, WireError, decode_invocation_request, decode_invocation_response,
     decode_name_based_invocation,
 };
