@@ -14,8 +14,8 @@ use xmage_java_ser::{
 };
 use xmage_jboss_remoting::{
     CALLBACK_SUBSYSTEM, ConnectionError, InvocationBuilder, InvocationResponseView,
-    InvokerLocatorView, RemotingConnection, RemotingMessage, RemotingRecord, RpcArgument,
-    WireError, decode_invocation_response, decode_invoker_locator,
+    InvokerLocatorView, MageUserData, RemotingConnection, RemotingMessage, RemotingRecord,
+    RpcArgument, WireError, decode_invocation_response, decode_invoker_locator,
 };
 
 const DEFAULT_REQUEST_METADATA: &[(&str, &str)] = &[
@@ -610,6 +610,29 @@ impl MageServerRpcSession {
         self.call_with_builder(builder, "connectUser", &parameters)
     }
 
+    /// Send the stock UserData preference DTO after successful connectUser
+    /// and ServerState version validation. The separate user_id_str parameter
+    /// is passed exactly as supplied and is not inferred from UserData.user_id_str.
+    pub fn connect_set_user_data(
+        &mut self,
+        player_session_id: &str,
+        user_data: &MageUserData,
+        client_version: &str,
+        user_id_str: Option<&str>,
+    ) -> Result<RpcResponse, RpcError> {
+        let mut builder = InvocationBuilder::new();
+        let user_data_node = builder.add_user_data(user_data)?;
+        let parameters = [
+            RpcArgument::String(player_session_id.to_owned()),
+            RpcArgument::Existing(user_data_node),
+            RpcArgument::String(client_version.to_owned()),
+            user_id_str.map_or(RpcArgument::Null, |value| {
+                RpcArgument::String(value.to_owned())
+            }),
+        ];
+        self.call_with_builder(builder, "connectSetUserData", &parameters)
+    }
+
     /// Fetch the server's compatibility and lobby metadata after connectUser.
     /// Complex list DTOs remain available in the returned response graph; the
     /// typed view decodes version/content flags and string arrays.
@@ -898,6 +921,83 @@ mod tests {
         assert!(!response.is_exception());
         assert_eq!(response.result_string().as_deref(), Some("pong"));
 
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn sends_user_preferences_using_the_typed_connect_set_user_data_call() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut connection =
+                RemotingConnection::handshake(stream, Duration::from_secs(2), limits()).unwrap();
+            let record = connection.receive_record().unwrap();
+            let RemotingRecord::Message {
+                payload, decoded, ..
+            } = record
+            else {
+                panic!("expected connectSetUserData InvocationRequest");
+            };
+            let request =
+                xmage_jboss_remoting::decode_invocation_request(&decoded.graph, payload).unwrap();
+            assert_eq!(request.session_id.as_deref(), Some("transport-session"));
+            let invocation = xmage_jboss_remoting::decode_name_based_invocation(
+                &decoded.graph,
+                request.argument.unwrap(),
+            )
+            .unwrap();
+            assert_eq!(invocation.method_name, "connectSetUserData");
+            assert_eq!(invocation.parameters.len(), 4);
+            assert_eq!(
+                invocation.signature,
+                [
+                    "java.lang.String",
+                    "mage.players.net.UserData",
+                    "java.lang.String",
+                    "java.lang.String",
+                ]
+            );
+            assert!(matches!(
+                decoded.graph.node(invocation.parameters[0].unwrap()),
+                Some(ValueNode::String(value))
+                    if value.try_to_string().as_deref() == Some("player-session")
+            ));
+            assert!(matches!(
+                decoded.graph.node(invocation.parameters[2].unwrap()),
+                Some(ValueNode::String(value))
+                    if value.try_to_string().as_deref() == Some("1.4.64-V1")
+            ));
+
+            let mut response_builder = InvocationBuilder::new();
+            let result = response_builder.add_boolean(true).unwrap();
+            response_builder
+                .build_response(Some("transport-session"), false, Some(result), None)
+                .unwrap()
+                .send(&mut connection)
+                .unwrap();
+        });
+
+        let connection = RemotingConnection::connect(
+            address,
+            Duration::from_secs(2),
+            Duration::from_secs(2),
+            limits(),
+        )
+        .unwrap();
+        let mut session = MageServerRpcSession::new(connection, "transport-session");
+        let preferences = MageUserData::default();
+        let response = session
+            .connect_set_user_data(
+                "player-session",
+                &preferences,
+                "1.4.64-V1",
+                Some("device-id"),
+            )
+            .unwrap();
+        assert!(!response.is_exception());
+        assert_eq!(response.result_boolean(), Some(true));
         server.join().unwrap();
     }
 
