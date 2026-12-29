@@ -18,6 +18,9 @@ pub mod connection;
 pub mod frame;
 pub mod wire;
 
+pub const MAGE_SUBSYSTEM: &str = "MAGE.INTERFACES.MAGESERVER";
+pub const CALLBACK_SUBSYSTEM: &str = "CALLBACK";
+
 pub use bisocket::{BisocketCommand, BisocketControl, BisocketError, CallbackSocket, action_frame};
 pub use connection::{ConnectionError, RemotingConnection};
 pub use frame::{
