@@ -323,17 +323,26 @@ actor CardDatabase {
                 ).joined(separator: ", ")
                 colorConditions.append(
                     """
-                    EXISTS (
-                        SELECT 1 FROM card_colors cc
-                        WHERE cc.card_id = c.id
-                        AND cc.color COLLATE NOCASE IN (\(placeholders))
+                    (
+                        EXISTS (
+                            SELECT 1 FROM card_colors cc
+                            WHERE cc.card_id = c.id
+                            AND cc.color COLLATE NOCASE IN (\(placeholders))
+                        )
+                        OR EXISTS (
+                            SELECT 1 FROM card_mana_colors cmc
+                            WHERE cmc.card_id = c.id
+                            AND cmc.color COLLATE NOCASE IN (\(placeholders))
+                        )
                     )
                     """
                 )
                 values.append(contentsOf: selectedColoredColors.map(Value.text))
+                values.append(contentsOf: selectedColoredColors.map(Value.text))
             }
 
             if includesColorless {
+                // A card may be colourless while still producing coloured mana.
                 colorConditions.append(
                     "NOT EXISTS (SELECT 1 FROM card_colors cc WHERE cc.card_id = c.id)"
                 )
