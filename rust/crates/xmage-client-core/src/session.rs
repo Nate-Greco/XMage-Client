@@ -348,6 +348,114 @@ mod tests {
     }
 
     #[test]
+    fn discovers_secondary_locator_with_sessionless_internal_invocation() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut connection =
+                RemotingConnection::handshake(stream, Duration::from_secs(2), limits()).unwrap();
+
+            let request = connection.receive_record().unwrap();
+            let RemotingRecord::Message {
+                payload, decoded, ..
+            } = request
+            else {
+                panic!("expected internal InvocationRequest");
+            };
+            let request =
+                xmage_jboss_remoting::decode_invocation_request(&decoded.graph, payload).unwrap();
+            assert!(request.session_id.is_none());
+            assert!(request.subsystem.is_none());
+            let invocation =
+                xmage_jboss_remoting::decode_internal_invocation(&decoded.graph, request.argument.unwrap())
+                    .unwrap();
+            assert_eq!(invocation.method_name, "getSecondaryInvokerLocator");
+            assert!(invocation.parameters.is_empty());
+
+            let mut builder = InvocationBuilder::new();
+            let locator = builder
+                .add_invoker_locator(
+                    "bisocket",
+                    "127.0.0.1",
+                    4447,
+                    "/",
+                    &[("serverBindAddress".into(), "127.0.0.1".into())],
+                )
+                .unwrap();
+            let response = builder.build_response(None, false, Some(locator), None).unwrap();
+            response.send(&mut connection).unwrap();
+        });
+
+        let connection = RemotingConnection::connect(
+            address,
+            Duration::from_secs(2),
+            Duration::from_secs(2),
+            limits(),
+        )
+        .unwrap();
+        let mut session = MageServerRpcSession::new(connection, "transporter-session");
+        let (_response, locator) = session.discover_secondary_locator().unwrap();
+
+        assert_eq!(locator.protocol.as_deref(), Some("bisocket"));
+        assert_eq!(locator.host.as_deref(), Some("127.0.0.1"));
+        assert_eq!(locator.port, 4447);
+        assert_eq!(locator.path.as_deref(), Some("/"));
+
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn establishes_callback_lease_with_direct_ping_string_and_lease_session() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut connection =
+                RemotingConnection::handshake(stream, Duration::from_secs(2), limits()).unwrap();
+
+            let request = connection.receive_record().unwrap();
+            let RemotingRecord::Message {
+                payload, decoded, ..
+            } = request
+            else {
+                panic!("expected lease ping InvocationRequest");
+            };
+            let request =
+                xmage_jboss_remoting::decode_invocation_request(&decoded.graph, payload).unwrap();
+            assert_eq!(request.session_id.as_deref(), Some("callback-lease-session"));
+            assert!(request.subsystem.is_none());
+            let Some(ValueNode::String(argument)) = decoded.graph.node(request.argument.unwrap())
+            else {
+                panic!("lease ping arg should be a direct Java String");
+            };
+            assert_eq!(argument.try_to_string().as_deref(), Some("$PING$"));
+
+            let response = InvocationBuilder::new()
+                .build_response(Some("callback-lease-session"), false, None, None)
+                .unwrap();
+            response.send(&mut connection).unwrap();
+        });
+
+        let connection = RemotingConnection::connect(
+            address,
+            Duration::from_secs(2),
+            Duration::from_secs(2),
+            limits(),
+        )
+        .unwrap();
+        let mut session = MageServerRpcSession::new(connection, "transporter-session");
+        let response = session
+            .establish_callback_lease("callback-lease-session", "lease-pinger-1", 123456789)
+            .unwrap();
+
+        assert!(!response.is_exception());
+        server.join().unwrap();
+    }
+
+    #[test]
     fn rejects_response_for_a_different_session_id() {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let address = listener.local_addr().unwrap();
