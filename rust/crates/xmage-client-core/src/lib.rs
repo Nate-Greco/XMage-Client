@@ -20,4 +20,7 @@ pub use xmage_protocol::{CallbackCategory, CallbackMethod, CallbackOrigin};
 
 pub use session::{MageServerRpcSession, RpcError, RpcResponse};
 
-pub use callback_decode::{CallbackDecodeError, DecodedClientCallback, decode_callback_invocation};
+pub use callback_decode::{
+    CallbackDecodeError, CallbackReceiveError, DecodedClientCallback,
+    decode_callback_invocation, receive_callback,
+};
