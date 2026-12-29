@@ -1078,14 +1078,27 @@ final class DeckAppModel: ObservableObject {
     @Published var selectedRarities: Set<String> = []
     @Published var selectedColors: Set<String> = []
     @Published var selectedColorIdentity: Set<String> = []
+    @Published var selectedFormat: MTGFormatOption = .standard {
+        didSet {
+            if selectedFormat.scryfallKey == nil {
+                compatibilityFilterEnabled = false
+            }
+        }
+    }
+    @Published var compatibilityFilterEnabled = false
     @Published var isFullSearchMode = false
     @Published var setCodes: [String] = []
     @Published var quickSearchResults: [Card] = []
     @Published var fullSearchResults: [Card] = []
     @Published var fullSearchResultCount = 0
+    @Published var fullSearchScannedCount = 0
     @Published var isSearching = false
     @Published var isLoadingMoreSearchResults = false
     @Published var searchError: String?
+
+    var hasMoreFullSearchResults: Bool {
+        fullSearchScannedCount < fullSearchResultCount
+    }
 
     private var database: CardDatabase?
     private var cancellables = Set<AnyCancellable>()
@@ -1093,14 +1106,18 @@ final class DeckAppModel: ObservableObject {
     private var searchGeneration = 0
 
     init() {
-        Publishers.CombineLatest(
-            Publishers.CombineLatest4(
-                $searchText,
-                $selectedSetFilter,
-                $selectedCardTypes,
-                $selectedRarities
+        Publishers.CombineLatest3(
+            Publishers.CombineLatest(
+                Publishers.CombineLatest4(
+                    $searchText,
+                    $selectedSetFilter,
+                    $selectedCardTypes,
+                    $selectedRarities
+                ),
+                Publishers.CombineLatest($selectedColors, $selectedColorIdentity)
             ),
-            Publishers.CombineLatest($selectedColors, $selectedColorIdentity)
+            $selectedFormat,
+            $compatibilityFilterEnabled
         )
         .debounce(for: .milliseconds(120), scheduler: DispatchQueue.main)
         .sink { [weak self] _ in
@@ -1141,6 +1158,9 @@ final class DeckAppModel: ObservableObject {
         )
         let databaseFilter = CardDatabaseSearch(filter: filter)
         let shouldLoadFullResults = isFullSearchMode
+        let shouldFilterForCompatibility =
+            compatibilityFilterEnabled && selectedFormat.scryfallKey != nil
+        let compatibilityFormat = selectedFormat
 
         searchTask?.cancel()
         isSearching = true
@@ -1151,6 +1171,7 @@ final class DeckAppModel: ObservableObject {
         if shouldLoadFullResults {
             fullSearchResults = []
             fullSearchResultCount = 0
+            fullSearchScannedCount = 0
         }
 
         searchTask = Task { [weak self] in
@@ -1159,12 +1180,21 @@ final class DeckAppModel: ObservableObject {
                 let quickCards = try quickRecords.map {
                     try CardDatabaseLoader.makeCard(from: $0)
                 }
+                let visibleQuickCards: [Card]
+                if shouldFilterForCompatibility {
+                    visibleQuickCards = try await Self.compatibleCards(
+                        quickCards,
+                        for: compatibilityFormat
+                    )
+                } else {
+                    visibleQuickCards = quickCards
+                }
 
                 guard let self,
                       generation == self.searchGeneration,
                       !Task.isCancelled else { return }
 
-                self.quickSearchResults = quickCards
+                self.quickSearchResults = visibleQuickCards
 
                 if shouldLoadFullResults {
                     async let totalCount = database.countMatches(databaseFilter)
@@ -1173,12 +1203,22 @@ final class DeckAppModel: ObservableObject {
                     let fullCards = try fullRecords.map {
                         try CardDatabaseLoader.makeCard(from: $0)
                     }
+                    let visibleFullCards: [Card]
+                    if shouldFilterForCompatibility {
+                        visibleFullCards = try await Self.compatibleCards(
+                            fullCards,
+                            for: compatibilityFormat
+                        )
+                    } else {
+                        visibleFullCards = fullCards
+                    }
 
                     guard generation == self.searchGeneration,
                           !Task.isCancelled else { return }
 
-                    self.fullSearchResults = fullCards
+                    self.fullSearchResults = visibleFullCards
                     self.fullSearchResultCount = fullCount
+                    self.fullSearchScannedCount = fullRecords.count
                 }
 
                 self.isSearching = false
@@ -1206,10 +1246,13 @@ final class DeckAppModel: ObservableObject {
     func loadMoreFullSearchResults() {
         guard let database,
               !isLoadingMoreSearchResults,
-              fullSearchResults.count < fullSearchResultCount else { return }
+              hasMoreFullSearchResults else { return }
 
         let generation = searchGeneration
-        let offset = fullSearchResults.count
+        let offset = fullSearchScannedCount
+        let shouldFilterForCompatibility =
+            compatibilityFilterEnabled && selectedFormat.scryfallKey != nil
+        let compatibilityFormat = selectedFormat
         let filter = CardSearchFilter(
             query: searchText,
             selectedSet: selectedSetFilter == "All Sets" ? nil : selectedSetFilter,
@@ -1231,15 +1274,50 @@ final class DeckAppModel: ObservableObject {
                 let cards = try records.map {
                     try CardDatabaseLoader.makeCard(from: $0)
                 }
+                let visibleCards: [Card]
+                if shouldFilterForCompatibility {
+                    visibleCards = try await Self.compatibleCards(
+                        cards,
+                        for: compatibilityFormat
+                    )
+                } else {
+                    visibleCards = cards
+                }
 
                 guard let self, generation == self.searchGeneration else { return }
-                self.fullSearchResults.append(contentsOf: cards)
+                self.fullSearchResults.append(contentsOf: visibleCards)
+                self.fullSearchScannedCount += records.count
+                if records.isEmpty {
+                    self.fullSearchScannedCount = self.fullSearchResultCount
+                }
                 self.isLoadingMoreSearchResults = false
             } catch {
                 guard let self, generation == self.searchGeneration else { return }
                 self.isLoadingMoreSearchResults = false
                 self.searchError = error.localizedDescription
             }
+        }
+    }
+
+    private static func compatibleCards(
+        _ cards: [Card],
+        for format: MTGFormatOption
+    ) async throws -> [Card] {
+        guard let formatKey = format.scryfallKey else {
+            return cards
+        }
+
+        let legalities = try await ScryfallLegalityService.shared.legalities(
+            for: cards.map(\.name)
+        )
+
+        return cards.filter { card in
+            let nameKey = card.name
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+            return CardSearchFilter.isCompatible(
+                legality: legalities[nameKey]?[formatKey]
+            )
         }
     }
 }
@@ -1399,6 +1477,24 @@ struct CardSearchWindowView: View {
    Button("Clear Filters") { model.selectedColors.removeAll(); model.selectedColorIdentity.removeAll(); model.selectedCardTypes.removeAll(); model.selectedRarities.removeAll() }
   } label: { Label("Filters (\(model.selectedColors.count + model.selectedColorIdentity.count + model.selectedCardTypes.count + model.selectedRarities.count))",systemImage:"line.3.horizontal.decrease.circle") }
  }
+ private var compatibilityFilter: some View {
+  Menu {
+   Section(model.selectedFormat.title) {
+    Toggle("Only show compatible cards", isOn: $model.compatibilityFilterEnabled)
+     .disabled(model.selectedFormat.scryfallKey == nil)
+   }
+   if model.selectedFormat.scryfallKey == nil {
+    Text("Scryfall compatibility data is unavailable for this format.")
+   } else {
+    Text("Legal and restricted cards are included.")
+   }
+  } label: {
+   Label(
+    model.compatibilityFilterEnabled ? "Compatibility On" : "Compatibility",
+    systemImage: "checkmark.shield"
+   )
+  }
+ }
  var body: some View {
   VStack(spacing:0) {
    HStack(spacing:10) {
@@ -1409,6 +1505,7 @@ struct CardSearchWindowView: View {
      Text("Sideboard").tag(true)
     }.frame(width:130)
     filters
+    compatibilityFilter
     Button("Back to Deck") { onDone() }.keyboardShortcut(.cancelAction)
    }.padding(16)
    Divider()
@@ -1488,7 +1585,11 @@ struct CardSearchWindowView: View {
    HStack {
     Text("Search Results").font(.title2.weight(.semibold))
     Spacer()
-    Text("\(model.fullSearchResultCount) cards").font(.caption).foregroundStyle(.secondary)
+    Text(
+     model.compatibilityFilterEnabled
+      ? "\(model.fullSearchResults.count) compatible • \(model.fullSearchScannedCount) scanned"
+      : "\(model.fullSearchResultCount) cards"
+    ).font(.caption).foregroundStyle(.secondary)
    }.padding(.horizontal,16).padding(.top,12)
 
    if model.isSearching && model.fullSearchResults.isEmpty {
@@ -1497,16 +1598,29 @@ struct CardSearchWindowView: View {
    } else if let searchError = model.searchError {
     ContentUnavailableView("Search failed",systemImage:"exclamationmark.triangle",description:Text(searchError))
      .frame(maxWidth:.infinity,maxHeight:.infinity)
-   } else if model.fullSearchResults.isEmpty {
-    ContentUnavailableView("No matching cards",systemImage:"magnifyingglass",description:Text("Try another name or adjust your filters."))
+   } else if model.fullSearchResults.isEmpty && !model.hasMoreFullSearchResults {
+    ContentUnavailableView(
+     "No matching cards",
+     systemImage:"magnifyingglass",
+     description:Text("Try another name or adjust your filters.")
+    )
      .frame(maxWidth:.infinity,maxHeight:.infinity)
    } else {
     ScrollView {
-     LazyVGrid(columns:columns,alignment:.leading,spacing:16) {
-      ForEach(model.fullSearchResults) { c in artworkCard(c) }
-     }.padding(16)
+     if model.fullSearchResults.isEmpty {
+      ContentUnavailableView(
+       "No compatible cards in this batch",
+       systemImage:"checkmark.shield",
+       description:Text("Load more results to continue checking cards for \(model.selectedFormat.title).")
+      )
+      .frame(maxWidth:.infinity,minHeight:220)
+     } else {
+      LazyVGrid(columns:columns,alignment:.leading,spacing:16) {
+       ForEach(model.fullSearchResults) { c in artworkCard(c) }
+      }.padding(16)
+     }
 
-     if model.fullSearchResults.count < model.fullSearchResultCount {
+     if model.hasMoreFullSearchResults {
       Button {
        model.loadMoreFullSearchResults()
       } label: {
@@ -1691,7 +1805,6 @@ struct DeckBuilderView: View {
 
   // MARK: Legality State
 
-  @State private var selectedFormat: MTGFormatOption = .standard
   @State private var legalityReport: DeckLegalityReport?
   @State private var isCheckingLegality = false
   @State private var legalityError: String?
@@ -1779,7 +1892,7 @@ struct DeckBuilderView: View {
       .sorted()
       .joined(separator: "|")
 
-    return "\(selectedFormat.rawValue):\(deck)"
+    return "\(model.selectedFormat.rawValue):\(deck)"
   }
 
   private func refreshLegality() async {
@@ -1802,7 +1915,7 @@ struct DeckBuilderView: View {
 
       let report = try await DeckLegalityChecker.check(
         cards: selectedCards,
-        format: selectedFormat
+        format: model.selectedFormat
       )
 
       guard !Task.isCancelled else {
@@ -2503,7 +2616,7 @@ struct DeckBuilderView: View {
 
     Button {
 
-      selectedFormat = format
+      model.selectedFormat = format
 
     } label: {
 
@@ -2513,7 +2626,7 @@ struct DeckBuilderView: View {
           .font(
             .system(
               size: 13,
-              weight: selectedFormat == format
+              weight: model.selectedFormat == format
                 ? .semibold
                 : .regular
             )
@@ -2522,7 +2635,7 @@ struct DeckBuilderView: View {
 
         Spacer()
 
-        if selectedFormat == format {
+        if model.selectedFormat == format {
 
           Image(systemName: "checkmark")
             .font(.caption.weight(.bold))
@@ -2532,7 +2645,7 @@ struct DeckBuilderView: View {
       .padding(.horizontal, 10)
       .padding(.vertical, 7)
       .background(
-        selectedFormat == format
+        model.selectedFormat == format
           ? Color.accentColor.opacity(0.15)
           : Color.clear
       )
