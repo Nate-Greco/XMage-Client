@@ -428,4 +428,21 @@ mod tests {
         let parsed = WireSchema::parse(&json).unwrap();
         assert_eq!(parsed, schema);
     }
+
+    #[test]
+    fn validates_the_real_pinned_schema_when_ci_supplies_it() {
+        let Ok(path) = std::env::var("XMAGE_SCHEMA_PATH") else {
+            return;
+        };
+
+        let bytes = std::fs::read(&path).expect("read generated XMage schema");
+        let schema = WireSchema::parse(&bytes).expect("validate generated XMage schema");
+        assert!(schema.class_count > 0);
+        assert!(!schema.mage_server.is_empty());
+        assert!(
+            schema.is_complete(),
+            "schema extraction reported errors: {:?}",
+            schema.errors
+        );
+    }
 }
