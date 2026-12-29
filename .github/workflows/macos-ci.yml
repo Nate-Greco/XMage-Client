@@ -1,0 +1,63 @@
+name: macOS Build and Tests
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build and test with Xcode 27
+    runs-on: xcode-27
+    timeout-minutes: 45
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Select and verify Xcode 27.3
+        run: |
+          set -euo pipefail
+          XCODE_APP="/Applications/Xcode_27.3.app"
+          if [ ! -d "$XCODE_APP" ]; then
+            echo "::error::Xcode 27.3 was not found on this runner."
+            ls -1 /Applications | grep '^Xcode' || true
+            exit 1
+          fi
+          sudo xcode-select --switch "$XCODE_APP"
+          xcodebuild -version
+          xcodebuild -list -project XMage.xcodeproj
+
+      - name: Build macOS app
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project XMage.xcodeproj \
+            -scheme XMage \
+            -configuration Debug \
+            -destination 'platform=macOS' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            build | tee "$RUNNER_TEMP/xmage-build.log"
+
+      - name: Run card search filter unit tests
+        run: swift test --package-path .
+
+      - name: Upload unsigned macOS app
+        uses: actions/upload-artifact@v7
+        with:
+          name: XMage-macOS-Debug-unsigned
+          path: ${{ runner.temp }}/DerivedData/Build/Products/Debug/XMage.app
+          if-no-files-found: error
+          retention-days: 7

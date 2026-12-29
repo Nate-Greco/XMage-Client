@@ -110,6 +110,7 @@ struct Card: Identifiable {
   let typeLine: String
   let rulesText: String
   let statsLine: String?
+  let types: [String]
   var printings: [CardPrinting]
 
   var sets: [String] {
@@ -729,6 +730,7 @@ enum CardDatabaseLoader {
           typeLine: typeLine,
           rulesText: rulesText,
           statsLine: statsLine,
+          types: types,
           printings: entry.printings
         )
       }
@@ -1173,6 +1175,12 @@ final class DeckAppModel: ObservableObject {
     @Published var isLoadingCards = true
     @Published var loadError: String?
     @Published var deckName = "Untitled"
+    @Published var quantityDrafts: [UUID: String] = [:]
+    @Published var searchText = ""
+    @Published var selectedSetFilter = "All Sets"
+    @Published var selectedCardTypes: Set<String> = []
+    @Published var selectedRarities: Set<String> = []
+    @Published var isFullSearchMode = false
 }
 
 
@@ -1262,10 +1270,244 @@ struct DeckBuilderWindowHost: View {
         DeckBuilderView(
             selectedCards: $model.selectedCards,
             deckName: $model.deckName,
+            quantityDrafts: $model.quantityDrafts,
             cards: model.allCards
         )
         .background(InitialWindowSizer())
     }
+}
+
+// MARK: - Separate Card Search Window
+struct CardSearchWindowHost: View {
+ @ObservedObject var model: DeckAppModel
+ var body: some View { CardSearchWindowView(model: model).background(SearchWindowSizer(isExpanded: model.isFullSearchMode)) }
+}
+private struct SearchWindowSizer: NSViewRepresentable {
+ let isExpanded: Bool
+ func makeNSView(context: Context) -> SearchWindowFrameView { SearchWindowFrameView() }
+ func updateNSView(_ view: SearchWindowFrameView, context: Context) { view.setExpanded(isExpanded) }
+}
+private final class SearchWindowFrameView: NSView {
+ private var expanded: Bool?
+ override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); resize() }
+ func setExpanded(_ value: Bool) { guard expanded != value else { return }; expanded = value; resize() }
+ private func resize() {
+  DispatchQueue.main.async { [weak self] in
+   guard let self, let w = self.window, let screen = w.screen ?? NSScreen.main else { return }
+   if self.expanded == true { w.setFrame(screen.visibleFrame, display: true, animate: true) }
+   else { let width: CGFloat = 760, height: CGFloat = 620
+    w.setFrame(NSRect(x: screen.visibleFrame.midX-width/2, y: screen.visibleFrame.midY-height/2, width: width, height: height), display: true, animate: true)
+   }
+  }
+ }
+}
+struct CardSearchWindowView: View {
+ @ObservedObject var model: DeckAppModel
+ @Environment(\.dismiss) private var dismiss
+ private let types = ["Creature","Instant","Sorcery","Artifact","Enchantment","Planeswalker","Land","Battle","Tribal","Kindred"]
+ private let rarities = ["Common","Uncommon","Rare","Mythic Rare","Special"]
+ private let columns = [GridItem(.adaptive(minimum: 175, maximum: 220), spacing: 16)]
+ private var sets: [String] {
+  Array(Set(model.allCards.flatMap { $0.printings.map(\.setCode) })).sorted()
+ }
+ private var searchFilter: CardSearchFilter {
+  CardSearchFilter(
+   query: model.searchText,
+   selectedSet: model.selectedSetFilter == "All Sets" ? nil : model.selectedSetFilter,
+   selectedTypes: model.selectedCardTypes,
+   selectedRarities: model.selectedRarities
+  )
+ }
+ private func printings(_ card: Card) -> [CardPrinting] {
+  let matchedIDs = Set(searchFilter.matchingPrintings(card.printings.map {
+   CardSearchPrinting(setCode: $0.setCode, cardNumber: $0.cardNumber, rarity: $0.rarity)
+  }).map { "\($0.setCode):\($0.cardNumber)" })
+  return card.printings.filter { matchedIDs.contains("\($0.setCode):\($0.cardNumber)") }
+ }
+ private var results: [Card] {
+  model.allCards.filter { card in
+   searchFilter.matchesCard(
+    name: card.name,
+    types: card.types,
+    printings: card.printings.map {
+     CardSearchPrinting(setCode: $0.setCode, cardNumber: $0.cardNumber, rarity: $0.rarity)
+    }
+   )
+  }
+ }
+ private func typeBinding(_ t: String) -> Binding<Bool> {
+  Binding(get: { model.selectedCardTypes.contains(t) }, set: { v in if v { model.selectedCardTypes.insert(t) } else { model.selectedCardTypes.remove(t) } })
+ }
+ private func rarityBinding(_ r: String) -> Binding<Bool> {
+  Binding(get: { model.selectedRarities.contains(r) }, set: { v in if v { model.selectedRarities.insert(r) } else { model.selectedRarities.remove(r) } })
+ }
+ private var filters: some View {
+  Menu {
+   Section("Card Types") { ForEach(types,id:\.self) { Toggle($0,isOn:typeBinding($0)).toggleStyle(.checkbox) } }
+   Section("Rarity") { ForEach(rarities,id:\.self) { Toggle($0,isOn:rarityBinding($0)).toggleStyle(.checkbox) } }
+   Divider()
+   Button("Clear Filters") { model.selectedCardTypes.removeAll(); model.selectedRarities.removeAll() }
+  } label: { Label("Filters (\(model.selectedCardTypes.count + model.selectedRarities.count))",systemImage:"line.3.horizontal.decrease.circle") }
+ }
+ var body: some View {
+  VStack(spacing:0) {
+   HStack(spacing:10) {
+    TextField("Search \(model.allCards.count) cards...",text:$model.searchText).textFieldStyle(.roundedBorder).font(.title3).onSubmit { model.isFullSearchMode = true }
+    Picker("Set",selection:$model.selectedSetFilter) { Text("All Sets").tag("All Sets"); ForEach(sets,id:\.self) { Text($0).tag($0) } }.frame(width:145)
+    filters
+    Button("Done") { model.isFullSearchMode = false; dismiss() }.keyboardShortcut(.cancelAction)
+   }.padding(16)
+   Divider()
+   if model.isFullSearchMode { fullResults } else { quickResults }
+  }.frame(minWidth:model.isFullSearchMode ? 1000:620,minHeight:model.isFullSearchMode ? 680:450).background(Color(nsColor:.windowBackgroundColor))
+ }
+ private var quickResults: some View {
+  VStack(alignment:.leading,spacing:10) {
+   HStack { Text("Quick Add").font(.title2.weight(.semibold)); Spacer(); Text("\(model.selectedCards.reduce(0){$0+$1.quantity}) cards in deck").font(.caption).foregroundStyle(.secondary) }.padding(.horizontal,16).padding(.top,12)
+   if model.searchText.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty {
+    ContentUnavailableView("Search for a card",systemImage:"magnifyingglass",description:Text("Type a card name. Press Return to open full search results.")).frame(maxWidth:.infinity,maxHeight:.infinity)
+   } else if results.isEmpty {
+    ContentUnavailableView("No matching cards",systemImage:"magnifyingglass",description:Text("Try another name or adjust your filters.")).frame(maxWidth:.infinity,maxHeight:.infinity)
+   } else {
+    ScrollView { LazyVStack(spacing:6) { ForEach(Array(results.prefix(12))) { c in quickRow(c) } }.padding(.horizontal,12).padding(.bottom,12) }
+   }
+   HStack { Text("Click a result to add one copy.").font(.caption).foregroundStyle(.secondary); Spacer(); Text("Press Return for full artwork").font(.caption).foregroundStyle(.secondary) }.padding(.horizontal,16).padding(.bottom,12)
+  }
+ }
+ private func quickRow(_ card: Card) -> some View {
+  Button {
+   add(card)
+  } label: {
+   HStack(spacing: 12) {
+    VStack(alignment: .leading, spacing: 4) {
+     HStack(spacing: 8) {
+      Text(card.name)
+       .font(.headline)
+       .foregroundStyle(.primary)
+
+      if !card.manaCost.isEmpty {
+       ManaCostView(manaCost: card.manaCost, symbolSize: 15)
+      }
+     }
+
+     Text(card.typeLine)
+      .font(.caption)
+      .foregroundStyle(.secondary)
+      .lineLimit(1)
+
+     if let printing = printings(card).first {
+      Text("\(printing.setCode) • \(CardSearchFilter.normalizedRarity(printing.rarity))")
+       .font(.caption2)
+       .foregroundStyle(.secondary)
+     }
+    }
+
+    Spacer()
+
+    Image(systemName: "plus.circle.fill")
+     .font(.title2)
+     .foregroundStyle(.green)
+   }
+   .padding(10)
+   .frame(maxWidth: .infinity, alignment: .leading)
+   .background(Color.gray.opacity(0.09))
+   .clipShape(RoundedRectangle(cornerRadius: 8))
+   .contentShape(Rectangle())
+  }
+  .buttonStyle(.plain)
+ }
+
+ private var fullResults: some View {
+  VStack(alignment:.leading,spacing:10) {
+   HStack { Text("Search Results").font(.title2.weight(.semibold)); Spacer(); Text("\(results.count) cards").font(.caption).foregroundStyle(.secondary) }.padding(.horizontal,16).padding(.top,12)
+   ScrollView { LazyVGrid(columns:columns,alignment:.leading,spacing:16) { ForEach(results) { c in artworkCard(c) } }.padding(16) }
+  }
+ }
+ private func artworkCard(_ card: Card) -> some View {
+  let printing = printings(card).first
+  let imageURL = printing.flatMap { selectedPrinting in
+   CardArtworkResolver.imageURL(
+    cardName: card.name,
+    setCode: selectedPrinting.setCode,
+    cardNumber: selectedPrinting.cardNumber
+   )
+  }
+
+  return Button {
+   add(card)
+  } label: {
+   VStack(alignment: .leading, spacing: 7) {
+    if let imageURL, let image = NSImage(contentsOf: imageURL) {
+     Image(nsImage: image)
+      .resizable()
+      .interpolation(.high)
+      .aspectRatio(contentMode: .fit)
+      .frame(maxWidth: .infinity)
+      .clipShape(RoundedRectangle(cornerRadius: 8))
+    } else {
+     ZStack {
+      RoundedRectangle(cornerRadius: 8)
+       .fill(Color.gray.opacity(0.15))
+
+      VStack(spacing: 8) {
+       Image(systemName: "rectangle.portrait")
+        .font(.largeTitle)
+
+       Text(card.name)
+        .font(.headline)
+        .multilineTextAlignment(.center)
+
+       Text("Artwork unavailable")
+        .font(.caption)
+        .foregroundStyle(.secondary)
+      }
+      .padding(12)
+     }
+     .aspectRatio(5.0 / 7.0, contentMode: .fit)
+    }
+
+    Text(card.name)
+     .font(.headline)
+     .lineLimit(2)
+     .foregroundStyle(.primary)
+
+    HStack {
+     if !card.manaCost.isEmpty {
+      ManaCostView(manaCost: card.manaCost, symbolSize: 13)
+     }
+
+     Spacer()
+
+     if let printing {
+      Text(CardSearchFilter.normalizedRarity(printing.rarity))
+       .font(.caption2)
+       .foregroundStyle(.secondary)
+     }
+    }
+
+    Text(card.typeLine)
+     .font(.caption2)
+     .foregroundStyle(.secondary)
+     .lineLimit(2)
+   }
+   .padding(9)
+   .frame(maxWidth: .infinity, alignment: .leading)
+   .background(Color.gray.opacity(0.08))
+   .clipShape(RoundedRectangle(cornerRadius: 10))
+   .contentShape(Rectangle())
+  }
+  .buttonStyle(.plain)
+ }
+
+ private func add(_ c: Card) {
+  guard let p=printings(c).first else { return }
+  if let i=model.selectedCards.firstIndex(where:{$0.card.id==c.id && $0.selectedSet==p.setCode && $0.selectedCardNumber==p.cardNumber}) {
+   model.selectedCards[i].quantity += 1; model.quantityDrafts[model.selectedCards[i].id]=String(model.selectedCards[i].quantity)
+  } else {
+   let item=SelectedCard(card:c,quantity:1,selectedSet:p.setCode,selectedCardNumber:p.cardNumber)
+   model.selectedCards.append(item); model.quantityDrafts[item.id]="1"
+  }
+ }
 }
 
 // MARK: - Initial Window Sizing
@@ -1312,12 +1554,11 @@ struct DeckBuilderView: View {
 
     @Binding var selectedCards: [SelectedCard]
     @Binding var deckName: String
+    @Binding var quantityDrafts: [UUID: String]
 
     let cards: [Card]
 
-  @State private var searchText = ""
-  @State private var selectedSetFilter = "All Sets"
-  @State private var quantityDrafts: [UUID: String] = [:]
+    @Environment(\.openWindow) private var openWindow
 
   @State private var showingImporter = false
   @State private var showingExporter = false
@@ -1345,56 +1586,6 @@ struct DeckBuilderView: View {
   ]
 
   // MARK: Computed Properties
-
-  private var availableSets: [String] {
-
-    Array(
-      Set(cards.flatMap {
-        $0.printings.map(\.setCode)
-      })
-    )
-    .sorted()
-  }
-
-  private var filteredCards: [Card] {
-
-    let trimmed = searchText.trimmingCharacters(
-      in: .whitespacesAndNewlines
-    )
-
-    let matching = cards.filter { card in
-
-      let matchesSet =
-        selectedSetFilter == "All Sets"
-        || card.printings.contains {
-          $0.setCode == selectedSetFilter
-        }
-
-      let matchesName =
-        trimmed.isEmpty
-        || card.name.localizedCaseInsensitiveContains(trimmed)
-
-      return matchesSet && matchesName
-    }
-
-    return Array(
-      matching.prefix(trimmed.isEmpty ? 100 : 150)
-    )
-  }
-
-  private func printingForCurrentSet(
-    _ card: Card
-  ) -> CardPrinting? {
-
-    if selectedSetFilter != "All Sets",
-       let printing = card.printings.first(
-         where: { $0.setCode == selectedSetFilter }
-       ) {
-      return printing
-    }
-
-    return card.printings.first
-  }
 
   private var totalCards: Int {
     selectedCards.reduce(0) {
@@ -1572,45 +1763,15 @@ struct DeckBuilderView: View {
   // MARK: Main Content Layout
 
   private var mainContent: some View {
-
-    HStack(alignment: .top, spacing: 16) {
-
-      // Left side: search and selected cards
-
-      VStack(alignment: .leading, spacing: 16) {
-
-        titleView
-
-        fileControls
-
-        VSplitView {
-
-          VStack(alignment: .leading, spacing: 12) {
-            searchBar
-            resultsSection
-          }
-          .frame(minHeight: 220, maxHeight: .infinity)
-
-          VStack(alignment: .leading, spacing: 12) {
-            selectedSection
-          }
-          .frame(minHeight: 180, maxHeight: .infinity)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-      }
-      .frame(
-        minWidth: 650,
-        maxWidth: .infinity,
-        maxHeight: .infinity
-      )
-
-      // Right side: formats and legality
-
-      formatPanel
-        .frame(width: 285)
-        .frame(maxHeight: .infinity)
-    }
-    .padding(20)
+    HStack(alignment:.top,spacing:16) {
+     VStack(alignment:.leading,spacing:16) {
+      titleView
+      fileControls
+      HStack { Button { openWindow(id:"card-search") } label: { Label("Search Cards",systemImage:"magnifyingglass") }.buttonStyle(.borderedProminent); Spacer() }
+      selectedSection.frame(maxWidth:.infinity,maxHeight:.infinity)
+     }.frame(minWidth:650,maxWidth:.infinity,maxHeight:.infinity)
+     formatPanel.frame(width:285).frame(maxHeight:.infinity)
+    }.padding(20)
   }
 
     // MARK: Header
@@ -1655,141 +1816,7 @@ struct DeckBuilderView: View {
     }
   }
 
-  // MARK: Search
-
-  private var searchBar: some View {
-
-    HStack(spacing: 10) {
-
-      TextField(
-        "Search \(cards.count) cards...",
-        text: $searchText
-      )
-      .textFieldStyle(.roundedBorder)
-      .font(.title3)
-
-      Picker("Set", selection: $selectedSetFilter) {
-
-        Text("All Sets")
-          .tag("All Sets")
-
-        ForEach(availableSets, id: \.self) { setCode in
-          Text(setCode)
-            .tag(setCode)
-        }
-      }
-      .frame(width: 175)
-    }
-  }
-
-  // MARK: Available Cards
-
-  private var resultsSection: some View {
-
-    VStack(alignment: .leading, spacing: 12) {
-
-      HStack {
-
-        Text("Available Cards")
-          .font(.title2)
-          .fontWeight(.semibold)
-
-        Spacer()
-
-        if searchText.isEmpty {
-
-          Text(
-            "Showing first 100 — type to search all \(cards.count)"
-          )
-          .font(.caption)
-          .foregroundStyle(.secondary)
-        }
-      }
-
-      ScrollView {
-
-        LazyVStack(spacing: 8) {
-
-          ForEach(filteredCards) { card in
-            cardResultRow(card)
-          }
-        }
-      }
-      .frame(maxHeight: .infinity)
-    }
-  }
-
-  private func cardResultRow(
-    _ card: Card
-  ) -> some View {
-
-    HStack {
-
-      cardInformation(card)
-        .modifier(
-          CardArtworkHoverModifier(
-            card: card,
-            printing: printingForCurrentSet(card)
-          )
-        )
-
-      Spacer()
-
-      addButton(for: card)
-    }
-    .padding(12)
-    .background(Color.gray.opacity(0.08))
-    .clipShape(RoundedRectangle(cornerRadius: 8))
-  }
-
-  private func cardInformation(
-    _ card: Card
-  ) -> some View {
-
-    VStack(alignment: .leading, spacing: 4) {
-
-      HStack(spacing: 8) {
-
-        Text(card.name)
-          .font(.headline)
-
-        if !card.manaCost.isEmpty {
-          ManaCostView(
-            manaCost: card.manaCost,
-            symbolSize: 17
-          )
-          .foregroundStyle(.secondary)
-        }
-      }
-
-      if !card.typeLine.isEmpty {
-        Text(card.typeLine)
-          .font(.caption)
-          .foregroundStyle(.secondary)
-      }
-
-      Text(card.sets.joined(separator: ", "))
-        .font(.caption2)
-        .foregroundStyle(.secondary)
-        .lineLimit(1)
-    }
-  }
-
-  private func addButton(
-    for card: Card
-  ) -> some View {
-
-    Button {
-      addCard(card)
-    } label: {
-      Image(systemName: "plus.circle.fill")
-        .font(.title2)
-        .foregroundStyle(.green)
-    }
-    .buttonStyle(.plain)
-  }
-
-  // MARK: Selected Cards
+  // MARK: Selected Cards  // MARK: Selected Cards
 
   private var selectedSection: some View {
 
@@ -2030,41 +2057,6 @@ struct DeckBuilderView: View {
         )
       }
     )
-  }
-
-  private func addCard(
-    _ card: Card
-  ) {
-
-    guard let defaultPrinting = printingForCurrentSet(card) else {
-      return
-    }
-
-    if let index = selectedCards.firstIndex(
-      where: {
-        $0.card.id == card.id
-          && $0.selectedSet == defaultPrinting.setCode
-          && $0.selectedCardNumber == defaultPrinting.cardNumber
-      }
-    ) {
-
-      selectedCards[index].quantity += 1
-
-      quantityDrafts[selectedCards[index].id] =
-        String(selectedCards[index].quantity)
-
-    } else {
-
-      let newCard = SelectedCard(
-        card: card,
-        quantity: 1,
-        selectedSet: defaultPrinting.setCode,
-        selectedCardNumber: defaultPrinting.cardNumber
-      )
-
-      selectedCards.append(newCard)
-      quantityDrafts[newCard.id] = "1"
-    }
   }
 
   private func removeCard(
