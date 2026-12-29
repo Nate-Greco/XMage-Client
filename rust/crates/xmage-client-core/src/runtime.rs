@@ -480,6 +480,7 @@ pub struct SessionRuntime {
     rpc_worker: Option<JoinHandle<()>>,
     renewal_in_flight: Option<Receiver<Result<(), RpcError>>>,
     renewal_attempts: u32,
+    gap_deadline_expected: Option<i64>,
     gap_deadline: Option<Instant>,
 }
 
@@ -493,6 +494,7 @@ impl SessionRuntime {
     ) -> Result<Self, SessionRuntimeStartError> {
         if !connected.callback_transport.listener_registered()
             || connected.callback_transport.callback_session_id() != lease.callback_session_id()
+            || primary_rpc.session_id() != lease.callback_session_id()
         {
             return Err(SessionRuntimeStartError::InvalidSessionOwnership);
         }
@@ -515,6 +517,7 @@ impl SessionRuntime {
             rpc_worker: Some(worker),
             renewal_in_flight: None,
             renewal_attempts: 0,
+            gap_deadline_expected: None,
             gap_deadline: None,
         })
     }
@@ -677,9 +680,12 @@ impl SessionRuntime {
             Err(error) => {
                 if callback_error_needs_recovery(&error) {
                     self.lifecycle = SessionRuntimeLifecycle::CallbackNeedsRecovery;
-                } else {
+                } else if !callback_error_is_backpressure(&error) {
                     self.lifecycle = SessionRuntimeLifecycle::Failed;
                 }
+                // A dispatch backpressure error owns the complete callback and
+                // returns it to the caller. The session stays active so the
+                // application can drain or retry that callback before reading.
                 return Err(SessionRuntimeError::CallbackTransport(error));
             }
         }
@@ -765,6 +771,7 @@ impl SessionRuntime {
         connected.callback_transport.set_listener_registered(true);
         connected.callback_registration = registration;
         self.lifecycle = SessionRuntimeLifecycle::Active;
+        self.gap_deadline_expected = None;
         self.gap_deadline = None;
         Ok(())
     }
@@ -984,17 +991,15 @@ impl SessionRuntime {
         now: Instant,
     ) -> Result<Option<CallbackGapResult>, SessionRuntimeError> {
         let pending = self.callback_transport().pending_len();
-        if pending == 0 {
-            self.gap_deadline = None;
-            return Ok(None);
-        }
-
-        if self.gap_deadline.is_none() {
-            self.gap_deadline = Some(
-                now.checked_add(self.config.callback_gap_timeout)
-                    .unwrap_or(now),
-            );
-        }
+        let expected_message_id = self.callback_transport().expected_message_id();
+        refresh_gap_deadline(
+            pending,
+            expected_message_id,
+            self.config.callback_gap_timeout,
+            now,
+            &mut self.gap_deadline_expected,
+            &mut self.gap_deadline,
+        );
 
         if !self.gap_deadline.is_some_and(|deadline| now >= deadline) {
             return Ok(None);
@@ -1007,14 +1012,22 @@ impl SessionRuntime {
             .callback_transport
             .skip_expired_gap()
             .map_err(SessionRuntimeError::Reorder)?;
-        self.gap_deadline = if self.callback_transport().pending_len() > 0 {
-            Some(
-                now.checked_add(self.config.callback_gap_timeout)
-                    .unwrap_or(now),
-            )
-        } else {
-            None
-        };
+
+        // A gap skip advances the ordering cursor. Any remaining pending
+        // callbacks are now waiting behind a different expected ID and receive
+        // a fresh timeout window.
+        self.gap_deadline_expected = None;
+        self.gap_deadline = None;
+        let pending = self.callback_transport().pending_len();
+        let expected_message_id = self.callback_transport().expected_message_id();
+        refresh_gap_deadline(
+            pending,
+            expected_message_id,
+            self.config.callback_gap_timeout,
+            now,
+            &mut self.gap_deadline_expected,
+            &mut self.gap_deadline,
+        );
         Ok(Some(skipped))
     }
 
@@ -1111,6 +1124,30 @@ impl SessionRuntime {
             }
         }
     }
+}
+
+fn refresh_gap_deadline(
+    pending_callbacks: usize,
+    expected_message_id: i64,
+    timeout: Duration,
+    now: Instant,
+    tracked_expected: &mut Option<i64>,
+    deadline: &mut Option<Instant>,
+) {
+    if pending_callbacks == 0 {
+        *tracked_expected = None;
+        *deadline = None;
+    } else if *tracked_expected != Some(expected_message_id) || deadline.is_none() {
+        *tracked_expected = Some(expected_message_id);
+        *deadline = Some(now.checked_add(timeout).unwrap_or(now));
+    }
+}
+
+fn callback_error_is_backpressure(error: &CallbackTransportError) -> bool {
+    matches!(
+        error,
+        CallbackTransportError::CallbackPoll(CallbackPollError::Dispatch(_))
+    )
 }
 
 fn callback_error_needs_recovery(error: &CallbackTransportError) -> bool {
