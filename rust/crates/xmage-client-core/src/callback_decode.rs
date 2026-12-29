@@ -1181,7 +1181,10 @@ mod tests {
             BisocketCommand::CreateCallbackSocket
         );
         let mut socket = control.open_callback_socket().unwrap();
-        let mut dispatcher = crate::callback_dispatch::CallbackDispatcher::default();
+        let mut dispatcher = crate::callback_dispatch::CallbackDispatcher::new(
+            91,
+            crate::callback_dispatch::CallbackDispatchLimits::default(),
+        );
         let queued = dispatcher.receive_one(&mut socket, limits).unwrap();
         assert_eq!(queued.ready_callbacks, 1);
         let callback = dispatcher.pop_ready().unwrap();
