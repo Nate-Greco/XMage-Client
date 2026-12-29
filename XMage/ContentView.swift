@@ -1152,6 +1152,16 @@ final class DeckAppModel: ObservableObject {
         }
     }
 
+    func card(named name: String) async throws -> Card? {
+        guard let database else {
+            return nil
+        }
+        guard let record = try await database.card(named: name) else {
+            return nil
+        }
+        return try CardDatabaseLoader.makeCard(from: record)
+    }
+
     func loadMoreFullSearchResults() {
         guard let database,
               !isLoadingMoreSearchResults,
@@ -1285,7 +1295,8 @@ struct DeckBuilderWindowHost: View {
             selectedRarities: $model.selectedRarities,
             selectedColors: $model.selectedColors,
             isFullSearchMode: $model.isFullSearchMode,
-            quickSearchResults: model.quickSearchResults
+            quickSearchResults: model.quickSearchResults,
+            lookupCard: { name in try await model.card(named: name) }
         )
         .background(InitialWindowSizer())
     }
@@ -1612,6 +1623,7 @@ struct DeckBuilderView: View {
     @Binding var isFullSearchMode: Bool
 
     let quickSearchResults: [Card]
+    let lookupCard: (String) async throws -> Card?
 
     @Environment(\.openWindow) private var openWindow
 
@@ -2613,7 +2625,7 @@ struct DeckBuilderView: View {
         )
 
           deckName = url.deletingPathExtension().lastPathComponent
-          importDeck(from: text)
+          Task { await importDeck(from: text) }
 
       } catch {
 
@@ -2630,17 +2642,12 @@ struct DeckBuilderView: View {
 
   private func importDeck(
     from text: String
-  ) {
+  ) async {
 
     var importedCards: [SelectedCard] = []
     var errors: [String] = []
 
-    let cardLookup = Dictionary(
-      cards.map {
-        ($0.name.lowercased(), $0)
-      },
-      uniquingKeysWith: { first, _ in first }
-    )
+    var cardLookup: [String: Card] = [:]
 
     let lines = text.components(separatedBy: .newlines)
 
@@ -2686,13 +2693,28 @@ struct DeckBuilderView: View {
         continue
       }
 
-      guard let matchingCard = cardLookup[name.lowercased()] else {
+      let lookupKey = name.lowercased()
+      let matchingCard: Card
 
-        errors.append(
-          "Line \(lineNumber): Card not found in database: \(name)"
-        )
+      if let cachedCard = cardLookup[lookupKey] {
+        matchingCard = cachedCard
+      } else {
+        do {
+          guard let loadedCard = try await lookupCard(name) else {
+            errors.append(
+              "Line \(lineNumber): Card not found in database: \(name)"
+            )
+            continue
+          }
 
-        continue
+          cardLookup[lookupKey] = loadedCard
+          matchingCard = loadedCard
+        } catch {
+          errors.append(
+            "Line \(lineNumber): Could not look up \(name): \(error.localizedDescription)"
+          )
+          continue
+        }
       }
 
       let matchedPrinting =
