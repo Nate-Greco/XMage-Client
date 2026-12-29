@@ -67,10 +67,9 @@ The target branch now contains an isolated Rust workspace with:
   descriptor tables, compiled in the pinned-release CI workflow.
 
 These are foundations, not a completed client. The serializer fixture suite is verified in CI: JDK fixture reproducibility,
-Rust formatting, Clippy with warnings denied, and all workspace tests pass. The JBoss
-persistent socket/session implementation, actual schema generation from pinned
-server jars, generated typed DTOs, typed game/prompt model, Swift FFI, and
-live-server verification remain outstanding.
+Rust formatting, Clippy with warnings denied, and all workspace tests pass. A first persistent TCP socket abstraction is now in place, but the complete
+JBoss Bisocket lifecycle, generated typed DTOs, typed game/prompt model, Swift
+FFI, and live-server interoperability remain outstanding.
 The earlier conversation also described a callback projection and JSONL action
 logger, but those source files are not present in this repository head and have
 not been integrated here.
