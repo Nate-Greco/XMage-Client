@@ -51,6 +51,13 @@ actor CardDatabase {
         try execute("PRAGMA temp_store = MEMORY")
         try execute("PRAGMA cache_size = -32768")
         try execute("PRAGMA mmap_size = 268435456")
+
+        let schemaVersion = try scalarInt("PRAGMA user_version")
+        guard schemaVersion == 2 else {
+            throw Self.makeError(
+                "The bundled card database uses schema version \(schemaVersion), but version 2 is required. Rebuild the app to regenerate cards.sqlite."
+            )
+        }
     }
 
     deinit {
