@@ -2710,12 +2710,22 @@ struct DeckBuilderView: View {
 
   private var selectedSection: some View {
     VStack(alignment: .leading, spacing: 10) {
-      HStack {
+      HStack(spacing: 12) {
         Text("Deck Contents")
           .font(.title2)
           .fontWeight(.semibold)
 
-        Spacer()
+        Picker("Deck view", selection: $deckDisplayMode) {
+          ForEach(DeckCardDisplayMode.allCases) { mode in
+            Text(mode.title).tag(mode)
+          }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .frame(width: 340)
+        .help("Choose how cards are displayed in the Main Deck and Sideboard")
+
+        Spacer(minLength: 8)
 
         Text("\(totalCards) cards total")
           .foregroundStyle(.secondary)
