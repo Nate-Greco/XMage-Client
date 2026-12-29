@@ -30,6 +30,15 @@ struct CardSearchFilter {
         self.selectedColorIdentity = selectedColorIdentity
     }
 
+    static func isCompatible(legality: String?) -> Bool {
+        switch legality?.lowercased() {
+        case "legal", "restricted":
+            return true
+        default:
+            return false
+        }
+    }
+
     static func normalizedRarity(_ rawRarity: String) -> String {
         switch rawRarity.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
         case "common":
