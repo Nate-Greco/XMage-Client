@@ -1965,7 +1965,12 @@ struct DeckBuilderView: View {
   }
 
   private var commanderCards: [SelectedCard] {
-    selectedCards.filter { $0.isCommander && !$0.isSideboard }.sorted {
+    selectedCards.filter {
+      CommanderZoneRules.belongsInCommanderZone(
+        isSideboard: $0.isSideboard,
+        isCommander: $0.isCommander
+      )
+    }.sorted {
       $0.card.name.localizedCaseInsensitiveCompare($1.card.name) == .orderedAscending
     }
   }
