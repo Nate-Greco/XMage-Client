@@ -201,6 +201,18 @@ class CardDatabaseBuilderTests(unittest.TestCase):
                     database.execute(white_mana_query).fetchall(),
                 )
 
+                self.assertIn(
+                    ("Plains",),
+                    database.execute(
+                        """
+                        SELECT c.id FROM cards c
+                        WHERE NOT EXISTS (
+                            SELECT 1 FROM card_colors cc WHERE cc.card_id = c.id
+                        )
+                        """
+                    ).fetchall(),
+                )
+
 
                 indexes = {
                     row[1]
