@@ -117,7 +117,7 @@ jobs:
           name: xmage-1.4.64-V1-wire-schema
           path: |
             ${{ runner.temp }}/xmage-wire.json
-            ${{ runner.temp }}/xmage-wire-generated.rs
-            ${{ runner.temp }}/xmage-wire-generated.sha256
+            ${{ runner.temp }}/xmage-wire-1.4.64-V1.rs
+            ${{ runner.temp }}/xmage-wire-1.4.64-V1.rs.sha256
           if-no-files-found: error
           retention-days: 30
