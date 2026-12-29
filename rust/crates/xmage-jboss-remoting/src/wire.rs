@@ -484,13 +484,34 @@ impl InvocationBuilder {
         settings: &SkipPriorityStepsSettings,
     ) -> Result<NodeId, WireError> {
         let fields = HashMap::from([
-            ("upkeep".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(settings.upkeep))),
-            ("draw".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(settings.draw))),
-            ("main1".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(settings.main1))),
-            ("beforeCombat".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(settings.before_combat))),
-            ("endOfCombat".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(settings.end_of_combat))),
-            ("main2".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(settings.main2))),
-            ("endOfTurn".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(settings.end_of_turn))),
+            (
+                "upkeep".to_owned(),
+                FieldValue::Primitive(PrimitiveValue::Boolean(settings.upkeep)),
+            ),
+            (
+                "draw".to_owned(),
+                FieldValue::Primitive(PrimitiveValue::Boolean(settings.draw)),
+            ),
+            (
+                "main1".to_owned(),
+                FieldValue::Primitive(PrimitiveValue::Boolean(settings.main1)),
+            ),
+            (
+                "beforeCombat".to_owned(),
+                FieldValue::Primitive(PrimitiveValue::Boolean(settings.before_combat)),
+            ),
+            (
+                "endOfCombat".to_owned(),
+                FieldValue::Primitive(PrimitiveValue::Boolean(settings.end_of_combat)),
+            ),
+            (
+                "main2".to_owned(),
+                FieldValue::Primitive(PrimitiveValue::Boolean(settings.main2)),
+            ),
+            (
+                "endOfTurn".to_owned(),
+                FieldValue::Primitive(PrimitiveValue::Boolean(settings.end_of_turn)),
+            ),
         ]);
         self.add_object(
             "mage.players.net.SkipPrioritySteps",
@@ -509,14 +530,42 @@ impl InvocationBuilder {
         let opponent_turn = self.add_skip_priority_steps(&settings.opponent_turn)?;
         let your_turn = self.add_skip_priority_steps(&settings.your_turn)?;
         let fields = HashMap::from([
-            ("stopOnDeclareAttackers".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(settings.stop_on_declare_attackers))),
-            ("stopOnDeclareBlockersWithZeroPermanents".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(settings.stop_on_declare_blockers_with_zero_permanents))),
-            ("stopOnDeclareBlockersWithAnyPermanents".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(settings.stop_on_declare_blockers_with_any_permanents))),
-            ("stopOnAllMainPhases".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(settings.stop_on_all_main_phases))),
-            ("stopOnAllEndPhases".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(settings.stop_on_all_end_phases))),
-            ("stopOnStackNewObjects".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(settings.stop_on_stack_new_objects))),
-            ("opponentTurn".to_owned(), FieldValue::Reference(Some(opponent_turn))),
-            ("yourTurn".to_owned(), FieldValue::Reference(Some(your_turn))),
+            (
+                "stopOnDeclareAttackers".to_owned(),
+                FieldValue::Primitive(PrimitiveValue::Boolean(settings.stop_on_declare_attackers)),
+            ),
+            (
+                "stopOnDeclareBlockersWithZeroPermanents".to_owned(),
+                FieldValue::Primitive(PrimitiveValue::Boolean(
+                    settings.stop_on_declare_blockers_with_zero_permanents,
+                )),
+            ),
+            (
+                "stopOnDeclareBlockersWithAnyPermanents".to_owned(),
+                FieldValue::Primitive(PrimitiveValue::Boolean(
+                    settings.stop_on_declare_blockers_with_any_permanents,
+                )),
+            ),
+            (
+                "stopOnAllMainPhases".to_owned(),
+                FieldValue::Primitive(PrimitiveValue::Boolean(settings.stop_on_all_main_phases)),
+            ),
+            (
+                "stopOnAllEndPhases".to_owned(),
+                FieldValue::Primitive(PrimitiveValue::Boolean(settings.stop_on_all_end_phases)),
+            ),
+            (
+                "stopOnStackNewObjects".to_owned(),
+                FieldValue::Primitive(PrimitiveValue::Boolean(settings.stop_on_stack_new_objects)),
+            ),
+            (
+                "opponentTurn".to_owned(),
+                FieldValue::Reference(Some(opponent_turn)),
+            ),
+            (
+                "yourTurn".to_owned(),
+                FieldValue::Reference(Some(your_turn)),
+            ),
         ]);
         self.add_object(
             "mage.players.net.UserSkipPrioritySteps",
@@ -541,30 +590,108 @@ impl InvocationBuilder {
         let requested_hand_players_list = self.add_hash_map(&[])?;
 
         let fields = HashMap::from([
-            ("allowRequestShowHandCards".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(settings.allow_request_show_hand_cards))),
-            ("askMoveToGraveOrder".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(settings.ask_move_to_grave_order))),
-            ("autoOrderTrigger".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(settings.auto_order_trigger))),
-            ("autoTargetLevel".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(settings.auto_target_level))),
-            ("avatarId".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(settings.avatar_id))),
-            ("confirmEmptyManaPool".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(settings.confirm_empty_mana_pool))),
-            ("constructedRating".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(0))),
-            ("generalRating".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(0))),
-            ("groupId".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(2))),
-            ("limitedRating".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(0))),
-            ("manaPoolAutomatic".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(settings.mana_pool_automatic))),
-            ("manaPoolAutomaticRestricted".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(settings.mana_pool_automatic_restricted))),
-            ("matchQuitRatio".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(0))),
-            ("passPriorityActivation".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(settings.pass_priority_activation))),
-            ("passPriorityCast".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(settings.pass_priority_cast))),
-            ("tourneyQuitRatio".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(0))),
-            ("useFirstManaAbility".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(settings.use_first_mana_ability))),
-            ("useSameSettingsForReplacementEffects".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(settings.use_same_settings_for_replacement_effects))),
-            ("flagName".to_owned(), FieldValue::Reference(Some(flag_name))),
-            ("matchHistory".to_owned(), FieldValue::Reference(Some(empty_match_history))),
-            ("requestedHandPlayersList".to_owned(), FieldValue::Reference(Some(requested_hand_players_list))),
-            ("tourneyHistory".to_owned(), FieldValue::Reference(Some(empty_tourney_history))),
-            ("userIdStr".to_owned(), FieldValue::Reference(Some(user_id_str))),
-            ("userSkipPrioritySteps".to_owned(), FieldValue::Reference(Some(user_skip_priority_steps))),
+            (
+                "allowRequestShowHandCards".to_owned(),
+                FieldValue::Primitive(PrimitiveValue::Boolean(
+                    settings.allow_request_show_hand_cards,
+                )),
+            ),
+            (
+                "askMoveToGraveOrder".to_owned(),
+                FieldValue::Primitive(PrimitiveValue::Boolean(settings.ask_move_to_grave_order)),
+            ),
+            (
+                "autoOrderTrigger".to_owned(),
+                FieldValue::Primitive(PrimitiveValue::Boolean(settings.auto_order_trigger)),
+            ),
+            (
+                "autoTargetLevel".to_owned(),
+                FieldValue::Primitive(PrimitiveValue::Int(settings.auto_target_level)),
+            ),
+            (
+                "avatarId".to_owned(),
+                FieldValue::Primitive(PrimitiveValue::Int(settings.avatar_id)),
+            ),
+            (
+                "confirmEmptyManaPool".to_owned(),
+                FieldValue::Primitive(PrimitiveValue::Boolean(settings.confirm_empty_mana_pool)),
+            ),
+            (
+                "constructedRating".to_owned(),
+                FieldValue::Primitive(PrimitiveValue::Int(0)),
+            ),
+            (
+                "generalRating".to_owned(),
+                FieldValue::Primitive(PrimitiveValue::Int(0)),
+            ),
+            (
+                "groupId".to_owned(),
+                FieldValue::Primitive(PrimitiveValue::Int(2)),
+            ),
+            (
+                "limitedRating".to_owned(),
+                FieldValue::Primitive(PrimitiveValue::Int(0)),
+            ),
+            (
+                "manaPoolAutomatic".to_owned(),
+                FieldValue::Primitive(PrimitiveValue::Boolean(settings.mana_pool_automatic)),
+            ),
+            (
+                "manaPoolAutomaticRestricted".to_owned(),
+                FieldValue::Primitive(PrimitiveValue::Boolean(
+                    settings.mana_pool_automatic_restricted,
+                )),
+            ),
+            (
+                "matchQuitRatio".to_owned(),
+                FieldValue::Primitive(PrimitiveValue::Int(0)),
+            ),
+            (
+                "passPriorityActivation".to_owned(),
+                FieldValue::Primitive(PrimitiveValue::Boolean(settings.pass_priority_activation)),
+            ),
+            (
+                "passPriorityCast".to_owned(),
+                FieldValue::Primitive(PrimitiveValue::Boolean(settings.pass_priority_cast)),
+            ),
+            (
+                "tourneyQuitRatio".to_owned(),
+                FieldValue::Primitive(PrimitiveValue::Int(0)),
+            ),
+            (
+                "useFirstManaAbility".to_owned(),
+                FieldValue::Primitive(PrimitiveValue::Boolean(settings.use_first_mana_ability)),
+            ),
+            (
+                "useSameSettingsForReplacementEffects".to_owned(),
+                FieldValue::Primitive(PrimitiveValue::Boolean(
+                    settings.use_same_settings_for_replacement_effects,
+                )),
+            ),
+            (
+                "flagName".to_owned(),
+                FieldValue::Reference(Some(flag_name)),
+            ),
+            (
+                "matchHistory".to_owned(),
+                FieldValue::Reference(Some(empty_match_history)),
+            ),
+            (
+                "requestedHandPlayersList".to_owned(),
+                FieldValue::Reference(Some(requested_hand_players_list)),
+            ),
+            (
+                "tourneyHistory".to_owned(),
+                FieldValue::Reference(Some(empty_tourney_history)),
+            ),
+            (
+                "userIdStr".to_owned(),
+                FieldValue::Reference(Some(user_id_str)),
+            ),
+            (
+                "userSkipPrioritySteps".to_owned(),
+                FieldValue::Reference(Some(user_skip_priority_steps)),
+            ),
         ]);
         self.add_object(
             "mage.players.net.UserData",
