@@ -1364,6 +1364,169 @@ mod tests {
             0x02,
         );
         let string_array_class = define_class(&mut builder, "[Ljava.lang.String;", vec![], 0x02);
+        let list_class = define_class(
+            &mut builder,
+            "java.util.ArrayList",
+            vec![ClassField {
+                name: "size".into(),
+                type_code: b'I',
+                signature: None,
+            }],
+            0x03,
+        );
+        let game_type_class = define_class(
+            &mut builder,
+            "mage.view.GameTypeView",
+            vec![
+                ClassField { name: "maxPlayers".into(), type_code: b'I', signature: None },
+                ClassField { name: "minPlayers".into(), type_code: b'I', signature: None },
+                ClassField { name: "numTeams".into(), type_code: b'I', signature: None },
+                ClassField { name: "playersPerTeam".into(), type_code: b'I', signature: None },
+                ClassField { name: "useAttackOption".into(), type_code: b'Z', signature: None },
+                ClassField { name: "useRange".into(), type_code: b'Z', signature: None },
+                ClassField { name: "name".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+            ],
+            0x02,
+        );
+        let tournament_type_class = define_class(
+            &mut builder,
+            "mage.view.TournamentTypeView",
+            vec![
+                ClassField { name: "cubeBooster".into(), type_code: b'Z', signature: None },
+                ClassField { name: "draft".into(), type_code: b'Z', signature: None },
+                ClassField { name: "elimination".into(), type_code: b'Z', signature: None },
+                ClassField { name: "jumpstart".into(), type_code: b'Z', signature: None },
+                ClassField { name: "limited".into(), type_code: b'Z', signature: None },
+                ClassField { name: "maxPlayers".into(), type_code: b'I', signature: None },
+                ClassField { name: "minPlayers".into(), type_code: b'I', signature: None },
+                ClassField { name: "numBoosters".into(), type_code: b'I', signature: None },
+                ClassField { name: "random".into(), type_code: b'Z', signature: None },
+                ClassField { name: "reshuffled".into(), type_code: b'Z', signature: None },
+                ClassField { name: "richMan".into(), type_code: b'Z', signature: None },
+                ClassField { name: "name".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+            ],
+            0x02,
+        );
+        let player_type_class = define_class(
+            &mut builder,
+            "mage.players.PlayerType",
+            vec![],
+            0x12,
+        );
+        let player_type_array_class = define_class(
+            &mut builder,
+            "[Lmage.players.PlayerType;",
+            vec![],
+            0x02,
+        );
+
+        let game_name = builder.reserve_node().unwrap();
+        builder.define_node(
+            game_name,
+            ValueNode::String(JavaString::from("Constructed")),
+        ).unwrap();
+        let game_type_node = builder.reserve_node().unwrap();
+        builder.define_node(
+            game_type_node,
+            ValueNode::Object {
+                class_data: vec![ClassData {
+                    class: game_type_class,
+                    fields: vec![
+                        FieldValue::Primitive(PrimitiveValue::Int(4)),
+                        FieldValue::Primitive(PrimitiveValue::Int(2)),
+                        FieldValue::Primitive(PrimitiveValue::Int(2)),
+                        FieldValue::Primitive(PrimitiveValue::Int(2)),
+                        FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                        FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                        FieldValue::Reference(Some(game_name)),
+                    ],
+                    custom_data: vec![],
+                }],
+            },
+        ).unwrap();
+        let game_types_node = builder.reserve_node().unwrap();
+        builder.define_node(
+            game_types_node,
+            ValueNode::Object {
+                class_data: vec![ClassData {
+                    class: list_class,
+                    fields: vec![FieldValue::Primitive(PrimitiveValue::Int(1))],
+                    custom_data: vec![
+                        CustomData::Block(vec![0, 0, 0, 1]),
+                        CustomData::Value(game_type_node),
+                    ],
+                }],
+            },
+        ).unwrap();
+
+        let human_type = builder.reserve_node().unwrap();
+        builder.define_node(
+            human_type,
+            ValueNode::Enum {
+                class: player_type_class,
+                constant: JavaString::from("HUMAN"),
+            },
+        ).unwrap();
+        let bot_type = builder.reserve_node().unwrap();
+        builder.define_node(
+            bot_type,
+            ValueNode::Enum {
+                class: player_type_class,
+                constant: JavaString::from("COMPUTER_DRAFT_BOT"),
+            },
+        ).unwrap();
+        let player_types_node = builder.reserve_node().unwrap();
+        builder.define_node(
+            player_types_node,
+            ValueNode::Array {
+                class: player_type_array_class,
+                elements: ArrayElements::References(vec![Some(human_type), Some(bot_type)]),
+            },
+        ).unwrap();
+
+        let tournament_name = builder.reserve_node().unwrap();
+        builder.define_node(
+            tournament_name,
+            ValueNode::String(JavaString::from("Pauper")),
+        ).unwrap();
+        let tournament_type_node = builder.reserve_node().unwrap();
+        builder.define_node(
+            tournament_type_node,
+            ValueNode::Object {
+                class_data: vec![ClassData {
+                    class: tournament_type_class,
+                    fields: vec![
+                        FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                        FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                        FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                        FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                        FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                        FieldValue::Primitive(PrimitiveValue::Int(8)),
+                        FieldValue::Primitive(PrimitiveValue::Int(4)),
+                        FieldValue::Primitive(PrimitiveValue::Int(3)),
+                        FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                        FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                        FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                        FieldValue::Reference(Some(tournament_name)),
+                    ],
+                    custom_data: vec![],
+                }],
+            },
+        ).unwrap();
+        let tournament_types_node = builder.reserve_node().unwrap();
+        builder.define_node(
+            tournament_types_node,
+            ValueNode::Object {
+                class_data: vec![ClassData {
+                    class: list_class,
+                    fields: vec![FieldValue::Primitive(PrimitiveValue::Int(1))],
+                    custom_data: vec![
+                        CustomData::Block(vec![0, 0, 0, 1]),
+                        CustomData::Value(tournament_type_node),
+                    ],
+                }],
+            },
+        ).unwrap();
 
         let deck_type = builder.reserve_node().unwrap();
         builder
@@ -1440,9 +1603,9 @@ mod tests {
                             FieldValue::Primitive(PrimitiveValue::Boolean(true)),
                             FieldValue::Reference(Some(deck_array)),
                             FieldValue::Reference(Some(cube_array)),
-                            FieldValue::Reference(None),
-                            FieldValue::Reference(None),
-                            FieldValue::Reference(None),
+                            FieldValue::Reference(Some(game_types_node)),
+                            FieldValue::Reference(Some(player_types_node)),
+                            FieldValue::Reference(Some(tournament_types_node)),
                             FieldValue::Reference(Some(version_node)),
                         ],
                         custom_data: vec![],
@@ -1484,7 +1647,23 @@ mod tests {
         assert!(state.test_mode);
         assert_eq!(state.deck_types, ["Standard"]);
         assert_eq!(state.draft_cubes, ["Vintage Cube"]);
-        assert!(state.game_types.is_none());
+        assert!(state.game_types.is_some());
+        let game = &state.game_type_options.as_ref().unwrap()[0];
+        assert_eq!(game.name, "Constructed");
+        assert_eq!((game.min_players, game.max_players), (2, 4));
+        assert_eq!((game.num_teams, game.players_per_team), (2, 2));
+        assert!(!game.use_attack_option);
+        assert!(game.use_range);
+        assert_eq!(
+            state.player_type_names.as_deref(),
+            Some(["HUMAN".to_owned(), "COMPUTER_DRAFT_BOT".to_owned()].as_slice())
+        );
+        let tournament = &state.tournament_type_options.as_ref().unwrap()[0];
+        assert_eq!(tournament.name, "Pauper");
+        assert!(tournament.elimination);
+        assert!(tournament.limited);
+        assert_eq!((tournament.min_players, tournament.max_players), (4, 8));
+        assert_eq!(tournament.num_boosters, 3);
         assert_eq!(state.version.major, 1);
         assert_eq!(state.version.minor, 4);
         assert_eq!(state.version.release, 64);
