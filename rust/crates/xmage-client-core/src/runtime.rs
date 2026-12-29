@@ -17,8 +17,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use xmage_jboss_remoting::{BisocketError, ConnectionError, InvocationBuilder, RpcArgument};
 
-use crate::callback_decode::CallbackReceiveError;
-use crate::callback_dispatch::{CallbackGapResult, CallbackPollError};
+use crate::callback_decode::{CallbackReceiveError, DecodedClientCallback};
+use crate::callback_dispatch::{
+    CallbackDispatchError, CallbackDispatchResult, CallbackGapResult, CallbackPollError,
+};
 use crate::callback_order::ReorderError;
 use crate::callback_transport::{
     CallbackLeaseSchedule, CallbackTransportError, CallbackTransportPoll,
@@ -100,9 +102,13 @@ pub fn classify_rpc_failure(error: &RpcError) -> RuntimeRpcFailureClass {
         RpcError::ServerClosed => RuntimeRpcFailureClass::ReconnectRequired,
         RpcError::Connection(ConnectionError::Closed) => RuntimeRpcFailureClass::ReconnectRequired,
         RpcError::Connection(ConnectionError::Io(error)) => match error.kind() {
-            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted => {
+            io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted => {
                 RuntimeRpcFailureClass::Transient
             }
+            // A blocking read may have consumed part of a response before the
+            // timeout. Reusing the persistent stream could mistake its late
+            // response for the next request's response, so require reconnect.
+            io::ErrorKind::TimedOut => RuntimeRpcFailureClass::ReconnectRequired,
             io::ErrorKind::ConnectionReset
             | io::ErrorKind::ConnectionAborted
             | io::ErrorKind::BrokenPipe
@@ -499,14 +505,43 @@ impl SessionRuntime {
         self.callback_transport().queued_len()
     }
 
+    pub fn ready_callbacks(&self) -> usize {
+        self.callback_transport().ready_len()
+    }
+
+    pub fn pending_callbacks(&self) -> usize {
+        self.callback_transport().pending_len()
+    }
+
     pub fn expected_message_id(&self) -> i64 {
         self.callback_transport().expected_message_id()
     }
 
-    pub fn pop_ready_callback(&mut self) -> Option<crate::callback_decode::DecodedClientCallback> {
+    pub fn pop_ready_callback(&mut self) -> Option<DecodedClientCallback> {
         self.connected
             .as_mut()
             .and_then(|connected| connected.callback_transport.pop_ready())
+    }
+
+    /// Retry a callback returned intact by a dispatch backpressure error.
+    pub fn retry_callback(
+        &mut self,
+        callback: DecodedClientCallback,
+    ) -> Result<CallbackDispatchResult, CallbackDispatchError> {
+        self.connected
+            .as_mut()
+            .expect("runtime owns connected session")
+            .callback_transport
+            .retry_callback(callback)
+    }
+
+    /// Update lifecycle state after an ordinary RPC call returns an error.
+    /// RpcCallHandle intentionally keeps the response visible to the caller;
+    /// the app reports its failure here so reconnect/terminal state is explicit.
+    pub fn report_rpc_failure(&mut self, error: &RpcError) -> RuntimeRpcFailureClass {
+        let class = classify_rpc_failure(error);
+        self.apply_rpc_failure_state(error);
+        class
     }
 
     /// Queue an ordinary MageServer invocation on the session's serialized RPC worker.
@@ -663,18 +698,16 @@ impl SessionRuntime {
             .callback_transport
             .reconnect_control()?;
 
-        self.request_register_listener(
+        let registration = self.request_register_listener(
             listener_id,
             callback_host,
             callback_port,
             callback_session_id,
         )?;
 
-        self.connected
-            .as_mut()
-            .expect("runtime owns connected session")
-            .callback_transport
-            .set_listener_registered(true);
+        let connected = self.connected.as_mut().expect("runtime owns connected session");
+        connected.callback_transport.set_listener_registered(true);
+        connected.callback_registration = registration;
         self.lifecycle = SessionRuntimeLifecycle::Active;
         self.gap_deadline = None;
         Ok(())
@@ -960,7 +993,7 @@ impl SessionRuntime {
         callback_host: String,
         callback_port: u16,
         callback_session_id: String,
-    ) -> Result<(), SessionRuntimeError> {
+    ) -> Result<CallbackTransportRegistration, SessionRuntimeError> {
         let (reply, receiver) = mpsc::channel();
         self.rpc_commands
             .send(RpcCommand::RegisterListener {
@@ -975,7 +1008,7 @@ impl SessionRuntime {
             .recv()
             .map_err(|_| SessionRuntimeError::RpcWorkerStopped)?
         {
-            Ok(_) => Ok(()),
+            Ok(registration) => Ok(registration),
             Err(error) => {
                 self.apply_rpc_failure_state(&error);
                 Err(SessionRuntimeError::Rpc(error))
