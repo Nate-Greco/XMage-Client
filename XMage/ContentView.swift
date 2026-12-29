@@ -1738,9 +1738,9 @@ struct CardSearchWindowView: View {
    get: { model.compatibilityFilterEnabled },
    set: { enabled in
     if enabled && model.selectedCompatibilityFormats.isEmpty {
-     let defaultFormat = model.selectedFormat.scryfallKey == nil
-      ? MTGFormatOption.standard
-      : model.selectedFormat
+     let defaultFormat = model.selectedFormat.supportsCompatibilityFilter
+      ? model.selectedFormat
+      : MTGFormatOption.standard
      model.selectedCompatibilityFormats.insert(defaultFormat)
     }
     model.compatibilityFilterEnabled = enabled
@@ -1773,11 +1773,11 @@ struct CardSearchWindowView: View {
       format.title,
       isOn: compatibilityFormatBinding(format)
      )
-     .disabled(format.scryfallKey == nil)
+     .disabled(!format.supportsCompatibilityFilter)
     }
    }
-   Text("Legal or restricted in at least one selected format.")
-   Text("Tiny Leaders, Freeform, and Richman have no compatibility data.")
+   Text("Legal or compatible in at least one selected format.")
+   Text("Tiny Leaders checks mana value, its ban list, and the selected leader's colour identity. Freeform allows all cards. Richman needs a draft pool, which this app does not track.")
   } label: {
    Label(
     model.compatibilityFilterEnabled
@@ -2505,7 +2505,9 @@ struct DeckBuilderView: View {
           .foregroundStyle(.secondary)
       }
 
-      if model.selectedFormat == .commander || !commanderCards.isEmpty {
+      if model.selectedFormat == .commander
+          || model.selectedFormat == .tinyLeaders
+          || !commanderCards.isEmpty {
         commanderZone
       }
 
@@ -2525,12 +2527,16 @@ struct DeckBuilderView: View {
   }
 
   private var commanderZone: some View {
-    VStack(alignment: .leading, spacing: 7) {
+    let isTinyLeaders = model.selectedFormat == .tinyLeaders
+    let zoneTitle = isTinyLeaders ? "Tiny Leader" : "Commander"
+    let commanderLimit = isTinyLeaders ? 1 : 2
+
+    return VStack(alignment: .leading, spacing: 7) {
       HStack(spacing: 8) {
-        Label("Commander", systemImage: "crown.fill")
+        Label(zoneTitle, systemImage: "crown.fill")
           .font(.headline)
           .foregroundStyle(.purple)
-        Text("\(commanderCards.count)/2 selected")
+        Text("\(commanderCards.count)/\(commanderLimit) selected")
           .font(.caption)
           .foregroundStyle(.secondary)
         Spacer()
@@ -2540,7 +2546,9 @@ struct DeckBuilderView: View {
       }
 
       if commanderCards.isEmpty {
-        Text("Move a card from Main Deck into this section. Commander copies are fixed at one.")
+        Text(isTinyLeaders
+          ? "Move one eligible legendary creature or planeswalker here. The leader must have mana value 3 or less."
+          : "Move a card from Main Deck into this section. Commander copies are fixed at one.")
           .font(.caption)
           .foregroundStyle(.secondary)
           .frame(maxWidth: .infinity, alignment: .leading)
@@ -2715,11 +2723,14 @@ struct DeckBuilderView: View {
       setMenu(for: selectedCard)
         .frame(maxWidth: .infinity, alignment: .leading)
 
-      if model.selectedFormat == .commander {
+      if model.selectedFormat == .commander || model.selectedFormat == .tinyLeaders {
         Button {
           moveCardToCommanderZone(selectedCard)
         } label: {
-          Label("Move to Commander", systemImage: "crown")
+          Label(
+            model.selectedFormat == .tinyLeaders ? "Move to Tiny Leader" : "Move to Commander",
+            systemImage: "crown"
+          )
         }
         .buttonStyle(.bordered)
         .controlSize(.small)
@@ -2865,6 +2876,7 @@ struct DeckBuilderView: View {
     selectedCards[index].isCommander = true
     selectedCards[index].quantity = 1
     quantityDrafts[commanderID] = "1"
+    refreshTinyLeaderCompatibilityIfNeeded()
   }
 
   private func moveCommanderToMainDeck(_ selectedCard: SelectedCard) {
@@ -2874,6 +2886,15 @@ struct DeckBuilderView: View {
     selectedCards[index].isSideboard = false
     selectedCards[index].quantity = 1
     quantityDrafts[selectedCard.id] = "1"
+    refreshTinyLeaderCompatibilityIfNeeded()
+  }
+
+  private func refreshTinyLeaderCompatibilityIfNeeded() {
+    guard model.compatibilityFilterEnabled,
+          model.selectedCompatibilityFormats.contains(.tinyLeaders) else {
+      return
+    }
+    model.refreshSearchResults()
   }
 
   private func removeButton(
@@ -2949,6 +2970,7 @@ struct DeckBuilderView: View {
       )
 
       selectedCards.remove(at: index)
+      refreshTinyLeaderCompatibilityIfNeeded()
 
     } else {
 
@@ -3079,7 +3101,8 @@ struct DeckBuilderView: View {
       return (.red, "xmark.circle.fill")
     }
 
-    if format == .commander && !report.constructionRulesImplemented {
+    if (format == .commander || format == .tinyLeaders)
+        && !report.constructionRulesImplemented {
       return (.secondary, "questionmark.circle")
     }
 
@@ -3317,13 +3340,15 @@ struct DeckBuilderView: View {
       symbol = "exclamationmark.triangle.fill"
       explanation = "One or more cards exceed the format's copy limit."
 
-    } else if model.selectedFormat == .commander
+    } else if (model.selectedFormat == .commander || model.selectedFormat == .tinyLeaders)
                 && !report.constructionRulesImplemented {
 
       color = .secondary
       title = "Unverified"
       symbol = "questionmark.circle"
-      explanation = "One or more Commander deck-construction rules or colour identities could not be verified."
+      explanation = model.selectedFormat == .tinyLeaders
+        ? "Tiny Leaders rules could not be fully checked because mana value or colour-identity data is missing."
+        : "One or more Commander deck-construction rules or colour identities could not be verified."
 
     } else if !report.constructionIssues.isEmpty {
 
@@ -3339,7 +3364,9 @@ struct DeckBuilderView: View {
       color = .secondary
       title = "Unverified"
       symbol = "questionmark.circle"
-      explanation = "Some compatibility rules could not be checked."
+      explanation = model.selectedFormat == .richman
+        ? "Deck size is checked, but this app cannot verify that cards came from the Richman draft pool."
+        : "Some compatibility rules could not be checked."
 
     } else {
 
