@@ -1308,6 +1308,17 @@ mod tests {
             ],
             0x02,
         );
+        let invocation_response_class = define_class(
+            &mut builder,
+            "org.jboss.remoting.InvocationResponse",
+            vec![
+                ClassField { name: "isException".into(), type_code: b'Z', signature: None },
+                ClassField { name: "payload".into(), type_code: b'L', signature: Some("Ljava/lang/Object;".into()) },
+                ClassField { name: "result".into(), type_code: b'L', signature: Some("Ljava/lang/Object;".into()) },
+                ClassField { name: "sessionId".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+            ],
+            0x02,
+        );
         let server_state_class = define_class(
             &mut builder,
             "mage.interfaces.ServerState",
@@ -1695,7 +1706,28 @@ mod tests {
                 },
             )
             .unwrap();
-        builder.add_root(server_state_node).unwrap();
+        let response_session = builder.reserve_node().unwrap();
+        builder.define_node(
+            response_session,
+            ValueNode::String(JavaString::from("transport-session")),
+        ).unwrap();
+        let invocation_response_node = builder.reserve_node().unwrap();
+        builder.define_node(
+            invocation_response_node,
+            ValueNode::Object {
+                class_data: vec![ClassData {
+                    class: invocation_response_class,
+                    fields: vec![
+                        FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                        FieldValue::Reference(None),
+                        FieldValue::Reference(Some(server_state_node)),
+                        FieldValue::Reference(Some(response_session)),
+                    ],
+                    custom_data: vec![],
+                }],
+            },
+        ).unwrap();
+        builder.add_root(invocation_response_node).unwrap();
 
         RpcResponse {
             graph: builder.finish().unwrap(),
@@ -1871,6 +1903,113 @@ mod tests {
             .unwrap();
         assert!(!response.is_exception());
         assert_eq!(response.result_boolean(), Some(true));
+
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn login_user_completes_connect_server_state_and_preferences_in_order() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut connection =
+                RemotingConnection::handshake(stream, Duration::from_secs(2), limits()).unwrap();
+
+            for expected in ["connectUser", "getServerState", "connectSetUserData"] {
+                let record = connection.receive_record().unwrap();
+                let RemotingRecord::Message {
+                    payload, decoded, ..
+                } = record
+                else {
+                    panic!("expected {expected} InvocationRequest");
+                };
+                let request =
+                    xmage_jboss_remoting::decode_invocation_request(&decoded.graph, payload)
+                        .unwrap();
+                assert_eq!(request.session_id.as_deref(), Some("transport-session"));
+                let invocation = xmage_jboss_remoting::decode_name_based_invocation(
+                    &decoded.graph,
+                    request.argument.expect("RPC argument"),
+                )
+                .unwrap();
+                assert_eq!(invocation.method_name, expected);
+
+                if expected == "connectSetUserData" {
+                    assert_eq!(invocation.parameters.len(), 4);
+                    assert!(matches!(
+                        decoded.graph.node(invocation.parameters[2].unwrap()),
+                        Some(ValueNode::String(value))
+                            if value.try_to_string().as_deref()
+                                == Some("1.4.64-V1 (build: client-build)")
+                    ));
+                }
+
+                if expected == "getServerState" {
+                    let state = server_state_fixture();
+                    let root = *state.graph.roots().first().expect("InvocationResponse root");
+                    let serialized = xmage_java_ser::encode_stream(
+                        &state.graph,
+                        &[
+                            xmage_java_ser::StreamItem::BlockData(vec![22]),
+                            xmage_java_ser::StreamItem::Reset,
+                            xmage_java_ser::StreamItem::Object(root),
+                        ],
+                        limits(),
+                    )
+                    .unwrap();
+                    connection.send_serialized_stream(&serialized).unwrap();
+                } else {
+                    let mut response_builder = InvocationBuilder::new();
+                    let result = response_builder.add_boolean(true).unwrap();
+                    response_builder
+                        .build_response(
+                            Some("transport-session"),
+                            false,
+                            Some(result),
+                            None,
+                        )
+                        .unwrap()
+                        .send(&mut connection)
+                        .unwrap();
+                }
+            }
+        });
+
+        let connection = RemotingConnection::connect(
+            address,
+            Duration::from_secs(2),
+            Duration::from_secs(2),
+            limits(),
+        )
+        .unwrap();
+        let mut session = MageServerRpcSession::new(connection, "transport-session");
+        let version = ClientMageVersion::new(1, 4, 64, "client-build", "V1");
+        let preferences = MageUserData::default();
+        let result = session
+            .login_user(UserLoginRequest {
+                username: "guest",
+                password: "password",
+                player_session_id: "player-session",
+                restore_session_id: Some("restore-session"),
+                version: &version,
+                user_id_str: Some("device-id"),
+                user_data: &preferences,
+            })
+            .unwrap();
+
+        assert_eq!(result.connect_user_response.result_boolean(), Some(true));
+        assert_eq!(result.server_state.version.release, 64);
+        assert_eq!(
+            result.server_state.game_type_options.as_ref().unwrap()[0].name,
+            "Constructed"
+        );
+        assert_eq!(
+            result.server_state.player_type_names.as_deref(),
+            Some(["HUMAN".to_owned(), "COMPUTER_DRAFT_BOT".to_owned()].as_slice())
+        );
+        assert_eq!(result.user_data_accepted, Some(true));
 
         server.join().unwrap();
     }
