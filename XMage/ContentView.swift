@@ -1797,7 +1797,7 @@ struct DeckBuilderView: View {
 
     let deck = selectedCards
       .map {
-        "\($0.card.name.lowercased())=\($0.quantity)"
+        "\($0.isSideboard ? "SB" : "MAIN"):\($0.card.name.lowercased())=\($0.quantity)"
       }
       .sorted()
       .joined(separator: "|")
@@ -1986,7 +1986,7 @@ struct DeckBuilderView: View {
 
             Spacer()
 
-            Text("\(totalCards) cards")
+            Text("\(mainDeckTotal) main • \(sideboardTotal) sideboard")
                 .font(.title3)
                 .foregroundStyle(.secondary)
         }
@@ -2936,6 +2936,7 @@ struct DeckBuilderView: View {
     }
 
     selectedCards = importedCards
+    isAddingToSideboard = false
     quantityDrafts.removeAll()
 
     for card in importedCards {
@@ -2952,86 +2953,8 @@ struct DeckBuilderView: View {
     }
   }
 
-  private func parseDCKLine(
-    _ line: String
-  ) -> (
-    quantity: Int,
-    setCode: String,
-    cardNumber: String?,
-    rawReference: String,
-    name: String,
-    isSideboard: Bool
-  )? {
-
-    let isSideboard = line.uppercased().hasPrefix("SB:")
-    let workingLine =
-      isSideboard
-      ? String(line.dropFirst(3))
-        .trimmingCharacters(in: .whitespaces)
-      : line
-
-    let parts = workingLine.split(
-      separator: " ",
-      maxSplits: 1,
-      omittingEmptySubsequences: true
-    )
-
-    guard parts.count == 2,
-          let quantity = Int(parts[0])
-    else {
-      return nil
-    }
-
-    let remaining = String(parts[1])
-
-    guard remaining.first == "[",
-          let closingBracket = remaining.firstIndex(of: "]")
-    else {
-      return nil
-    }
-
-    let referenceStart = remaining.index(
-      after: remaining.startIndex
-    )
-
-    let rawReference = String(
-      remaining[referenceStart..<closingBracket]
-    )
-
-    let refParts = rawReference.split(
-      separator: ":",
-      maxSplits: 1
-    )
-
-    let setCode = String(refParts[0])
-      .trimmingCharacters(in: .whitespaces)
-
-    let cardNumber =
-      refParts.count > 1
-      ? String(refParts[1]).trimmingCharacters(in: .whitespaces)
-      : nil
-
-    let nameStart = remaining.index(
-      after: closingBracket
-    )
-
-    let name = String(remaining[nameStart...])
-      .trimmingCharacters(in: .whitespaces)
-
-    guard !setCode.isEmpty,
-          !name.isEmpty
-    else {
-      return nil
-    }
-
-    return (
-      quantity,
-      setCode,
-      cardNumber,
-      rawReference,
-      name,
-      isSideboard
-    )
+  private func parseDCKLine(_ line: String) -> ParsedDCKLine? {
+    DCKLineParser.parse(line)
   }
   
       
