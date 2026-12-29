@@ -29,6 +29,7 @@ pub use xmage_protocol::{CallbackCategory, CallbackMethod, CallbackOrigin};
 
 pub use session::{
     CallbackLease, ClientMageVersion, MageServerRpcSession, RpcError, RpcResponse, ServerStateView,
+    UserLoginResult,
 };
 
 pub use callback_decode::{
