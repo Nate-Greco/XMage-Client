@@ -9,7 +9,10 @@
 use std::collections::VecDeque;
 use std::fmt;
 
-use crate::callback_decode::DecodedClientCallback;
+use xmage_java_ser::DecodeLimits;
+use xmage_jboss_remoting::CallbackSocket;
+
+use crate::callback_decode::{CallbackReceiveError, DecodedClientCallback, receive_callback};
 use crate::callback_order::{CallbackReorderBuffer, GapDisposition, ReorderError, ReorderLimits};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -92,6 +95,24 @@ impl fmt::Display for CallbackDispatchError {
 
 impl std::error::Error for CallbackDispatchError {}
 
+/// Failure while reading and dispatching one callback from a Bisocket stream.
+#[derive(Debug)]
+pub enum CallbackPollError {
+    Receive(CallbackReceiveError),
+    Dispatch(CallbackDispatchError),
+}
+
+impl fmt::Display for CallbackPollError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Receive(error) => write!(formatter, "callback receive failed: {error}"),
+            Self::Dispatch(error) => write!(formatter, "callback dispatch failed: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for CallbackPollError {}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CallbackDispatchResult {
     pub disposition: CallbackDispatchDisposition,
@@ -140,6 +161,22 @@ impl CallbackDispatcher {
             queued_callbacks: 0,
             queued_wire_bytes: 0,
         }
+    }
+
+    /// Read, decode, and dispatch one callback from an already-open callback
+    /// socket. The socket remains caller-owned so its Bisocket control peer and
+    /// connection lifecycle can be managed by the session task.
+    ///
+    /// A Dispatch error contains the callback that was read but could not be
+    /// queued. The caller must retain or retry it after consumers free capacity.
+    pub fn receive_one(
+        &mut self,
+        socket: &mut CallbackSocket,
+        decode_limits: DecodeLimits,
+    ) -> Result<CallbackDispatchResult, CallbackPollError> {
+        let callback =
+            receive_callback(socket, decode_limits).map_err(CallbackPollError::Receive)?;
+        self.offer(callback).map_err(CallbackPollError::Dispatch)
     }
 
     /// Insert one decoded callback, preserving message order and applying
