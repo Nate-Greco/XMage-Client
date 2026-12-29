@@ -751,7 +751,7 @@ impl InvocationBuilder {
         self.finish_invocation_request(
             Some(argument),
             Some(callback_session_id),
-            Some("CALLBACK"),
+            Some(crate::CALLBACK_SUBSYSTEM),
             request_payload,
             None,
             Some(locator),
@@ -768,7 +768,7 @@ impl InvocationBuilder {
         self.finish_invocation_request(
             None,
             Some(callback_session_id),
-            Some("CALLBACK"),
+            Some(crate::CALLBACK_SUBSYSTEM),
             None,
             None,
             None,
@@ -859,7 +859,7 @@ impl InvocationBuilder {
         let invocation = self.add_name_based_invocation(method_name, parameters, signature)?;
         let request_payload = Some(self.add_hash_map(request_metadata)?);
         let session = self.add_string(session_id)?;
-        let subsystem = self.add_string("MAGE.INTERFACES.MAGESERVER")?;
+        let subsystem = self.add_string(crate::MAGE_SUBSYSTEM)?;
 
         let fields = HashMap::from([
             ("arg".to_owned(), FieldValue::Reference(Some(invocation))),
@@ -1460,7 +1460,7 @@ mod tests {
         .unwrap();
         let request = decode_invocation_request(&decoded.graph, decoded.graph.roots()[0]).unwrap();
         assert_eq!(request.session_id.as_deref(), Some("callback-session"));
-        assert_eq!(request.subsystem.as_deref(), Some("CALLBACK"));
+        assert_eq!(request.subsystem.as_deref(), Some(crate::CALLBACK_SUBSYSTEM));
 
         let invocation =
             decode_internal_invocation(&decoded.graph, request.argument.unwrap()).unwrap();
@@ -1494,7 +1494,7 @@ mod tests {
         .unwrap();
         let request = decode_invocation_request(&decoded.graph, decoded.graph.roots()[0]).unwrap();
         assert_eq!(request.session_id.as_deref(), Some("callback-session"));
-        assert_eq!(request.subsystem.as_deref(), Some("CALLBACK"));
+        assert_eq!(request.subsystem.as_deref(), Some(crate::CALLBACK_SUBSYSTEM));
         assert!(request.argument.is_none());
         assert!(request.locator.is_none());
     }
