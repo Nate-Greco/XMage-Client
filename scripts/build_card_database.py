@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sqlite3
 import unicodedata
 from pathlib import Path
@@ -65,6 +66,58 @@ def split_xmage_values(value: str | None) -> list[str]:
     if not value:
         return []
     return [part for part in value.split("@@@") if part]
+
+
+COLOR_SYMBOLS = {
+    "W": "White",
+    "U": "Blue",
+    "B": "Black",
+    "R": "Red",
+    "G": "Green",
+}
+MANA_SYMBOL_PATTERN = re.compile(r"\\{([^{}]+)\\}")
+
+
+def card_color_identity(raw: dict[str, Any]) -> list[str]:
+    """Return Commander colour identity, not the card's colours or its mana output."""
+    identity = {
+        color
+        for key, color in (
+            ("WHITE", "White"),
+            ("BLUE", "Blue"),
+            ("BLACK", "Black"),
+            ("RED", "Red"),
+            ("GREEN", "Green"),
+        )
+        if raw.get(key) is True
+    }
+
+    # Mana symbols in the mana cost and rules text contribute to colour identity.
+    for field in ("MANACOSTS", "RULES"):
+        text = str(raw.get(field) or "")
+        for symbol in MANA_SYMBOL_PATTERN.findall(text):
+            identity.update(
+                COLOR_SYMBOLS[character]
+                for character in symbol.upper()
+                if character in COLOR_SYMBOLS
+            )
+
+    # A basic land type gives the corresponding colour identity through its
+    # intrinsic mana ability, even though the land itself is colourless.
+    basic_land_identity = {
+        "plains": "White",
+        "island": "Blue",
+        "swamp": "Black",
+        "mountain": "Red",
+        "forest": "Green",
+    }
+    identity.update(
+        basic_land_identity[subtype.casefold()]
+        for subtype in split_xmage_values(raw.get("SUBTYPES"))
+        if subtype.casefold() in basic_land_identity
+    )
+
+    return sorted(identity)
 
 
 def iter_json_array(path: Path) -> Iterator[dict[str, Any]]:
@@ -174,7 +227,7 @@ def build_database(source_path: Path, output_path: Path) -> None:
                 PRIMARY KEY (trigram, card_id)
             ) WITHOUT ROWID;
 
-            CREATE TABLE card_mana_colors (
+            CREATE TABLE card_color_identity (
                 card_id TEXT NOT NULL,
                 color TEXT NOT NULL COLLATE NOCASE,
                 PRIMARY KEY (card_id, color)
@@ -217,21 +270,10 @@ def build_database(source_path: Path, output_path: Path) -> None:
                         ((name, card_type) for card_type in split_xmage_values(raw.get("TYPES"))),
                     )
 
-                    basic_land_mana_colors = {
-                        "plains": "White",
-                        "island": "Blue",
-                        "swamp": "Black",
-                        "mountain": "Red",
-                        "forest": "Green",
-                    }
-                    produced_colors = {
-                        basic_land_mana_colors[subtype.casefold()]
-                        for subtype in split_xmage_values(raw.get("SUBTYPES"))
-                        if subtype.casefold() in basic_land_mana_colors
-                    }
+                    identity_colors = card_color_identity(raw)
                     connection.executemany(
-                        "INSERT OR IGNORE INTO card_mana_colors (card_id, color) VALUES (?, ?)",
-                        ((name, color) for color in sorted(produced_colors)),
+                        "INSERT OR IGNORE INTO card_color_identity (card_id, color) VALUES (?, ?)",
+                        ((name, color) for color in identity_colors),
                     )
 
                     colors = [
@@ -283,8 +325,8 @@ def build_database(source_path: Path, output_path: Path) -> None:
             CREATE INDEX idx_printings_rarity ON printings(rarity_normalized, card_id);
             CREATE INDEX idx_card_types_type ON card_types(type, card_id);
             CREATE INDEX idx_card_colors_color ON card_colors(color, card_id);
-            CREATE INDEX idx_card_mana_colors_color ON card_mana_colors(color, card_id);
-            PRAGMA user_version = 2;
+            CREATE INDEX idx_card_color_identity_color ON card_color_identity(color, card_id);
+            PRAGMA user_version = 3;
             """
         )
         connection.execute("PRAGMA optimize")
