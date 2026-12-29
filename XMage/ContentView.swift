@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import UniformTypeIdentifiers
 import Combine
 
@@ -1617,7 +1618,7 @@ private struct OpaqueQuickSearchDropdown: NSViewRepresentable {
           .frame(height: 36)
           .padding(.horizontal, 10)
       } else {
-        ForEach(Array(cards.enumerated()), id: \.element.id) { index, card in
+        ForEach(cards) { card in
           Button {
             onSelect(card)
           } label: {
@@ -1631,7 +1632,7 @@ private struct OpaqueQuickSearchDropdown: NSViewRepresentable {
           }
           .buttonStyle(.plain)
 
-          if index < cards.count - 1 {
+          if card.id != cards.last?.id {
             Divider()
           }
         }
@@ -1676,6 +1677,9 @@ private final class OpaqueQuickSearchDropdownView: NSView {
   ) {
     fillColor = backgroundColor
     outlineColor = borderColor
+    wantsLayer = true
+    layer?.isOpaque = true
+    layer?.backgroundColor = backgroundColor.cgColor
     needsDisplay = true
 
     if let hostingView {
