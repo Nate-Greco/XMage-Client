@@ -1174,6 +1174,133 @@ impl Drop for SessionRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::net::TcpListener;
+    use std::thread;
+
+    fn read_rpc_method_and_first_string(
+        connection: &mut xmage_jboss_remoting::RemotingConnection,
+    ) -> String {
+        let record = connection.receive_record().unwrap();
+        let xmage_jboss_remoting::RemotingRecord::Message {
+            payload, decoded, ..
+        } = record
+        else {
+            panic!("expected an RPC request");
+        };
+        let request =
+            xmage_jboss_remoting::decode_invocation_request(&decoded.graph, payload).unwrap();
+        assert_eq!(request.session_id.as_deref(), Some("worker-session"));
+        let invocation = xmage_jboss_remoting::decode_name_based_invocation(
+            &decoded.graph,
+            request.argument.unwrap(),
+        )
+        .unwrap();
+        assert_eq!(invocation.method_name, "ping");
+        let first = invocation.parameters[0];
+        match decoded.graph.node(first) {
+            Some(xmage_java_ser::ValueNode::String(value)) => {
+                value.try_to_string().unwrap()
+            }
+            other => panic!("expected first string parameter, got {other:?}"),
+        }
+    }
+
+    fn send_rpc_ack(connection: &mut xmage_jboss_remoting::RemotingConnection) {
+        let mut builder = InvocationBuilder::new();
+        let ack = builder.add_string("ack").unwrap();
+        let response = builder
+            .build_response(Some("worker-session"), false, Some(ack), None)
+            .unwrap();
+        response.send(connection).unwrap();
+    }
+
+    #[test]
+    fn rpc_worker_prioritizes_lease_control_before_queued_app_calls() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let (first_seen_tx, first_seen_rx) = mpsc::channel();
+        let (release_first_tx, release_first_rx) = mpsc::channel();
+
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut connection = xmage_jboss_remoting::RemotingConnection::handshake(
+                stream,
+                Duration::from_secs(2),
+                xmage_java_ser::DecodeLimits::default(),
+            )
+            .unwrap();
+
+            assert_eq!(read_rpc_method_and_first_string(&mut connection), "first");
+            first_seen_tx.send(()).unwrap();
+            release_first_rx.recv().unwrap();
+            send_rpc_ack(&mut connection);
+
+            assert_eq!(read_rpc_method_and_first_string(&mut connection), "control");
+            send_rpc_ack(&mut connection);
+
+            assert_eq!(read_rpc_method_and_first_string(&mut connection), "app-queued");
+            send_rpc_ack(&mut connection);
+        });
+
+        let connection = xmage_jboss_remoting::RemotingConnection::connect(
+            address,
+            Duration::from_secs(2),
+            Duration::from_secs(2),
+            xmage_java_ser::DecodeLimits::default(),
+        )
+        .unwrap();
+        let session = MageServerRpcSession::new(connection, "worker-session");
+        let (app_tx, app_rx) = mpsc::sync_channel(RPC_QUEUE_CAPACITY);
+        let (control_tx, control_rx) = mpsc::sync_channel(RPC_CONTROL_QUEUE_CAPACITY);
+        let worker = thread::spawn(move || run_rpc_worker(session, control_rx, app_rx));
+
+        let (first_reply, first_result) = mpsc::channel();
+        app_tx
+            .send(RpcCommand::Call {
+                method: "ping".to_owned(),
+                arguments: vec![
+                    RpcArgument::String("first".to_owned()),
+                    RpcArgument::String("session".to_owned()),
+                ],
+                reply: first_reply,
+            })
+            .unwrap();
+        first_seen_rx.recv().unwrap();
+
+        let (app_reply, app_result) = mpsc::channel();
+        app_tx
+            .send(RpcCommand::Call {
+                method: "ping".to_owned(),
+                arguments: vec![
+                    RpcArgument::String("app-queued".to_owned()),
+                    RpcArgument::String("session".to_owned()),
+                ],
+                reply: app_reply,
+            })
+            .unwrap();
+
+        let (control_reply, control_result) = mpsc::channel();
+        control_tx
+            .send(RpcCommand::Call {
+                method: "ping".to_owned(),
+                arguments: vec![
+                    RpcArgument::String("control".to_owned()),
+                    RpcArgument::String("session".to_owned()),
+                ],
+                reply: control_reply,
+            })
+            .unwrap();
+
+        release_first_tx.send(()).unwrap();
+        assert_eq!(first_result.recv().unwrap().unwrap().result_string().as_deref(), Some("ack"));
+        assert_eq!(control_result.recv().unwrap().unwrap().result_string().as_deref(), Some("ack"));
+        assert_eq!(app_result.recv().unwrap().unwrap().result_string().as_deref(), Some("ack"));
+
+        drop(app_tx);
+        drop(control_tx);
+        worker.join().unwrap();
+        server.join().unwrap();
+    }
 
     #[test]
     fn retry_backoff_is_exponential_and_bounded() {
@@ -1189,12 +1316,20 @@ mod tests {
     #[test]
     fn primary_rpc_failures_are_classified_without_unsafe_replay() {
         let transient = RpcError::Connection(ConnectionError::Io(io::Error::new(
+            io::ErrorKind::WouldBlock,
+            "test would-block",
+        )));
+        let timed_out = RpcError::Connection(ConnectionError::Io(io::Error::new(
             io::ErrorKind::TimedOut,
             "test timeout",
         )));
         assert_eq!(
             classify_rpc_failure(&transient),
             RuntimeRpcFailureClass::Transient
+        );
+        assert_eq!(
+            classify_rpc_failure(&timed_out),
+            RuntimeRpcFailureClass::ReconnectRequired
         );
         assert_eq!(
             classify_rpc_failure(&RpcError::ServerClosed),
