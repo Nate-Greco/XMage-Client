@@ -297,9 +297,7 @@ pub fn classify_callback(method: Option<CallbackMethod>) -> ClientEventKind {
         Some(CallbackMethod::GameInformPersonal) => {
             ClientEventKind::Message(MessageEventKind::PersonalGameInformation)
         }
-        Some(CallbackMethod::GameError) => {
-            ClientEventKind::Message(MessageEventKind::GameError)
-        }
+        Some(CallbackMethod::GameError) => ClientEventKind::Message(MessageEventKind::GameError),
         Some(CallbackMethod::JoinedTable) => {
             ClientEventKind::TableChange(TableChangeEventKind::JoinedTable)
         }
@@ -361,9 +359,7 @@ pub fn classify_callback(method: Option<CallbackMethod>) -> ClientEventKind {
             ClientEventKind::Update(UpdateEventKind::Tournament)
         }
         Some(CallbackMethod::DraftUpdate) => ClientEventKind::Update(UpdateEventKind::Draft),
-        Some(CallbackMethod::GameUpdate) => {
-            ClientEventKind::Update(UpdateEventKind::GameSnapshot)
-        }
+        Some(CallbackMethod::GameUpdate) => ClientEventKind::Update(UpdateEventKind::GameSnapshot),
         Some(CallbackMethod::GameUpdateAndInform) => {
             ClientEventKind::Update(UpdateEventKind::GameSnapshotWithInform)
         }
@@ -373,9 +369,7 @@ pub fn classify_callback(method: Option<CallbackMethod>) -> ClientEventKind {
         Some(CallbackMethod::UserRequestDialog) => {
             ClientEventKind::Prompt(PromptEventKind::UserRequest)
         }
-        Some(CallbackMethod::GameTarget) => {
-            ClientEventKind::Prompt(PromptEventKind::Target)
-        }
+        Some(CallbackMethod::GameTarget) => ClientEventKind::Prompt(PromptEventKind::Target),
         Some(CallbackMethod::GameChooseAbility) => {
             ClientEventKind::Prompt(PromptEventKind::ChooseAbility)
         }
@@ -387,15 +381,9 @@ pub fn classify_callback(method: Option<CallbackMethod>) -> ClientEventKind {
         }
         Some(CallbackMethod::GameAsk) => ClientEventKind::Prompt(PromptEventKind::Ask),
         Some(CallbackMethod::GameSelect) => ClientEventKind::Prompt(PromptEventKind::Select),
-        Some(CallbackMethod::GamePlayMana) => {
-            ClientEventKind::Prompt(PromptEventKind::PlayMana)
-        }
-        Some(CallbackMethod::GamePlayXmana) => {
-            ClientEventKind::Prompt(PromptEventKind::PlayXMana)
-        }
-        Some(CallbackMethod::GameGetAmount) => {
-            ClientEventKind::Prompt(PromptEventKind::GetAmount)
-        }
+        Some(CallbackMethod::GamePlayMana) => ClientEventKind::Prompt(PromptEventKind::PlayMana),
+        Some(CallbackMethod::GamePlayXmana) => ClientEventKind::Prompt(PromptEventKind::PlayXMana),
+        Some(CallbackMethod::GameGetAmount) => ClientEventKind::Prompt(PromptEventKind::GetAmount),
         Some(CallbackMethod::GameGetMultiAmount) => {
             ClientEventKind::Prompt(PromptEventKind::GetMultiAmount)
         }
@@ -424,11 +412,9 @@ fn project_payload(
                 .map(TypedCallbackPayload::ChatMessage)
                 .unwrap_or_else(|| opaque(graph, node))
         }
-        CallbackMethod::ShowUserMessage => {
-            project_string_list(graph, node)
-                .map(TypedCallbackPayload::TextList)
-                .unwrap_or_else(|| opaque(graph, node))
-        }
+        CallbackMethod::ShowUserMessage => project_string_list(graph, node)
+            .map(TypedCallbackPayload::TextList)
+            .unwrap_or_else(|| opaque(graph, node)),
         CallbackMethod::JoinedTable
         | CallbackMethod::StartTournament
         | CallbackMethod::StartDraft
@@ -446,7 +432,9 @@ fn project_payload(
                 .map(TypedCallbackPayload::DraftMessage)
                 .unwrap_or_else(|| opaque(graph, node))
         }
-        CallbackMethod::GameInit | CallbackMethod::GameUpdate | CallbackMethod::ReplayInit
+        CallbackMethod::GameInit
+        | CallbackMethod::GameUpdate
+        | CallbackMethod::ReplayInit
         | CallbackMethod::ReplayUpdate => project_game_snapshot(graph, node)
             .map(TypedCallbackPayload::GameSnapshot)
             .unwrap_or_else(|| opaque(graph, node)),
@@ -473,9 +461,9 @@ fn project_payload(
         CallbackMethod::EndGameInfo => project_game_end(graph, node)
             .map(TypedCallbackPayload::GameEnd)
             .unwrap_or_else(|| opaque(graph, node)),
-        CallbackMethod::GameError | CallbackMethod::ReplayDone => {
-            string_node(graph, node).map(TypedCallbackPayload::Text).unwrap_or_else(|| opaque(graph, node))
-        }
+        CallbackMethod::GameError | CallbackMethod::ReplayDone => string_node(graph, node)
+            .map(TypedCallbackPayload::Text)
+            .unwrap_or_else(|| opaque(graph, node)),
         CallbackMethod::TournamentInit
         | CallbackMethod::TournamentUpdate
         | CallbackMethod::TournamentOver
@@ -848,9 +836,11 @@ mod tests {
     #[test]
     fn classifies_every_server_callback_and_preserves_the_update_inform_distinction() {
         assert_eq!(CallbackMethod::ALL.len(), 43);
-        assert!(CallbackMethod::ALL.iter().all(|method| {
-            classify_callback(Some(*method)) != ClientEventKind::Unknown
-        }));
+        assert!(
+            CallbackMethod::ALL
+                .iter()
+                .all(|method| { classify_callback(Some(*method)) != ClientEventKind::Unknown })
+        );
         assert_eq!(
             classify_callback(Some(CallbackMethod::GameUpdate)),
             ClientEventKind::Update(UpdateEventKind::GameSnapshot)
@@ -859,10 +849,7 @@ mod tests {
             classify_callback(Some(CallbackMethod::GameUpdateAndInform)),
             ClientEventKind::Update(UpdateEventKind::GameSnapshotWithInform)
         );
-        assert_eq!(
-            classify_callback(None),
-            ClientEventKind::Unknown
-        );
+        assert_eq!(classify_callback(None), ClientEventKind::Unknown);
     }
 
     #[test]
@@ -872,13 +859,41 @@ mod tests {
             .add_class(descriptor(
                 "mage.view.ChatMessage",
                 &[
-                    ClassField { name: "username".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
-                    ClassField { name: "message".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
-                    ClassField { name: "turnInfo".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
-                    ClassField { name: "messageType".into(), type_code: b'L', signature: Some("Ljava/lang/Object;".into()) },
-                    ClassField { name: "color".into(), type_code: b'L', signature: Some("Ljava/lang/Object;".into()) },
-                    ClassField { name: "soundToPlay".into(), type_code: b'L', signature: Some("Ljava/lang/Object;".into()) },
-                    ClassField { name: "time".into(), type_code: b'L', signature: Some("Ljava/util/Date;".into()) },
+                    ClassField {
+                        name: "username".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
+                    ClassField {
+                        name: "message".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
+                    ClassField {
+                        name: "turnInfo".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
+                    ClassField {
+                        name: "messageType".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/Object;".into()),
+                    },
+                    ClassField {
+                        name: "color".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/Object;".into()),
+                    },
+                    ClassField {
+                        name: "soundToPlay".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/Object;".into()),
+                    },
+                    ClassField {
+                        name: "time".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/util/Date;".into()),
+                    },
                 ],
             ))
             .unwrap();
@@ -909,7 +924,10 @@ mod tests {
 
         let decoded = callback(builder.finish().unwrap(), node, "CHATMESSAGE");
         let event = ClientEvent::from_callback(decoded);
-        assert_eq!(event.kind(), ClientEventKind::Message(MessageEventKind::Chat));
+        assert_eq!(
+            event.kind(),
+            ClientEventKind::Message(MessageEventKind::Chat)
+        );
         let TypedCallbackPayload::ChatMessage(view) = event.payload() else {
             panic!("expected typed chat message");
         };
@@ -1052,8 +1070,11 @@ mod tests {
             )
             .unwrap();
 
-        let event =
-            ClientEvent::from_callback(callback(builder.finish().unwrap(), node, "GAME_GET_AMOUNT"));
+        let event = ClientEvent::from_callback(callback(
+            builder.finish().unwrap(),
+            node,
+            "GAME_GET_AMOUNT",
+        ));
         assert_eq!(
             event.kind(),
             ClientEventKind::Prompt(PromptEventKind::GetAmount)
@@ -1072,8 +1093,14 @@ mod tests {
     fn mismatched_known_payload_is_preserved_as_opaque_not_discarded() {
         let mut builder = GraphBuilder::new();
         let node = add_string(&mut builder, "wrong-shape");
-        let event = ClientEvent::from_callback(callback(builder.finish().unwrap(), node, "CHATMESSAGE"));
-        assert!(matches!(event.payload(), TypedCallbackPayload::Opaque { node: id, .. } if *id == node));
-        assert_eq!(event.callback().envelope.raw_serialized_callback().as_ref(), b"callback-wire");
+        let event =
+            ClientEvent::from_callback(callback(builder.finish().unwrap(), node, "CHATMESSAGE"));
+        assert!(
+            matches!(event.payload(), TypedCallbackPayload::Opaque { node: id, .. } if *id == node)
+        );
+        assert_eq!(
+            event.callback().envelope.raw_serialized_callback().as_ref(),
+            b"callback-wire"
+        );
     }
 }
