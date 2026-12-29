@@ -3087,6 +3087,230 @@ mod tests {
     }
 
     #[test]
+    fn reconnects_primary_rpc_and_reauthenticates_with_a_fresh_callback_session() {
+        use std::io::{Read, Write};
+        use std::net::TcpStream;
+        use std::sync::mpsc;
+
+        let old_primary_listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let old_primary_address = old_primary_listener.local_addr().unwrap();
+        let old_primary_server = thread::spawn(move || {
+            let (stream, _) = old_primary_listener.accept().unwrap();
+            let connection =
+                RemotingConnection::handshake(stream, Duration::from_secs(2), limits()).unwrap();
+            drop(connection);
+        });
+
+        let old_secondary_listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let old_secondary_address = old_secondary_listener.local_addr().unwrap();
+        let old_secondary_server = thread::spawn(move || {
+            let (mut control, _) = old_secondary_listener.accept().unwrap();
+            let mut header = [0u8; 3];
+            control.read_exact(&mut header).unwrap();
+            assert_eq!(header[0], 2);
+            let length = u16::from_be_bytes([header[1], header[2]]) as usize;
+            let mut listener_id = vec![0u8; length];
+            control.read_exact(&mut listener_id).unwrap();
+            assert_eq!(listener_id, b"listener-old");
+            let mut byte = [0u8; 1];
+            let _ = control.read(&mut byte);
+        });
+
+        let new_primary_listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let new_primary_address = new_primary_listener.local_addr().unwrap();
+        let new_secondary_listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let new_secondary_address = new_secondary_listener.local_addr().unwrap();
+        let (registered_tx, registered_rx) = mpsc::channel();
+
+        let new_primary_server = thread::spawn(move || {
+            let (stream, _) = new_primary_listener.accept().unwrap();
+            let mut connection =
+                RemotingConnection::handshake(stream, Duration::from_secs(2), limits()).unwrap();
+
+            for expected in [
+                "addListener",
+                "open-stream",
+                "connectUser",
+                "getServerState",
+                "connectSetUserData",
+                "removeListener",
+            ] {
+                let record = connection.receive_record().unwrap();
+                let RemotingRecord::Message {
+                    payload, decoded, ..
+                } = record
+                else {
+                    panic!("expected {expected} callback-first startup request");
+                };
+                let request =
+                    xmage_jboss_remoting::decode_invocation_request(&decoded.graph, payload)
+                        .unwrap();
+                assert_eq!(request.session_id.as_deref(), Some("recovered-session"));
+
+                let callback_request =
+                    matches!(expected, "addListener" | "open-stream" | "removeListener");
+                if callback_request {
+                    assert_eq!(request.subsystem.as_deref(), Some(CALLBACK_SUBSYSTEM));
+                    if expected == "open-stream" {
+                        assert!(request.argument.is_none());
+                    } else {
+                        let invocation = xmage_jboss_remoting::decode_internal_invocation(
+                            &decoded.graph,
+                            request.argument.unwrap(),
+                        )
+                        .unwrap();
+                        assert_eq!(invocation.method_name, expected);
+                    }
+                } else {
+                    assert_eq!(
+                        request.subsystem.as_deref(),
+                        Some(xmage_jboss_remoting::MAGE_SUBSYSTEM)
+                    );
+                    let invocation = xmage_jboss_remoting::decode_name_based_invocation(
+                        &decoded.graph,
+                        request.argument.unwrap(),
+                    )
+                    .unwrap();
+                    assert_eq!(invocation.method_name, expected);
+                }
+
+                if expected == "getServerState" {
+                    let state = server_state_fixture("recovered-session");
+                    let root = *state.graph.roots().first().unwrap();
+                    let serialized = xmage_java_ser::encode_stream(
+                        &state.graph,
+                        &[
+                            xmage_java_ser::StreamItem::BlockData(vec![22]),
+                            xmage_java_ser::StreamItem::Reset,
+                            xmage_java_ser::StreamItem::Object(root),
+                        ],
+                        limits(),
+                    )
+                    .unwrap();
+                    connection.send_serialized_stream(&serialized).unwrap();
+                } else {
+                    let mut response_builder = InvocationBuilder::new();
+                    let result = if matches!(expected, "connectUser" | "connectSetUserData") {
+                        Some(response_builder.add_boolean(true).unwrap())
+                    } else {
+                        None
+                    };
+                    response_builder
+                        .build_response(Some("recovered-session"), false, result, None)
+                        .unwrap()
+                        .send(&mut connection)
+                        .unwrap();
+                }
+
+                if expected == "open-stream" {
+                    registered_tx.send(()).unwrap();
+                }
+            }
+        });
+
+        let new_secondary_server = thread::spawn(move || {
+            let read_action = |stream: &mut TcpStream| {
+                let mut header = [0u8; 3];
+                stream.read_exact(&mut header).unwrap();
+                let length = u16::from_be_bytes([header[1], header[2]]) as usize;
+                let mut id = vec![0u8; length];
+                stream.read_exact(&mut id).unwrap();
+                (header[0], id)
+            };
+
+            let (mut control, _) = new_secondary_listener.accept().unwrap();
+            assert_eq!(
+                read_action(&mut control),
+                (2, b"listener-recovered".to_vec())
+            );
+            registered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+            control.write_all(&[1, 4]).unwrap();
+            control.flush().unwrap();
+
+            let (mut callback, _) = new_secondary_listener.accept().unwrap();
+            assert_eq!(
+                read_action(&mut callback),
+                (4, b"listener-recovered".to_vec())
+            );
+            let mut stream_header = [0u8; 4];
+            callback.read_exact(&mut stream_header).unwrap();
+            assert_eq!(stream_header, [0xac, 0xed, 0x00, 0x05]);
+            callback.write_all(&stream_header).unwrap();
+            callback.flush().unwrap();
+
+            let mut byte = [0u8; 1];
+            let _ = callback.read(&mut byte);
+        });
+
+        let old_primary = RemotingConnection::connect(
+            old_primary_address,
+            Duration::from_secs(2),
+            Duration::from_secs(2),
+            limits(),
+        )
+        .unwrap();
+        old_primary_server.join().unwrap();
+
+        let mut session = MageServerRpcSession::new(old_primary, "stale-transport-session");
+        let old_callback_transport = crate::callback_transport::CallbackTransport::connect(
+            crate::callback_transport::CallbackTransportConfig::new(
+                old_secondary_address,
+                "listener-old",
+                "127.0.0.1",
+                45678,
+                "old-callback-session",
+            )
+            .with_timeouts(Duration::from_secs(2), Duration::from_secs(2)),
+        )
+        .unwrap();
+        old_secondary_server.join().unwrap();
+
+        let version = ClientMageVersion::new(1, 4, 64, "client-build", "V1");
+        let preferences = MageUserData::default();
+        let connected = session
+            .reconnect_user_session_after_primary_loss(
+                MageServerConnectionConfig::new(new_primary_address)
+                    .with_timeouts(Duration::from_secs(2), Duration::from_secs(2)),
+                old_callback_transport,
+                crate::callback_transport::CallbackTransportConfig::new(
+                    new_secondary_address,
+                    "listener-recovered",
+                    "127.0.0.1",
+                    45678,
+                    "recovered-session",
+                )
+                .with_timeouts(Duration::from_secs(2), Duration::from_secs(2)),
+                UserLoginRequest {
+                    username: "guest",
+                    password: "password",
+                    player_session_id: "recovered-session",
+                    restore_session_id: Some("restore-session"),
+                    version: &version,
+                    user_id_str: Some("device-id"),
+                    user_data: &preferences,
+                },
+            )
+            .unwrap();
+
+        assert_eq!(session.session_id(), "recovered-session");
+        assert_eq!(
+            connected.login.connect_user_response.result_boolean(),
+            Some(true)
+        );
+        assert_eq!(connected.login.server_state.version.release, 64);
+        assert_eq!(connected.login.user_data_accepted, Some(true));
+        assert!(connected.callback_transport.has_callback_socket());
+
+        let removed = session
+            .close_callback_transport(connected.callback_transport)
+            .unwrap();
+        assert!(!removed.is_exception());
+
+        new_primary_server.join().unwrap();
+        new_secondary_server.join().unwrap();
+    }
+
+    #[test]
     fn recovers_callback_transport_after_control_socket_disconnect() {
         use std::io::{Read, Write};
         use std::net::TcpStream;
