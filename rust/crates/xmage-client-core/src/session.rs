@@ -2026,7 +2026,7 @@ mod tests {
 
     #[test]
     fn decodes_server_state_fields_and_version_compatibility() {
-        let response = server_state_fixture();
+        let response = server_state_fixture("transport-session");
         let state = response.server_state().unwrap();
         assert_eq!(state.cards_content_version, 111);
         assert_eq!(state.expansions_content_version, 222);
@@ -2807,18 +2807,11 @@ mod tests {
                         .unwrap();
                 let callback_request =
                     matches!(expected, "addListener" | "open-stream" | "removeListener");
-                if callback_request {
-                    assert_eq!(request.session_id.as_deref(), Some("callback-session"));
-                } else {
-                    assert!(
-                        matches!(
-                            request.session_id.as_deref(),
-                            Some("transport-session" | "callback-session")
-                        ),
-                        "unexpected primary RPC session identity: {:?}",
-                        request.session_id
-                    );
-                }
+                assert_eq!(
+                    request.session_id.as_deref(),
+                    Some("callback-session"),
+                    "stock SessionImpl uses the callback Client session for every post-setup MageServer request"
+                );
 
                 if callback_request {
                     assert_eq!(request.subsystem.as_deref(), Some(CALLBACK_SUBSYSTEM));
@@ -2843,7 +2836,7 @@ mod tests {
                 }
 
                 if expected == "getServerState" {
-                    let state = server_state_fixture();
+                    let state = server_state_fixture("callback-session");
                     let root = *state
                         .graph
                         .roots()
