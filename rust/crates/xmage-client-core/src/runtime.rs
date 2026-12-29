@@ -791,7 +791,7 @@ impl SessionRuntime {
 
         if let Some(receiver) = self.renewal_in_flight.take() {
             match receiver.recv() {
-                Ok(Ok(())) => {}
+                Ok(Ok(_completed_at)) => {}
                 Ok(Err(error)) => issues.push(SessionRuntimeShutdownIssue {
                     operation: "finish in-flight lease renewal",
                     message: error.to_string(),
