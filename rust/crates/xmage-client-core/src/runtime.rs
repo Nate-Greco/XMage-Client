@@ -724,6 +724,63 @@ impl SessionRuntime {
         Ok(result)
     }
 
+    /// Poll only the action-2 control channel and advance lease/gap timers.
+    /// Use this while the application is holding a callback returned intact by
+    /// dispatch backpressure: it keeps PING/CREATE_CALLBACK_SOCKET and lease
+    /// maintenance alive without reading another action-4 callback.
+    pub fn poll_maintenance(&mut self) -> Result<SessionRuntimePoll, SessionRuntimeError> {
+        let now = Instant::now();
+        let unix_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis();
+        self.poll_maintenance_at(now, unix_ms)
+    }
+
+    /// Deterministic-clock variant of poll_maintenance.
+    pub fn poll_maintenance_at(
+        &mut self,
+        now: Instant,
+        unix_timestamp_ms: u128,
+    ) -> Result<SessionRuntimePoll, SessionRuntimeError> {
+        self.ensure_active()?;
+        let mut result = SessionRuntimePoll {
+            lease_renewal: self.complete_renewal_if_ready(now)?,
+            lifecycle: self.lifecycle,
+            ..SessionRuntimePoll::default()
+        };
+        if self.lifecycle != SessionRuntimeLifecycle::Active {
+            return Ok(result);
+        }
+
+        let command = self
+            .connected
+            .as_mut()
+            .expect("runtime owns connected session")
+            .callback_transport
+            .try_receive_control_command();
+        match command {
+            Ok(control_command) => {
+                result.callback_transport.control_command = control_command;
+            }
+            Err(error) => {
+                self.lifecycle = if callback_error_needs_recovery(&error) {
+                    SessionRuntimeLifecycle::CallbackNeedsRecovery
+                } else {
+                    SessionRuntimeLifecycle::Failed
+                };
+                return Err(SessionRuntimeError::CallbackTransport(error));
+            }
+        }
+
+        result.skipped_gap = self.advance_gap_deadline(now)?;
+        if result.lease_renewal.is_none() {
+            result.lease_renewal = self.schedule_renewal(now, unix_timestamp_ms)?;
+        }
+        result.lifecycle = self.lifecycle;
+        Ok(result)
+    }
+
     /// Earliest timer deadline the app should include in its event loop.
     /// Returns None while the lease RPC is in flight or the runtime is inactive.
     pub fn next_deadline(&self) -> Option<Instant> {
