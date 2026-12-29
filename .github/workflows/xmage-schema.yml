@@ -108,7 +108,7 @@ jobs:
           rustc --edition 2024 --crate-type lib \
             "$RUNNER_TEMP/xmage-wire-generated.rs" \
             -o "$RUNNER_TEMP/libxmage_wire_generated.rlib"
-          sha256sum "$RUNNER_TEMP/xmage-wire-generated.rs" \
+          sha256sum "$RUNNER_TEMP/xmage-wire-generated.rs" | cut -d ' ' -f 1 \
             > "$RUNNER_TEMP/xmage-wire-generated.sha256"
 
       - name: Upload generated schema and static descriptors
