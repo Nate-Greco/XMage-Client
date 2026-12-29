@@ -6,6 +6,7 @@ rust-version.workspace = true
 
 [dependencies]
 bytes.workspace = true
+flate2.workspace = true
 uuid.workspace = true
 xmage-java-ser.workspace = true
 xmage-jboss-remoting.workspace = true
