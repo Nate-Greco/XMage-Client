@@ -118,6 +118,394 @@ struct CardSearchFilter {
 }
 
 
+struct CommanderDeckCard: Equatable {
+    let name: String
+    let quantity: Int
+    let typeLine: String
+    let rulesText: String
+    let colorIdentity: Set<String>?
+    let hasPowerToughness: Bool
+    let isCommander: Bool
+    let isSideboard: Bool
+
+    init(
+        name: String,
+        quantity: Int,
+        typeLine: String,
+        rulesText: String,
+        colorIdentity: Set<String>?,
+        hasPowerToughness: Bool = false,
+        isCommander: Bool,
+        isSideboard: Bool
+    ) {
+        self.name = name
+        self.quantity = quantity
+        self.typeLine = typeLine
+        self.rulesText = rulesText
+        self.colorIdentity = colorIdentity
+        self.hasPowerToughness = hasPowerToughness
+        self.isCommander = isCommander
+        self.isSideboard = isSideboard
+    }
+}
+
+struct CommanderDeckValidationResult: Equatable {
+    let issues: [String]
+    let constructionRulesVerified: Bool
+}
+
+enum CommanderDeckValidator {
+    static func validate(
+        _ cards: [CommanderDeckCard]
+    ) -> CommanderDeckValidationResult {
+        var issues: [String] = []
+        var constructionRulesVerified = true
+        var commanderIdentityVerified = true
+
+        let mainDeck = cards.filter { !$0.isSideboard && $0.quantity > 0 }
+        let sideboard = cards.filter { $0.isSideboard && $0.quantity > 0 }
+        let mainDeckCount = mainDeck.reduce(0) { $0 + $1.quantity }
+        let sideboardCount = sideboard.reduce(0) { $0 + $1.quantity }
+
+        if mainDeckCount != 100 {
+            issues.append(
+                "Commander decks must contain exactly 100 cards including the commander(s). Main deck: \(mainDeckCount)."
+            )
+        }
+
+        if sideboardCount > 0 {
+            issues.append("Commander decks cannot contain a sideboard.")
+        }
+
+        let commanderEntries = cards.filter { $0.isCommander && $0.quantity > 0 }
+        let groupedCommanders = Dictionary(
+            grouping: commanderEntries,
+            by: { $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        )
+        let commanders = groupedCommanders.values.compactMap { entries -> CommanderDeckCard? in
+            guard let first = entries.first else {
+                return nil
+            }
+
+            return CommanderDeckCard(
+                name: first.name,
+                quantity: entries.reduce(0) { $0 + $1.quantity },
+                typeLine: first.typeLine,
+                rulesText: first.rulesText,
+                colorIdentity: first.colorIdentity,
+                hasPowerToughness: first.hasPowerToughness,
+                isCommander: true,
+                isSideboard: entries.contains(where: \.isSideboard)
+            )
+        }.sorted {
+            $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+        }
+
+        if commanders.isEmpty {
+            issues.append("Select at least one commander.")
+        } else if commanders.count > 2 {
+            issues.append("A Commander deck can have one commander or a legal pair of two.")
+        }
+
+        for commander in commanders {
+            if commander.isSideboard {
+                issues.append("\(commander.name) must be in the main deck, not the sideboard.")
+            }
+
+            if commander.quantity != 1 {
+                issues.append("\(commander.name) must have a quantity of exactly one.")
+            }
+        }
+
+        let hasLegalPair = commanders.count == 2
+            && areLegalPartners(commanders[0], commanders[1])
+
+        if commanders.count == 2 && !hasLegalPair {
+            issues.append("The two selected commanders do not have a valid partner ability.")
+        }
+
+        if commanders.count <= 2 {
+            for commander in commanders {
+                let isIndividuallyEligible = canBeSingleCommander(commander)
+                let isPairOnlyEligible = hasLegalPair
+                    && (isBackground(commander) || hasDoctorsCompanion(commander))
+
+                if !isIndividuallyEligible && !isPairOnlyEligible {
+                    issues.append(
+                        "\(commander.name) is not a card that can be your commander."
+                    )
+                }
+            }
+        }
+
+        let commanderRuleTexts = commanders.map { $0.rulesText.lowercased() }
+        let hasCommanderDeckRuleText = commanderRuleTexts.contains {
+            $0.contains("a deck with this commander")
+        }
+        let allowsAnyColorIdentity = commanderRuleTexts.contains {
+            $0.contains("a deck with this commander")
+                && $0.contains("any color identity")
+        }
+        let allowsAnyBasicLandCards = commanderRuleTexts.contains {
+            $0.contains("a deck with this commander")
+                && $0.contains("any basic land cards")
+        }
+        let hasUnsupportedCommanderRule = hasCommanderDeckRuleText
+            && !(allowsAnyColorIdentity && allowsAnyBasicLandCards)
+
+        if hasUnsupportedCommanderRule {
+            constructionRulesVerified = false
+            for commander in commanders where commander.rulesText
+                .localizedCaseInsensitiveContains("a deck with this commander") {
+                issues.append(
+                    "Commander-specific deck construction text on \(commander.name) is not implemented."
+                )
+            }
+        }
+
+        let groupedCards = Dictionary(
+            grouping: mainDeck,
+            by: { $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        )
+
+        if !hasUnsupportedCommanderRule {
+            for entries in groupedCards.values {
+                guard let first = entries.first else {
+                    continue
+                }
+
+                let quantity = entries.reduce(0) { $0 + $1.quantity }
+                guard quantity > 1,
+                      !isBasicLand(first.typeLine),
+                      !allowsAnyNumberOfCopies(first.rulesText) else {
+                    continue
+                }
+
+                issues.append(
+                    "\(first.name): \(quantity) copies, but Commander is singleton."
+                )
+            }
+        }
+
+        if !hasUnsupportedCommanderRule
+            && !commanders.isEmpty
+            && commanders.count <= 2 {
+            var commanderIdentity: Set<String> = []
+
+            for commander in commanders {
+                guard let identity = commander.colorIdentity else {
+                    constructionRulesVerified = false
+                    commanderIdentityVerified = false
+                    issues.append(
+                        "Colour identity could not be verified for commander \(commander.name)."
+                    )
+                    continue
+                }
+
+                commanderIdentity.formUnion(normalizedIdentity(identity))
+            }
+
+            if commanderIdentityVerified {
+                let commanderNames = Set(commanders.map {
+                    $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                })
+
+                for card in mainDeck where !commanderNames.contains(
+                    card.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                ) {
+                    let cardIdentity: Set<String>
+                    if allowsAnyColorIdentity {
+                        cardIdentity = []
+                    } else {
+                        guard let identity = card.colorIdentity else {
+                            constructionRulesVerified = false
+                            issues.append(
+                                "Colour identity could not be verified for \(card.name)."
+                            )
+                            continue
+                        }
+                        cardIdentity = normalizedIdentity(identity)
+                    }
+
+                    let basicLandColors = (
+                        allowsAnyBasicLandCards && isBasicLand(card.typeLine)
+                    ) ? [] : basicLandTypeColors(card.typeLine)
+                    let incompatibleColors = cardIdentity
+                        .union(basicLandColors)
+                        .subtracting(commanderIdentity)
+
+                    if !incompatibleColors.isEmpty {
+                        let colors = incompatibleColors.sorted().joined(separator: ", ")
+                        issues.append(
+                            "\(card.name) has colour identity outside the commander identity (\(colors))."
+                        )
+                    }
+                }
+            }
+        }
+
+        return CommanderDeckValidationResult(
+            issues: issues,
+            constructionRulesVerified: constructionRulesVerified
+        )
+    }
+
+    private static func normalizedIdentity(_ identity: Set<String>) -> Set<String> {
+        Set(identity.compactMap { color in
+            switch color.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            case "w", "white": return "W"
+            case "u", "blue": return "U"
+            case "b", "black": return "B"
+            case "r", "red": return "R"
+            case "g", "green": return "G"
+            default: return nil
+            }
+        })
+    }
+
+    private static func isBasicLand(_ typeLine: String) -> Bool {
+        let normalized = typeLine.lowercased()
+        return normalized.contains("basic") && normalized.contains("land")
+    }
+
+    private static func basicLandTypeColors(_ typeLine: String) -> Set<String> {
+        let typeLineParts = typeLine.components(separatedBy: "—")
+        guard typeLineParts.first?.localizedCaseInsensitiveContains("land") == true,
+              typeLineParts.count > 1 else {
+            return []
+        }
+
+        let landSubtypes = typeLineParts.dropFirst().joined(separator: " ").lowercased()
+        var colors: Set<String> = []
+
+        if landSubtypes.range(of: "\\bplains\\b", options: .regularExpression) != nil {
+            colors.insert("W")
+        }
+        if landSubtypes.range(of: "\\bisland\\b", options: .regularExpression) != nil {
+            colors.insert("U")
+        }
+        if landSubtypes.range(of: "\\bswamp\\b", options: .regularExpression) != nil {
+            colors.insert("B")
+        }
+        if landSubtypes.range(of: "\\bmountain\\b", options: .regularExpression) != nil {
+            colors.insert("R")
+        }
+        if landSubtypes.range(of: "\\bforest\\b", options: .regularExpression) != nil {
+            colors.insert("G")
+        }
+
+        return colors
+    }
+
+    private static func allowsAnyNumberOfCopies(_ rulesText: String) -> Bool {
+        rulesText.localizedCaseInsensitiveContains(
+            "a deck can have any number of cards named"
+        )
+    }
+
+    private static func canBeSingleCommander(_ card: CommanderDeckCard) -> Bool {
+        let isLegendary = card.typeLine.localizedCaseInsensitiveContains("legendary")
+        let canLeadAsCreature = card.typeLine.localizedCaseInsensitiveContains("creature")
+        let canLeadAsVehicle = card.typeLine.localizedCaseInsensitiveContains("vehicle")
+        let canLeadAsSpacecraft = card.typeLine.localizedCaseInsensitiveContains("spacecraft")
+            && card.hasPowerToughness
+
+        return (isLegendary && (canLeadAsCreature || canLeadAsVehicle || canLeadAsSpacecraft))
+            || card.rulesText.localizedCaseInsensitiveContains("can be your commander")
+    }
+
+    private static func isBackground(_ card: CommanderDeckCard) -> Bool {
+        let typeLine = card.typeLine.lowercased()
+        return typeLine.contains("legendary enchantment")
+            && typeLine.contains("background")
+    }
+
+    private static func hasDoctorsCompanion(_ card: CommanderDeckCard) -> Bool {
+        card.rulesText
+            .replacingOccurrences(of: "’", with: "'")
+            .localizedCaseInsensitiveContains("doctor's companion")
+    }
+
+    private static func isDoctor(_ card: CommanderDeckCard) -> Bool {
+        let parts = card.typeLine.components(separatedBy: "—")
+        guard parts.first?.localizedCaseInsensitiveContains("legendary creature") == true,
+              parts.count > 1 else {
+            return false
+        }
+
+        let creatureSubtypes = Set(
+            parts[1].lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+        )
+        return creatureSubtypes == Set(["time", "lord", "doctor"])
+    }
+
+    private static func hasChooseABackground(_ card: CommanderDeckCard) -> Bool {
+        card.rulesText.localizedCaseInsensitiveContains("choose a background")
+    }
+
+    private static func hasFriendsForever(_ card: CommanderDeckCard) -> Bool {
+        card.rulesText.localizedCaseInsensitiveContains("friends forever")
+    }
+
+    private static func hasGenericPartner(_ card: CommanderDeckCard) -> Bool {
+        let text = card.rulesText.lowercased()
+        return text.contains("partner") && !text.contains("partner with")
+    }
+
+    private static func partnerWithName(_ card: CommanderDeckCard) -> String? {
+        let text = card.rulesText.lowercased()
+        guard let range = text.range(of: "partner with ") else {
+            return nil
+        }
+
+        let remainder = text[range.upperBound...]
+        guard let rawName = remainder
+            .split(whereSeparator: { $0 == "." || $0 == "(" || $0 == "\n" || $0 == "\r" })
+            .first else {
+            return nil
+        }
+
+        let name = String(rawName)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? nil : name
+    }
+
+    private static func areLegalPartners(
+        _ first: CommanderDeckCard,
+        _ second: CommanderDeckCard
+    ) -> Bool {
+        if hasGenericPartner(first) && hasGenericPartner(second) {
+            return true
+        }
+
+        if hasFriendsForever(first) && hasFriendsForever(second) {
+            return true
+        }
+
+        if hasChooseABackground(first) && isBackground(second)
+            || hasChooseABackground(second) && isBackground(first) {
+            return true
+        }
+
+        if hasDoctorsCompanion(first) && isDoctor(second)
+            || hasDoctorsCompanion(second) && isDoctor(first) {
+            return true
+        }
+
+        let firstPartnerName = partnerWithName(first)
+        let secondPartnerName = partnerWithName(second)
+
+        if let firstPartnerName,
+           firstPartnerName.caseInsensitiveCompare(second.name) == .orderedSame,
+           let secondPartnerName,
+           secondPartnerName.caseInsensitiveCompare(first.name) == .orderedSame {
+            return true
+        }
+
+        return false
+    }
+}
+
 struct ParsedDCKLine: Equatable {
     let quantity: Int
     let setCode: String
@@ -125,6 +513,7 @@ struct ParsedDCKLine: Equatable {
     let rawReference: String
     let name: String
     let isSideboard: Bool
+    let isCommander: Bool
 }
 
 enum DCKLineParser {
@@ -132,10 +521,13 @@ enum DCKLineParser {
         let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !line.isEmpty else { return nil }
 
-        let isSideboard = line.uppercased().hasPrefix("SB:")
-        let workingLine = isSideboard
-            ? String(line.dropFirst(3)).trimmingCharacters(in: .whitespaces)
-            : line
+        let uppercasedLine = line.uppercased()
+        let isCommander = uppercasedLine.hasPrefix("CMDR:")
+        let isSideboard = uppercasedLine.hasPrefix("SB:")
+        let prefixLength = isCommander ? 5 : (isSideboard ? 3 : 0)
+        let workingLine = prefixLength == 0
+            ? line
+            : String(line.dropFirst(prefixLength)).trimmingCharacters(in: .whitespaces)
 
         let parts = workingLine.split(
             separator: " ",
@@ -169,9 +561,7 @@ enum DCKLineParser {
         let name = String(remaining[nameStart...])
             .trimmingCharacters(in: .whitespaces)
 
-        guard !setCode.isEmpty, !name.isEmpty else {
-            return nil
-        }
+        guard !setCode.isEmpty, !name.isEmpty else { return nil }
 
         return ParsedDCKLine(
             quantity: quantity,
@@ -179,7 +569,8 @@ enum DCKLineParser {
             cardNumber: cardNumber,
             rawReference: rawReference,
             name: name,
-            isSideboard: isSideboard
+            isSideboard: isSideboard,
+            isCommander: isCommander
         )
     }
 }
