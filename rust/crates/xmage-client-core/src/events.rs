@@ -787,9 +787,8 @@ fn project_game_message(graph: &ObjectGraph, node: NodeId) -> Option<GameClientM
         game_view: reference_field(graph, node, CLASS, "gameView"),
         message: string_field(graph, node, CLASS, "message"),
         messages: reference_field(graph, node, CLASS, "messages"),
-        multi_amount_messages: reference_field(graph, node, CLASS, "messages").and_then(
-            |messages| project_collection(graph, messages, project_multi_amount_message),
-        ),
+        multi_amount_messages: reference_field(graph, node, CLASS, "messages")
+            .and_then(|messages| project_collection(graph, messages, project_multi_amount_message)),
         options: reference_field(graph, node, CLASS, "options"),
         targets: reference_field(graph, node, CLASS, "targets"),
     })
@@ -1387,8 +1386,11 @@ mod tests {
             )
             .unwrap();
 
-        let event =
-            ClientEvent::from_callback(callback(builder.finish().unwrap(), game_node, "GAME_UPDATE"));
+        let event = ClientEvent::from_callback(callback(
+            builder.finish().unwrap(),
+            game_node,
+            "GAME_UPDATE",
+        ));
         let TypedCallbackPayload::GameSnapshot(snapshot) = event.payload() else {
             panic!("expected typed game snapshot");
         };
@@ -1513,8 +1515,11 @@ mod tests {
             )
             .unwrap();
 
-        let event =
-            ClientEvent::from_callback(callback(builder.finish().unwrap(), message_node, "DRAFT_PICK"));
+        let event = ClientEvent::from_callback(callback(
+            builder.finish().unwrap(),
+            message_node,
+            "DRAFT_PICK",
+        ));
         let TypedCallbackPayload::DraftMessage(view) = event.payload() else {
             panic!("expected typed draft message");
         };
