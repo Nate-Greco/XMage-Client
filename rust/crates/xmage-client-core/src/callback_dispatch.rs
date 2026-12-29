@@ -10,9 +10,7 @@ use std::collections::VecDeque;
 use std::fmt;
 
 use crate::callback_decode::DecodedClientCallback;
-use crate::callback_order::{
-    CallbackReorderBuffer, GapDisposition, ReorderError, ReorderLimits,
-};
+use crate::callback_order::{CallbackReorderBuffer, GapDisposition, ReorderError, ReorderLimits};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CallbackDispatchLimits {
@@ -50,7 +48,9 @@ pub enum CallbackDispatchDisposition {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CallbackDispatchErrorKind {
-    QueueFull { limit: usize },
+    QueueFull {
+        limit: usize,
+    },
     WireByteBudgetExceeded {
         limit: usize,
         retained: usize,
@@ -204,9 +204,7 @@ impl CallbackDispatcher {
             crate::callback_order::OfferDisposition::Duplicate => {
                 CallbackDispatchDisposition::Duplicate
             }
-            crate::callback_order::OfferDisposition::Stale => {
-                CallbackDispatchDisposition::Stale
-            }
+            crate::callback_order::OfferDisposition::Stale => CallbackDispatchDisposition::Stale,
         };
 
         Ok(self.snapshot(disposition))
@@ -385,10 +383,7 @@ mod tests {
         dispatcher.pop_ready();
 
         assert_eq!(
-            dispatcher
-                .offer(callback(1, b"stale"))
-                .unwrap()
-                .disposition,
+            dispatcher.offer(callback(1, b"stale")).unwrap().disposition,
             CallbackDispatchDisposition::Stale
         );
         assert_eq!(dispatcher.queued_len(), 0);
