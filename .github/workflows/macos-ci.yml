@@ -57,11 +57,13 @@ jobs:
       - name: Verify bundled SQLite database
         run: |
           python3 - <<'PY'
+          import os
           import sqlite3
           from pathlib import Path
 
-          database_path = Path(
-              "$RUNNER_TEMP/DerivedData/Build/Products/Debug/XMage.app/Contents/Resources/cards.sqlite"
+          database_path = (
+              Path(os.environ["RUNNER_TEMP"])
+              / "DerivedData/Build/Products/Debug/XMage.app/Contents/Resources/cards.sqlite"
           )
           if not database_path.is_file():
               raise SystemExit(f"Bundled database not found: {database_path}")
