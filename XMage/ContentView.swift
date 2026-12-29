@@ -587,6 +587,7 @@ enum DeckLegalityChecker {
           typeLine: selectedCard.card.typeLine,
           rulesText: selectedCard.card.rulesText,
           colorIdentity: identity,
+          hasPowerToughness: selectedCard.card.statsLine?.contains("/") == true,
           isCommander: selectedCard.isCommander,
           isSideboard: selectedCard.isSideboard
         )
