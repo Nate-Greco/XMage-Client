@@ -4,8 +4,9 @@
 //! semantics. It implements versioned object-stream framing, a persistent
 //! primary TCP connection, the raw Bisocket control socket, identified callback
 //! sockets and callback transport acknowledgements. Schema-driven JBoss
-//! invocation envelopes are provided; complete listener registration, lease
-//! renewal, connection pooling and reconnect remain higher-layer work.
+//! invocation envelopes are provided; callback dispatch, negotiated lease renewal, explicit lease shutdown and
+//! schema-driven login payload builders are implemented in layered primitives;
+//! orchestration, connection pooling and reconnect remain higher-layer work.
 //!
 //! This is a protocol foundation, not evidence of full live-server
 //! interoperability; login, callback dispatch and the pinned XMage integration
@@ -30,7 +31,8 @@ pub use frame::{
 };
 pub use wire::{
     InternalInvocationView, InvocationBuilder, InvocationRequestView, InvocationResponseView,
-    InvokerLocatorView, NameBasedInvocationView, RemotingMessage, RpcArgument, WireError,
+    InvokerLocatorView, MageUserData, NameBasedInvocationView, RemotingMessage, RpcArgument,
+    SkipPriorityStepsSettings, UserSkipPriorityStepsSettings, WireError,
     decode_internal_invocation, decode_invocation_request, decode_invocation_response,
     decode_invoker_locator, decode_name_based_invocation,
 };
