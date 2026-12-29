@@ -106,7 +106,14 @@ public actor FileSystemImageStore: ImageDiskStore {
         for record in records where !record.isPinned {
             guard total > maximumBytes else { break }
             let fileURL = rootURL.appendingPathComponent(record.asset.relativePath)
-            try? FileManager.default.removeItem(at: fileURL)
+            if FileManager.default.fileExists(atPath: fileURL.path) {
+                do {
+                    try FileManager.default.removeItem(at: fileURL)
+                } catch {
+                    // Keep the metadata row when the object could not be deleted.
+                    continue
+                }
+            }
             try await metadata.removeAsset(record.asset.id)
             total -= record.asset.byteCount
             removed += record.asset.byteCount
