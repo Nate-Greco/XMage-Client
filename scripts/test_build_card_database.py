@@ -157,6 +157,51 @@ class CardDatabaseBuilderTests(unittest.TestCase):
                     4,
                 )
 
+                # The actual indexed substring query must return Plains.
+                plains_grams = sorted(
+                    build_card_database.trigrams(
+                        build_card_database.normalized_text("Plains")
+                    )
+                )
+                placeholders = ", ".join("?" for _ in plains_grams)
+                plains_query = f"""
+                    SELECT c.id
+                    FROM cards c
+                    WHERE c.id IN (
+                        SELECT card_id
+                        FROM card_name_trigrams
+                        WHERE trigram IN ({placeholders})
+                        GROUP BY card_id
+                        HAVING COUNT(DISTINCT trigram) = ?
+                    )
+                    AND instr(c.name_folded, ?) > 0
+                """
+                self.assertEqual(
+                    database.execute(
+                        plains_query,
+                        (*plains_grams, len(plains_grams), "plains"),
+                    ).fetchall(),
+                    [("Plains",)],
+                )
+
+                # White mana production and colourless card status are separate.
+                white_mana_query = """
+                    SELECT c.id FROM cards c
+                    WHERE EXISTS (
+                        SELECT 1 FROM card_colors cc
+                        WHERE cc.card_id = c.id AND cc.color = 'White'
+                    )
+                    OR EXISTS (
+                        SELECT 1 FROM card_mana_colors cmc
+                        WHERE cmc.card_id = c.id AND cmc.color = 'White'
+                    )
+                """
+                self.assertIn(
+                    ("Plains",),
+                    database.execute(white_mana_query).fetchall(),
+                )
+
+
                 indexes = {
                     row[1]
                     for row in database.execute(
