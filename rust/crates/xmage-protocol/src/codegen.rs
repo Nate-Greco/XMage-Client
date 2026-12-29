@@ -34,7 +34,9 @@ fn string(value: &str) -> String {
 }
 
 fn optional_string(value: Option<&str>) -> String {
-    value.map(string).unwrap_or_else(|| "None".to_owned())
+    value
+        .map(|value| format!("Some({})", string(value)))
+        .unwrap_or_else(|| "None".to_owned())
 }
 
 fn string_slice(values: &[String]) -> String {
