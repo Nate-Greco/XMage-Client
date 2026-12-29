@@ -1776,13 +1776,10 @@ struct DeckBuilderView: View {
                   Button {
                     addQuickSearchCard(card)
                   } label: {
-                    HStack {
-                      Text(card.name)
-                      Spacer()
-                      Image(systemName: "plus")
-                        .foregroundStyle(.secondary)
-                    }
+                    Text(card.name)
                   }
+                  .buttonStyle(.plain)
+                  .submitScope()
                 }
               }
             }
