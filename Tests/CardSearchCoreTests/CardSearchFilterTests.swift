@@ -98,4 +98,76 @@ final class CardSearchFilterTests: XCTestCase {
         XCTAssertEqual(CardSearchFilter.normalizedRarity("Mythic"), "Mythic Rare")
         XCTAssertEqual(CardSearchFilter.normalizedRarity("mythic rare"), "Mythic Rare")
     }
+ 
+    func testSelectedColorMatchesMulticolorCards() {
+        let filter = CardSearchFilter(selectedColors: ["Red"])
+
+        XCTAssertTrue(filter.matchesCard(
+            name: "Boros Recruit",
+            types: ["Creature"],
+            colors: ["Red", "White"],
+            printings: printings
+        ))
+        XCTAssertFalse(filter.matchesCard(
+            name: "Merfolk Adept",
+            types: ["Creature"],
+            colors: ["Blue"],
+            printings: printings
+        ))
+    }
+
+    func testMultipleSelectedColorsUseAnyMatch() {
+        let filter = CardSearchFilter(selectedColors: ["Blue", "Green"])
+
+        XCTAssertTrue(filter.matchesCard(
+            name: "Simic Adept",
+            types: ["Creature"],
+            colors: ["Green", "Blue"],
+            printings: printings
+        ))
+        XCTAssertFalse(filter.matchesCard(
+            name: "Goblin Raider",
+            types: ["Creature"],
+            colors: ["Red"],
+            printings: printings
+        ))
+    }
+
+    func testColorlessFilterOnlyMatchesColorlessCards() {
+        let filter = CardSearchFilter(selectedColors: ["Colorless"])
+
+        XCTAssertTrue(filter.matchesCard(
+            name: "Wastes",
+            types: ["Basic", "Land"],
+            colors: [],
+            printings: printings
+        ))
+        XCTAssertFalse(filter.matchesCard(
+            name: "Island",
+            types: ["Basic", "Land"],
+            colors: ["Blue"],
+            printings: printings
+        ))
+    }
+
+    func testColorFilterCombinesWithNameAndTypeFilters() {
+        let filter = CardSearchFilter(
+            query: "mage",
+            selectedTypes: ["Creature"],
+            selectedColors: ["Blue"]
+        )
+
+        XCTAssertTrue(filter.matchesCard(
+            name: "Merfolk Mage",
+            types: ["Creature", "Wizard"],
+            colors: ["Blue"],
+            printings: printings
+        ))
+        XCTAssertFalse(filter.matchesCard(
+            name: "Merfolk Mage",
+            types: ["Creature", "Wizard"],
+            colors: ["Green"],
+            printings: printings
+        ))
+    }
 }

@@ -11,17 +11,20 @@ struct CardSearchFilter {
     let selectedSet: String?
     let selectedTypes: Set<String>
     let selectedRarities: Set<String>
+    let selectedColors: Set<String>
 
     init(
         query: String = "",
         selectedSet: String? = nil,
         selectedTypes: Set<String> = [],
-        selectedRarities: Set<String> = []
+        selectedRarities: Set<String> = [],
+        selectedColors: Set<String> = []
     ) {
         self.query = query
         self.selectedSet = selectedSet
         self.selectedTypes = selectedTypes
         self.selectedRarities = selectedRarities
+        self.selectedColors = selectedColors
     }
 
     static func normalizedRarity(_ rawRarity: String) -> String {
@@ -54,6 +57,7 @@ struct CardSearchFilter {
     func matchesCard(
         name: String,
         types: [String],
+        colors: [String] = [],
         printings: [CardSearchPrinting]
     ) -> Bool {
         let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -67,6 +71,16 @@ struct CardSearchFilter {
                 }
             }
 
-        return nameMatches && typeMatches && !matchingPrintings(printings).isEmpty
+        let selectedColoredColors = selectedColors.subtracting(["Colorless"])
+        let colorlessSelected = selectedColors.contains("Colorless")
+        let cardIsColorless = colors.isEmpty
+        let colorMatches = selectedColors.isEmpty
+            || (cardIsColorless && colorlessSelected)
+            || (!cardIsColorless && colors.contains { selectedColoredColors.contains($0) })
+
+        return nameMatches
+            && typeMatches
+            && colorMatches
+            && !matchingPrintings(printings).isEmpty
     }
 }
