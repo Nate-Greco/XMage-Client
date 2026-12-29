@@ -303,7 +303,7 @@ enum RpcCommand {
     RenewLease {
         lease: CallbackLease,
         timestamp_ms: u128,
-        reply: mpsc::Sender<Result<(), RpcError>>,
+        reply: mpsc::Sender<Result<Instant, RpcError>>,
     },
     RemoveListener {
         listener_id: String,
@@ -361,7 +361,8 @@ fn execute_rpc_command(session: &mut MageServerRpcSession, command: RpcCommand) 
         } => {
             let result = session
                 .renew_callback_lease(&lease, timestamp_ms)
-                .and_then(|response| server_response_result("$PING$", response));
+                .and_then(|response| server_response_result("$PING$", response))
+                .map(|()| Instant::now());
             let _ = reply.send(result);
         }
         RpcCommand::RemoveListener {
@@ -478,19 +479,23 @@ pub struct SessionRuntime {
     rpc_commands: SyncSender<RpcCommand>,
     rpc_control_commands: SyncSender<RpcCommand>,
     rpc_worker: Option<JoinHandle<()>>,
-    renewal_in_flight: Option<Receiver<Result<(), RpcError>>>,
+    renewal_in_flight: Option<Receiver<Result<Instant, RpcError>>>,
     renewal_attempts: u32,
     gap_deadline_expected: Option<i64>,
     gap_deadline: Option<Instant>,
 }
 
 impl SessionRuntime {
+    /// The final argument is the monotonic instant when the initial callback
+    /// lease $PING$ succeeded. It can be earlier than the end of callback-first
+    /// login; passing the original instant prevents a slow login from delaying
+    /// the first renewal beyond the server-negotiated lease period.
     pub fn start(
         primary_rpc: MageServerRpcSession,
         connected: ConnectedUserSession,
         lease: CallbackLease,
         config: SessionRuntimeConfig,
-        now: Instant,
+        lease_established_at: Instant,
     ) -> Result<Self, SessionRuntimeStartError> {
         if !connected.callback_transport.listener_registered()
             || !connected.callback_transport.has_callback_socket()
@@ -509,7 +514,7 @@ impl SessionRuntime {
 
         Ok(Self {
             connected: Some(connected),
-            lease_schedule: CallbackLeaseSchedule::new(&lease, now),
+            lease_schedule: CallbackLeaseSchedule::new(&lease, lease_established_at),
             lease,
             config,
             lifecycle: SessionRuntimeLifecycle::Active,
@@ -946,9 +951,9 @@ impl SessionRuntime {
 
         self.renewal_in_flight = None;
         match completion {
-            Ok(()) => {
+            Ok(completed_at) => {
                 self.renewal_attempts = 0;
-                self.lease_schedule.mark_renewed(now);
+                self.lease_schedule.mark_renewed(completed_at);
                 Ok(Some(LeaseRenewalEvent::Succeeded))
             }
             Err(error) => Ok(Some(self.handle_renewal_error(now, error))),
@@ -1105,8 +1110,8 @@ impl SessionRuntime {
             return Ok(());
         };
         match receiver.recv() {
-            Ok(Ok(())) => {
-                self.lease_schedule.mark_renewed(Instant::now());
+            Ok(Ok(completed_at)) => {
+                self.lease_schedule.mark_renewed(completed_at);
                 self.renewal_attempts = 0;
                 Ok(())
             }
