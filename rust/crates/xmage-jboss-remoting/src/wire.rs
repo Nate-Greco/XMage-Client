@@ -1190,7 +1190,7 @@ mod tests {
                 .iter()
                 .map(|field| field.name.as_str())
                 .collect::<Vec<_>>(),
-            ["buildTime", "releaseInfo", "major", "minor", "release"]
+            ["major", "minor", "release", "buildTime", "releaseInfo"]
         );
     }
 
