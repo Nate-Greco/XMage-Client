@@ -74,8 +74,6 @@ pub enum ReorderError {
     /// Buffer is full. The caller must apply backpressure or reconnect; it must
     /// not discard a prompt or table transition to make room.
     BufferFull { capacity: usize },
-    /// Message IDs are positive signed Java ints; the sequence has been exhausted.
-    MessageIdExhausted,
 }
 
 /// A single authenticated session's callback ordering state.
@@ -159,8 +157,8 @@ impl<T> CallbackReorderBuffer<T> {
 
         let mut delivered = Vec::with_capacity(1 + self.pending.len());
         delivered.push(callback);
-        self.advance_expected()?;
-        self.drain_contiguous(&mut delivered)?;
+        self.advance_expected();
+        self.drain_contiguous(&mut delivered);
 
         Ok(OfferResult {
             disposition: OfferDisposition::Delivered,
@@ -181,7 +179,7 @@ impl<T> CallbackReorderBuffer<T> {
 
         if i64::from(first_available) <= self.next_expected {
             let mut delivered = Vec::new();
-            self.drain_contiguous(&mut delivered)?;
+            self.drain_contiguous(&mut delivered);
             return Ok(GapResult {
                 disposition: GapDisposition::NoGap,
                 delivered,
@@ -193,7 +191,7 @@ impl<T> CallbackReorderBuffer<T> {
         self.next_expected = i64::from(first_available);
 
         let mut delivered = Vec::with_capacity(self.pending.len());
-        self.drain_contiguous(&mut delivered)?;
+        self.drain_contiguous(&mut delivered);
 
         Ok(GapResult {
             disposition: GapDisposition::Skipped {
@@ -204,15 +202,13 @@ impl<T> CallbackReorderBuffer<T> {
         })
     }
 
-    fn advance_expected(&mut self) -> Result<(), ReorderError> {
+    fn advance_expected(&mut self) {
+        // Keep this as i64 so MAX + 1 can represent an exhausted i32 sequence
+        // without wrapping. Every possible incoming Java int is then stale.
         self.next_expected += 1;
-        if self.next_expected > i64::from(i32::MAX) + 1 {
-            return Err(ReorderError::MessageIdExhausted);
-        }
-        Ok(())
     }
 
-    fn drain_contiguous(&mut self, delivered: &mut Vec<T>) -> Result<(), ReorderError> {
+    fn drain_contiguous(&mut self, delivered: &mut Vec<T>) {
         loop {
             let Ok(next_id) = i32::try_from(self.next_expected) else {
                 break;
@@ -221,9 +217,8 @@ impl<T> CallbackReorderBuffer<T> {
                 break;
             };
             delivered.push(callback);
-            self.advance_expected()?;
+            self.advance_expected();
         }
-        Ok(())
     }
 }
 
