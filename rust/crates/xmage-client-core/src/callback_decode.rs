@@ -136,6 +136,19 @@ pub struct DecodedClientCallback {
     pub payload_graph: ObjectGraph,
     pub payload_node: Option<NodeId>,
     pub payload_was_compressed: bool,
+    /// Decompressed Java-serialization stream bytes retained for compressed payloads.
+    pub decompressed_payload_bytes: usize,
+}
+
+impl DecodedClientCallback {
+    /// Serialized bytes retained by the callback dispatcher. The raw outer
+    /// record is always counted; compressed payloads additionally count their
+    /// inflated stream because both representations remain live.
+    pub fn retained_wire_bytes(&self) -> usize {
+        self.envelope
+            .retained_bytes()
+            .saturating_add(self.decompressed_payload_bytes)
+    }
 }
 
 impl DecodedClientCallback {
@@ -197,19 +210,21 @@ pub fn decode_callback_invocation(
     };
 
     let data_node = reference_field(graph, class_data, CLIENT_CALLBACK, "data")?;
-    let (payload_graph, payload_node, payload_was_compressed) = match data_node {
-        None => (graph.clone(), None, false),
-        Some(node) if has_class(graph, node, ZIPPED_OBJECT) => {
-            let compressed = zipped_object_bytes(graph, node)?;
-            let decompressed = decompress_callback_payload(&compressed, limits)?;
-            let mut inner_limits = limits;
-            inner_limits.max_message_bytes = limits.max_decompressed_bytes;
-            let decoded = decode_stream(&decompressed, inner_limits)?;
-            let payload = decoded.graph.roots().first().copied();
-            (decoded.graph, payload, true)
-        }
-        Some(node) => (graph.clone(), Some(node), false),
-    };
+    let (payload_graph, payload_node, payload_was_compressed, decompressed_payload_bytes) =
+        match data_node {
+            None => (graph.clone(), None, false, 0),
+            Some(node) if has_class(graph, node, ZIPPED_OBJECT) => {
+                let compressed = zipped_object_bytes(graph, node)?;
+                let decompressed = decompress_callback_payload(&compressed, limits)?;
+                let decompressed_len = decompressed.len();
+                let mut inner_limits = limits;
+                inner_limits.max_message_bytes = limits.max_decompressed_bytes;
+                let decoded = decode_stream(&decompressed, inner_limits)?;
+                let payload = decoded.graph.roots().first().copied();
+                (decoded.graph, payload, true, decompressed_len)
+            }
+            Some(node) => (graph.clone(), Some(node), false, 0),
+        };
 
     let envelope = CallbackEnvelope::new(
         method_name,
@@ -224,6 +239,7 @@ pub fn decode_callback_invocation(
         payload_graph,
         payload_node,
         payload_was_compressed,
+        decompressed_payload_bytes,
     })
 }
 
