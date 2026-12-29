@@ -107,6 +107,7 @@ struct Card: Identifiable {
   let id: String
   let name: String
   let manaCost: String
+  let manaValue: Int?
   let typeLine: String
   let rulesText: String
   let statsLine: String?
@@ -222,7 +223,7 @@ enum MTGFormatOption: String, CaseIterable, Identifiable, Equatable {
     case .future: return "Future"
     case .tinyLeaders: return "Tiny Leaders"
     case .freeform: return "Freeform"
-    case .richman: return "Richman"
+    case .richman: return "Richman Draft"
     }
   }
 
@@ -241,8 +242,14 @@ enum MTGFormatOption: String, CaseIterable, Identifiable, Equatable {
 
   // Sideboard limits are asserted only for formats with implemented
   // constructed-deck rules in this client.
+  var supportsCompatibilityFilter: Bool {
+    scryfallKey != nil || self == .tinyLeaders || self == .freeform
+  }
+
   var sideboardLimit: Int? {
     switch self {
+    case .tinyLeaders:
+      return 10
     case .standard, .pioneer, .modern, .legacy, .vintage, .pauper,
          .historic, .timeless, .explorer, .alchemy, .penny,
          .premodern, .oldschool:
@@ -573,7 +580,7 @@ enum DeckLegalityChecker {
     let totalCards = mainDeckAndCommanderTotal + sideboardTotal
     var issues: [String] = []
 
-    let commanderValidation: CommanderDeckValidationResult?
+    var commanderValidation: CommanderDeckValidationResult?
     if format == .commander {
       let commanderCards = cards.map { selectedCard in
         let normalizedName = selectedCard.card.name
@@ -598,8 +605,51 @@ enum DeckLegalityChecker {
       let validation = CommanderDeckValidator.validate(commanderCards)
       issues.append(contentsOf: validation.issues)
       commanderValidation = validation
-    } else {
-      commanderValidation = nil
+    }
+
+    var tinyLeadersValidation: TinyLeadersDeckValidationResult?
+    if format == .tinyLeaders {
+      let tinyLeaderCards = cards.map { selectedCard in
+        let normalizedName = selectedCard.card.name
+          .trimmingCharacters(in: .whitespacesAndNewlines)
+          .lowercased()
+        let identity = cardData[normalizedName]?.colorIdentity.map {
+          Set($0)
+        }
+
+        return TinyLeadersDeckCard(
+          name: selectedCard.card.name,
+          quantity: selectedCard.quantity,
+          typeLine: selectedCard.card.typeLine,
+          rulesText: selectedCard.card.rulesText,
+          manaValue: selectedCard.card.manaValue,
+          colorIdentity: identity,
+          isLeader: selectedCard.isCommander,
+          isSideboard: selectedCard.isSideboard
+        )
+      }
+
+      let validation = TinyLeadersDeckValidator.validate(tinyLeaderCards)
+      issues.append(contentsOf: validation.issues)
+      tinyLeadersValidation = validation
+    }
+
+    let openDeckMainCount = cards
+      .filter { !$0.isSideboard }
+      .reduce(0) { $0 + $1.quantity }
+
+    if format == .freeform {
+      issues.append(contentsOf: OpenDeckFormatValidator.validate(
+        mainDeckCount: openDeckMainCount,
+        minimumCards: 40,
+        formatName: "Freeform"
+      ))
+    } else if format == .richman {
+      issues.append(contentsOf: OpenDeckFormatValidator.validate(
+        mainDeckCount: openDeckMainCount,
+        minimumCards: 40,
+        formatName: "Richman Draft"
+      ))
     }
 
     if let sideboardLimit = format.sideboardLimit,
@@ -613,11 +663,92 @@ enum DeckLegalityChecker {
     if format == .commander {
       constructionRulesImplemented =
         commanderValidation?.constructionRulesVerified ?? false
+    } else if format == .tinyLeaders {
+      constructionRulesImplemented =
+        tinyLeadersValidation?.constructionRulesVerified ?? false
+    } else if format == .freeform || format == .richman {
+      constructionRulesImplemented = true
     } else {
       let sideboardRulesImplemented =
         sideboardTotal == 0 || format.sideboardLimit != nil
       constructionRulesImplemented =
         format.constructionRule != nil && sideboardRulesImplemented
+    }
+
+    if format == .freeform {
+      let unrestrictedResults = groupedCards.values.compactMap { entries -> CardLegalityResult? in
+        guard let first = entries.first else { return nil }
+        return CardLegalityResult(
+          name: first.card.name,
+          quantity: entries.reduce(0) { $0 + $1.quantity },
+          status: .legal,
+          exceedsCopyLimit: false
+        )
+      }
+      return DeckLegalityReport(
+        cardResults: unrestrictedResults,
+        constructionIssues: issues,
+        totalCards: totalCards,
+        mainDeckCards: mainDeckTotal,
+        commanderCards: commanderTotal,
+        sideboardCards: sideboardTotal,
+        formatSupportsCardLegality: true,
+        constructionRulesImplemented: constructionRulesImplemented
+      )
+    }
+
+    if format == .richman {
+      let unverifiedResults = groupedCards.values.compactMap { entries -> CardLegalityResult? in
+        guard let first = entries.first else { return nil }
+        return CardLegalityResult(
+          name: first.card.name,
+          quantity: entries.reduce(0) { $0 + $1.quantity },
+          status: .unknown,
+          exceedsCopyLimit: false
+        )
+      }
+      return DeckLegalityReport(
+        cardResults: unverifiedResults,
+        constructionIssues: issues,
+        totalCards: totalCards,
+        mainDeckCards: mainDeckTotal,
+        commanderCards: commanderTotal,
+        sideboardCards: sideboardTotal,
+        formatSupportsCardLegality: false,
+        constructionRulesImplemented: constructionRulesImplemented
+      )
+    }
+
+    if format == .tinyLeaders, let validation = tinyLeadersValidation {
+      let tinyLeaderResults = groupedCards.compactMap { normalizedName, entries -> CardLegalityResult? in
+        guard let first = entries.first else { return nil }
+        let status: CardLegalityStatus
+        if validation.illegalCardNames.contains(normalizedName) {
+          status = .illegal
+        } else if validation.unverifiedCardNames.contains(normalizedName) {
+          status = .unknown
+        } else {
+          status = .legal
+        }
+        return CardLegalityResult(
+          name: first.card.name,
+          quantity: entries.reduce(0) { $0 + $1.quantity },
+          status: status,
+          exceedsCopyLimit: validation.copyLimitViolationNames.contains(normalizedName)
+        )
+      }
+      return DeckLegalityReport(
+        cardResults: tinyLeaderResults.sorted {
+          $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+        },
+        constructionIssues: issues,
+        totalCards: totalCards,
+        mainDeckCards: mainDeckTotal,
+        commanderCards: commanderTotal,
+        sideboardCards: sideboardTotal,
+        formatSupportsCardLegality: true,
+        constructionRulesImplemented: constructionRulesImplemented
+      )
     }
 
     // Formats without a Scryfall legality key cannot be checked.
