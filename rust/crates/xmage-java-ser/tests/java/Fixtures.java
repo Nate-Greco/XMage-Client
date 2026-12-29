@@ -65,7 +65,7 @@ public final class Fixtures {
     }
 
     private static Map<String, Object> fixtures() {
-        Map<String, Object> values = new LinkedHashMap<>();
+        Map<String, Object> values = new java.util.TreeMap<>();
         values.put("integer", Integer.valueOf(42));
         values.put("long", Long.valueOf(1234567890123L));
         values.put("boolean", Boolean.TRUE);
