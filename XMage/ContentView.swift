@@ -3110,7 +3110,7 @@ struct DeckBuilderView: View {
     )
 
     let matchingPrintings = filter.matchingPrintings(
-      card.printings.map {
+      card.selectablePrintings.map {
         CardSearchPrinting(
           setCode: $0.setCode,
           cardNumber: $0.cardNumber,
