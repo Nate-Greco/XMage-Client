@@ -18,8 +18,11 @@ Do not mark the client release-ready until every required item is checked.
 - [x] Negotiated callback lease request, renewal and orderly disconnect APIs.
 - [x] Caller-driven callback-channel recovery and primary RPC reconnect with
   fresh user authentication.
-- [x] Loopback coverage for startup, callback socket replacement, recovery and
-  primary reconnect.
+- [x] Nonblocking single-owner poll_once API for the action-2 control and
+  action-4 callback channels; callback socket creation uses bounded synchronous
+  connect/handshake timeouts.
+- [x] Loopback coverage for startup, callback socket replacement, nonblocking
+  dual-channel polling, partial callback records, recovery and primary reconnect.
 - [x] CI validation for schema extraction, JDK fixtures, formatting, Clippy and
   Rust workspace tests.
 
@@ -27,9 +30,11 @@ Do not mark the client release-ready until every required item is checked.
 
 ### Runtime ownership and lifecycle
 
-- [ ] Add an application-owned session runtime that coordinates primary RPC,
-  callback control, callback reads, callback dispatch, lease renewal and gap
-  deadlines without blocking one channel while another needs service.
+- [ ] Add an application-owned scheduler/runtime that drives poll_once,
+  renew_callback_lease, callback gap deadlines and reconnect policy, and
+  coordinates those operations with primary RPC ownership. The dual-channel
+  poll primitive is implemented, but timer and RPC scheduling are still
+  application responsibilities.
 - [ ] Define cancellation and shutdown semantics for login, logout, server
   disconnect, app backgrounding and process termination.
 - [ ] Add bounded retry/backoff policy and terminal-vs-transient error
