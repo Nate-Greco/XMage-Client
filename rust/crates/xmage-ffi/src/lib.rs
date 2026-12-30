@@ -784,6 +784,17 @@ unsafe fn start_session(
     .map_err(|error| format!("session runtime start failed: {error}"))
 }
 
+fn allocate_pending_call_id(state: &mut SessionState) -> u64 {
+    let mut call_id = state.next_rpc_call_id.max(1);
+    while state.pending_rpc_calls.contains_key(&call_id)
+        || state.pending_table_queries.contains_key(&call_id)
+    {
+        call_id = call_id.wrapping_add(1).max(1);
+    }
+    state.next_rpc_call_id = call_id.wrapping_add(1).max(1);
+    call_id
+}
+
 unsafe fn enqueue_prompt_rpc(
     handle: *mut XmageSessionHandle,
     enqueue: impl FnOnce(&SessionRuntime) -> Result<RpcCallHandle, SessionRuntimeError>,
@@ -796,19 +807,57 @@ unsafe fn enqueue_prompt_rpc(
         .state
         .lock()
         .map_err(|_| "session handle is poisoned".to_owned())?;
-    if state.pending_rpc_calls.len() >= MAX_PENDING_RPC_CALLS {
+    if state.pending_rpc_calls.len() + state.pending_table_queries.len() >= MAX_PENDING_RPC_CALLS {
         return Err(format!(
-            "too many outstanding prompt responses (limit {MAX_PENDING_RPC_CALLS})"
+            "too many outstanding session RPCs (limit {MAX_PENDING_RPC_CALLS})"
         ));
     }
     let call = enqueue(&state.runtime).map_err(|error| error.to_string())?;
-
-    let mut call_id = state.next_rpc_call_id.max(1);
-    while state.pending_rpc_calls.contains_key(&call_id) {
-        call_id = call_id.wrapping_add(1).max(1);
-    }
-    state.next_rpc_call_id = call_id.wrapping_add(1).max(1);
+    let call_id = allocate_pending_call_id(&mut state);
     state.pending_rpc_calls.insert(call_id, call);
+    Ok(call_id)
+}
+
+unsafe fn enqueue_table_list_rpc(
+    handle: *mut XmageSessionHandle,
+) -> Result<u64, String> {
+    if handle.is_null() {
+        return Err("session handle must not be null".to_owned());
+    }
+    let handle = unsafe { &*handle };
+    let mut state = handle
+        .state
+        .lock()
+        .map_err(|_| "session handle is poisoned".to_owned())?;
+    if state.pending_rpc_calls.len() + state.pending_table_queries.len() >= MAX_PENDING_RPC_CALLS {
+        return Err(format!(
+            "too many outstanding session RPCs (limit {MAX_PENDING_RPC_CALLS})"
+        ));
+    }
+
+    let (stage, operation) = if let Some(room_id) = state.main_room_id {
+        (
+            "roomGetAllTables",
+            state
+                .runtime
+                .call("roomGetAllTables", vec![RpcArgument::Uuid(room_id)]),
+        )
+    } else {
+        ("serverGetMainRoomId", state.runtime.call("serverGetMainRoomId", vec![]))
+    };
+    let call = operation.map_err(|error| format!("could not queue {stage}: {error}"))?;
+    let pending_stage = if stage == "serverGetMainRoomId" {
+        PendingTableQueryStage::MainRoomId(call)
+    } else {
+        PendingTableQueryStage::Tables(call)
+    };
+    let call_id = allocate_pending_call_id(&mut state);
+    state.pending_table_queries.insert(
+        call_id,
+        PendingTableQuery {
+            stage: pending_stage,
+        },
+    );
     Ok(call_id)
 }
 
