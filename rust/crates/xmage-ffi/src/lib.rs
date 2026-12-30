@@ -2492,6 +2492,60 @@ mod tests {
     }
 
     #[test]
+    fn validates_deck_submission_payload_with_exact_printing_references() {
+        let payload: DeckSubmissionPayload = serde_json::from_str(
+            r#"{
+                "name": "Friday Commander",
+                "author": "Alice",
+                "cards": [
+                    {
+                        "amount": 1,
+                        "card_name": "Sol Ring",
+                        "set_code": "CMM",
+                        "card_number": "392"
+                    }
+                ],
+                "sideboard": [
+                    {
+                        "amount": 1,
+                        "card_name": "Swords to Plowshares",
+                        "set_code": "CMM",
+                        "card_number": "62"
+                    }
+                ]
+            }"#,
+        )
+        .unwrap();
+
+        let main: Vec<DeckCardEntry> = payload
+            .cards
+            .into_iter()
+            .map(DeckCardEntry::try_from)
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let sideboard: Vec<DeckCardEntry> = payload
+            .sideboard
+            .into_iter()
+            .map(DeckCardEntry::try_from)
+            .collect::<Result<_, _>>()
+            .unwrap();
+
+        assert_eq!(main[0].card_name, "Sol Ring");
+        assert_eq!(main[0].set_code, "CMM");
+        assert_eq!(main[0].card_number, "392");
+        assert_eq!(sideboard[0].card_name, "Swords to Plowshares");
+        assert_eq!(sideboard[0].card_number, "62");
+
+        let invalid = DeckSubmissionCardPayload {
+            amount: 0,
+            card_name: "Sol Ring".into(),
+            set_code: "CMM".into(),
+            card_number: "392".into(),
+        };
+        assert!(DeckCardEntry::try_from(invalid).is_err());
+    }
+
+    #[test]
     fn game_message_json_includes_typed_card_views() {
         let view = GameClientMessageView {
             cards_view1_typed: Some(xmage_client_core::CardsViewProjection::default()),
