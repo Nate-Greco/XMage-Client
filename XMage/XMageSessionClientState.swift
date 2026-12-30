@@ -240,11 +240,19 @@ public struct XMageSessionClientState: Equatable, Sendable {
             gameResult = nil
             latestPrompt = nil
             phase = .lobby
-        case "table.start_draft", "table.draft_init", "table.draft_pick",
-             "update.draft":
+        case "table.start_draft":
+            gameSnapshot = nil
+            draftSnapshot = nil
+            gameResult = nil
+            latestPrompt = nil
+            phase = .draft
+        case "table.draft_init", "table.draft_pick", "update.draft":
             gameSnapshot = nil
             gameResult = nil
             latestPrompt = nil
+            if payloadType != "draft_message" {
+                draftSnapshot = nil
+            }
             phase = .draft
         case "table.start_game":
             draftSnapshot = nil
@@ -252,8 +260,18 @@ public struct XMageSessionClientState: Equatable, Sendable {
             gameResult = nil
             latestPrompt = nil
             phase = .startingGame
-        case "table.game_init", "table.watch_game":
-            if gameSnapshot == nil {
+        case "table.watch_game":
+            draftSnapshot = nil
+            gameSnapshot = nil
+            gameResult = nil
+            latestPrompt = nil
+            phase = payloadType == "game_snapshot" ? .game : .startingGame
+        case "table.game_init":
+            if payloadType == "game_snapshot" {
+                phase = .game
+            } else {
+                gameSnapshot = nil
+                gameResult = nil
                 phase = .startingGame
             }
         case "update.game_snapshot", "update.game_snapshot_with_inform":
