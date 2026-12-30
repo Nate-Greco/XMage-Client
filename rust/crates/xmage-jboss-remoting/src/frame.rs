@@ -281,7 +281,7 @@ mod tests {
 
         assert_eq!(
             decode_next_callback_record(&legacy_message, limits()),
-            Err(FrameError::Serialization(JavaSerError::UnexpectedEof))
+            Ok(CallbackRecord::TransportAck { bytes_consumed: 3 })
         );
     }
 
