@@ -179,12 +179,13 @@ public struct XMageSessionClientState: Equatable, Sendable {
     public init() {}
 
     public mutating func consume(_ event: XMageApplicationEvent) {
+        let payloadType = event.payloadType
         let summary = XMageClientEventSummary(
             messageID: event.messageID,
             methodName: event.methodName,
             eventKind: event.eventKind,
             objectID: event.objectID,
-            payloadType: event.payloadType
+            payloadType: payloadType
         )
         recentEvents.append(summary)
         if recentEvents.count > 100 {
@@ -204,33 +205,52 @@ public struct XMageSessionClientState: Equatable, Sendable {
             latestPrompt = XMageGamePromptSnapshot(event: event)
         }
 
-        if event.payloadType == "draft_message",
+        if payloadType == "draft_message",
            let draft = event.decodePayload(XMageDraftSnapshot.self) {
             draftSnapshot = draft
+            gameSnapshot = nil
+            gameResult = nil
+            latestPrompt = nil
             phase = .draft
         }
 
-        if event.payloadType == "game_snapshot",
+        if payloadType == "game_snapshot",
            let game = event.decodePayload(XMageGameSnapshot.self) {
             gameSnapshot = game
+            draftSnapshot = nil
             gameResult = nil
+            latestPrompt = nil
             phase = .game
         }
 
-        if event.payloadType == "game_end",
+        if payloadType == "game_end",
            let result = event.decodePayload(XMageGameEndSnapshot.self) {
             gameResult = result
+            latestPrompt = nil
             phase = .gameOver
         }
 
         switch event.eventKind {
         case "table.joined", "table.start_tournament", "table.tournament_init",
              "table.show_tournament":
+            gameSnapshot = nil
+            draftSnapshot = nil
+            gameResult = nil
+            latestPrompt = nil
             phase = .lobby
         case "table.start_draft", "table.draft_init", "table.draft_pick",
              "update.draft":
+            gameSnapshot = nil
+            gameResult = nil
+            latestPrompt = nil
             phase = .draft
-        case "table.start_game", "table.game_init", "table.watch_game":
+        case "table.start_game":
+            draftSnapshot = nil
+            gameSnapshot = nil
+            gameResult = nil
+            latestPrompt = nil
+            phase = .startingGame
+        case "table.game_init", "table.watch_game":
             if gameSnapshot == nil {
                 phase = .startingGame
             }
@@ -239,10 +259,15 @@ public struct XMageSessionClientState: Equatable, Sendable {
                 phase = .game
             }
         case "table.game_over", "table.end_game_info":
+            latestPrompt = nil
             phase = .gameOver
         case "table.replay_game", "table.replay_init", "update.replay_snapshot":
             phase = .replay
         case "table.replay_done":
+            gameSnapshot = nil
+            draftSnapshot = nil
+            gameResult = nil
+            latestPrompt = nil
             phase = .lobby
         default:
             break
