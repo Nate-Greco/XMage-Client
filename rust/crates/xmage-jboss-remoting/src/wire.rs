@@ -565,11 +565,10 @@ impl InvocationBuilder {
         )
     }
 
-    fn add_linked_hash_set(&mut self, elements: &[NodeId]) -> Result<NodeId, WireError> {
+    fn add_hash_set(&mut self, elements: &[NodeId]) -> Result<NodeId, WireError> {
         let size = i32::try_from(elements.len()).unwrap_or(i32::MAX);
-        // Match the stock client's LinkedHashSet<->HashSet serialization
-        // hierarchy. HashSet.writeObject stores capacity, load factor and size
-        // in its superclass class data.
+        // Match java.util.HashSet.writeObject: capacity, load factor, then size.
+        // JDK 21's empty default HashSet serializes capacity 16 and load factor .75.
         let mut block = Vec::with_capacity(12);
         block.extend_from_slice(&16_i32.to_be_bytes());
         block.extend_from_slice(&0.75_f32.to_bits().to_be_bytes());
@@ -577,19 +576,25 @@ impl InvocationBuilder {
         let mut custom_data = vec![CustomData::Block(block)];
         custom_data.extend(elements.iter().copied().map(CustomData::Value));
         self.add_object(
-            "java.util.LinkedHashSet",
-            vec![
-                ClassValues {
-                    name: "java.util.HashSet".into(),
-                    fields: HashMap::new(),
-                    custom_data,
-                },
-                ClassValues {
-                    name: "java.util.LinkedHashSet".into(),
-                    fields: HashMap::new(),
-                    custom_data: vec![],
-                },
-            ],
+            "java.util.HashSet",
+            vec![ClassValues {
+                name: "java.util.HashSet".into(),
+                fields: HashMap::new(),
+                custom_data,
+            }],
+        )
+    }
+
+    fn add_empty_set(&mut self) -> Result<NodeId, WireError> {
+        // Match Collections.emptySet(), used by both empty emblem-card fields
+        // in the stock MatchOptions constructor and NewTableDialog defaults.
+        self.add_object(
+            "java.util.Collections$EmptySet",
+            vec![ClassValues {
+                name: "java.util.Collections$EmptySet".into(),
+                fields: HashMap::new(),
+                custom_data: vec![],
+            }],
         )
     }
 
@@ -644,9 +649,9 @@ impl InvocationBuilder {
         }
         let player_types = self.add_array_list(&player_types)?;
 
-        let banned_users = self.add_linked_hash_set(&[])?;
-        let global_emblem_cards = self.add_array_list(&[])?;
-        let per_player_emblem_cards = self.add_array_list(&[])?;
+        let banned_users = self.add_hash_set(&[])?;
+        let global_emblem_cards = self.add_empty_set()?;
+        let per_player_emblem_cards = self.add_empty_set()?;
         let skill_level = self.add_enum("mage.constants.SkillLevel", &options.skill_level)?;
         let match_time_limit =
             self.add_enum("mage.constants.MatchTimeLimit", &options.match_time_limit)?;
@@ -2279,14 +2284,14 @@ mod tests {
                 .find_map(|data| decoded.graph.class(data.class).map(|class| class.name.clone()))
                 .unwrap()
         };
-        assert_eq!(collection_class(reference_field("bannedUsers")), "java.util.LinkedHashSet");
+        assert_eq!(collection_class(reference_field("bannedUsers")), "java.util.HashSet");
         assert_eq!(
             collection_class(reference_field("globalEmblemCards")),
-            "java.util.ArrayList"
+            "java.util.Collections$EmptySet"
         );
         assert_eq!(
             collection_class(reference_field("perPlayerEmblemCards")),
-            "java.util.ArrayList"
+            "java.util.Collections$EmptySet"
         );
         assert_eq!(collection_class(reference_field("playerTypes")), "java.util.ArrayList");
 
