@@ -81,6 +81,26 @@ final class XMageDeckListPayloadTests: XCTestCase {
         }
     }
 
+    func testRejectsMoreThanTwoThousandTotalCards() {
+        let entry = XMageDeckCardEntry(
+            amount: 2_000,
+            cardName: "Sol Ring",
+            setCode: "CMM",
+            cardNumber: "392"
+        )
+        let sideboardEntry = XMageDeckCardEntry(
+            amount: 1,
+            cardName: "Swords to Plowshares",
+            setCode: "CMM",
+            cardNumber: "62"
+        )
+        XCTAssertThrowsError(
+            try XMageDeckListsPayload(cards: [entry], sideboard: [sideboardEntry])
+        ) { error in
+            XCTAssertEqual(error as? XMageDeckListsValidationError, .tooManyCards)
+        }
+    }
+
     func testRejectsMoreThanOneThousandDistinctEntries() {
         let entry = XMageDeckCardEntry(
             amount: 1,
