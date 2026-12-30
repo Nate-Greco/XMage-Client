@@ -127,6 +127,18 @@ public final class XMageSessionController: ObservableObject {
                 throw CancellationError()
             }
 
+            // Lobby options are read asynchronously before publishing the
+            // session as controller-owned. Logout or a newer connect can win
+            // during this await; in that case close this late native session
+            // instead of resurrecting it after stopCurrentSession() returned.
+            let lobbyOptions = try? await Task.detached(priority: .utility) {
+                try session.lobbyOptions()
+            }.value
+            guard generation == connectionGeneration, !Task.isCancelled else {
+                try? session.shutdown()
+                throw CancellationError()
+            }
+
             let stream = AsyncStream<XMageSessionStreamEvent>.makeStream(
                 // Keep the handoff bounded. If the main-actor consumer falls
                 // behind far enough to lose a callback, fail the session rather
@@ -136,9 +148,7 @@ public final class XMageSessionController: ObservableObject {
             nativeSession = session
             playerSessionID = options.playerSessionID
             playerName = options.username
-            status.lobbyOptions = try? await Task.detached(priority: .utility) {
-                try session.lobbyOptions()
-            }.value
+            status.lobbyOptions = lobbyOptions
             streamContinuation = stream.continuation
             status.isConnecting = false
             status.isConnected = true
