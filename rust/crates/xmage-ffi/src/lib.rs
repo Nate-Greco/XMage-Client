@@ -1494,6 +1494,10 @@ unsafe fn enqueue_create_table_rpc(
         .iter()
         .find(|option| option.name == game_type_name)
         .ok_or_else(|| format!("game type '{game_type_name}' was not advertised by this server"))?;
+    let use_attack_option = game_type.use_attack_option;
+    let use_range = game_type.use_range;
+    let limited = deck_type_name.starts_with("Limited")
+        || deck_type_name.starts_with("Variant Magic - Freeform Unlimited Commander");
 
     let seats = game_type.max_players.max(game_type.min_players).clamp(1, 16) as usize;
     let options = MatchOptionsConfig {
@@ -1508,12 +1512,11 @@ unsafe fn enqueue_create_table_rpc(
         mulligan_type: "GAME_DEFAULT".to_owned(),
         rated: false,
         spectators_allowed: true,
-        limited: deck_type_name.starts_with("Limited")
-            || deck_type_name.starts_with("Variant Magic - Freeform Unlimited Commander"),
+        limited,
         multi_player: false,
         wins_needed: 2,
-        use_attack_option: game_type.use_attack_option,
-        use_range: game_type.use_range,
+        use_attack_option,
+        use_range,
     };
     let mut builder = InvocationBuilder::new();
     let options_node = builder
