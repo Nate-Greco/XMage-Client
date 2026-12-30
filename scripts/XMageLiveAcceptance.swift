@@ -9,16 +9,16 @@ private struct AcceptanceFailure: LocalizedError {
 
 @main
 struct XMageLiveAcceptance {
-    static func main() {
+    static func main() async {
         do {
-            try run()
+            try await run()
         } catch {
             fputs("XMAGE_LIVE_ACCEPTANCE_FAILED: \(error.localizedDescription)\n", stderr)
             exit(EXIT_FAILURE)
         }
     }
 
-    private static func run() throws {
+    private static func run() async throws {
         let environment = ProcessInfo.processInfo.environment
         let primaryHost = try required("XMAGE_PRIMARY_HOST", in: environment)
         let username = try required("XMAGE_USERNAME", in: environment)
@@ -39,6 +39,7 @@ struct XMageLiveAcceptance {
         let requireCallback = flag("XMAGE_LIVE_REQUIRE_CALLBACK", in: environment)
         let checkVersionMismatch = flag("XMAGE_LIVE_CHECK_VERSION_MISMATCH", in: environment)
         let checkInvalidCredentials = flag("XMAGE_LIVE_CHECK_INVALID_CREDENTIALS", in: environment)
+        let checkTableJoin = flag("XMAGE_LIVE_CHECK_TABLE_JOIN", in: environment)
 
         guard idleSeconds >= 6 else {
             throw AcceptanceFailure(message: "XMAGE_LIVE_IDLE_SECONDS must be at least 6 to cross a lease-renewal deadline.")
@@ -81,6 +82,13 @@ struct XMageLiveAcceptance {
         }
 
         print("XMAGE_LIVE_LOGIN_OK=true")
+        if checkTableJoin {
+            try await verifyTableCreateAndJoin(
+                using: session,
+                options: options,
+                runID: environment["GITHUB_RUN_ID"] ?? "local"
+            )
+        }
         let pollSeconds = requireCallback ? max(idleSeconds, callbackTimeout) : idleSeconds
         let deadline = ProcessInfo.processInfo.systemUptime + Double(pollSeconds)
         var callbacks = 0
@@ -129,6 +137,159 @@ struct XMageLiveAcceptance {
         }
 
         print("XMAGE_LIVE_ACCEPTANCE_PASSED=true")
+    }
+
+    private static func verifyTableCreateAndJoin(
+        using session: XMageNativeSession,
+        options: XMageNativeConnectionOptions,
+        runID: String
+    ) async throws {
+        let lobby = try session.lobbyOptions()
+        guard lobby.playerTypes.contains("HUMAN") else {
+            throw AcceptanceFailure(message: "The live server did not advertise the HUMAN player type.")
+        }
+
+        let compatibleGames = lobby.gameTypes.filter {
+            $0.minPlayers <= 2 && $0.maxPlayers >= 2
+        }
+        let gameType = compatibleGames.first(where: {
+            $0.name.localizedCaseInsensitiveContains("standard")
+        }) ?? compatibleGames.first(where: {
+            $0.maxPlayers == 2
+        }) ?? compatibleGames.first
+        guard let gameType else {
+            throw AcceptanceFailure(message: "The live server did not advertise a game type that supports two players.")
+        }
+
+        let nonLimitedDeckTypes = lobby.deckTypes.filter {
+            !$0.hasPrefix("Limited")
+                && !$0.hasPrefix("Variant Magic - Freeform Unlimited Commander")
+        }
+        let deckType = nonLimitedDeckTypes.first(where: {
+            $0.localizedCaseInsensitiveContains("freeform")
+        }) ?? nonLimitedDeckTypes.first(where: {
+            $0.localizedCaseInsensitiveCompare("standard") == .orderedSame
+        }) ?? nonLimitedDeckTypes.first ?? lobby.deckTypes.first
+        guard let deckType, !deckType.isEmpty else {
+            throw AcceptanceFailure(message: "The live server did not advertise a non-limited deck type.")
+        }
+
+        // Resolve and cache the real main-room UUID before issuing create/join RPCs.
+        _ = try await session.listTables()
+        let suffix = runID.filter { $0.isNumber || $0.isLetter }.suffix(18)
+        let tableName = "CI Join (suffix)"
+        let deckName = "XMage Live Acceptance"
+        let deck = [
+            XMageDeckCardEntry(
+                amount: 60,
+                cardName: "Forest",
+                setCode: "M21",
+                cardNumber: "277"
+            )
+        ]
+
+        print("XMAGE_LIVE_TABLE_GAME_TYPE=\(gameType.name)")
+        print("XMAGE_LIVE_TABLE_DECK_TYPE=\(deckType)")
+        print("XMAGE_LIVE_TABLE_CREATE=true")
+
+        let tableID = try await session.createTable(
+            tableName: tableName,
+            gameType: gameType.name,
+            deckType: deckType,
+            password: nil,
+            playerSessionID: options.playerSessionID
+        )
+        guard !tableID.isEmpty else {
+            throw AcceptanceFailure(message: "The server returned an empty UUID for the live acceptance table.")
+        }
+        print("XMAGE_LIVE_TABLE_CREATED=true")
+        print("XMAGE_LIVE_TABLE_ID=\(tableID)")
+
+        var joinAccepted = false
+        do {
+            try await session.joinTable(
+                tableID: tableID,
+                playerName: options.username,
+                deckName: deckName,
+                author: options.username,
+                cards: deck,
+                sideboard: [],
+                password: "",
+                playerSessionID: options.playerSessionID
+            )
+            joinAccepted = true
+            print("XMAGE_LIVE_TABLE_JOIN_RPC_ACCEPTED=true")
+
+            let deadline = ProcessInfo.processInfo.systemUptime + 12
+            var observedOwnerSeat = false
+            while ProcessInfo.processInfo.systemUptime < deadline {
+                let tables = try await session.listTables()
+                if let table = tables.first(where: { $0.tableId == tableID }),
+                   table.occupiedSeats.contains(where: {
+                       $0.playerName?.caseInsensitiveCompare(options.username) == .orderedSame
+                   }) {
+                    observedOwnerSeat = true
+                    break
+                }
+                try await Task.sleep(nanoseconds: 500_000_000)
+            }
+            guard observedOwnerSeat else {
+                throw AcceptanceFailure(
+                    message: "The join RPC was accepted, but the table list did not show the authenticated player in a seat within 12 seconds (table \(tableID))."
+                )
+            }
+            print("XMAGE_LIVE_TABLE_OWNER_SEAT_VERIFIED=true")
+        } catch let error as XMageNativeSessionError {
+            if case .rpcRejected = error {
+                do {
+                    try await session.removeTable(
+                        tableID: tableID,
+                        playerSessionID: options.playerSessionID
+                    )
+                    print("XMAGE_LIVE_TABLE_REJECTED_CLEANUP_OK=true")
+                } catch {
+                    throw AcceptanceFailure(
+                        message: "The server rejected the owner join and table cleanup also failed; remove temporary table \(tableID) manually: \(error.localizedDescription)"
+                    )
+                }
+            } else if joinAccepted {
+                // The server accepted the join; it is now safe to remove our
+                // known temporary table even if seat projection did not refresh.
+                try await cleanupAcceptedTable(session, tableID: tableID, playerSessionID: options.playerSessionID)
+            } else {
+                // Transport/server exceptions are ambiguous. Do not remove a
+                // table whose join may already have succeeded on the server.
+                print("XMAGE_LIVE_TABLE_JOIN_OUTCOME_AMBIGUOUS=true")
+                print("XMAGE_LIVE_TABLE_REQUIRES_MANUAL_CLEANUP=\(tableID)")
+            }
+            throw error
+        } catch {
+            if joinAccepted {
+                try await cleanupAcceptedTable(session, tableID: tableID, playerSessionID: options.playerSessionID)
+            } else {
+                print("XMAGE_LIVE_TABLE_REQUIRES_MANUAL_CLEANUP=\(tableID)")
+            }
+            throw error
+        }
+
+        try await cleanupAcceptedTable(
+            session,
+            tableID: tableID,
+            playerSessionID: options.playerSessionID
+        )
+        print("XMAGE_LIVE_TABLE_ACCEPTANCE_PASSED=true")
+    }
+
+    private static func cleanupAcceptedTable(
+        _ session: XMageNativeSession,
+        tableID: String,
+        playerSessionID: String
+    ) async throws {
+        try await session.removeTable(
+            tableID: tableID,
+            playerSessionID: playerSessionID
+        )
+        print("XMAGE_LIVE_TABLE_CLEANUP_OK=true")
     }
 
     private static func verifyVersionMismatch(
