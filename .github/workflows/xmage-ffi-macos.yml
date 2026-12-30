@@ -161,9 +161,9 @@ jobs:
 
       - name: Compile live acceptance runner
         run: |
-          swiftc \\
-            -I rust/crates/xmage-ffi/include \\
-            -L build/xmage-ffi -lxmage_ffi \\
-            XMage/XMageNativeSession.swift \\
-            scripts/XMageLiveAcceptance.swift \\
+          swiftc \
+            -I rust/crates/xmage-ffi/include \
+            -L build/xmage-ffi -lxmage_ffi \
+            XMage/XMageNativeSession.swift \
+            scripts/XMageLiveAcceptance.swift \
             -o build/xmage-ffi/live-acceptance
