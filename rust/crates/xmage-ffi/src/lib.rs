@@ -904,6 +904,144 @@ unsafe fn poll_prompt_rpc(
     }
 }
 
+fn lobby_tables_json(tables: &[LobbyTableSummary]) -> Result<String, String> {
+    let values = tables
+        .iter()
+        .map(|table| {
+            let seats: Vec<Value> = table
+                .seats
+                .iter()
+                .map(|seat| match seat {
+                    None => Value::Null,
+                    Some(seat) => json!({
+                        "player_id": seat.player_id,
+                        "player_name": seat.player_name,
+                        "player_type": seat.player_type,
+                        "flag_name": seat.flag_name,
+                        "general_rating": seat.general_rating,
+                        "limited_rating": seat.limited_rating,
+                        "constructed_rating": seat.constructed_rating,
+                    }),
+                })
+                .collect();
+            json!({
+                "table_id": table.table_id,
+                "table_name": table.table_name,
+                "table_state": table.table_state,
+                "table_state_text": table.table_state_text,
+                "game_type": table.game_type,
+                "deck_type": table.deck_type,
+                "controller_name": table.controller_name,
+                "additional_info_short": table.additional_info_short,
+                "seats_info": table.seats_info,
+                "skill_level": table.skill_level,
+                "is_tournament": table.is_tournament,
+                "limited": table.limited,
+                "passworded": table.passworded,
+                "rated": table.rated,
+                "spectators_allowed": table.spectators_allowed,
+                "seats": seats,
+            })
+        })
+        .collect::<Vec<_>>();
+    serde_json::to_string(&values)
+        .map_err(|error| format!("could not encode XMage table list: {error}"))
+}
+
+unsafe fn poll_table_list_rpc(
+    handle: *mut XmageSessionHandle,
+    call_id: u64,
+) -> Result<Option<String>, String> {
+    if handle.is_null() {
+        return Err("session handle must not be null".to_owned());
+    }
+    let handle = unsafe { &*handle };
+    let mut state = handle
+        .state
+        .lock()
+        .map_err(|_| "session handle is poisoned".to_owned())?;
+
+    let is_main_room_lookup = match state.pending_table_queries.get(&call_id) {
+        Some(pending) => matches!(pending.stage, PendingTableQueryStage::MainRoomId(_)),
+        None => return Err(format!("unknown or already completed table query {call_id}")),
+    };
+    let completion = {
+        let pending = state
+            .pending_table_queries
+            .get_mut(&call_id)
+            .expect("pending table query checked above");
+        match &mut pending.stage {
+            PendingTableQueryStage::MainRoomId(call)
+            | PendingTableQueryStage::Tables(call) => call.try_complete(),
+        }
+    };
+
+    match completion {
+        Ok(None) => Ok(None),
+        Err(error) => {
+            state.pending_table_queries.remove(&call_id);
+            Err(error.to_string())
+        }
+        Ok(Some(Err(error))) => {
+            state.pending_table_queries.remove(&call_id);
+            state.runtime.report_rpc_failure(&error);
+            Err(error.to_string())
+        }
+        Ok(Some(Ok(response))) => {
+            if response.is_exception() {
+                let operation = if is_main_room_lookup {
+                    "serverGetMainRoomId"
+                } else {
+                    "roomGetAllTables"
+                };
+                let summary = response
+                    .exception_summary()
+                    .unwrap_or_else(|| "server returned an unspecified exception".to_owned());
+                state.pending_table_queries.remove(&call_id);
+                return Err(format!("XMage {operation} failed: {summary}"));
+            }
+
+            if is_main_room_lookup {
+                let Some(room_id) = response.result_uuid() else {
+                    state.pending_table_queries.remove(&call_id);
+                    return Err(
+                        "XMage serverGetMainRoomId returned no java.util.UUID result".to_owned(),
+                    );
+                };
+                let tables_call = match state.runtime.call(
+                    "roomGetAllTables",
+                    vec![RpcArgument::Uuid(room_id)],
+                ) {
+                    Ok(call) => call,
+                    Err(error) => {
+                        state.pending_table_queries.remove(&call_id);
+                        return Err(format!("could not queue XMage roomGetAllTables: {error}"));
+                    }
+                };
+                state.main_room_id = Some(room_id);
+                if let Some(pending) = state.pending_table_queries.get_mut(&call_id) {
+                    pending.stage = PendingTableQueryStage::Tables(tables_call);
+                }
+                return Ok(None);
+            }
+
+            let Some(result_node) = response.result() else {
+                state.pending_table_queries.remove(&call_id);
+                return Err("XMage roomGetAllTables returned no result".to_owned());
+            };
+            let Some(tables) = project_lobby_table_list(&response.graph, result_node) else {
+                state.pending_table_queries.remove(&call_id);
+                return Err(
+                    "XMage roomGetAllTables returned an unsupported table-list graph".to_owned(),
+                );
+            };
+            let json = lobby_tables_json(&tables)?;
+            state.pending_table_queries.remove(&call_id);
+            Ok(Some(json))
+        }
+    }
+}
+
 fn parse_mana_type(value: &str) -> Result<ManaType, String> {
     ManaType::from_java_constant(value)
         .ok_or_else(|| format!("unsupported XMage ManaType constant {value:?}"))
