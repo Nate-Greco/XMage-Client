@@ -6,12 +6,20 @@ must not run on every push or against an unapproved public server.
 
 ## GitHub Actions configuration
 
-Add these repository secrets:
+The workflow defaults to the official public beta endpoint
+`beta.xmage.today:17171`. The official server instructions say registration is
+not required and any username can be used without a password. Each run
+therefore generates a short unique username (`ci` plus the GitHub run ID) and
+uses an empty password.
 
-- `XMAGE_LIVE_PRIMARY_HOST`: hostname or IP of the pinned XMage 1.4.64-V1 server.
-- `XMAGE_LIVE_USERNAME` and `XMAGE_LIVE_PASSWORD`: a dedicated test account.
-- `XMAGE_LIVE_CALLBACK_HOST` (optional): callback locator host advertised to
-  the server. It defaults to `XMAGE_LIVE_PRIMARY_HOST`.
+To target a private/test server or use explicit credentials, configure:
+
+- `XMAGE_LIVE_PRIMARY_HOST` (optional secret): hostname or IP override.
+- `XMAGE_LIVE_USERNAME` (optional secret): dedicated test username override.
+- `XMAGE_LIVE_PASSWORD` (optional secret): password override; blank is valid
+  for the public beta.
+- `XMAGE_LIVE_CALLBACK_HOST` (optional secret): callback locator host
+  advertised to the server. Defaults to the primary host.
 
 Optional repository variables:
 

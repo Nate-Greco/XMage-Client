@@ -139,7 +139,7 @@ public struct XMageConnectionView: View {
 
             Section("Account") {
                 TextField("Username", text: $username)
-                SecureField("Password", text: $password)
+                SecureField("Password (leave blank for public beta)", text: $password)
                 TextField("Restore session ID (optional)", text: $restoreSessionID)
             }
 
@@ -159,8 +159,7 @@ public struct XMageConnectionView: View {
         UInt16(callbackPort).map { $0 != 0 } == true &&
         !primaryHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
         !callbackHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-        !username.isEmpty &&
-        !password.isEmpty
+        !username.isEmpty
     }
 
     private func connectionOptions() throws -> XMageNativeConnectionOptions {

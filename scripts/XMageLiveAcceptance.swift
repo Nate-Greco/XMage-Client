@@ -22,7 +22,7 @@ struct XMageLiveAcceptance {
         let environment = ProcessInfo.processInfo.environment
         let primaryHost = try required("XMAGE_PRIMARY_HOST", in: environment)
         let username = try required("XMAGE_USERNAME", in: environment)
-        let password = try required("XMAGE_PASSWORD", in: environment)
+        let password = environment["XMAGE_PASSWORD"] ?? ""
         let callbackHost = environment["XMAGE_CALLBACK_HOST"]?
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .nilIfEmpty ?? primaryHost
