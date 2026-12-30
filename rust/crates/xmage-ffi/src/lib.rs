@@ -869,7 +869,9 @@ unsafe fn next_event(handle: *mut XmageSessionHandle) -> Result<Option<XmageOwne
     if dispatch_backpressure {
         match state.runtime.poll_maintenance() {
             Ok(_) => {}
-            Err(_) if state.runtime.lifecycle() == SessionRuntimeLifecycle::CallbackNeedsRecovery => {
+            Err(_)
+                if state.runtime.lifecycle() == SessionRuntimeLifecycle::CallbackNeedsRecovery =>
+            {
                 // Maintenance-only polling can lose the action-2 channel too.
                 // Keep the recovery state machine active instead of terminating
                 // the event task while it drains a retained callback.
