@@ -953,7 +953,7 @@ impl SessionRuntime {
             }
         }
 
-        result.skipped_gap = self.advance_gap_deadline(now)?;
+        result.skipped_gap = self.advance_gap_deadline(now, None)?;
         if result.lease_renewal.is_none() {
             result.lease_renewal = self.schedule_renewal(now, unix_timestamp_ms)?;
         }
@@ -972,29 +972,33 @@ impl SessionRuntime {
         self.poll_maintenance_at(now, unix_ms)
     }
 
-    /// Poll PING/CREATE_CALLBACK_SOCKET and lease maintenance while preserving
-    /// the callback gap deadline. Use while the application holds a callback
-    /// outside the dispatcher after backpressure; that retained callback may be
-    /// the missing ID and must not be skipped by the gap timer.
-    pub fn poll_maintenance_preserving_callback_gap(
+    /// Poll PING/CREATE_CALLBACK_SOCKET and lease maintenance while protecting
+    /// a callback held outside the dispatcher after backpressure. The gap timer
+    /// may advance only up to, never across, this retained callback's ID.
+    pub fn poll_maintenance_with_retained_callback(
         &mut self,
+        retained_message_id: i32,
     ) -> Result<SessionRuntimePoll, SessionRuntimeError> {
         let now = Instant::now();
         let unix_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis();
-        self.poll_maintenance_preserving_callback_gap_at(now, unix_ms)
+        self.poll_maintenance_with_retained_callback_at(now, unix_ms, retained_message_id)
     }
 
-    /// Deterministic-clock variant used while the FFI owns a callback that has
-    /// not yet been accepted by the dispatcher.
-    pub fn poll_maintenance_preserving_callback_gap_at(
+    /// Deterministic-clock variant of retained-callback maintenance.
+    pub fn poll_maintenance_with_retained_callback_at(
         &mut self,
         now: Instant,
         unix_timestamp_ms: u128,
+        retained_message_id: i32,
     ) -> Result<SessionRuntimePoll, SessionRuntimeError> {
-        self.poll_maintenance_at_with_gap_policy(now, unix_timestamp_ms, false)
+        self.poll_maintenance_at_with_gap_policy(
+            now,
+            unix_timestamp_ms,
+            Some(retained_message_id),
+        )
     }
 
     /// Deterministic-clock variant of poll_maintenance.
@@ -1003,14 +1007,14 @@ impl SessionRuntime {
         now: Instant,
         unix_timestamp_ms: u128,
     ) -> Result<SessionRuntimePoll, SessionRuntimeError> {
-        self.poll_maintenance_at_with_gap_policy(now, unix_timestamp_ms, true)
+        self.poll_maintenance_at_with_gap_policy(now, unix_timestamp_ms, None)
     }
 
     fn poll_maintenance_at_with_gap_policy(
         &mut self,
         now: Instant,
         unix_timestamp_ms: u128,
-        advance_gap_deadline: bool,
+        protected_callback_id: Option<i32>,
     ) -> Result<SessionRuntimePoll, SessionRuntimeError> {
         self.ensure_active()?;
         let mut result = SessionRuntimePoll {
@@ -1042,9 +1046,7 @@ impl SessionRuntime {
             }
         }
 
-        if advance_gap_deadline {
-            result.skipped_gap = self.advance_gap_deadline(now)?;
-        }
+        result.skipped_gap = self.advance_gap_deadline(now, protected_callback_id)?;
         if result.lease_renewal.is_none() {
             result.lease_renewal = self.schedule_renewal(now, unix_timestamp_ms)?;
         }
@@ -1473,6 +1475,7 @@ impl SessionRuntime {
     fn advance_gap_deadline(
         &mut self,
         now: Instant,
+        protected_callback_id: Option<i32>,
     ) -> Result<Option<CallbackGapResult>, SessionRuntimeError> {
         let pending = self.callback_transport().pending_len();
         let expected_message_id = self.callback_transport().expected_message_id();
@@ -1489,13 +1492,16 @@ impl SessionRuntime {
             return Ok(None);
         }
 
-        let skipped = self
+        let transport = &mut self
             .connected
             .as_mut()
             .expect("runtime owns connected session")
-            .callback_transport
-            .skip_expired_gap()
-            .map_err(SessionRuntimeError::Reorder)?;
+            .callback_transport;
+        let skipped = match protected_callback_id {
+            Some(message_id) => transport.skip_expired_gap_before(message_id),
+            None => transport.skip_expired_gap(),
+        }
+        .map_err(SessionRuntimeError::Reorder)?;
 
         // A gap skip advances the ordering cursor. Any remaining pending
         // callbacks are now waiting behind a different expected ID and receive
