@@ -2437,8 +2437,16 @@ mod tests {
             .add_class(descriptor(
                 "java.util.UUID",
                 &[
-                    ClassField { name: "mostSigBits".into(), type_code: b'J', signature: None },
-                    ClassField { name: "leastSigBits".into(), type_code: b'J', signature: None },
+                    ClassField {
+                        name: "mostSigBits".into(),
+                        type_code: b'J',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "leastSigBits".into(),
+                        type_code: b'J',
+                        signature: None,
+                    },
                 ],
             ))
             .unwrap();
@@ -2485,9 +2493,21 @@ mod tests {
             .add_class(descriptor(
                 "mage.view.AbilityPickerView",
                 &[
-                    ClassField { name: "choices".into(), type_code: b'L', signature: Some("Ljava/util/Map;".into()) },
-                    ClassField { name: "gameView".into(), type_code: b'L', signature: Some("Lmage/view/GameView;".into()) },
-                    ClassField { name: "message".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField {
+                        name: "choices".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/util/Map;".into()),
+                    },
+                    ClassField {
+                        name: "gameView".into(),
+                        type_code: b'L',
+                        signature: Some("Lmage/view/GameView;".into()),
+                    },
+                    ClassField {
+                        name: "message".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
                 ],
             ))
             .unwrap();
