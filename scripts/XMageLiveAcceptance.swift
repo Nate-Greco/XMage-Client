@@ -122,7 +122,12 @@ struct XMageLiveAcceptance {
                 )
             } catch {
                 eventPump.cancel()
-                _ = await eventPump.value
+                let pumpResult = await eventPump.value
+                if let failure = pumpResult.failure {
+                    throw AcceptanceFailure(
+                        message: "Callback polling failed during live table acceptance: \(failure). Table workflow also failed: \(error.localizedDescription)"
+                    )
+                }
                 throw error
             }
             eventPump.cancel()
