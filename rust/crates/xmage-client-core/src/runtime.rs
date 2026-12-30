@@ -409,6 +409,9 @@ enum RpcCommand {
         arguments: Vec<RpcArgument>,
         reply: mpsc::Sender<Result<RpcResponse, RpcError>>,
     },
+    ApplicationBarrier {
+        reply: mpsc::Sender<()>,
+    },
     RenewLease {
         lease: CallbackLease,
         timestamp_ms: u128,
@@ -462,6 +465,9 @@ fn execute_rpc_command(session: &mut MageServerRpcSession, command: RpcCommand) 
             reply,
         } => {
             let _ = reply.send(session.call_with_builder(builder, &method, &arguments));
+        }
+        RpcCommand::ApplicationBarrier { reply } => {
+            let _ = reply.send(());
         }
         RpcCommand::RenewLease {
             lease,
@@ -1202,6 +1208,16 @@ impl SessionRuntime {
             }
         }
 
+        // The worker gives control commands priority. Place a barrier in the
+        // application FIFO before cleanup so every previously accepted side
+        // effect completes before listener removal, lease disconnect, and close.
+        if let Err(message) = self.wait_application_barrier() {
+            issues.push(SessionRuntimeShutdownIssue {
+                operation: "drain queued application RPCs",
+                message,
+            });
+        }
+
         let listener_to_remove = self.connected.as_ref().and_then(|connected| {
             connected.callback_transport.listener_registered().then(|| {
                 (
@@ -1490,6 +1506,16 @@ impl SessionRuntime {
         }
     }
 
+    fn wait_application_barrier(&self) -> Result<(), String> {
+        let (reply, receiver) = mpsc::channel();
+        self.rpc_commands
+            .send(RpcCommand::ApplicationBarrier { reply })
+            .map_err(|_| "RPC worker stopped before accepting application barrier".to_owned())?;
+        receiver
+            .recv()
+            .map_err(|_| "RPC worker stopped before draining queued application RPCs".to_owned())
+    }
+
     fn wait_unit_command(
         &self,
         build: impl FnOnce(mpsc::Sender<Result<(), RpcError>>) -> RpcCommand,
@@ -1727,6 +1753,75 @@ mod tests {
             .build_response(Some("worker-session"), false, Some(ack), None)
             .unwrap();
         response.send(connection).unwrap();
+    }
+
+    #[test]
+    fn rpc_worker_application_barrier_waits_for_queued_calls() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let (first_seen_tx, first_seen_rx) = mpsc::channel();
+        let (release_first_tx, release_first_rx) = mpsc::channel();
+
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut connection = xmage_jboss_remoting::RemotingConnection::handshake(
+                stream,
+                Duration::from_secs(2),
+                xmage_java_ser::DecodeLimits::default(),
+            )
+            .unwrap();
+            assert_eq!(read_rpc_method_and_first_string(&mut connection), "first");
+            first_seen_tx.send(()).unwrap();
+            release_first_rx.recv().unwrap();
+            send_rpc_ack(&mut connection);
+            assert_eq!(read_rpc_method_and_first_string(&mut connection), "second");
+            send_rpc_ack(&mut connection);
+        });
+
+        let connection = xmage_jboss_remoting::RemotingConnection::connect(
+            address,
+            Duration::from_secs(2),
+            Duration::from_secs(2),
+            xmage_java_ser::DecodeLimits::default(),
+        )
+        .unwrap();
+        let session = MageServerRpcSession::new(connection, "barrier-session");
+        let (app_tx, app_rx) = mpsc::sync_channel(RPC_QUEUE_CAPACITY);
+        let (_control_tx, control_rx) = mpsc::sync_channel(RPC_CONTROL_QUEUE_CAPACITY);
+        let worker = thread::spawn(move || run_rpc_worker(session, control_rx, app_rx));
+
+        let (first_reply, first_result) = mpsc::channel();
+        app_tx.send(RpcCommand::Call {
+            method: "ping".to_owned(),
+            arguments: vec![
+                RpcArgument::String("first".to_owned()),
+                RpcArgument::String("session".to_owned()),
+            ],
+            reply: first_reply,
+        }).unwrap();
+        first_seen_rx.recv().unwrap();
+
+        let (second_reply, second_result) = mpsc::channel();
+        app_tx.send(RpcCommand::Call {
+            method: "ping".to_owned(),
+            arguments: vec![
+                RpcArgument::String("second".to_owned()),
+                RpcArgument::String("session".to_owned()),
+            ],
+            reply: second_reply,
+        }).unwrap();
+
+        let (barrier_reply, barrier_result) = mpsc::channel();
+        app_tx.send(RpcCommand::ApplicationBarrier { reply: barrier_reply }).unwrap();
+
+        release_first_tx.send(()).unwrap();
+        assert!(first_result.recv().unwrap().is_ok());
+        assert!(second_result.recv().unwrap().is_ok());
+        barrier_result.recv().unwrap();
+
+        drop(app_tx);
+        worker.join().unwrap();
+        server.join().unwrap();
     }
 
     #[test]
