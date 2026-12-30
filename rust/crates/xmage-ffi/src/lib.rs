@@ -520,6 +520,40 @@ pub unsafe extern "C" fn xmage_session_queue_table_list(
     )
 }
 
+/// Queue MageServer.roomCreateTable with a validated MatchOptions object.
+/// Poll the returned call ID with xmage_session_poll_rpc.
+///
+/// # Safety
+/// handle must be live and not concurrently destroyed. All non-null string
+/// pointers must be valid NUL-terminated UTF-8 strings. call_id_out must be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_create_table(
+    handle: *mut XmageSessionHandle,
+    player_session_id: *const c_char,
+    table_name: *const c_char,
+    game_type: *const c_char,
+    deck_type: *const c_char,
+    password: *const c_char,
+    call_id_out: *mut u64,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    queue_prompt_rpc_ffi(
+        call_id_out,
+        error_out,
+        "Rust networking core panicked while queuing roomCreateTable",
+        || unsafe {
+            enqueue_create_table_rpc(
+                handle,
+                player_session_id,
+                table_name,
+                game_type,
+                deck_type,
+                password,
+            )
+        },
+    )
+}
+
 /// Queue MageServer.roomWatchTable using the cached main-room UUID.
 /// Poll the returned call ID with xmage_session_poll_rpc.
 ///
@@ -1138,6 +1172,92 @@ unsafe fn enqueue_watch_table_rpc(
             ],
         )
         .map_err(|error| format!("could not queue XMage roomWatchTable: {error}"))?;
+    let call_id = allocate_pending_call_id(&mut state);
+    state.pending_rpc_calls.insert(call_id, call);
+    Ok(call_id)
+}
+
+unsafe fn enqueue_create_table_rpc(
+    handle: *mut XmageSessionHandle,
+    player_session_id: *const c_char,
+    table_name: *const c_char,
+    game_type_name: *const c_char,
+    deck_type_name: *const c_char,
+    password: *const c_char,
+) -> Result<u64, String> {
+    if handle.is_null() {
+        return Err("session handle must not be null".to_owned());
+    }
+    let player_session_id = required_string(player_session_id, "player_session_id")?;
+    let table_name = required_string(table_name, "table_name")?.trim().to_owned();
+    if table_name.is_empty() {
+        return Err("table name must not be empty".to_owned());
+    }
+    let game_type_name = required_string(game_type_name, "game_type")?;
+    let deck_type_name = required_string(deck_type_name, "deck_type")?;
+    let password = optional_string(password)?.filter(|value| !value.is_empty());
+
+    let handle = unsafe { &*handle };
+    let mut state = handle
+        .state
+        .lock()
+        .map_err(|_| "session handle is poisoned".to_owned())?;
+    if state.pending_rpc_calls.len() + state.pending_table_queries.len() >= MAX_PENDING_RPC_CALLS {
+        return Err(format!(
+            "too many outstanding session RPCs (limit {MAX_PENDING_RPC_CALLS})"
+        ));
+    }
+    let room_id = state
+        .main_room_id
+        .ok_or_else(|| "load the main-room table list before creating a table".to_owned())?;
+    if !state.lobby_options.player_type_names.iter().any(|name| name == "HUMAN") {
+        return Err("the server did not advertise the HUMAN player type".to_owned());
+    }
+    if !state.lobby_options.deck_types.iter().any(|name| name == &deck_type_name) {
+        return Err(format!("deck type '{deck_type_name}' was not advertised by this server"));
+    }
+    let game_type = state
+        .lobby_options
+        .game_type_options
+        .iter()
+        .find(|option| option.name == game_type_name)
+        .ok_or_else(|| format!("game type '{game_type_name}' was not advertised by this server"))?;
+
+    let seats = game_type.max_players.max(game_type.min_players).clamp(1, 16) as usize;
+    let options = MatchOptionsConfig {
+        name: table_name,
+        password,
+        game_type: game_type_name,
+        deck_type: deck_type_name,
+        player_types: vec!["HUMAN".to_owned(); seats],
+        skill_level: "CASUAL".to_owned(),
+        match_time_limit: "MIN__60".to_owned(),
+        match_buffer_time: "NONE".to_owned(),
+        mulligan_type: "GAME_DEFAULT".to_owned(),
+        rated: false,
+        spectators_allowed: true,
+        limited: false,
+        multi_player: game_type.max_players > 2,
+        wins_needed: 2,
+        use_attack_option: game_type.use_attack_option,
+        use_range: game_type.use_range,
+    };
+    let mut builder = InvocationBuilder::new();
+    let options_node = builder
+        .add_match_options(&options)
+        .map_err(|error| format!("could not serialize MatchOptions: {error}"))?;
+    let call = state
+        .runtime
+        .call_with_builder(
+            builder,
+            "roomCreateTable",
+            vec![
+                RpcArgument::String(player_session_id),
+                RpcArgument::Uuid(room_id),
+                RpcArgument::Existing(options_node),
+            ],
+        )
+        .map_err(|error| format!("could not queue roomCreateTable: {error}"))?;
     let call_id = allocate_pending_call_id(&mut state);
     state.pending_rpc_calls.insert(call_id, call);
     Ok(call_id)
