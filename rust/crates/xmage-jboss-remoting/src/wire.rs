@@ -2575,7 +2575,9 @@ mod tests {
     #[test]
     fn explicit_invocation_builder_accepts_enum_argument_signatures() {
         let mut builder = InvocationBuilder::new();
-        let enum_node = builder.add_enum("mage.constants.ManaType", "GREEN").unwrap();
+        let enum_node = builder
+            .add_enum("mage.constants.ManaType", "GREEN")
+            .unwrap();
         let method = builder
             .add_name_based_invocation(
                 "sendPlayerManaType",
