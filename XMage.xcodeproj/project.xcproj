@@ -22,18 +22,17 @@
   ],
   "targets": [
     {
-      "name": "XMage",
-      "id": "000000000000000100000000",
-      "product": "Products/XMage.app",
-      "product-type": "application",
+      "name": "XMageRustFFI",
+      "id": "000000000000000100000001",
+      "kind": "aggregate",
       "build-phases": [
-        "compile-sources",
         {
           "always-out-of-date": true,
           "kind": "script",
           "name": "Build Rust XMage Networking Static Library",
           "shell": "/bin/sh",
           "input-files": [
+            "$(SRCROOT)/scripts/build_xmage_ffi.sh",
             "$(SRCROOT)/rust/Cargo.toml",
             "$(SRCROOT)/rust/crates/xmage-ffi/Cargo.toml",
             "$(SRCROOT)/rust/crates/xmage-ffi/src/lib.rs",
@@ -45,29 +44,24 @@
           ],
           "script": [
             "set -eu",
-            "if [ \"${PLATFORM_NAME:-}\" != \"macosx\" ]; then",
-            "  echo \"Skipping the Rust XMage networking library for ${PLATFORM_NAME:-unknown}.\"",
-            "  exit 0",
-            "fi",
-            "CARGO_BIN=\"$(command -v cargo || true)\"",
-            "RUSTUP_BIN=\"$(command -v rustup || true)\"",
-            "if [ -z \"$CARGO_BIN\" ] && [ -x \"$HOME/.cargo/bin/cargo\" ]; then CARGO_BIN=\"$HOME/.cargo/bin/cargo\"; fi",
-            "if [ -z \"$RUSTUP_BIN\" ] && [ -x \"$HOME/.cargo/bin/rustup\" ]; then RUSTUP_BIN=\"$HOME/.cargo/bin/rustup\"; fi",
-            "if [ -z \"$CARGO_BIN\" ] || [ -z \"$RUSTUP_BIN\" ]; then",
-            "  echo \"error: Rustup and Cargo are required to build xmage-ffi.\"",
-            "  exit 1",
-            "fi",
-            "\"$RUSTUP_BIN\" target add aarch64-apple-darwin x86_64-apple-darwin --toolchain stable",
-            "\"$CARGO_BIN\" build --manifest-path \"${SRCROOT}/rust/Cargo.toml\" -p xmage-ffi --release --target aarch64-apple-darwin",
-            "\"$CARGO_BIN\" build --manifest-path \"${SRCROOT}/rust/Cargo.toml\" -p xmage-ffi --release --target x86_64-apple-darwin",
-            "mkdir -p \"${BUILT_PRODUCTS_DIR}\"",
-            "lipo -create \\",
-            "  \"${SRCROOT}/rust/target/aarch64-apple-darwin/release/libxmage_ffi.a\" \\",
-            "  \"${SRCROOT}/rust/target/x86_64-apple-darwin/release/libxmage_ffi.a\" \\",
-            "  -output \"${BUILT_PRODUCTS_DIR}/libxmage_ffi.a\"",
-            "echo \"Built universal libxmage_ffi.a for arm64 and x86_64.\""
+            "exec /bin/sh \"${SRCROOT}/scripts/build_xmage_ffi.sh\""
           ]
-        },
+        }
+      ],
+      "build-settings": {
+        "SDKROOT": "macosx",
+        "SUPPORTED_PLATFORMS": "macosx",
+        "ENABLE_USER_SCRIPT_SANDBOXING": "NO"
+      }
+    },
+    {
+      "name": "XMage",
+      "id": "000000000000000100000000",
+      "dependencies": ["XMageRustFFI"],
+      "product": "Products/XMage.app",
+      "product-type": "application",
+      "build-phases": [
+        "compile-sources",
         "frameworks",
 
 
@@ -129,8 +123,7 @@
         "SDKROOT": "auto",
         "HEADER_SEARCH_PATHS[sdk=macosx*]": "$(inherited) $(SRCROOT)/rust/crates/xmage-ffi/include",
         "SWIFT_INCLUDE_PATHS[sdk=macosx*]": "$(inherited) $(SRCROOT)/rust/crates/xmage-ffi/include",
-        "LIBRARY_SEARCH_PATHS[sdk=macosx*]": "$(inherited) $(BUILT_PRODUCTS_DIR)",
-        "OTHER_LDFLAGS[sdk=macosx*]": "$(inherited) -lxmage_ffi",
+        "OTHER_LDFLAGS[sdk=macosx*]": "$(inherited) $(BUILT_PRODUCTS_DIR)/libxmage_ffi.a",
         "STRING_CATALOG_GENERATE_SYMBOLS": "YES",
         "SUPPORTED_PLATFORMS": "iphoneos iphonesimulator macosx xros xrsimulator",
         "SWIFT_APPROACHABLE_CONCURRENCY": "YES",
