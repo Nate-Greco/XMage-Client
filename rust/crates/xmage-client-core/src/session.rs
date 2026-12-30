@@ -996,14 +996,16 @@ impl MageServerRpcSession {
     }
 
     /// Start a stock-order XMage user session on an established primary RPC
-    /// connection. Callback registration and callback-socket creation happen
-    /// before connectUser, matching the Java SessionImpl startup lifecycle.
+    /// connection. Callback listener registration happens before connectUser,
+    /// matching the Java SessionImpl startup lifecycle. The server creates an
+    /// action-4 callback socket lazily when it has a callback to deliver; login
+    /// must not wait for that first callback.
     ///
     /// callback_session_id must equal UserLoginRequest.player_session_id:
     /// SessionImpl passes the JBoss callback Client session ID to all three
-    /// MageServer login calls. The method waits for CREATE_CALLBACK_SOCKET,
-    /// then performs the login sequence. If login fails, it removes the
-    /// registered listener and closes the caller-owned Bisocket sockets.
+    /// MageServer login calls. The caller's normal poll loop handles
+    /// CREATE_CALLBACK_SOCKET after startup. If login fails, this method
+    /// removes the registered listener and closes the caller-owned Bisocket sockets.
     pub fn login_user_with_callback_transport(
         &mut self,
         config: CallbackTransportConfig,
@@ -1016,25 +1018,12 @@ impl MageServerRpcSession {
             });
         }
 
-        let (mut callback_transport, callback_registration) = self
+        let (callback_transport, callback_registration) = self
             .establish_callback_transport(config)
             .map_err(|error| UserSessionStartError {
                 failure: UserSessionStartFailure::CallbackRegistration(Box::new(error)),
                 cleanup_error: None,
             })?;
-
-        while !callback_transport.has_callback_socket() {
-            if let Err(error) = callback_transport.receive_control_command() {
-                let cleanup_error = self
-                    .close_callback_transport(callback_transport)
-                    .err()
-                    .map(Box::new);
-                return Err(UserSessionStartError {
-                    failure: UserSessionStartFailure::CallbackSocket(Box::new(error)),
-                    cleanup_error,
-                });
-            }
-        }
 
         // SessionImpl uses the callback client's JBoss session ID for all
         // subsequent MageServer calls. Save the previous ID so failed login
@@ -3157,6 +3146,24 @@ mod tests {
         );
         assert_eq!(connected.login.server_state.version.release, 64);
         assert_eq!(connected.login.user_data_accepted, Some(true));
+        // The control connection is ready, but XMage asks for an action-4
+        // socket only when it has a callback to deliver. It must not block
+        // callback-first login waiting for this lazy command.
+        assert!(!connected.callback_transport.has_callback_socket());
+        assert_eq!(
+            connected
+                .callback_transport
+                .receive_control_command()
+                .unwrap(),
+            crate::jboss_remoting::BisocketCommand::Ping
+        );
+        assert_eq!(
+            connected
+                .callback_transport
+                .receive_control_command()
+                .unwrap(),
+            crate::jboss_remoting::BisocketCommand::CreateCallbackSocket
+        );
         assert!(connected.callback_transport.has_callback_socket());
 
         let removed = session
