@@ -63,6 +63,18 @@ XmageSessionHandle *xmage_session_start(
     char **error_out
 );
 
+/*
+ * Classified startup variant: error_code_out receives 0 on success,
+ * 1 for transient initial TCP/ObjectStream transport failures, and 2 for
+ * configuration, authentication, protocol, or other non-retryable failures.
+ * Only error code 1 is safe for bounded automatic retry.
+ */
+XmageSessionHandle *xmage_session_start_with_error_code(
+    const XmageSessionOptions *options,
+    char **error_out,
+    int32_t *error_code_out
+);
+
 /* 1 = event returned, 0 = no event ready, -1 = error. */
 int32_t xmage_session_next_event(
     XmageSessionHandle *handle,

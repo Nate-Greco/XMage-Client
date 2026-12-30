@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char};
+use std::io::ErrorKind;
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
@@ -14,7 +15,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
-use xmage_client_core::jboss_remoting::RemotingConnection;
+use xmage_client_core::jboss_remoting::{ConnectionError, RemotingConnection};
 use xmage_client_core::{
     AbilityPickerView, CallbackLease, CallbackPollError, CallbackTransportConfig,
     CallbackTransportError, CardViewProjection, ChatMessageView, ClientEvent, ClientEventKind,
@@ -25,7 +26,10 @@ use xmage_client_core::{
     TypedCallbackPayload, UserLoginRequest, UserRequestMessageView,
 };
 
-const API_VERSION: u32 = 1;
+const API_VERSION: u32 = 2;
+const START_ERROR_NONE: i32 = 0;
+const START_ERROR_RETRYABLE_TRANSPORT: i32 = 1;
+const START_ERROR_NON_RETRYABLE: i32 = 2;
 const MAX_PENDING_RPC_CALLS: usize = 64;
 
 /// C ABI input structure for one session. Required string pointers must refer
@@ -106,8 +110,36 @@ pub unsafe extern "C" fn xmage_session_start(
     options: *const XmageSessionOptions,
     error_out: *mut *mut c_char,
 ) -> *mut XmageSessionHandle {
+    unsafe { start_session_handle(options, error_out, ptr::null_mut()) }
+}
+
+/// Start a session and return a stable failure category for safe app retries.
+/// error_code_out is set to 0 on success, 1 for a transient initial transport
+/// failure, or 2 for every other failure. Only category 1 should be retried.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_start_with_error_code(
+    options: *const XmageSessionOptions,
+    error_out: *mut *mut c_char,
+    error_code_out: *mut i32,
+) -> *mut XmageSessionHandle {
+    if error_code_out.is_null() {
+        clear_error(error_out);
+        set_error(error_out, "error_code_out must not be null");
+        return ptr::null_mut();
+    }
+    unsafe { start_session_handle(options, error_out, error_code_out) }
+}
+
+unsafe fn start_session_handle(
+    options: *const XmageSessionOptions,
+    error_out: *mut *mut c_char,
+    error_code_out: *mut i32,
+) -> *mut XmageSessionHandle {
     clear_error(error_out);
-    let result = catch_unwind(AssertUnwindSafe(|| unsafe { start_session(options) }));
+    set_start_error_code(error_code_out, START_ERROR_NONE);
+    let result = catch_unwind(AssertUnwindSafe(|| unsafe {
+        start_session(options, error_code_out)
+    }));
     match result {
         Ok(Ok(runtime)) => Box::into_raw(Box::new(XmageSessionHandle {
             state: Mutex::new(SessionState {
@@ -122,6 +154,7 @@ pub unsafe extern "C" fn xmage_session_start(
             ptr::null_mut()
         }
         Err(_) => {
+            set_start_error_code(error_code_out, START_ERROR_NON_RETRYABLE);
             set_error(
                 error_out,
                 "Rust networking core panicked while starting the session",
@@ -577,7 +610,11 @@ pub unsafe extern "C" fn xmage_string_free(value: *mut c_char) {
     unsafe { free_c_string(value) };
 }
 
-unsafe fn start_session(options: *const XmageSessionOptions) -> Result<SessionRuntime, String> {
+unsafe fn start_session(
+    options: *const XmageSessionOptions,
+    error_code_out: *mut i32,
+) -> Result<SessionRuntime, String> {
+    set_start_error_code(error_code_out, START_ERROR_NON_RETRYABLE);
     if options.is_null() {
         return Err("session options must not be null".to_owned());
     }
@@ -622,7 +659,12 @@ unsafe fn start_session(options: *const XmageSessionOptions) -> Result<SessionRu
         primary_config.io_timeout,
         primary_config.decode_limits,
     )
-    .map_err(|error| format!("primary connection failed: {error}"))?;
+    .map_err(|error| {
+        if is_retryable_primary_connect_error(&error) {
+            set_start_error_code(error_code_out, START_ERROR_RETRYABLE_TRANSPORT);
+        }
+        format!("primary connection failed: {error}")
+    })?;
     let mut session = MageServerRpcSession::new(connection, transport_session_id);
 
     let (_locator_response, locator) = session
@@ -1493,6 +1535,37 @@ fn optional_string(pointer: *const c_char) -> Result<Option<String>, String> {
         .map_err(|_| "optional session string must be UTF-8".to_owned())
 }
 
+fn set_start_error_code(error_code_out: *mut i32, code: i32) {
+    if !error_code_out.is_null() {
+        unsafe {
+            *error_code_out = code;
+        }
+    }
+}
+
+fn is_retryable_primary_connect_error(error: &ConnectionError) -> bool {
+    match error {
+        ConnectionError::Closed => true,
+        ConnectionError::Io(error) => matches!(
+            error.kind(),
+            ErrorKind::ConnectionRefused
+                | ErrorKind::ConnectionReset
+                | ErrorKind::ConnectionAborted
+                | ErrorKind::NotConnected
+                | ErrorKind::AddrNotAvailable
+                | ErrorKind::TimedOut
+                | ErrorKind::WouldBlock
+                | ErrorKind::Interrupted
+                | ErrorKind::UnexpectedEof
+                | ErrorKind::BrokenPipe
+        ),
+        ConnectionError::Frame(_)
+        | ConnectionError::Serialization(_)
+        | ConnectionError::InvalidStreamHeader
+        | ConnectionError::MessageTooLarge { .. } => false,
+    }
+}
+
 fn clear_error(error_out: *mut *mut c_char) {
     if !error_out.is_null() {
         unsafe {
@@ -1524,7 +1597,21 @@ mod tests {
 
     #[test]
     fn c_abi_version_is_explicit() {
-        assert_eq!(xmage_ffi_api_version(), 1);
+        assert_eq!(xmage_ffi_api_version(), 2);
+    }
+
+    #[test]
+    fn retries_only_transient_initial_transport_failures() {
+        assert!(is_retryable_primary_connect_error(&ConnectionError::Closed));
+        assert!(is_retryable_primary_connect_error(&ConnectionError::Io(
+            std::io::Error::from(ErrorKind::ConnectionRefused)
+        )));
+        assert!(is_retryable_primary_connect_error(&ConnectionError::Io(
+            std::io::Error::from(ErrorKind::TimedOut)
+        )));
+        assert!(!is_retryable_primary_connect_error(
+            &ConnectionError::InvalidStreamHeader
+        ));
     }
 
     #[test]
