@@ -1154,6 +1154,33 @@ fn lobby_options_json(state: &ServerLobbyOptions) -> String {
     .to_string()
 }
 
+fn is_rpc_worker_stopped(error: &SessionRuntimeError) -> bool {
+    matches!(error, SessionRuntimeError::RpcWorkerStopped)
+}
+
+fn queue_rpc_result(
+    state: &mut SessionState,
+    result: Result<RpcCallHandle, SessionRuntimeError>,
+    context: &str,
+) -> Result<RpcCallHandle, String> {
+    match result {
+        Ok(call) => Ok(call),
+        Err(error) => {
+            if is_rpc_worker_stopped(&error) {
+                state.runtime.mark_failed();
+            }
+            Err(format!("{context}: {error}"))
+        }
+    }
+}
+
+fn poll_rpc_worker_failure(state: &mut SessionState, error: SessionRuntimeError) -> String {
+    if is_rpc_worker_stopped(&error) {
+        state.runtime.mark_failed();
+    }
+    error.to_string()
+}
+
 fn allocate_pending_call_id(state: &mut SessionState) -> u64 {
     let mut call_id = state.next_rpc_call_id.max(1);
     while state.pending_rpc_calls.contains_key(&call_id)
@@ -1182,7 +1209,8 @@ unsafe fn enqueue_prompt_rpc(
             "too many outstanding session RPCs (limit {MAX_PENDING_RPC_CALLS})"
         ));
     }
-    let call = enqueue(&state.runtime).map_err(|error| error.to_string())?;
+    let result = enqueue(&state.runtime);
+    let call = queue_rpc_result(&mut state, result, "could not queue session RPC")?;
     let call_id = allocate_pending_call_id(&mut state);
     state.pending_rpc_calls.insert(call_id, call);
     Ok(call_id)
@@ -1215,7 +1243,11 @@ unsafe fn enqueue_table_list_rpc(
     } else {
         ("serverGetMainRoomId", state.runtime.call("serverGetMainRoomId", vec![]))
     };
-    let call = operation.map_err(|error| format!("could not queue {stage}: {error}"))?;
+    let call = queue_rpc_result(
+        &mut state,
+        operation,
+        &format!("could not queue {stage}"),
+    )?;
     let pending_stage = if stage == "serverGetMainRoomId" {
         PendingTableQueryStage::MainRoomId(call)
     } else {
@@ -1261,7 +1293,8 @@ unsafe fn poll_created_table_rpc(
         }
         Err(error) => {
             state.pending_rpc_calls.remove(&call_id);
-            Err(format!("roomCreateTable RPC polling failed: {error}"))
+            let message = poll_rpc_worker_failure(&mut state, error);
+            Err(format!("roomCreateTable RPC polling failed: {message}"))
         }
         Ok(Some(Ok(response))) => {
             state.pending_rpc_calls.remove(&call_id);
@@ -1327,7 +1360,7 @@ unsafe fn poll_prompt_rpc(
         }
         Err(error) => {
             state.pending_rpc_calls.remove(&call_id);
-            Err(error.to_string())
+            Err(poll_rpc_worker_failure(&mut state, error))
         }
     }
 }
@@ -1355,17 +1388,19 @@ unsafe fn enqueue_watch_table_rpc(
     let room_id = state
         .main_room_id
         .ok_or_else(|| "load the main-room table list before watching a table".to_owned())?;
-    let call = state
-        .runtime
-        .call(
-            "roomWatchTable",
-            vec![
-                RpcArgument::String(player_session_id),
-                RpcArgument::Uuid(room_id),
-                RpcArgument::Uuid(table_id),
-            ],
-        )
-        .map_err(|error| format!("could not queue XMage roomWatchTable: {error}"))?;
+    let result = state.runtime.call(
+        "roomWatchTable",
+        vec![
+            RpcArgument::String(player_session_id),
+            RpcArgument::Uuid(room_id),
+            RpcArgument::Uuid(table_id),
+        ],
+    );
+    let call = queue_rpc_result(
+        &mut state,
+        result,
+        "could not queue XMage roomWatchTable",
+    )?;
     let call_id = allocate_pending_call_id(&mut state);
     state.pending_rpc_calls.insert(call_id, call);
     Ok(call_id)
@@ -1395,17 +1430,19 @@ unsafe fn enqueue_leave_table_rpc(
     let room_id = state
         .main_room_id
         .ok_or_else(|| "load the main-room table list before leaving a table".to_owned())?;
-    let call = state
-        .runtime
-        .call(
-            "roomLeaveTableOrTournament",
-            vec![
-                RpcArgument::String(player_session_id),
-                RpcArgument::Uuid(room_id),
-                RpcArgument::Uuid(table_id),
-            ],
-        )
-        .map_err(|error| format!("could not queue XMage roomLeaveTableOrTournament: {error}"))?;
+    let result = state.runtime.call(
+        "roomLeaveTableOrTournament",
+        vec![
+            RpcArgument::String(player_session_id),
+            RpcArgument::Uuid(room_id),
+            RpcArgument::Uuid(table_id),
+        ],
+    );
+    let call = queue_rpc_result(
+        &mut state,
+        result,
+        "could not queue XMage roomLeaveTableOrTournament",
+    )?;
     let call_id = allocate_pending_call_id(&mut state);
     state.pending_rpc_calls.insert(call_id, call);
     Ok(call_id)
@@ -1435,17 +1472,15 @@ unsafe fn enqueue_remove_table_rpc(
     let room_id = state
         .main_room_id
         .ok_or_else(|| "load the main-room table list before removing a table".to_owned())?;
-    let call = state
-        .runtime
-        .call(
-            "tableRemove",
-            vec![
-                RpcArgument::String(player_session_id),
-                RpcArgument::Uuid(room_id),
-                RpcArgument::Uuid(table_id),
-            ],
-        )
-        .map_err(|error| format!("could not queue XMage tableRemove: {error}"))?;
+    let result = state.runtime.call(
+        "tableRemove",
+        vec![
+            RpcArgument::String(player_session_id),
+            RpcArgument::Uuid(room_id),
+            RpcArgument::Uuid(table_id),
+        ],
+    );
+    let call = queue_rpc_result(&mut state, result, "could not queue XMage tableRemove")?;
     let call_id = allocate_pending_call_id(&mut state);
     state.pending_rpc_calls.insert(call_id, call);
     Ok(call_id)
@@ -1588,26 +1623,24 @@ unsafe fn enqueue_join_table_rpc(
     let deck_node = builder
         .add_deck_card_lists(&deck_name, &author, &cards, &sideboard)
         .map_err(|error| format!("could not serialize DeckCardLists: {error}"))?;
-    let call = state
-        .runtime
-        .call_with_builder(
-            builder,
-            "roomJoinTable",
-            vec![
-                RpcArgument::String(player_session_id),
-                RpcArgument::Uuid(room_id),
-                RpcArgument::Uuid(table_id),
-                RpcArgument::String(player_name),
-                RpcArgument::Enum {
-                    class_name: "mage.players.PlayerType".to_owned(),
-                    constant: "HUMAN".to_owned(),
-                },
-                RpcArgument::Integer(1),
-                RpcArgument::Existing(deck_node),
-                RpcArgument::String(password),
-            ],
-        )
-        .map_err(|error| format!("could not queue roomJoinTable: {error}"))?;
+    let result = state.runtime.call_with_builder(
+        builder,
+        "roomJoinTable",
+        vec![
+            RpcArgument::String(player_session_id),
+            RpcArgument::Uuid(room_id),
+            RpcArgument::Uuid(table_id),
+            RpcArgument::String(player_name),
+            RpcArgument::Enum {
+                class_name: "mage.players.PlayerType".to_owned(),
+                constant: "HUMAN".to_owned(),
+            },
+            RpcArgument::Integer(1),
+            RpcArgument::Existing(deck_node),
+            RpcArgument::String(password),
+        ],
+    );
+    let call = queue_rpc_result(&mut state, result, "could not queue roomJoinTable")?;
     let call_id = allocate_pending_call_id(&mut state);
     state.pending_rpc_calls.insert(call_id, call);
     Ok(call_id)
@@ -1681,18 +1714,16 @@ unsafe fn enqueue_create_table_rpc(
     let options_node = builder
         .add_match_options(&options)
         .map_err(|error| format!("could not serialize MatchOptions: {error}"))?;
-    let call = state
-        .runtime
-        .call_with_builder(
-            builder,
-            "roomCreateTable",
-            vec![
-                RpcArgument::String(player_session_id),
-                RpcArgument::Uuid(room_id),
-                RpcArgument::Existing(options_node),
-            ],
-        )
-        .map_err(|error| format!("could not queue roomCreateTable: {error}"))?;
+    let result = state.runtime.call_with_builder(
+        builder,
+        "roomCreateTable",
+        vec![
+            RpcArgument::String(player_session_id),
+            RpcArgument::Uuid(room_id),
+            RpcArgument::Existing(options_node),
+        ],
+    );
+    let call = queue_rpc_result(&mut state, result, "could not queue roomCreateTable")?;
     let call_id = allocate_pending_call_id(&mut state);
     state.pending_rpc_calls.insert(call_id, call);
     Ok(call_id)
@@ -1774,7 +1805,7 @@ unsafe fn poll_table_list_rpc(
         Ok(None) => Ok(None),
         Err(error) => {
             state.pending_table_queries.remove(&call_id);
-            Err(error.to_string())
+            Err(poll_rpc_worker_failure(&mut state, error))
         }
         Ok(Some(Err(error))) => {
             state.pending_table_queries.remove(&call_id);
@@ -1809,7 +1840,8 @@ unsafe fn poll_table_list_rpc(
                     Ok(call) => call,
                     Err(error) => {
                         state.pending_table_queries.remove(&call_id);
-                        return Err(format!("could not queue XMage roomGetAllTables: {error}"));
+                        let message = poll_rpc_worker_failure(&mut state, error);
+                        return Err(format!("could not queue XMage roomGetAllTables: {message}"));
                     }
                 };
                 state.main_room_id = Some(room_id);
@@ -2628,6 +2660,12 @@ unsafe fn free_c_string(value: *mut c_char) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rpc_worker_stopped_is_terminal_but_queue_pressure_is_not() {
+        assert!(is_rpc_worker_stopped(&SessionRuntimeError::RpcWorkerStopped));
+        assert!(!is_rpc_worker_stopped(&SessionRuntimeError::RpcQueueFull));
+    }
 
     #[test]
     fn callback_wildcard_bind_host_matches_the_primary_address_family() {
