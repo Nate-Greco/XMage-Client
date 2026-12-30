@@ -1159,6 +1159,7 @@ impl InvocationBuilder {
                 RpcArgument::Integer(_) => "java.lang.Integer",
                 RpcArgument::Long(_) => "java.lang.Long",
                 RpcArgument::Uuid(_) => "java.util.UUID",
+                RpcArgument::Enum { class_name, .. } => class_name.as_str(),
                 RpcArgument::Existing(_) => "java.lang.Object",
             };
             parameter_nodes.push(self.add_rpc_argument(signature, argument, index)?);
@@ -2569,6 +2570,34 @@ mod tests {
             class_data.last().unwrap().custom_data,
             [CustomData::Block(vec![0, 0, 0, 16, 0, 0, 0, 0])]
         );
+    }
+
+    #[test]
+    fn explicit_invocation_builder_accepts_enum_argument_signatures() {
+        let mut builder = InvocationBuilder::new();
+        let enum_node = builder.add_enum("mage.constants.ManaType", "GREEN").unwrap();
+        let method = builder
+            .add_name_based_invocation(
+                "sendPlayerManaType",
+                &[
+                    RpcArgument::Uuid(0x1234),
+                    RpcArgument::Uuid(0x5678),
+                    RpcArgument::String("player-session".into()),
+                    RpcArgument::Enum {
+                        class_name: "mage.constants.ManaType".into(),
+                        constant: "GREEN".into(),
+                    },
+                ],
+            )
+            .unwrap();
+        assert!(matches!(
+            builder.graph.node(enum_node),
+            Some(ValueNode::Enum { .. })
+        ));
+        assert!(matches!(
+            builder.graph.node(method),
+            Some(ValueNode::Object { .. })
+        ));
     }
 
     #[test]
