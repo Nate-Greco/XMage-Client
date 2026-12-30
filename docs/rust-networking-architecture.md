@@ -13,7 +13,7 @@ CI-tested. The caller drives SessionRuntime::poll from its event loop; a
 server-requested action-4 connection still uses a bounded synchronous connect
 and ObjectStream handshake. This is not yet a release-ready playable client:
 complete nested game/prompt/lobby DTO coverage, remaining prompt-response RPCs,
-and integration of session status/navigation into the deck-builder remain outstanding. The dedicated SwiftUI Network window, session controller and macOS lifecycle cleanup are implemented. The xmage-ffi C ABI, universal macOS static library and Swift session owner wrapper are implemented; their arm64/x86_64 build and Swift link/run smoke test pass in CI. Live beta transport/session acceptance passed on December 30, 2026, including real callback delivery and lease renewal; lobby/table/gameplay acceptance and forced-failure recovery remain outstanding. Track release acceptance in
+and integration of the live lobby/game state into the deck-builder remain outstanding. The dedicated SwiftUI Network window, shared session controller, low-churn connection-status model, and macOS lifecycle cleanup are implemented. The Swift UI retains at most 250 diagnostic events and caps their estimated payload history at 8 MiB; the latest event is kept separately for immediate inspection. The xmage-ffi C ABI, universal macOS static library and Swift session owner wrapper are implemented; their arm64/x86_64 build and Swift link/run smoke test pass in CI. Live beta transport/session acceptance passed on December 30, 2026, including real callback delivery and lease renewal; lobby/table/gameplay acceptance and forced-failure recovery remain outstanding. Track release acceptance in
 docs/rust-network-core-release-checklist.md.
 
 ## Runtime shape
