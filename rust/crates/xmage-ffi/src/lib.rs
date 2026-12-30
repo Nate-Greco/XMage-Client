@@ -1924,6 +1924,31 @@ fn attempt_callback_recovery(runtime: &mut SessionRuntime) -> Result<bool, Strin
     }
 }
 
+fn terminal_runtime_poll_error(
+    poll: &xmage_client_core::SessionRuntimePoll,
+) -> Option<String> {
+    use xmage_client_core::{LeaseRenewalEvent, SessionRuntimeLifecycle};
+
+    match poll.lifecycle {
+        SessionRuntimeLifecycle::ReconnectRequired => match &poll.lease_renewal {
+            Some(LeaseRenewalEvent::ReconnectRequired { error }) => {
+                Some(format!("session requires reconnection after lease renewal: {error}"))
+            }
+            _ => Some("session runtime requires reconnection".to_owned()),
+        },
+        SessionRuntimeLifecycle::Failed => match &poll.lease_renewal {
+            Some(LeaseRenewalEvent::TerminalFailure { error }) => {
+                Some(format!("session lease renewal failed: {error}"))
+            }
+            Some(LeaseRenewalEvent::RetriesExhausted { attempts, error }) => Some(format!(
+                "session lease renewal exhausted {attempts} retries: {error}"
+            )),
+            _ => Some("session runtime entered the Failed state".to_owned()),
+        },
+        _ => None,
+    }
+}
+
 unsafe fn next_event(handle: *mut XmageSessionHandle) -> Result<Option<XmageOwnedEvent>, String> {
     if handle.is_null() {
         return Err("session handle must not be null".to_owned());
@@ -1980,7 +2005,11 @@ unsafe fn next_event(handle: *mut XmageSessionHandle) -> Result<Option<XmageOwne
             .runtime
             .poll_maintenance_with_retained_callback(retained_message_id)
         {
-            Ok(_) => {}
+            Ok(poll) => {
+                if let Some(error) = terminal_runtime_poll_error(&poll) {
+                    return Err(error);
+                }
+            }
             Err(_)
                 if state.runtime.lifecycle() == SessionRuntimeLifecycle::CallbackNeedsRecovery =>
             {
@@ -1993,7 +2022,11 @@ unsafe fn next_event(handle: *mut XmageSessionHandle) -> Result<Option<XmageOwne
         }
     } else {
         match state.runtime.poll() {
-            Ok(_) => {}
+            Ok(poll) => {
+                if let Some(error) = terminal_runtime_poll_error(&poll) {
+                    return Err(error);
+                }
+            }
             Err(SessionRuntimeError::CallbackTransport(CallbackTransportError::CallbackPoll(
                 CallbackPollError::Dispatch(error),
             ))) if error.kind.is_recoverable_backpressure() => {
@@ -2752,6 +2785,66 @@ mod tests {
         assert_eq!(connection.peer_addr(), Some(fallback_address));
         connection.shutdown();
         server.join().unwrap();
+    }
+
+    #[test]
+    fn terminal_lease_renewal_failure_is_preserved_for_the_application() {
+        let poll = xmage_client_core::SessionRuntimePoll {
+            lifecycle: SessionRuntimeLifecycle::Failed,
+            lease_renewal: Some(xmage_client_core::LeaseRenewalEvent::TerminalFailure {
+                error: "server rejected lease holder".into(),
+            }),
+            ..Default::default()
+        };
+        assert_eq!(
+            terminal_runtime_poll_error(&poll).as_deref(),
+            Some("session lease renewal failed: server rejected lease holder")
+        );
+    }
+
+    #[test]
+    fn exhausted_lease_retries_report_the_attempt_count() {
+        let poll = xmage_client_core::SessionRuntimePoll {
+            lifecycle: SessionRuntimeLifecycle::Failed,
+            lease_renewal: Some(xmage_client_core::LeaseRenewalEvent::RetriesExhausted {
+                attempts: 3,
+                error: "connection reset".into(),
+            }),
+            ..Default::default()
+        };
+        assert_eq!(
+            terminal_runtime_poll_error(&poll).as_deref(),
+            Some("session lease renewal exhausted 3 retries: connection reset")
+        );
+    }
+
+    #[test]
+    fn transient_lease_retry_does_not_fail_the_event_pump() {
+        let poll = xmage_client_core::SessionRuntimePoll {
+            lifecycle: SessionRuntimeLifecycle::Active,
+            lease_renewal: Some(xmage_client_core::LeaseRenewalEvent::RetryScheduled {
+                attempt: 1,
+                retry_at: Instant::now(),
+                error: "temporary timeout".into(),
+            }),
+            ..Default::default()
+        };
+        assert_eq!(terminal_runtime_poll_error(&poll), None);
+    }
+
+    #[test]
+    fn reconnect_required_lease_failure_is_not_reported_as_terminal_failure() {
+        let poll = xmage_client_core::SessionRuntimePoll {
+            lifecycle: SessionRuntimeLifecycle::ReconnectRequired,
+            lease_renewal: Some(xmage_client_core::LeaseRenewalEvent::ReconnectRequired {
+                error: "primary connection became ambiguous".into(),
+            }),
+            ..Default::default()
+        };
+        assert_eq!(
+            terminal_runtime_poll_error(&poll).as_deref(),
+            Some("session requires reconnection after lease renewal: primary connection became ambiguous")
+        );
     }
 
     #[test]
