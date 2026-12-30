@@ -1815,8 +1815,10 @@ mod tests {
         app_tx.send(RpcCommand::ApplicationBarrier { reply: barrier_reply }).unwrap();
 
         release_first_tx.send(()).unwrap();
-        assert!(first_result.recv().unwrap().is_ok());
-        assert!(second_result.recv().unwrap().is_ok());
+        let first_response = first_result.recv().unwrap();
+        assert!(first_response.is_ok(), "first queued app RPC failed: {first_response:?}");
+        let second_response = second_result.recv().unwrap();
+        assert!(second_response.is_ok(), "second queued app RPC failed: {second_response:?}");
         barrier_result.recv().unwrap();
 
         drop(app_tx);
