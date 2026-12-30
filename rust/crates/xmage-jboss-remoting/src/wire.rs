@@ -2614,7 +2614,10 @@ mod tests {
         let Some(ValueNode::Enum { class, constant }) = decoded.graph.node(enum_node) else {
             panic!("ManaType must be encoded as a Java enum");
         };
-        assert_eq!(decoded.graph.class(*class).unwrap().name, "mage.constants.ManaType");
+        assert_eq!(
+            decoded.graph.class(*class).unwrap().name,
+            "mage.constants.ManaType"
+        );
         assert_eq!(constant.try_to_string().as_deref(), Some("GREEN"));
     }
 
