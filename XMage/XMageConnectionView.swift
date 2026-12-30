@@ -768,14 +768,21 @@ struct XMageLobbyTablesView: View {
                     password: tablePasswordDraft
                 )
                 createStatusMessage = "Table created and joined. Waiting for lobby/game callbacks."
-            } catch {
-                let joinError = error.localizedDescription
+            } catch let joinFailure as XMageNativeSessionError {
+                guard case .rpcRejected = joinFailure else {
+                    createStatusMessage = "Table created, but the owner join could not be confirmed: \(joinFailure.localizedDescription ?? "unknown error"). The table was left intact because the server may have accepted the join."
+                    await refresh()
+                    return
+                }
+                let joinError = joinFailure.localizedDescription ?? "the server rejected the owner join"
                 do {
                     try await controller.removeTable(tableID: tableID)
-                    createStatusMessage = "Owner join failed; the newly created table was removed: \(joinError)"
+                    createStatusMessage = "Owner join was rejected; the newly created table was removed: \(joinError)"
                 } catch {
-                    createStatusMessage = "Table created, but owner join failed (\(joinError)) and cleanup failed (\(error.localizedDescription))."
+                    createStatusMessage = "Table created, but owner join was rejected (\(joinError)) and cleanup failed (\(error.localizedDescription))."
                 }
+            } catch {
+                createStatusMessage = "Table created, but the owner join could not be confirmed: \(error.localizedDescription). The table was left intact because the server may have accepted the join."
             }
             await refresh()
         } catch {
