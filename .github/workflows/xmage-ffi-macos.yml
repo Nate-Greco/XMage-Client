@@ -47,17 +47,20 @@ jobs:
       - name: Import module map, link static library, and run Swift smoke test
         run: |
           cat > build/xmage-ffi/Smoke.swift <<'SWIFT'
-          import XmageFFI
+          import Foundation
 
-          let version = xmage_ffi_api_version()
-          guard version == 1 else {
-              fatalError("Unexpected XMage FFI ABI version: \\(version)")
+          @main
+          struct Smoke {
+              static func main() {
+                  precondition(XMageNativeSession.apiVersion == 1)
+                  print("XMage native Swift bridge linked successfully.")
+              }
           }
-          print("XMage FFI ABI version \\(version)")
           SWIFT
           swiftc \
             -I rust/crates/xmage-ffi/include \
             -L build/xmage-ffi -lxmage_ffi \
+            XMage/XMageNativeSession.swift \
             build/xmage-ffi/Smoke.swift \
             -o build/xmage-ffi/ffi-smoke
           build/xmage-ffi/ffi-smoke
