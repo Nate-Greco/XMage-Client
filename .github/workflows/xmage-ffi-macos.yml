@@ -154,6 +154,7 @@ jobs:
             -framework SwiftUI \
             XMage/XMageNativeSession.swift \
             XMage/XMageSessionController.swift \
+            XMage/XMageConnectionEndpointSettings.swift \
             XMage/XMageConnectionView.swift \
             build/xmage-ffi/Smoke.swift \
             -o build/xmage-ffi/ffi-smoke
