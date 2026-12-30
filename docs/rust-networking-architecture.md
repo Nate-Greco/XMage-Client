@@ -45,9 +45,12 @@ The Rust crates remain UI-independent. The xmage-ffi crate is the narrow
 native boundary: it exposes a C ABI for session startup, typed-event polling
 and explicit shutdown, with owned event/error buffers. The Swift
 XMageNativeSession wrapper owns that handle and copies event data into Swift
-values before freeing native memory. The macOS project builds a universal
-arm64/x86_64 static library, and CI compiles and runs a Swift link smoke test.
-The app still needs a connection screen and lifecycle integration.
+values before freeing native memory. XMageSessionController runs polling on a
+detached task, publishes typed callback events on the main actor, and requests
+orderly shutdown on disconnect. The macOS project builds a universal
+arm64/x86_64 static library, and CI compiles/links both Swift wrappers and runs
+an ABI smoke test. The app still needs a connection form and navigation/lifecycle
+integration.
 
 ## Boundaries and ownership
 
