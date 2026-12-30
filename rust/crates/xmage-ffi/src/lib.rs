@@ -39,6 +39,14 @@ const MAX_PENDING_RPC_CALLS: usize = 64;
 const MAX_DECK_CARDS: i32 = 2_000;
 const STOCK_NEW_TABLE_MATCH_TIME_LIMIT: &str = "MIN__25";
 
+fn callback_wildcard_bind_host(primary_address: SocketAddr) -> &'static str {
+    if primary_address.is_ipv4() {
+        "0.0.0.0"
+    } else {
+        "::"
+    }
+}
+
 /// C ABI input structure for one session. Required string pointers must refer
 /// to NUL-terminated UTF-8 strings and remain valid for xmage_session_start.
 /// restore_session_id and user_id_str may be null. callback_host/port are the
@@ -953,7 +961,7 @@ unsafe fn start_session(
     // JBoss derives callbackServerHost from the local interface selected by
     // the route to the primary server and chooses an unused local port.
     let callback_host = if callback_host.trim().is_empty() {
-        UdpSocket::bind(("0.0.0.0", 0))
+        UdpSocket::bind((callback_wildcard_bind_host(primary_address), 0))
             .and_then(|socket| {
                 socket.connect(primary_address)?;
                 socket.local_addr()
@@ -966,7 +974,9 @@ unsafe fn start_session(
     };
     let callback_port = if options.callback_port == 0 {
         let listener = TcpListener::bind((callback_host.as_str(), 0))
-            .or_else(|_| TcpListener::bind(("0.0.0.0", 0)))
+            .or_else(|_| {
+                TcpListener::bind((callback_wildcard_bind_host(primary_address), 0))
+            })
             .map_err(|error| format!("could not choose a local callback locator port: {error}"))?;
         let port = listener
             .local_addr()
@@ -2602,6 +2612,14 @@ unsafe fn free_c_string(value: *mut c_char) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn callback_wildcard_bind_host_matches_the_primary_address_family() {
+        let ipv4: SocketAddr = "127.0.0.1:17171".parse().unwrap();
+        let ipv6: SocketAddr = "[2001:db8::1]:17171".parse().unwrap();
+        assert_eq!(callback_wildcard_bind_host(ipv4), "0.0.0.0");
+        assert_eq!(callback_wildcard_bind_host(ipv6), "::");
+    }
 
     #[test]
     fn optional_callback_object_id_uses_a_null_pointer_when_absent() {

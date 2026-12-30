@@ -25,6 +25,14 @@ const CLIENT_HOLDER: &str = "org.jboss.remoting.ClientHolder";
 const OBJECT_ARRAY: &str = "[Ljava.lang.Object;";
 const STRING_ARRAY: &str = "[Ljava.lang.String;";
 
+fn locator_uri_host(host: &str) -> String {
+    if host.contains(':') && !(host.starts_with('[') && host.ends_with(']')) {
+        format!("[{host}]")
+    } else {
+        host.to_owned()
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum WireError {
     UnknownClass(String),
@@ -549,7 +557,10 @@ impl InvocationBuilder {
                 .join("&");
             format!("?{values}")
         };
-        let uri = format!("{protocol}://{host}{port_suffix}/{normalized_path}{query_suffix}");
+        let uri = format!(
+            "{protocol}://{}{port_suffix}/{normalized_path}{query_suffix}",
+            locator_uri_host(host)
+        );
 
         let protocol_node = self.add_string(protocol)?;
         let host_node = self.add_string(host)?;
@@ -2249,6 +2260,13 @@ mod tests {
             entries.push((key.try_to_string().unwrap(), *value_node));
         }
         entries
+    }
+
+    #[test]
+    fn locator_uris_bracket_ipv6_hosts_but_leave_ipv4_hosts_unchanged() {
+        assert_eq!(locator_uri_host("127.0.0.1"), "127.0.0.1");
+        assert_eq!(locator_uri_host("2001:db8::1"), "[2001:db8::1]");
+        assert_eq!(locator_uri_host("[2001:db8::1]"), "[2001:db8::1]");
     }
 
     #[test]
