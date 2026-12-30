@@ -2582,13 +2582,6 @@ fn resolve_addresses(host: &str, port: u16) -> Result<Vec<SocketAddr>, String> {
     Ok(addresses)
 }
 
-fn resolve_address(host: &str, port: u16) -> Result<SocketAddr, String> {
-    resolve_addresses(host, port)?
-        .into_iter()
-        .next()
-        .ok_or_else(|| format!("no address resolved for {host}:{port}"))
-}
-
 /// Try every DNS result in order under one shared TCP-connect timeout. A failed
 /// address is local to that endpoint; the final error is retained for startup
 /// retry classification if all candidates fail.
