@@ -1449,6 +1449,13 @@ unsafe fn enqueue_join_table_rpc(
     Ok(call_id)
 }
 
+fn default_table_player_count(game_type: &GameTypeOption) -> usize {
+    // Stock NewTableDialog defaults the player-count spinner to minPlayers.
+    // Its UI then lets the user increase the seat count; the compact native
+    // form uses that same stock default until it exposes a seat-count picker.
+    game_type.min_players.clamp(1, 16) as usize
+}
+
 unsafe fn enqueue_create_table_rpc(
     handle: *mut XmageSessionHandle,
     player_session_id: *const c_char,
@@ -1499,7 +1506,7 @@ unsafe fn enqueue_create_table_rpc(
     let limited = deck_type_name.starts_with("Limited")
         || deck_type_name.starts_with("Variant Magic - Freeform Unlimited Commander");
 
-    let seats = game_type.max_players.max(game_type.min_players).clamp(1, 16) as usize;
+    let seats = default_table_player_count(game_type);
     let options = MatchOptionsConfig {
         name: table_name,
         password,
@@ -2447,6 +2454,20 @@ unsafe fn free_c_string(value: *mut c_char) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn table_creation_defaults_to_stock_minimum_player_count() {
+        let game_type = GameTypeOption {
+            name: "Commander Free For All".into(),
+            min_players: 2,
+            max_players: 10,
+            num_teams: 0,
+            players_per_team: 0,
+            use_attack_option: true,
+            use_range: true,
+        };
+        assert_eq!(default_table_player_count(&game_type), 2);
+    }
 
     #[test]
     fn c_abi_version_is_explicit() {
