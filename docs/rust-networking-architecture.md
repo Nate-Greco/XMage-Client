@@ -175,11 +175,15 @@ login decision. login_user_with_callback_transport follows the pinned
 SessionImpl order: identify the action-2 Bisocket control socket, register
 addListener, open the empty CALLBACK stream, wait for action-4 callback-socket
 creation, then perform connectUser, getServerState and connectSetUserData.
-It requires the callback Client session ID to match the session ID passed to
-MageServer login methods. CallbackTransport consumes PING/CREATE_CALLBACK_SOCKET
-commands, opens or replaces action-4 callback sockets, and feeds records to
-CallbackDispatcher. close_callback_transport removes the listener before
-closing local sockets. recover_callback_transport removes a stale listener over
+It requires the base callback Client session ID to match the session ID
+passed to MageServer login methods; this unadorned ID remains the primary RPC
+and lease identity. JBoss Remoting scopes inbound callback InvocationRequest
+IDs as `baseClientSessionId + "+" + listenerId`, so CallbackTransport stores
+and validates a separate listener-scoped callback invocation ID. It never
+substitutes that compound ID for login or lease traffic. CallbackTransport
+consumes PING/CREATE_CALLBACK_SOCKET commands, opens or replaces action-4
+callback sockets, and feeds records to CallbackDispatcher.
+close_callback_transport removes the listener before closing local sockets. recover_callback_transport removes a stale listener over
 the still-live primary RPC path, reconnects action-2, re-registers the listener,
 and preserves the callback dispatch queue/order cursor. This recovers the
 callback channel only; loss of the primary RPC session still requires a fresh
