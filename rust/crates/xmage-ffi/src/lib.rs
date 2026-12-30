@@ -16,7 +16,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 use xmage_client_core::jboss_remoting::{
-    ConnectionError, InvocationBuilder, MatchOptionsConfig, RemotingConnection, RpcArgument,
+    ConnectionError, DeckCardEntry, InvocationBuilder, MatchOptionsConfig, RemotingConnection,
+    RpcArgument,
 };
 use xmage_client_core::{
     AbilityPickerView, CallbackLease, CallbackPollError, CallbackTransportConfig,
@@ -27,7 +28,7 @@ use xmage_client_core::{
     MultiAmountMessageView, PermanentViewProjection, PlayerView, RpcCallHandle, ServerStateView,
     SessionRuntime, SessionRuntimeConfig, SessionRuntimeError, SessionRuntimeLifecycle,
     TableClientMessageView, TypedCallbackPayload, UserLoginRequest, UserRequestMessageView,
-    project_lobby_table_list,
+    project_lobby_table, project_lobby_table_list,
 };
 
 const API_VERSION: u32 = 2;
@@ -554,6 +555,40 @@ pub unsafe extern "C" fn xmage_session_create_table(
     )
 }
 
+/// Queue MageServer.roomJoinTable with the current human player, exact
+/// selected deck printings, and the table password.
+///
+/// # Safety
+/// handle must be live and not concurrently destroyed. All string pointers
+/// must be valid NUL-terminated UTF-8 strings. call_id_out must be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_join_table(
+    handle: *mut XmageSessionHandle,
+    player_session_id: *const c_char,
+    table_id: *const c_char,
+    player_name: *const c_char,
+    deck_json: *const c_char,
+    password: *const c_char,
+    call_id_out: *mut u64,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    queue_prompt_rpc_ffi(
+        call_id_out,
+        error_out,
+        "Rust networking core panicked while queuing roomJoinTable",
+        || unsafe {
+            enqueue_join_table_rpc(
+                handle,
+                player_session_id,
+                table_id,
+                player_name,
+                deck_json,
+                password,
+            )
+        },
+    )
+}
+
 /// Queue MageServer.roomWatchTable using the cached main-room UUID.
 /// Poll the returned call ID with xmage_session_poll_rpc.
 ///
@@ -603,6 +638,51 @@ pub unsafe extern "C" fn xmage_session_poll_rpc(
                 error_out,
                 "Rust networking core panicked while polling RPC response",
             );
+            -1
+        }
+    }
+}
+
+/// Poll a queued roomCreateTable request. Returns 0 while pending, 1 when
+/// table_id_out contains an allocated UUID string, or -1 on error.
+/// Release table_id_out with xmage_string_free.
+///
+/// # Safety
+/// handle must be live and not concurrently destroyed. table_id_out must be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_poll_created_table(
+    handle: *mut XmageSessionHandle,
+    call_id: u64,
+    table_id_out: *mut *mut c_char,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    clear_error(error_out);
+    if table_id_out.is_null() {
+        set_error(error_out, "table_id_out must not be null");
+        return -1;
+    }
+    unsafe { *table_id_out = ptr::null_mut() };
+    let result = catch_unwind(AssertUnwindSafe(|| unsafe {
+        poll_created_table_rpc(handle, call_id)
+    }));
+    match result {
+        Ok(Ok(None)) => 0,
+        Ok(Ok(Some(table_id))) => match CString::new(table_id) {
+            Ok(value) => {
+                unsafe { *table_id_out = value.into_raw() };
+                1
+            }
+            Err(_) => {
+                set_error(error_out, "XMage table UUID unexpectedly contained a NUL byte");
+                -1
+            }
+        },
+        Ok(Err(error)) => {
+            set_error(error_out, error);
+            -1
+        }
+        Err(_) => {
+            set_error(error_out, "Rust networking core panicked while polling roomCreateTable");
             -1
         }
     }
@@ -1093,6 +1173,59 @@ unsafe fn enqueue_table_list_rpc(
     Ok(call_id)
 }
 
+unsafe fn poll_created_table_rpc(
+    handle: *mut XmageSessionHandle,
+    call_id: u64,
+) -> Result<Option<String>, String> {
+    if handle.is_null() {
+        return Err("session handle must not be null".to_owned());
+    }
+    let handle = unsafe { &*handle };
+    let mut state = handle
+        .state
+        .lock()
+        .map_err(|_| "session handle is poisoned".to_owned())?;
+
+    let completion = {
+        let call = state
+            .pending_rpc_calls
+            .get_mut(&call_id)
+            .ok_or_else(|| format!("unknown or already completed table-create call {call_id}"))?;
+        call.try_complete()
+    };
+
+    match completion {
+        Ok(None) => Ok(None),
+        Ok(Some(Err(error))) => {
+            state.pending_rpc_calls.remove(&call_id);
+            state.runtime.report_rpc_failure(&error);
+            Err(error.to_string())
+        }
+        Err(error) => {
+            state.pending_rpc_calls.remove(&call_id);
+            Err(error.to_string())
+        }
+        Ok(Some(Ok(response))) => {
+            state.pending_rpc_calls.remove(&call_id);
+            if response.is_exception() {
+                let summary = response
+                    .exception_summary()
+                    .unwrap_or_else(|| "server returned an unspecified exception".to_owned());
+                return Err(format!("XMage roomCreateTable failed: {summary}"));
+            }
+            let result = response
+                .result()
+                .ok_or_else(|| "XMage roomCreateTable returned no TableView".to_owned())?;
+            let table = project_lobby_table(&response.graph, result)
+                .ok_or_else(|| "XMage roomCreateTable returned an unsupported TableView".to_owned())?;
+            let table_id = table
+                .table_id
+                .ok_or_else(|| "XMage created a table without returning its UUID".to_owned())?;
+            Ok(Some(table_id))
+        }
+    }
+}
+
 unsafe fn poll_prompt_rpc(
     handle: *mut XmageSessionHandle,
     call_id: u64,
@@ -1121,7 +1254,7 @@ unsafe fn poll_prompt_rpc(
             if response.is_exception() {
                 Err("XMage rejected the prompt response with a server exception".to_owned())
             } else if response.result_boolean() == Some(false) {
-                Err("XMage did not accept the requested table watch operation".to_owned())
+                Err("XMage did not accept the requested session operation".to_owned())
             } else {
                 Ok(Some(()))
             }
@@ -1177,6 +1310,145 @@ unsafe fn enqueue_watch_table_rpc(
     Ok(call_id)
 }
 
+#[derive(serde::Deserialize)]
+struct DeckSubmissionPayload {
+    name: String,
+    author: String,
+    cards: Vec<DeckSubmissionCardPayload>,
+    sideboard: Vec<DeckSubmissionCardPayload>,
+}
+
+#[derive(serde::Deserialize)]
+struct DeckSubmissionCardPayload {
+    amount: i32,
+    card_name: String,
+    set_code: String,
+    card_number: String,
+}
+
+impl TryFrom<DeckSubmissionCardPayload> for DeckCardEntry {
+    type Error = String;
+
+    fn try_from(value: DeckSubmissionCardPayload) -> Result<Self, Self::Error> {
+        if value.amount <= 0 {
+            return Err(format!("card '{}' has an invalid quantity", value.card_name));
+        }
+        let card_name = value.card_name.trim().to_owned();
+        let set_code = value.set_code.trim().to_owned();
+        let card_number = value.card_number.trim().to_owned();
+        if card_name.is_empty() || set_code.is_empty() || card_number.is_empty() {
+            return Err("every deck entry needs a card name, set code, and collector number".to_owned());
+        }
+        Ok(Self {
+            amount: value.amount,
+            card_name,
+            set_code,
+            card_number,
+        })
+    }
+}
+
+unsafe fn enqueue_join_table_rpc(
+    handle: *mut XmageSessionHandle,
+    player_session_id: *const c_char,
+    table_id: *const c_char,
+    player_name: *const c_char,
+    deck_json: *const c_char,
+    password: *const c_char,
+) -> Result<u64, String> {
+    if handle.is_null() {
+        return Err("session handle must not be null".to_owned());
+    }
+    let player_session_id = required_string(player_session_id, "player_session_id")?;
+    let table_id = parse_uuid_string(&required_string(table_id, "table_id")?, "table_id")?;
+    let player_name = required_string(player_name, "player_name")?.trim().to_owned();
+    if player_name.is_empty() {
+        return Err("player name must not be empty".to_owned());
+    }
+    let deck_json = required_string(deck_json, "deck_json")?;
+    if deck_json.len() > 512 * 1024 {
+        return Err("deck submission exceeds the 512 KB limit".to_owned());
+    }
+    let password = optional_string(password)?.unwrap_or_default();
+    let payload: DeckSubmissionPayload = serde_json::from_str(&deck_json)
+        .map_err(|error| format!("invalid deck submission JSON: {error}"))?;
+    let deck_name = payload.name.trim().to_owned();
+    let author = payload.author.trim().to_owned();
+    if deck_name.is_empty() {
+        return Err("deck name must not be empty".to_owned());
+    }
+    if payload.cards.is_empty() {
+        return Err("the main deck must contain at least one card".to_owned());
+    }
+    if payload.cards.len() + payload.sideboard.len() > 400 {
+        return Err("deck submission contains too many distinct card entries".to_owned());
+    }
+
+    let cards: Vec<DeckCardEntry> = payload
+        .cards
+        .into_iter()
+        .map(DeckCardEntry::try_from)
+        .collect::<Result<_, _>>()?;
+    let sideboard: Vec<DeckCardEntry> = payload
+        .sideboard
+        .into_iter()
+        .map(DeckCardEntry::try_from)
+        .collect::<Result<_, _>>()?;
+    let total_cards = cards
+        .iter()
+        .chain(sideboard.iter())
+        .try_fold(0_i32, |total, card| total.checked_add(card.amount))
+        .ok_or_else(|| "deck card count overflowed".to_owned())?;
+    if total_cards > 500 {
+        return Err("deck submission exceeds the 500-card safety limit".to_owned());
+    }
+
+    let handle = unsafe { &*handle };
+    let mut state = handle
+        .state
+        .lock()
+        .map_err(|_| "session handle is poisoned".to_owned())?;
+    if state.pending_rpc_calls.len() + state.pending_table_queries.len() >= MAX_PENDING_RPC_CALLS {
+        return Err(format!(
+            "too many outstanding session RPCs (limit {MAX_PENDING_RPC_CALLS})"
+        ));
+    }
+    let room_id = state
+        .main_room_id
+        .ok_or_else(|| "load the main-room table list before joining a table".to_owned())?;
+    if !state.lobby_options.player_type_names.iter().any(|name| name == "HUMAN") {
+        return Err("the server did not advertise the HUMAN player type".to_owned());
+    }
+
+    let mut builder = InvocationBuilder::new();
+    let deck_node = builder
+        .add_deck_card_lists(&deck_name, &author, &cards, &sideboard)
+        .map_err(|error| format!("could not serialize DeckCardLists: {error}"))?;
+    let call = state
+        .runtime
+        .call_with_builder(
+            builder,
+            "roomJoinTable",
+            vec![
+                RpcArgument::String(player_session_id),
+                RpcArgument::Uuid(room_id),
+                RpcArgument::Uuid(table_id),
+                RpcArgument::String(player_name),
+                RpcArgument::Enum {
+                    class_name: "mage.players.PlayerType".to_owned(),
+                    constant: "HUMAN".to_owned(),
+                },
+                RpcArgument::Integer(1),
+                RpcArgument::Existing(deck_node),
+                RpcArgument::String(password),
+            ],
+        )
+        .map_err(|error| format!("could not queue roomJoinTable: {error}"))?;
+    let call_id = allocate_pending_call_id(&mut state);
+    state.pending_rpc_calls.insert(call_id, call);
+    Ok(call_id)
+}
+
 unsafe fn enqueue_create_table_rpc(
     handle: *mut XmageSessionHandle,
     player_session_id: *const c_char,
@@ -1222,6 +1494,10 @@ unsafe fn enqueue_create_table_rpc(
         .iter()
         .find(|option| option.name == game_type_name)
         .ok_or_else(|| format!("game type '{game_type_name}' was not advertised by this server"))?;
+    let use_attack_option = game_type.use_attack_option;
+    let use_range = game_type.use_range;
+    let limited = deck_type_name.starts_with("Limited")
+        || deck_type_name.starts_with("Variant Magic - Freeform Unlimited Commander");
 
     let seats = game_type.max_players.max(game_type.min_players).clamp(1, 16) as usize;
     let options = MatchOptionsConfig {
@@ -1231,16 +1507,16 @@ unsafe fn enqueue_create_table_rpc(
         deck_type: deck_type_name,
         player_types: vec!["HUMAN".to_owned(); seats],
         skill_level: "CASUAL".to_owned(),
-        match_time_limit: "MIN__60".to_owned(),
+        match_time_limit: "NONE".to_owned(),
         match_buffer_time: "NONE".to_owned(),
         mulligan_type: "GAME_DEFAULT".to_owned(),
         rated: false,
         spectators_allowed: true,
-        limited: false,
-        multi_player: game_type.max_players > 2,
+        limited,
+        multi_player: false,
         wins_needed: 2,
-        use_attack_option: game_type.use_attack_option,
-        use_range: game_type.use_range,
+        use_attack_option,
+        use_range,
     };
     let mut builder = InvocationBuilder::new();
     let options_node = builder
@@ -2213,6 +2489,60 @@ mod tests {
         assert!(parse_uuid_string("12345678-9abc-def0-0fed-cba98765432z", "uuid").is_err());
         assert!(parse_uuid_string("1234", "uuid").is_err());
         assert!(parse_uuid_string("12345678_9abc_def0_0fed_cba987654321", "uuid").is_err());
+    }
+
+    #[test]
+    fn validates_deck_submission_payload_with_exact_printing_references() {
+        let payload: DeckSubmissionPayload = serde_json::from_str(
+            r#"{
+                "name": "Friday Commander",
+                "author": "Alice",
+                "cards": [
+                    {
+                        "amount": 1,
+                        "card_name": "Sol Ring",
+                        "set_code": "CMM",
+                        "card_number": "392"
+                    }
+                ],
+                "sideboard": [
+                    {
+                        "amount": 1,
+                        "card_name": "Swords to Plowshares",
+                        "set_code": "CMM",
+                        "card_number": "62"
+                    }
+                ]
+            }"#,
+        )
+        .unwrap();
+
+        let main: Vec<DeckCardEntry> = payload
+            .cards
+            .into_iter()
+            .map(DeckCardEntry::try_from)
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let sideboard: Vec<DeckCardEntry> = payload
+            .sideboard
+            .into_iter()
+            .map(DeckCardEntry::try_from)
+            .collect::<Result<_, _>>()
+            .unwrap();
+
+        assert_eq!(main[0].card_name, "Sol Ring");
+        assert_eq!(main[0].set_code, "CMM");
+        assert_eq!(main[0].card_number, "392");
+        assert_eq!(sideboard[0].card_name, "Swords to Plowshares");
+        assert_eq!(sideboard[0].card_number, "62");
+
+        let invalid = DeckSubmissionCardPayload {
+            amount: 0,
+            card_name: "Sol Ring".into(),
+            set_code: "CMM".into(),
+            card_number: "392".into(),
+        };
+        assert!(DeckCardEntry::try_from(invalid).is_err());
     }
 
     #[test]

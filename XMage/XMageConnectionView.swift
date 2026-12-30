@@ -9,6 +9,7 @@ import SwiftUI
 public struct XMageConnectionView: View {
     @ObservedObject private var controller: XMageSessionController
     @ObservedObject private var status: XMageSessionStatus
+    @ObservedObject private var deckSubmission: XMageDeckSubmissionModel
 
     @State private var primaryHost = "beta.xmage.today"
     @State private var primaryPort = "17171"
@@ -18,9 +19,13 @@ public struct XMageConnectionView: View {
     @State private var password = ""
     @State private var restoreSessionID = ""
 
-    public init(controller: XMageSessionController) {
+    public init(
+        controller: XMageSessionController,
+        deckSubmission: XMageDeckSubmissionModel
+    ) {
         self._controller = ObservedObject(wrappedValue: controller)
         self._status = ObservedObject(wrappedValue: controller.status)
+        self._deckSubmission = ObservedObject(wrappedValue: deckSubmission)
     }
 
     public var body: some View {
@@ -62,7 +67,7 @@ public struct XMageConnectionView: View {
 
             XMageSessionOverviewView(state: controller.clientState)
 
-            XMageLobbyTablesView(controller: controller, status: status)
+            XMageLobbyTablesView(controller: controller, status: status, deckSubmission: deckSubmission)
 
             Divider()
 
@@ -356,12 +361,16 @@ private struct XMageSessionOverviewView: View {
 private struct XMageLobbyTablesView: View {
     let controller: XMageSessionController
     @ObservedObject var status: XMageSessionStatus
+    @ObservedObject var deckSubmission: XMageDeckSubmissionModel
 
     @State private var tables: [XMageLobbyTable] = []
     @State private var isLoading = false
     @State private var loadError: String?
     @State private var watchingTableID: String?
     @State private var watchStatusMessage: String?
+    @State private var joiningTableID: String?
+    @State private var joinPasswords: [String: String] = [:]
+    @State private var joinStatusMessage: String?
     @State private var tableNameDraft = "New XMage table"
     @State private var tablePasswordDraft = ""
     @State private var selectedGameType = ""
@@ -409,6 +418,12 @@ private struct XMageLobbyTablesView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
+                if let joinStatusMessage {
+                    Text(joinStatusMessage)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
                 if let watchStatusMessage {
                     Text(watchStatusMessage)
                         .font(.caption)
@@ -465,22 +480,59 @@ private struct XMageLobbyTablesView: View {
                                     .foregroundStyle(.secondary)
                                     .lineLimit(2)
                             }
-                            if table.spectatorsAllowed == true {
-                                HStack {
+                            if let tableID = table.tableId {
+                                HStack(spacing: 8) {
+                                    if table.passworded == true {
+                                        SecureField(
+                                            "Table password",
+                                            text: Binding(
+                                                get: { joinPasswords[tableID] ?? "" },
+                                                set: { joinPasswords[tableID] = $0 }
+                                            )
+                                        )
+                                        .textFieldStyle(.roundedBorder)
+                                        .frame(maxWidth: 180)
+                                    }
                                     Spacer()
                                     Button {
-                                        Task { await watch(table) }
+                                        Task { await join(table) }
                                     } label: {
-                                        if watchingTableID == table.id {
+                                        if joiningTableID == tableID {
                                             ProgressView()
                                                 .controlSize(.small)
                                         } else {
-                                            Label("Watch table", systemImage: "eye")
+                                            Label("Join", systemImage: "person.crop.circle.badge.check")
                                         }
                                     }
-                                    .buttonStyle(.bordered)
+                                    .buttonStyle(.borderedProminent)
                                     .controlSize(.small)
-                                    .disabled(watchingTableID != nil || !status.isConnected)
+                                    .disabled(
+                                        joiningTableID != nil
+                                            || watchingTableID != nil
+                                            || !status.isConnected
+                                            || deckSubmissionError != nil
+                                    )
+                                    if table.spectatorsAllowed == true {
+                                        Button {
+                                            Task { await watch(table) }
+                                        } label: {
+                                            if watchingTableID == tableID {
+                                                ProgressView()
+                                                    .controlSize(.small)
+                                            } else {
+                                                Label("Watch", systemImage: "eye")
+                                            }
+                                        }
+                                        .buttonStyle(.bordered)
+                                        .controlSize(.small)
+                                        .disabled(joiningTableID != nil || watchingTableID != nil || !status.isConnected)
+                                    }
+                                }
+                                if let deckSubmissionError {
+                                    Text(deckSubmissionError)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(2)
                                 }
                             }
                         }
@@ -539,6 +591,9 @@ private struct XMageLobbyTablesView: View {
                 }
                 SecureField("Password (optional)", text: $tablePasswordDraft)
                     .textFieldStyle(.roundedBorder)
+                Text(deckSummary)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 HStack {
                     if let createStatusMessage {
                         Text(createStatusMessage)
@@ -564,6 +619,7 @@ private struct XMageLobbyTablesView: View {
                             || tableNameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                             || selectedGameType.isEmpty
                             || selectedDeckType.isEmpty
+                            || deckSubmissionError != nil
                     )
                 }
             }
@@ -575,6 +631,46 @@ private struct XMageLobbyTablesView: View {
                 .foregroundStyle(.secondary)
                 .padding(8)
         }
+    }
+
+    private var normalizedDeckName: String {
+        deckSubmission.deckName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "Untitled"
+            : deckSubmission.deckName
+    }
+
+    private var mainDeckEntries: [XMageDeckCardEntry] {
+        deckSubmission.mainDeck
+    }
+
+    private var sideboardEntries: [XMageDeckCardEntry] {
+        deckSubmission.sideboard
+    }
+
+    private var deckSubmissionError: String? {
+        guard !mainDeckEntries.isEmpty else {
+            return "Add at least one main-deck card before creating or joining a table."
+        }
+        guard (mainDeckEntries + sideboardEntries).allSatisfy({ $0.amount > 0 }) else {
+            return "All deck card quantities must be positive."
+        }
+        guard (mainDeckEntries + sideboardEntries).allSatisfy({
+            !$0.cardName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && !$0.setCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && !$0.cardNumber.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }) else {
+            return "Every selected card needs an exact set code and collector number."
+        }
+        return nil
+    }
+
+    private var deckSummary: String {
+        let mainCount = mainDeckEntries.reduce(0) { $0 + $1.amount }
+        let sideCount = sideboardEntries.reduce(0) { $0 + $1.amount }
+        if let deckSubmissionError {
+            return "Current deck: \(deckSubmissionError)"
+        }
+        return "Deck: \(normalizedDeckName) · \(mainCount) main · \(sideCount) sideboard"
     }
 
     @MainActor
@@ -602,17 +698,56 @@ private struct XMageLobbyTablesView: View {
         isCreatingTable = true
         createStatusMessage = nil
         defer { isCreatingTable = false }
+        guard deckSubmissionError == nil else { return }
         do {
-            try await controller.createTable(
+            let tableID = try await controller.createTable(
                 tableName: tableNameDraft,
                 gameType: selectedGameType,
                 deckType: selectedDeckType,
                 password: tablePasswordDraft.isEmpty ? nil : tablePasswordDraft
             )
-            createStatusMessage = "Table created. Refreshing the main-room list."
+            createStatusMessage = "Table created. Joining your human seat…"
+            do {
+                try await controller.joinTable(
+                    tableID: tableID,
+                    deckName: normalizedDeckName,
+                    cards: mainDeckEntries,
+                    sideboard: sideboardEntries,
+                    password: tablePasswordDraft
+                )
+                createStatusMessage = "Table created and joined. Waiting for lobby/game callbacks."
+            } catch {
+                createStatusMessage = "Table created, but the owner could not join: \(error.localizedDescription)"
+            }
             await refresh()
         } catch {
             createStatusMessage = error.localizedDescription
+        }
+    }
+
+    @MainActor
+    private func join(_ table: XMageLobbyTable) async {
+        guard let tableID = table.tableId,
+              status.isConnected,
+              joiningTableID == nil,
+              deckSubmissionError == nil else {
+            return
+        }
+        joiningTableID = tableID
+        joinStatusMessage = nil
+        defer { joiningTableID = nil }
+        do {
+            try await controller.joinTable(
+                tableID: tableID,
+                deckName: normalizedDeckName,
+                cards: mainDeckEntries,
+                sideboard: sideboardEntries,
+                password: joinPasswords[tableID] ?? ""
+            )
+            joinStatusMessage = "Joined \(table.tableName ?? "table"). Waiting for lobby/game callbacks."
+            await refresh()
+        } catch {
+            joinStatusMessage = "Could not join \(table.tableName ?? "table"): \(error.localizedDescription)"
         }
     }
 

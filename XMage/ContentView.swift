@@ -2147,7 +2147,53 @@ private struct DeckCardDisplayItem: Identifiable {
 struct DeckBuilderWindowHost: View {
     @ObservedObject var model: DeckAppModel
     let sessionController: XMageSessionController
+    let deckSubmission: XMageDeckSubmissionModel
     @Environment(\.openWindow) private var openWindow
+
+    private var deckSubmissionSignature: String {
+        var rows = [model.deckName]
+        rows.append(contentsOf: model.selectedCards.map { selectedCard in
+            [
+                selectedCard.id.uuidString,
+                selectedCard.card.name,
+                String(selectedCard.quantity),
+                selectedCard.selectedSet,
+                selectedCard.selectedCardNumber,
+                selectedCard.isSideboard ? "sideboard" : "main",
+                selectedCard.isCommander ? "commander" : "regular"
+            ].joined(separator: "|")
+        })
+        return rows.joined(separator: "\n")
+    }
+
+    @MainActor
+    private func updateDeckSubmission() {
+        let mainDeck = model.selectedCards
+            .filter { !$0.isSideboard }
+            .map { selectedCard in
+                XMageDeckCardEntry(
+                    amount: selectedCard.quantity,
+                    cardName: selectedCard.card.name,
+                    setCode: selectedCard.selectedSet,
+                    cardNumber: selectedCard.selectedCardNumber
+                )
+            }
+        let sideboard = model.selectedCards
+            .filter(\.isSideboard)
+            .map { selectedCard in
+                XMageDeckCardEntry(
+                    amount: selectedCard.quantity,
+                    cardName: selectedCard.card.name,
+                    setCode: selectedCard.selectedSet,
+                    cardNumber: selectedCard.selectedCardNumber
+                )
+            }
+        deckSubmission.update(
+            deckName: model.deckName,
+            mainDeck: mainDeck,
+            sideboard: sideboard
+        )
+    }
 
     var body: some View {
         DeckBuilderView(
@@ -2168,6 +2214,12 @@ struct DeckBuilderWindowHost: View {
             lookupCard: { name in try await model.card(named: name) }
         )
         .background(InitialWindowSizer())
+        .onAppear {
+            updateDeckSubmission()
+        }
+        .onChange(of: deckSubmissionSignature) { _, _ in
+            updateDeckSubmission()
+        }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 XMageConnectionStatusButton(status: sessionController.status) {

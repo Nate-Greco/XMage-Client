@@ -1812,7 +1812,7 @@ pub fn project_lobby_table_list(
         .map(|tables| tables.into_iter().flatten().collect())
 }
 
-fn project_lobby_table(graph: &ObjectGraph, node: NodeId) -> Option<LobbyTableSummary> {
+pub fn project_lobby_table(graph: &ObjectGraph, node: NodeId) -> Option<LobbyTableSummary> {
     const CLASS: &str = "mage.view.TableView";
     if !is_class(graph, node, CLASS) {
         return None;
