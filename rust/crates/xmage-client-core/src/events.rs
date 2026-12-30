@@ -574,19 +574,34 @@ pub struct GameSnapshotView {
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct OpaqueMapEntryView {
+    pub key_node: Option<NodeId>,
+    pub key_text: Option<String>,
+    pub value_node: Option<NodeId>,
+    pub value_class_name: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct GameClientMessageView {
     pub flag: Option<bool>,
     pub max: Option<i32>,
     pub min: Option<i32>,
     pub cards_view1: Option<NodeId>,
     pub cards_view2: Option<NodeId>,
+    /// Choice is a server-defined mage.choices.Choice implementation. Keep its
+    /// node and concrete runtime class rather than guessing an interface schema.
     pub choice: Option<NodeId>,
+    pub choice_class_name: Option<String>,
     pub game_view: Option<NodeId>,
     pub message: Option<String>,
     pub messages: Option<NodeId>,
     pub multi_amount_messages: Option<Vec<Option<MultiAmountMessageView>>>,
+    /// Raw options node plus lossless map entry references for prompt-specific
+    /// serializable values whose concrete DTOs are not in the pinned schema.
     pub options: Option<NodeId>,
+    pub options_entries: Option<Vec<OpaqueMapEntryView>>,
     pub targets: Option<NodeId>,
+    pub target_value_class_names: Option<Vec<Option<String>>>,
     /// Canonical UUIDs for the target set when its serialized collection is recognized.
     pub target_ids: Option<Vec<Option<String>>>,
     pub cards_view1_typed: Option<CardsViewProjection>,
@@ -1649,13 +1664,20 @@ fn project_game_message(graph: &ObjectGraph, node: NodeId) -> Option<GameClientM
         cards_view1: reference_field(graph, node, CLASS, "cardsView1"),
         cards_view2: reference_field(graph, node, CLASS, "cardsView2"),
         choice: reference_field(graph, node, CLASS, "choice"),
+        choice_class_name: reference_field(graph, node, CLASS, "choice")
+            .and_then(|choice| class_name(graph, choice)),
         game_view: reference_field(graph, node, CLASS, "gameView"),
         message: string_field(graph, node, CLASS, "message"),
         messages: reference_field(graph, node, CLASS, "messages"),
         multi_amount_messages: reference_field(graph, node, CLASS, "messages")
             .and_then(|messages| project_collection(graph, messages, project_multi_amount_message)),
         options: reference_field(graph, node, CLASS, "options"),
+        options_entries: reference_field(graph, node, CLASS, "options")
+            .and_then(|options| project_opaque_map_entries(graph, options)),
         targets: reference_field(graph, node, CLASS, "targets"),
+        target_value_class_names: reference_field(graph, node, CLASS, "targets")
+            .and_then(|targets| collection_nodes(graph, targets))
+            .map(|nodes| nodes.into_iter().map(|node| node.and_then(|id| class_name(graph, id))).collect()),
         target_ids: reference_field(graph, node, CLASS, "targets")
             .and_then(|targets| project_uuid_collection(graph, targets)),
         cards_view1_typed: reference_field(graph, node, CLASS, "cardsView1")
@@ -1722,6 +1744,17 @@ fn project_game_end(graph: &ObjectGraph, node: NodeId) -> Option<GameEndView> {
         match_view: reference_field(graph, node, CLASS, "matchView"),
         players: reference_field(graph, node, CLASS, "players"),
         start_time: reference_field(graph, node, CLASS, "startTime"),
+    })
+}
+
+fn project_opaque_map_entries(graph: &ObjectGraph, node: NodeId) -> Option<Vec<OpaqueMapEntryView>> {
+    map_entry_nodes(graph, node).map(|entries| {
+        entries.into_iter().map(|(key_node, value_node)| OpaqueMapEntryView {
+            key_text: key_node.and_then(|key| string_node(graph, key)),
+            key_node,
+            value_class_name: value_node.and_then(|value| class_name(graph, value)),
+            value_node,
+        }).collect()
     })
 }
 
@@ -4548,6 +4581,52 @@ mod tests {
                 Some("00000000-0000-0000-0000-000000000002".to_owned()),
             ])
         );
+    }
+
+    #[test]
+    fn game_prompt_projection_preserves_choice_and_arbitrary_option_nodes() {
+        let mut builder = GraphBuilder::new();
+        let key = add_string(&mut builder, "mode");
+        let value_class = builder.add_class(descriptor("mage.choices.ServerChoice", &[])).unwrap();
+        let value = builder.reserve_node().unwrap();
+        builder.define_node(value, ValueNode::Object {
+            class_data: vec![ClassData { class: value_class, fields: vec![], custom_data: vec![] }]
+        }).unwrap();
+        let map_class = builder.add_class(descriptor("java.util.HashMap", &[])).unwrap();
+        let options = builder.reserve_node().unwrap();
+        builder.define_node(options, ValueNode::Object {
+            class_data: vec![ClassData { class: map_class, fields: vec![], custom_data: vec![
+                CustomData::Block(vec![0, 0, 0, 1]),
+                CustomData::Value(key),
+                CustomData::Value(value),
+            ] }]
+        }).unwrap();
+        let choice_class = builder.add_class(descriptor("mage.choices.PileChoice", &[])).unwrap();
+        let choice = builder.reserve_node().unwrap();
+        builder.define_node(choice, ValueNode::Object {
+            class_data: vec![ClassData { class: choice_class, fields: vec![], custom_data: vec![] }]
+        }).unwrap();
+        let message_class = builder.add_class(descriptor("mage.view.GameClientMessage", &[
+            ClassField { name: "choice".into(), type_code: b'L', signature: Some("Lmage/choices/Choice;".into()) },
+            ClassField { name: "options".into(), type_code: b'L', signature: Some("Ljava/util/Map;".into()) },
+        ])).unwrap();
+        let message = builder.reserve_node().unwrap();
+        builder.define_node(message, ValueNode::Object {
+            class_data: vec![ClassData { class: message_class, fields: vec![
+                FieldValue::Reference(Some(choice)),
+                FieldValue::Reference(Some(options)),
+            ], custom_data: vec![] }]
+        }).unwrap();
+
+        let graph = builder.finish().unwrap();
+        let view = project_game_message(&graph, message).unwrap();
+        assert_eq!(view.choice, Some(choice));
+        assert_eq!(view.choice_class_name.as_deref(), Some("mage.choices.PileChoice"));
+        let entries = view.options_entries.unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].key_text.as_deref(), Some("mode"));
+        assert_eq!(entries[0].value_node, Some(value));
+        assert_eq!(entries[0].value_class_name.as_deref(), Some("mage.choices.ServerChoice"));
     }
 
     #[test]
