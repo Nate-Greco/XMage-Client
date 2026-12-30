@@ -1289,7 +1289,11 @@ private enum AppCardImageStorage {
   private static let decodedImages = AppleDecodedImageCache(
     totalCostLimit: 192 * 1_024 * 1_024
   )
-  private static let visibleImages = NSCache<NSString, NSImage>()
+  private static let visibleImages: NSCache<NSString, NSImage> = {
+    let cache = NSCache<NSString, NSImage>()
+    cache.totalCostLimit = 192 * 1_024 * 1_024
+    return cache
+  }()
 
   static let shared: CardImageStorage? = {
     guard let applicationSupport = FileManager.default.urls(
