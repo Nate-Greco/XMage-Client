@@ -84,8 +84,14 @@ Do not mark the client release-ready until every required item is checked.
 - [x] Add a typed Swift session-state reducer for lobby/table lifecycle, draft
   progress, game snapshots/player summaries, prompts, chat and game-end results;
   surface this initial overview in the dedicated Network window.
-- [ ] Add a navigable lobby/table list and deck-builder entry point for
-  create/join/watch flows; the current phase summary is not a table browser.
+- [x] Add a main-room table browser using serverGetMainRoomId and
+  roomGetAllTables, with schema-pinned TableView/SeatView projections and a
+  queued roomWatchTable action for spectator-enabled tables.
+- [ ] Add player table creation and join flows using validated MatchOptions,
+  PlayerType and DeckCardLists Java DTO construction; do not synthesize these
+  objects from incomplete or guessed server state.
+- [ ] Integrate table browsing and create/join into the deck-builder's primary
+  navigation rather than keeping it only in the dedicated Network window.
 - [ ] Add a user-facing diagnostic export for unknown fields/methods and raw
   callback bytes.
 - [ ] Model prompt identity and legal user responses without implementing game
@@ -142,7 +148,8 @@ Do not mark the client release-ready until every required item is checked.
   this version rejection as non-retryable.
 - [ ] Verify invalid credentials against a password-protected test account.
   This was intentionally not enabled against the public anonymous beta.
-- [ ] Verify lobby/table listing, create/join/watch, chat and table transitions.
+- [ ] Verify live lobby/table listing, player create/join, spectator watch,
+  chat and table transitions against XMage 1.4.64-V1.
 - [ ] Play a game vs AI and exercise each prompt family, including cancel,
   timeout, multi-choice and variable-amount prompts.
 - [x] Verify callback lease renewal during a 30-second live polling session; no
