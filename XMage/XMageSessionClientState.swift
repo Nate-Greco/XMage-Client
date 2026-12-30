@@ -129,12 +129,25 @@ public struct XMageGameEndSnapshot: Decodable, Equatable, Sendable {
 }
 
 public struct XMageGamePromptSnapshot: Equatable, Sendable {
+    public let messageID: Int32
+    /// XMage's ClientCallback.objectId is the game UUID for GAME_* dialog callbacks.
+    public let gameID: String?
     public let kind: String
     public let title: String?
     public let message: String?
     public let minimum: Int?
     public let maximum: Int?
     public let buttons: [String]
+
+    public var supportsAmountResponse: Bool {
+        guard kind == "prompt.get_amount",
+              gameID != nil,
+              let minimum,
+              let maximum else {
+            return false
+        }
+        return minimum <= maximum
+    }
 
     init?(event: XMageApplicationEvent) {
         guard event.eventKind.hasPrefix("prompt.") else { return nil }
@@ -143,6 +156,8 @@ public struct XMageGamePromptSnapshot: Equatable, Sendable {
             return nil
         }
 
+        messageID = event.messageID
+        gameID = event.objectID
         kind = event.eventKind
         title = root["title"] as? String
         message = root["message"] as? String
@@ -177,6 +192,11 @@ public struct XMageSessionClientState: Equatable, Sendable {
     public private(set) var recentEvents: [XMageClientEventSummary] = []
 
     public init() {}
+
+    public mutating func dismissPrompt(messageID: Int32) {
+        guard latestPrompt?.messageID == messageID else { return }
+        latestPrompt = nil
+    }
 
     public mutating func consume(_ event: XMageApplicationEvent) {
         let payloadType = event.payloadType

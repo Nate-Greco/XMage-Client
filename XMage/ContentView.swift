@@ -2239,11 +2239,14 @@ struct DeckBuilderWindowHost: View {
         .sheet(isPresented: $showingLobby) {
             NavigationStack {
                 ScrollView {
-                    XMageLobbyTablesView(
-                        controller: sessionController,
-                        status: sessionController.status,
-                        deckSubmission: deckSubmission
-                    )
+                    VStack(alignment: .leading, spacing: 14) {
+                        XMageAmountPromptResponseView(controller: sessionController)
+                        XMageLobbyTablesView(
+                            controller: sessionController,
+                            status: sessionController.status,
+                            deckSubmission: deckSubmission
+                        )
+                    }
                     .padding()
                 }
                 .navigationTitle("XMage Lobby")

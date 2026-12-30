@@ -372,24 +372,6 @@ public final class XMageSessionController: ObservableObject {
         }
     }
 
-    /// Remove a just-created table if the owner's first human-seat join fails.
-    public func removeTable(tableID: String) async throws {
-        guard status.isConnected,
-              let nativeSession,
-              let playerSessionID else {
-            throw XMageNativeSessionError.rpc("not connected; cannot roll back the newly created table")
-        }
-        do {
-            try await nativeSession.removeTable(
-                tableID: tableID,
-                playerSessionID: playerSessionID
-            )
-        } catch {
-            status.lastError = error.localizedDescription
-            throw error
-        }
-    }
-
     /// Join with the deck-builder's selected exact card printings.
     public func joinTable(
         tableID: String,
@@ -419,6 +401,64 @@ public final class XMageSessionController: ObservableObject {
             status.lastError = error.localizedDescription
             throw error
         }
+    }
+
+    /// Remove a just-created table if the owner's first human-seat join fails.
+    public func removeTable(tableID: String) async throws {
+        guard status.isConnected,
+              let nativeSession,
+              let playerSessionID else {
+            throw XMageNativeSessionError.rpc("not connected; cannot roll back the newly created table")
+        }
+        do {
+            try await nativeSession.removeTable(
+                tableID: tableID,
+                playerSessionID: playerSessionID
+            )
+        } catch {
+            status.lastError = error.localizedDescription
+            throw error
+        }
+    }
+
+    /// Submit the integer value for a schema-validated GAME_GET_AMOUNT prompt.
+    public func submitAmountPrompt(
+        _ prompt: XMageGamePromptSnapshot,
+        value: Int
+    ) async throws {
+        guard clientState.latestPrompt?.messageID == prompt.messageID,
+              prompt.supportsAmountResponse,
+              let gameID = prompt.gameID,
+              let minimum = prompt.minimum,
+              let maximum = prompt.maximum,
+              value >= minimum,
+              value <= maximum,
+              let response = Int32(exactly: value),
+              let playerSessionID else {
+            throw XMageNativeSessionError.rpc("amount response is invalid or the prompt is no longer active")
+        }
+        try await sendPlayerInteger(
+            gameID: gameID,
+            playerSessionID: playerSessionID,
+            value: response
+        )
+        clientState.dismissPrompt(messageID: prompt.messageID)
+    }
+
+    /// Cancel a numeric prompt using XMage's stock Boolean-false response.
+    public func cancelAmountPrompt(_ prompt: XMageGamePromptSnapshot) async throws {
+        guard clientState.latestPrompt?.messageID == prompt.messageID,
+              prompt.supportsAmountResponse,
+              let gameID = prompt.gameID,
+              let playerSessionID else {
+            throw XMageNativeSessionError.rpc("amount prompt is no longer active")
+        }
+        try await sendPlayerBoolean(
+            gameID: gameID,
+            playerSessionID: playerSessionID,
+            value: false
+        )
+        clientState.dismissPrompt(messageID: prompt.messageID)
     }
 
     public func sendPlayerBoolean(
