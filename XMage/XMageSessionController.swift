@@ -167,7 +167,7 @@ public final class XMageSessionController: ObservableObject {
         reconnectGeneration &+= 1
         let generation = reconnectGeneration
         var delay = policy.initialDelayMilliseconds
-        var lastError: Error?
+        var lastStartupError: Error?
         defer {
             if generation == reconnectGeneration {
                 isConnecting = false
@@ -192,7 +192,7 @@ public final class XMageSessionController: ObservableObject {
                 if error is CancellationError {
                     throw error
                 }
-                lastError = error
+                lastStartupError = error
                 guard attempt < policy.maxAttempts, shouldRetry(error) else {
                     isConnecting = false
                     isConnected = false
@@ -211,7 +211,7 @@ public final class XMageSessionController: ObservableObject {
                 : delay * 2, policy.maximumDelayMilliseconds)
         }
 
-        throw lastError ?? XMageNativeSessionError.start("connection attempts exhausted")
+        throw lastStartupError ?? XMageNativeSessionError.start("connection attempts exhausted")
     }
 
     /// Stops polling and asks Rust to remove the listener, close callback
