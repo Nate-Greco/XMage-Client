@@ -30,7 +30,7 @@ SwiftUI
        - callback queue/backpressure and gap-deadline scheduling
        - primary RPC reconnect with fresh callback-first authentication
        - C ABI session start/event/shutdown surface and Swift handle owner
-       - remaining: admin auth, connection/login UI, Swift lifecycle wiring
+       - remaining: admin auth, deck-builder lobby/game navigation,
          and app-level reconnect policy
        - game/lobby/table application models
        - optional JSONL diagnostics
@@ -43,12 +43,15 @@ The Rust crates remain UI-independent. The xmage-ffi crate is the narrow
 native boundary: it exposes a C ABI for session startup, typed-event polling
 and explicit shutdown, with owned event/error buffers. The Swift
 XMageNativeSession wrapper owns that handle and copies event data into Swift
-values before freeing native memory. XMageSessionController runs polling on a
-detached task, publishes typed callback events on the main actor, and requests
-orderly shutdown on disconnect. The macOS project builds a universal
+values before freeing native memory. A single app-owned XMageSessionController
+is shared across the home screen, deck-builder window, and dedicated XMage
+Network window. It runs polling on a detached task, publishes typed callback
+events on the main actor, and requests orderly shutdown on disconnect.
+Connection status and navigation to the Network window are available from both
+the home screen and deck-builder toolbar. The macOS project builds a universal
 arm64/x86_64 static library, and CI compiles/links both Swift wrappers and runs
-an ABI smoke test. The app still needs a connection form and navigation/lifecycle
-integration.
+an ABI smoke test. App-level lobby/game navigation and Swift integration tests
+remain outstanding.
 
 ## Boundaries and ownership
 
