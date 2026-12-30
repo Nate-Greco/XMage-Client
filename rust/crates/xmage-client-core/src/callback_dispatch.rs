@@ -327,7 +327,8 @@ impl CallbackDispatcher {
     /// Advance over a timed-out gap explicitly. The skipped ID range is
     /// returned for diagnostics; no missing message is silently fabricated.
     pub fn skip_expired_gap(&mut self) -> Result<CallbackGapResult, ReorderError> {
-        self.apply_gap_result(self.reorder.skip_expired_gap()?)
+        let gap = self.reorder.skip_expired_gap()?;
+        self.apply_gap_result(gap)
     }
 
     /// Skip a timeout gap only up to a callback currently held by the caller.
@@ -335,9 +336,8 @@ impl CallbackDispatcher {
         &mut self,
         protected_message_id: i32,
     ) -> Result<CallbackGapResult, ReorderError> {
-        self.apply_gap_result(
-            self.reorder.skip_expired_gap_before(protected_message_id)?,
-        )
+        let gap = self.reorder.skip_expired_gap_before(protected_message_id)?;
+        self.apply_gap_result(gap)
     }
 
     fn apply_gap_result(

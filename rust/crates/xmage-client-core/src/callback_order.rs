@@ -400,7 +400,7 @@ mod tests {
     fn expired_gap_stops_before_a_retained_callback_and_retries_it_in_order() {
         let mut order = buffer();
         assert_eq!(
-            order.offer(3, "third").unwrap().disposition,
+            order.offer(3, 30).unwrap().disposition,
             OfferDisposition::Buffered { missing_id: 1 }
         );
 
@@ -422,8 +422,8 @@ mod tests {
         );
         assert_eq!(order.expected_message_id(), 2);
 
-        let retried = order.offer(2, "second").unwrap();
-        assert_eq!(retried.delivered, ["second", "third"]);
+        let retried = order.offer(2, 20).unwrap();
+        assert_eq!(retried.delivered, [20, 30]);
         assert_eq!(order.expected_message_id(), 4);
         assert!(order.is_empty());
     }
@@ -432,7 +432,7 @@ mod tests {
     fn expired_gap_releases_earlier_pending_callbacks_before_a_later_retained_id() {
         let mut order = buffer();
         assert_eq!(
-            order.offer(2, "second").unwrap().disposition,
+            order.offer(2, 2).unwrap().disposition,
             OfferDisposition::Buffered { missing_id: 1 }
         );
 
@@ -444,7 +444,7 @@ mod tests {
                 last_missing: 1,
             }
         );
-        assert_eq!(gap.delivered, ["second"]);
+        assert_eq!(gap.delivered, [2]);
         assert_eq!(order.expected_message_id(), 3);
         assert!(order.is_empty());
     }
