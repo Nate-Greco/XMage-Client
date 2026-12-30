@@ -4852,7 +4852,7 @@ mod tests {
                     class_data: vec![ClassData {
                         class: uuid_class,
                         fields: vec![
-                            FieldValue::Primitive(PrimitiveValue::Long(0xaaaaaaaa_bbbb_cccc_u64 as i64)),
+                            FieldValue::Primitive(PrimitiveValue::Long(0xaaaa_aaaa_bbbb_cccc_u64 as i64)),
                             FieldValue::Primitive(PrimitiveValue::Long(0xdddd_eeee_ffff_0001_u64 as i64)),
                         ],
                         custom_data: vec![],
