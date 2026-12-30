@@ -1841,6 +1841,7 @@ mod tests {
         barrier_result.recv().unwrap();
 
         drop(app_tx);
+        drop(_control_tx);
         worker.join().unwrap();
         server.join().unwrap();
     }
