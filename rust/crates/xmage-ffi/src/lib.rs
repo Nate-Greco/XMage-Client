@@ -1335,7 +1335,9 @@ fn game_message_json(view: &GameClientMessageView) -> Value {
         "max": view.max,
         "message": view.message,
         "cards_view1_node": node_id(view.cards_view1),
+        "cards_view1": view.cards_view1_typed.as_ref().map(cards_view_json),
         "cards_view2_node": node_id(view.cards_view2),
+        "cards_view2": view.cards_view2_typed.as_ref().map(cards_view_json),
         "choice_node": node_id(view.choice),
         "game_view_node": node_id(view.game_view),
         "messages_node": node_id(view.messages),
@@ -1503,6 +1505,20 @@ mod tests {
         assert!(parse_uuid_string("12345678-9abc-def0-0fed-cba98765432z", "uuid").is_err());
         assert!(parse_uuid_string("1234", "uuid").is_err());
         assert!(parse_uuid_string("12345678_9abc_def0_0fed_cba987654321", "uuid").is_err());
+    }
+
+    #[test]
+    fn game_message_json_includes_typed_card_views() {
+        let view = GameClientMessageView {
+            cards_view1_typed: Some(xmage_client_core::CardsViewProjection::default()),
+            cards_view2_typed: Some(xmage_client_core::CardsViewProjection::default()),
+            ..GameClientMessageView::default()
+        };
+        let payload = game_message_json(&view);
+        assert_eq!(payload["cards_view1"]["entries"].as_array().unwrap().len(), 0);
+        assert_eq!(payload["cards_view2"]["entries"].as_array().unwrap().len(), 0);
+        assert!(payload["cards_view1_node"].is_null());
+        assert!(payload["cards_view2_node"].is_null());
     }
 
     #[test]
