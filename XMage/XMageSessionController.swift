@@ -343,6 +343,32 @@ public final class XMageSessionController: ObservableObject {
         }
     }
 
+    /// Create a table in the authenticated user's main room.
+    public func createTable(
+        tableName: String,
+        gameType: String,
+        deckType: String,
+        password: String?
+    ) async throws {
+        guard status.isConnected,
+              let nativeSession,
+              let playerSessionID else {
+            throw XMageNativeSessionError.rpc("not connected")
+        }
+        do {
+            try await nativeSession.createTable(
+                tableName: tableName,
+                gameType: gameType,
+                deckType: deckType,
+                password: password,
+                playerSessionID: playerSessionID
+            )
+        } catch {
+            status.lastError = error.localizedDescription
+            throw error
+        }
+    }
+
     public func sendPlayerBoolean(
         gameID: String,
         playerSessionID: String,
