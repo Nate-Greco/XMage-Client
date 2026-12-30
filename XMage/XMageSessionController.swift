@@ -65,6 +65,7 @@ public final class XMageSessionController: ObservableObject {
     private var retainedEventBytes = 0
 
     private var nativeSession: XMageNativeSession?
+    private var playerSessionID: String?
     private var pollTask: Task<Void, Never>?
     private var eventTask: Task<Void, Never>?
     private var streamContinuation: AsyncStream<XMageSessionStreamEvent>.Continuation?
@@ -128,6 +129,7 @@ public final class XMageSessionController: ObservableObject {
                 bufferingPolicy: .bufferingNewest(256)
             )
             nativeSession = session
+            playerSessionID = options.playerSessionID
             streamContinuation = stream.continuation
             status.isConnecting = false
             status.isConnected = true
@@ -299,6 +301,7 @@ public final class XMageSessionController: ObservableObject {
         streamContinuation?.finish()
         streamContinuation = nil
         nativeSession = nil
+        playerSessionID = nil
         status.isConnecting = false
         status.isConnected = false
     }
@@ -310,6 +313,25 @@ public final class XMageSessionController: ObservableObject {
         }
         do {
             return try await nativeSession.listTables()
+        } catch {
+            status.lastError = error.localizedDescription
+            throw error
+        }
+    }
+
+    /// Watch a table from the main-room browser. The room UUID is cached by
+    /// the native table-list request and playerSessionID is scoped to this login.
+    public func watchTable(tableID: String) async throws {
+        guard status.isConnected,
+              let nativeSession,
+              let playerSessionID else {
+            throw XMageNativeSessionError.rpc("not connected")
+        }
+        do {
+            try await nativeSession.watchTable(
+                tableID: tableID,
+                playerSessionID: playerSessionID
+            )
         } catch {
             status.lastError = error.localizedDescription
             throw error
