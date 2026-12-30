@@ -10,7 +10,10 @@ final class XMageSessionControllerIntegrationTests: XCTestCase {
 
         try await controller.connect(options: makeConnectionOptions())
 
-        XCTAssertTrue(await waitUntil { controller.latestEvent?.messageID == event.messageID })
+        let callbackWasPublished = await waitUntil {
+            controller.latestEvent?.messageID == event.messageID
+        }
+        XCTAssertTrue(callbackWasPublished)
         XCTAssertEqual(controller.events.map(\.messageID), [event.messageID])
         XCTAssertEqual(controller.clientState.latestChat?.username, "Alice")
         XCTAssertEqual(controller.clientState.latestChat?.message, "hello from integration test")
@@ -28,7 +31,10 @@ final class XMageSessionControllerIntegrationTests: XCTestCase {
 
         try await controller.connect(options: makeConnectionOptions())
 
-        XCTAssertTrue(await waitUntil { controller.lastError?.contains("first callback poll failure") == true })
+        let pollFailureWasPublished = await waitUntil {
+            controller.lastError?.contains("first callback poll failure") == true
+        }
+        XCTAssertTrue(pollFailureWasPublished)
         XCTAssertFalse(controller.isConnected)
         XCTAssertEqual(driver.shutdownCount, 1)
 
