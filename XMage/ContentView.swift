@@ -4886,8 +4886,9 @@ struct DeckBuilderView: View {
     }
 
     selectedCards = importedCards
+    let cardsToPreload = importedCards
     Task {
-      await AppCardImageStorage.preload(for: importedCards)
+      await AppCardImageStorage.preload(for: cardsToPreload)
     }
     isAddingToSideboard = false
     quantityDrafts.removeAll()
