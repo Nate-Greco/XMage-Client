@@ -225,6 +225,8 @@ public struct XMageSessionClientState: Equatable, Sendable {
 
         if payloadType == "game_end",
            let result = event.decodePayload(XMageGameEndSnapshot.self) {
+            gameSnapshot = nil
+            draftSnapshot = nil
             gameResult = result
             latestPrompt = nil
             phase = .gameOver
