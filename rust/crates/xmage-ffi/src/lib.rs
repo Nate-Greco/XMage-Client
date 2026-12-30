@@ -20,9 +20,8 @@ use xmage_client_core::{
     CallbackTransportError, CardViewProjection, ChatMessageView, ClientEvent, ClientEventKind,
     ClientMageVersion, DraftClientMessageView, GameClientMessageView, GameEndView,
     GameSnapshotView, MageServerConnectionConfig, MageServerRpcSession, MageUserData,
-    MultiAmountMessageView, PermanentViewProjection, PlayerView, SessionRuntime,
-    RpcCallHandle, SessionRuntimeConfig, SessionRuntimeError, TableClientMessageView,
-    TypedCallbackPayload,
+    MultiAmountMessageView, PermanentViewProjection, PlayerView, RpcCallHandle, SessionRuntime,
+    SessionRuntimeConfig, SessionRuntimeError, TableClientMessageView, TypedCallbackPayload,
     UserLoginRequest, UserRequestMessageView,
 };
 
@@ -219,7 +218,10 @@ pub unsafe extern "C" fn xmage_session_send_player_boolean(
             -1
         }
         Err(_) => {
-            set_error(error_out, "Rust networking core panicked while queuing Boolean response");
+            set_error(
+                error_out,
+                "Rust networking core panicked while queuing Boolean response",
+            );
             -1
         }
     }
@@ -263,7 +265,10 @@ pub unsafe extern "C" fn xmage_session_send_player_integer(
             -1
         }
         Err(_) => {
-            set_error(error_out, "Rust networking core panicked while queuing Integer response");
+            set_error(
+                error_out,
+                "Rust networking core panicked while queuing Integer response",
+            );
             -1
         }
     }
@@ -308,7 +313,10 @@ pub unsafe extern "C" fn xmage_session_send_player_string(
             -1
         }
         Err(_) => {
-            set_error(error_out, "Rust networking core panicked while queuing String response");
+            set_error(
+                error_out,
+                "Rust networking core panicked while queuing String response",
+            );
             -1
         }
     }
@@ -338,7 +346,8 @@ pub unsafe extern "C" fn xmage_session_send_player_uuid(
     let result = catch_unwind(AssertUnwindSafe(|| unsafe {
         let game_id = parse_uuid_string(&required_string(game_id, "game_id")?, "game_id")?;
         let player_session_id = required_string(player_session_id, "player_session_id")?;
-        let value_uuid = parse_uuid_string(&required_string(value_uuid, "value_uuid")?, "value_uuid")?;
+        let value_uuid =
+            parse_uuid_string(&required_string(value_uuid, "value_uuid")?, "value_uuid")?;
         enqueue_prompt_rpc(handle, |runtime| {
             runtime.send_player_uuid(game_id, player_session_id, value_uuid)
         })
@@ -353,7 +362,10 @@ pub unsafe extern "C" fn xmage_session_send_player_uuid(
             -1
         }
         Err(_) => {
-            set_error(error_out, "Rust networking core panicked while queuing UUID response");
+            set_error(
+                error_out,
+                "Rust networking core panicked while queuing UUID response",
+            );
             -1
         }
     }
@@ -371,7 +383,9 @@ pub unsafe extern "C" fn xmage_session_poll_rpc(
     error_out: *mut *mut c_char,
 ) -> i32 {
     clear_error(error_out);
-    let result = catch_unwind(AssertUnwindSafe(|| unsafe { poll_prompt_rpc(handle, call_id) }));
+    let result = catch_unwind(AssertUnwindSafe(|| unsafe {
+        poll_prompt_rpc(handle, call_id)
+    }));
     match result {
         Ok(Ok(None)) => 0,
         Ok(Ok(Some(()))) => 1,
@@ -380,7 +394,10 @@ pub unsafe extern "C" fn xmage_session_poll_rpc(
             -1
         }
         Err(_) => {
-            set_error(error_out, "Rust networking core panicked while polling RPC response");
+            set_error(
+                error_out,
+                "Rust networking core panicked while polling RPC response",
+            );
             -1
         }
     }
@@ -405,7 +422,10 @@ pub unsafe extern "C" fn xmage_session_cancel_rpc(
     }
     let result = catch_unwind(AssertUnwindSafe(|| unsafe {
         let handle = &*handle;
-        let mut state = handle.state.lock().map_err(|_| "session handle is poisoned")?;
+        let mut state = handle
+            .state
+            .lock()
+            .map_err(|_| "session handle is poisoned")?;
         if state.pending_rpc_calls.remove(&call_id).is_some() {
             Ok(())
         } else {
@@ -419,7 +439,10 @@ pub unsafe extern "C" fn xmage_session_cancel_rpc(
             -1
         }
         Err(_) => {
-            set_error(error_out, "Rust networking core panicked while cancelling RPC response");
+            set_error(
+                error_out,
+                "Rust networking core panicked while cancelling RPC response",
+            );
             -1
         }
     }
@@ -717,15 +740,17 @@ fn parse_uuid_string(value: &str, name: &str) -> Result<u128, String> {
             if [8, 13, 18, 23].iter().any(|index| bytes[*index] != b'-') {
                 return Err(format!("{name} must be a 32-digit or hyphenated UUID"));
             }
-            value.chars().filter(|character| *character != '-').collect()
+            value
+                .chars()
+                .filter(|character| *character != '-')
+                .collect()
         }
         _ => return Err(format!("{name} must be a 32-digit or hyphenated UUID")),
     };
     if !compact.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err(format!("{name} contains non-hexadecimal UUID characters"));
     }
-    u128::from_str_radix(&compact, 16)
-        .map_err(|_| format!("{name} is not a valid UUID"))
+    u128::from_str_radix(&compact, 16).map_err(|_| format!("{name} is not a valid UUID"))
 }
 
 unsafe fn next_event(handle: *mut XmageSessionHandle) -> Result<Option<XmageOwnedEvent>, String> {
