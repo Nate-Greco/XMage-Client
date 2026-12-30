@@ -89,3 +89,13 @@ need additional typed MageServer RPC APIs and server-side test orchestration.
 Do not mark live compatibility complete until the workflow has run successfully
 against the pinned server and the server/JDK build details and run URL are
 recorded in the release checklist.
+
+## Live beta locator compatibility
+
+The public beta's secondary `InvokerLocator` was observed to return a valid
+host/port with its protocol field unset (the serialized URI is shaped like
+`null://host:port/?`). The pinned stock XMage Java client creates its callback
+`Client` from the primary Bisocket locator. The native client therefore
+inherits Bisocket only when the secondary protocol field is absent, while
+rejecting any explicitly different protocol. The server-provided secondary
+host and port are still validated and used unchanged.

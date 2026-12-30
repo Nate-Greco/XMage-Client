@@ -679,18 +679,22 @@ unsafe fn start_session(
     let (_locator_response, locator) = session
         .discover_secondary_locator()
         .map_err(|error| format!("secondary Bisocket locator discovery failed: {error}"))?;
-    if locator.protocol.as_deref() != Some("bisocket") {
+    if locator
+        .protocol
+        .as_deref()
+        .is_some_and(|protocol| protocol != "bisocket")
+    {
         return Err(format!(
-            "XMage returned unsupported callback locator: protocol={:?}, host={:?}, port={}, path={:?}, originalURL={:?}, uri={:?}, query={:?}",
-            locator.protocol,
-            locator.host,
-            locator.port,
-            locator.path,
-            locator.original_url,
-            locator.uri,
-            locator.query
+            "XMage returned unsupported callback protocol {:?} at {:?}:{}",
+            locator.protocol, locator.host, locator.port
         ));
     }
+    // XMage's stock Java client builds the callback Client from the primary
+    // Bisocket locator. Some server builds return the secondary endpoint with
+    // a null protocol field (for example, null://host:port). When the scheme is
+    // absent, inherit the already-selected primary Bisocket transport; do not
+    // infer any alternate protocol. An explicit non-Bisocket scheme is rejected
+    // above.
     let secondary_host = locator
         .host
         .ok_or_else(|| "XMage secondary locator omitted its host".to_owned())?;
