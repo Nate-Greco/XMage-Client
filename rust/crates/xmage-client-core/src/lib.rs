@@ -30,11 +30,11 @@ pub use callback_transport::{
 pub use events::{
     AbilityChoiceView, AbilityPickerView, CardMapEntryView, CardViewProjection,
     CardsViewProjection, ChatMessageView, ClientEvent, ClientEventKind, ClientLocalEventKind,
-    CombatGroupView, CounterView, DraftClientMessageView, DraftPickView, DraftView, ExileView,
-    GameClientMessageView, GameEndView, GameSnapshotView, DraftPickSuggestView, LookedAtView, ManaPoolView,
-    SimpleCardMapEntryView, SimpleCardViewProjection, SimpleCardsViewProjection,
-    MessageEventKind, MultiAmountMessageView, PermanentViewProjection, PlayerView, PromptEventKind,
-    RevealedView, TableChangeEventKind, TableClientMessageView, TypedCallbackPayload,
+    CombatGroupView, CounterView, DraftClientMessageView, DraftPickSuggestView, DraftPickView,
+    DraftView, ExileView, GameClientMessageView, GameEndView, GameSnapshotView, LookedAtView,
+    ManaPoolView, MessageEventKind, MultiAmountMessageView, PermanentViewProjection, PlayerView,
+    PromptEventKind, RevealedView, SimpleCardMapEntryView, SimpleCardViewProjection,
+    SimpleCardsViewProjection, TableChangeEventKind, TableClientMessageView, TypedCallbackPayload,
     UpdateEventKind, UserDataProjection, UserRequestMessageView, classify_callback,
 };
 pub use runtime::{

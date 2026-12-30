@@ -826,10 +826,7 @@ fn project_draft_view(graph: &ObjectGraph, node: NodeId) -> Option<DraftView> {
     })
 }
 
-fn project_simple_card_view(
-    graph: &ObjectGraph,
-    node: NodeId,
-) -> Option<SimpleCardViewProjection> {
+fn project_simple_card_view(graph: &ObjectGraph, node: NodeId) -> Option<SimpleCardViewProjection> {
     const CLASS: &str = "mage.view.SimpleCardView";
     if class_name(graph, node).as_deref() != Some(CLASS) {
         return None;
@@ -868,10 +865,7 @@ fn project_simple_cards_view(
     Some(SimpleCardsViewProjection { entries })
 }
 
-fn project_draft_pick_suggest(
-    graph: &ObjectGraph,
-    node: NodeId,
-) -> Option<DraftPickSuggestView> {
+fn project_draft_pick_suggest(graph: &ObjectGraph, node: NodeId) -> Option<DraftPickSuggestView> {
     const CLASS: &str = "mage.game.draft.DraftPickSuggest";
     if class_name(graph, node).as_deref() != Some(CLASS) {
         return None;
@@ -2550,8 +2544,16 @@ mod tests {
             .add_class(descriptor(
                 "java.util.UUID",
                 &[
-                    ClassField { name: "mostSigBits".into(), type_code: b'J', signature: None },
-                    ClassField { name: "leastSigBits".into(), type_code: b'J', signature: None },
+                    ClassField {
+                        name: "mostSigBits".into(),
+                        type_code: b'J',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "leastSigBits".into(),
+                        type_code: b'J',
+                        signature: None,
+                    },
                 ],
             ))
             .unwrap();
@@ -2576,14 +2578,46 @@ mod tests {
             .add_class(descriptor(
                 "mage.view.SimpleCardView",
                 &[
-                    ClassField { name: "gameObject".into(), type_code: b'Z', signature: None },
-                    ClassField { name: "isChoosable".into(), type_code: b'Z', signature: None },
-                    ClassField { name: "isSelected".into(), type_code: b'Z', signature: None },
-                    ClassField { name: "usesVariousArt".into(), type_code: b'Z', signature: None },
-                    ClassField { name: "cardNumber".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
-                    ClassField { name: "expansionSetCode".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
-                    ClassField { name: "id".into(), type_code: b'L', signature: Some("Ljava/util/UUID;".into()) },
-                    ClassField { name: "playableStats".into(), type_code: b'L', signature: Some("Lmage/players/PlayableObjectStats;".into()) },
+                    ClassField {
+                        name: "gameObject".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "isChoosable".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "isSelected".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "usesVariousArt".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "cardNumber".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
+                    ClassField {
+                        name: "expansionSetCode".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
+                    ClassField {
+                        name: "id".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/util/UUID;".into()),
+                    },
+                    ClassField {
+                        name: "playableStats".into(),
+                        type_code: b'L',
+                        signature: Some("Lmage/players/PlayableObjectStats;".into()),
+                    },
                 ],
             ))
             .unwrap();
@@ -2654,10 +2688,26 @@ mod tests {
             .add_class(descriptor(
                 "mage.game.draft.DraftPickSuggest",
                 &[
-                    ClassField { name: "rank".into(), type_code: b'I', signature: None },
-                    ClassField { name: "cardId".into(), type_code: b'L', signature: Some("Ljava/util/UUID;".into()) },
-                    ClassField { name: "info".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
-                    ClassField { name: "source".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField {
+                        name: "rank".into(),
+                        type_code: b'I',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "cardId".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/util/UUID;".into()),
+                    },
+                    ClassField {
+                        name: "info".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
+                    ClassField {
+                        name: "source".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
                 ],
             ))
             .unwrap();
@@ -2703,11 +2753,31 @@ mod tests {
             .add_class(descriptor(
                 "mage.view.DraftPickView",
                 &[
-                    ClassField { name: "picking".into(), type_code: b'Z', signature: None },
-                    ClassField { name: "timeout".into(), type_code: b'I', signature: None },
-                    ClassField { name: "booster".into(), type_code: b'L', signature: Some("Lmage/view/SimpleCardsView;".into()) },
-                    ClassField { name: "pickSuggests".into(), type_code: b'L', signature: Some("Ljava/util/List;".into()) },
-                    ClassField { name: "picks".into(), type_code: b'L', signature: Some("Lmage/view/SimpleCardsView;".into()) },
+                    ClassField {
+                        name: "picking".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "timeout".into(),
+                        type_code: b'I',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "booster".into(),
+                        type_code: b'L',
+                        signature: Some("Lmage/view/SimpleCardsView;".into()),
+                    },
+                    ClassField {
+                        name: "pickSuggests".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/util/List;".into()),
+                    },
+                    ClassField {
+                        name: "picks".into(),
+                        type_code: b'L',
+                        signature: Some("Lmage/view/SimpleCardsView;".into()),
+                    },
                 ],
             ))
             .unwrap();
@@ -2735,15 +2805,23 @@ mod tests {
         let view = project_draft_pick_view(&graph, pick).unwrap();
         assert_eq!(view.picking, Some(true));
         let booster = view.booster_typed.as_ref().unwrap();
-        assert_eq!(booster.entries[0].key_uuid.as_deref(), Some("12345678-9abc-def0-0fed-cba987654321"));
+        assert_eq!(
+            booster.entries[0].key_uuid.as_deref(),
+            Some("12345678-9abc-def0-0fed-cba987654321")
+        );
         let projected_card = booster.entries[0].card.as_ref().unwrap();
         assert_eq!(projected_card.card_number.as_deref(), Some("013"));
         assert_eq!(projected_card.expansion_set_code.as_deref(), Some("M21"));
-        let suggestion = view.pick_suggests_typed.as_ref().unwrap()[0].as_ref().unwrap();
+        let suggestion = view.pick_suggests_typed.as_ref().unwrap()[0]
+            .as_ref()
+            .unwrap();
         assert_eq!(suggestion.rank, Some(1));
         assert_eq!(suggestion.info.as_deref(), Some("Best pick"));
         assert_eq!(suggestion.source.as_deref(), Some("ranker"));
-        assert_eq!(suggestion.card_id_uuid.as_deref(), Some("12345678-9abc-def0-0fed-cba987654321"));
+        assert_eq!(
+            suggestion.card_id_uuid.as_deref(),
+            Some("12345678-9abc-def0-0fed-cba987654321")
+        );
     }
 
     #[test]
