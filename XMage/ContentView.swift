@@ -232,7 +232,7 @@ private enum ScryfallPrintingVerifier {
           }
           let resolvedRecord: PrintingRecord
 
-          if let actual, namesMatch(selectedCard.card.name, actual.name) {
+          if let actual, cardNameMatches(selectedCard.card.name, record: actual) {
             resolvedRecord = actual
           } else {
             let cacheKey = "\(selectedCard.card.name.lowercased())|\(reference.setCode.lowercased())|\(reference.cardNumber.lowercased())"
