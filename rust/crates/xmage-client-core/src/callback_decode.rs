@@ -325,29 +325,44 @@ fn decode_received_callback(
         return Err(CallbackReceiveError::Closed);
     };
 
-    let request_class_data = require_object_class(&decoded.graph, payload, INVOCATION_REQUEST)?;
+    let (callback, session_id, oneway) = decode_callback_request(
+        decoded.graph,
+        payload,
+        raw_record_bytes,
+        limits,
+        expected_session_id,
+    )?;
+    if !oneway {
+        let response =
+            InvocationBuilder::new().build_response(session_id.as_deref(), false, None, None)?;
+        socket.send_message(&response.graph, &response.stream_items())?;
+    }
+    Ok(callback)
+}
+
+fn decode_callback_request(
+    graph: ObjectGraph,
+    invocation_root: NodeId,
+    raw_record_bytes: Bytes,
+    limits: DecodeLimits,
+    expected_session_id: Option<&str>,
+) -> Result<(DecodedClientCallback, Option<String>, bool), CallbackReceiveError> {
+    let request_class_data = require_object_class(&graph, invocation_root, INVOCATION_REQUEST)?;
     let session_id = string_reference(
-        &decoded.graph,
+        &graph,
         reference_field(
-            &decoded.graph,
+            &graph,
             request_class_data,
             INVOCATION_REQUEST,
             "sessionId",
         )?,
     )?;
     validate_callback_session_id(session_id.as_deref(), expected_session_id)?;
-    let oneway = request_payload_flag(&decoded.graph, request_class_data, "oneway")?
+    let oneway = request_payload_flag(&graph, request_class_data, "oneway")?
         .is_some_and(|value| value.eq_ignore_ascii_case("true") || value == "1");
-
-    let callback = decode_callback_invocation(decoded.graph, payload, raw_record_bytes, limits)?;
-
-    if !oneway {
-        let response =
-            InvocationBuilder::new().build_response(session_id.as_deref(), false, None, None)?;
-        socket.send_message(&response.graph, &response.stream_items())?;
-    }
-
-    Ok(callback)
+    let callback =
+        decode_callback_invocation(graph, invocation_root, raw_record_bytes, limits)?;
+    Ok((callback, session_id, oneway))
 }
 
 fn validate_callback_session_id(
@@ -716,6 +731,72 @@ mod tests {
                 actual: None,
             })
         );
+    }
+
+    #[test]
+    fn callback_request_decoder_rejects_stale_and_missing_session_ids() {
+        for (actual_session, expected_session) in [
+            (Some("old-session"), "active-session"),
+            (None, "active-session"),
+        ] {
+            let mut builder = GraphBuilder::new();
+            let classes = classes(&mut builder);
+            let payload = add_string(&mut builder, "callback payload");
+            let root = add_callback(
+                &mut builder,
+                classes,
+                Some(payload),
+                91,
+                actual_session,
+                None,
+            );
+            let graph = builder.finish().unwrap();
+
+            let error = decode_callback_request(
+                graph,
+                root,
+                Bytes::from_static(b"raw-callback"),
+                DecodeLimits::default(),
+                Some(expected_session),
+            )
+            .unwrap_err();
+
+            assert!(matches!(
+                error,
+                CallbackReceiveError::Decode(CallbackDecodeError::SessionIdMismatch {
+                    expected,
+                    actual,
+                }) if expected == expected_session && actual.as_deref() == actual_session
+            ));
+        }
+    }
+
+    #[test]
+    fn callback_request_decoder_accepts_the_registered_session_id() {
+        let mut builder = GraphBuilder::new();
+        let classes = classes(&mut builder);
+        let payload = add_string(&mut builder, "callback payload");
+        let root = add_callback(
+            &mut builder,
+            classes,
+            Some(payload),
+            92,
+            Some("active-session"),
+            None,
+        );
+        let graph = builder.finish().unwrap();
+
+        let (callback, session_id, _oneway) = decode_callback_request(
+            graph,
+            root,
+            Bytes::from_static(b"raw-callback"),
+            DecodeLimits::default(),
+            Some("active-session"),
+        )
+        .unwrap();
+
+        assert_eq!(session_id.as_deref(), Some("active-session"));
+        assert_eq!(callback.envelope.message_id(), 92);
     }
 
     #[test]
