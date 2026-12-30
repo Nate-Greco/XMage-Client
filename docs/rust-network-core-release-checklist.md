@@ -47,8 +47,11 @@ Do not mark the client release-ready until every required item is checked.
 - [x] Anchor the first renewal deadline to the initial lease-bootstrap time and
   later deadlines to the actual successful renewal-completion time.
 - [x] Add deterministic gap-deadline tests and loopback worker-priority tests.
-- [ ] Wire runtime cancellation and shutdown into Swift login, logout, server
-  disconnect, app backgrounding and process termination.
+- [x] Wire cancellation and orderly shutdown into Swift login, logout,
+  explicit disconnect, connection-window close, system sleep and process
+  termination; surface the need to reconnect after wake.
+- [ ] Decide and implement the app-background policy (continue polling versus
+  suspend and require a fresh connection).
 - [ ] Add bounded retry/backoff policy for callback-channel reconnect and an
   app-level policy for primary reconnect with fresh user credentials.
 
