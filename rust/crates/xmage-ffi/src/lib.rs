@@ -141,14 +141,17 @@ unsafe fn start_session_handle(
         start_session(options, error_code_out)
     }));
     match result {
-        Ok(Ok(runtime)) => Box::into_raw(Box::new(XmageSessionHandle {
-            state: Mutex::new(SessionState {
-                runtime,
-                retry_callback: None,
-                pending_rpc_calls: HashMap::new(),
-                next_rpc_call_id: 1,
-            }),
-        })),
+        Ok(Ok(runtime)) => {
+            set_start_error_code(error_code_out, START_ERROR_NONE);
+            Box::into_raw(Box::new(XmageSessionHandle {
+                state: Mutex::new(SessionState {
+                    runtime,
+                    retry_callback: None,
+                    pending_rpc_calls: HashMap::new(),
+                    next_rpc_call_id: 1,
+                }),
+            }))
+        },
         Ok(Err(error)) => {
             set_error(error_out, error);
             ptr::null_mut()

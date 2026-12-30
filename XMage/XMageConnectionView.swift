@@ -190,7 +190,7 @@ public struct XMageConnectionView: View {
         Task {
             do {
                 try await controller.connectWithRetry(
-                    optionsProvider: { try connectionOptions() },
+                    optionsProvider: { try self.connectionOptions() },
                     shouldRetry: XMageNativeSessionError.isRetryableStartupError
                 )
             } catch {
