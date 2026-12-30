@@ -300,6 +300,39 @@ pub struct CardMapEntryView {
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct CombatGroupView {
+    pub is_blocked: Option<bool>,
+    pub attackers: Option<NodeId>,
+    pub attackers_cards: Option<CardsViewProjection>,
+    pub blockers: Option<NodeId>,
+    pub blockers_cards: Option<CardsViewProjection>,
+    pub defender_id: Option<NodeId>,
+    pub defender_id_uuid: Option<String>,
+    pub defender_name: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct RevealedView {
+    pub cards: Option<NodeId>,
+    pub cards_view: Option<CardsViewProjection>,
+    pub name: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ExileView {
+    pub id: Option<NodeId>,
+    pub id_uuid: Option<String>,
+    pub name: Option<String>,
+    pub cards_view: Option<CardsViewProjection>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct LookedAtView {
+    pub cards: Option<NodeId>,
+    pub name: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct PlayerView {
     pub buffer_time_left: Option<i32>,
     pub controlled: Option<bool>,
@@ -368,9 +401,13 @@ pub struct GameSnapshotView {
     pub active_player_name: Option<String>,
     pub can_play_objects: Option<NodeId>,
     pub combat: Option<NodeId>,
+    pub combat_groups: Option<Vec<Option<CombatGroupView>>>,
     pub companion: Option<NodeId>,
+    pub companion_views: Option<Vec<Option<RevealedView>>>,
     pub exiles: Option<NodeId>,
+    pub exile_views: Option<Vec<Option<ExileView>>>,
     pub looked_at: Option<NodeId>,
+    pub looked_at_views: Option<Vec<Option<LookedAtView>>>,
     pub my_hand: Option<NodeId>,
     pub my_hand_cards: Option<CardsViewProjection>,
     pub my_helper_emblems: Option<NodeId>,
@@ -382,6 +419,7 @@ pub struct GameSnapshotView {
     pub priority_player_name: Option<String>,
     pub revealed: Option<NodeId>,
     pub revealed_cards: Option<CardsViewProjection>,
+    pub revealed_views: Option<Vec<Option<RevealedView>>>,
     pub stack: Option<NodeId>,
     pub step: Option<String>,
     pub watched_hands: Option<NodeId>,
@@ -1019,6 +1057,64 @@ fn collection_nodes(graph: &ObjectGraph, node: NodeId) -> Option<Vec<Option<Node
     }
 }
 
+fn project_combat_group(graph: &ObjectGraph, node: NodeId) -> Option<CombatGroupView> {
+    const CLASS: &str = "mage.view.CombatGroupView";
+    if class_name(graph, node).as_deref() != Some(CLASS) {
+        return None;
+    }
+    let attackers = reference_field(graph, node, CLASS, "attackers");
+    let blockers = reference_field(graph, node, CLASS, "blockers");
+    let defender_id = reference_field(graph, node, CLASS, "defenderId");
+    Some(CombatGroupView {
+        is_blocked: bool_field(graph, node, CLASS, "isBlocked"),
+        attackers,
+        attackers_cards: attackers.and_then(|cards| project_cards_view(graph, cards)),
+        blockers,
+        blockers_cards: blockers.and_then(|cards| project_cards_view(graph, cards)),
+        defender_id,
+        defender_id_uuid: defender_id.and_then(|id| uuid_string_node(graph, id)),
+        defender_name: string_field(graph, node, CLASS, "defenderName"),
+    })
+}
+
+fn project_revealed_view(graph: &ObjectGraph, node: NodeId) -> Option<RevealedView> {
+    const CLASS: &str = "mage.view.RevealedView";
+    if class_name(graph, node).as_deref() != Some(CLASS) {
+        return None;
+    }
+    let cards = reference_field(graph, node, CLASS, "cards");
+    Some(RevealedView {
+        cards,
+        cards_view: cards.and_then(|cards| project_cards_view(graph, cards)),
+        name: string_field(graph, node, CLASS, "name"),
+    })
+}
+
+fn project_exile_view(graph: &ObjectGraph, node: NodeId) -> Option<ExileView> {
+    const CLASS: &str = "mage.view.ExileView";
+    if class_name(graph, node).as_deref() != Some(CLASS) {
+        return None;
+    }
+    let id = reference_field(graph, node, CLASS, "id");
+    Some(ExileView {
+        id,
+        id_uuid: id.and_then(|id| uuid_string_node(graph, id)),
+        name: string_field(graph, node, CLASS, "name"),
+        cards_view: project_cards_view(graph, node),
+    })
+}
+
+fn project_looked_at_view(graph: &ObjectGraph, node: NodeId) -> Option<LookedAtView> {
+    const CLASS: &str = "mage.view.LookedAtView";
+    if class_name(graph, node).as_deref() != Some(CLASS) {
+        return None;
+    }
+    Some(LookedAtView {
+        cards: reference_field(graph, node, CLASS, "cards"),
+        name: string_field(graph, node, CLASS, "name"),
+    })
+}
+
 fn project_game_snapshot(graph: &ObjectGraph, node: NodeId) -> Option<GameSnapshotView> {
     const CLASS: &str = "mage.view.GameView";
     if class_name(graph, node).as_deref() != Some(CLASS) {
@@ -1037,9 +1133,17 @@ fn project_game_snapshot(graph: &ObjectGraph, node: NodeId) -> Option<GameSnapsh
         active_player_name: string_field(graph, node, CLASS, "activePlayerName"),
         can_play_objects: reference_field(graph, node, CLASS, "canPlayObjects"),
         combat: reference_field(graph, node, CLASS, "combat"),
+        combat_groups: reference_field(graph, node, CLASS, "combat")
+            .and_then(|items| project_collection(graph, items, project_combat_group)),
         companion: reference_field(graph, node, CLASS, "companion"),
+        companion_views: reference_field(graph, node, CLASS, "companion")
+            .and_then(|items| project_collection(graph, items, project_revealed_view)),
         exiles: reference_field(graph, node, CLASS, "exiles"),
+        exile_views: reference_field(graph, node, CLASS, "exiles")
+            .and_then(|items| project_collection(graph, items, project_exile_view)),
         looked_at: reference_field(graph, node, CLASS, "lookedAt"),
+        looked_at_views: reference_field(graph, node, CLASS, "lookedAt")
+            .and_then(|items| project_collection(graph, items, project_looked_at_view)),
         my_hand: reference_field(graph, node, CLASS, "myHand"),
         my_hand_cards: reference_field(graph, node, CLASS, "myHand")
             .and_then(|cards| project_cards_view(graph, cards)),
@@ -1054,6 +1158,8 @@ fn project_game_snapshot(graph: &ObjectGraph, node: NodeId) -> Option<GameSnapsh
         revealed: reference_field(graph, node, CLASS, "revealed"),
         revealed_cards: reference_field(graph, node, CLASS, "revealed")
             .and_then(|cards| project_cards_view(graph, cards)),
+        revealed_views: reference_field(graph, node, CLASS, "revealed")
+            .and_then(|items| project_collection(graph, items, project_revealed_view)),
         stack: reference_field(graph, node, CLASS, "stack"),
         step: enum_field(graph, node, CLASS, "step"),
         watched_hands: reference_field(graph, node, CLASS, "watchedHands"),
@@ -2190,6 +2296,223 @@ mod tests {
         let card = cards.entries[0].card.as_ref().unwrap();
         assert_eq!(card.card_number.as_deref(), Some("010"));
         assert_eq!(card.name.as_deref(), Some("Sample Card"));
+    }
+
+    #[test]
+    fn projects_nested_combat_and_revealed_views_from_game_snapshot() {
+        let mut builder = GraphBuilder::new();
+
+        let defender_name = add_string(&mut builder, "Alice");
+        let revealed_name = add_string(&mut builder, "Known cards");
+
+        let uuid_class = builder
+            .add_class(descriptor(
+                "java.util.UUID",
+                &[
+                    ClassField {
+                        name: "mostSigBits".into(),
+                        type_code: b'J',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "leastSigBits".into(),
+                        type_code: b'J',
+                        signature: None,
+                    },
+                ],
+            ))
+            .unwrap();
+        let defender_id = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                defender_id,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: uuid_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Long(0x1234_5678_9abc_def0)),
+                            FieldValue::Primitive(PrimitiveValue::Long(0x0fed_cba9_8765_4321)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let combat_class = builder
+            .add_class(descriptor(
+                "mage.view.CombatGroupView",
+                &[
+                    ClassField {
+                        name: "isBlocked".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "attackers".into(),
+                        type_code: b'L',
+                        signature: Some("Lmage/view/CardsView;".into()),
+                    },
+                    ClassField {
+                        name: "blockers".into(),
+                        type_code: b'L',
+                        signature: Some("Lmage/view/CardsView;".into()),
+                    },
+                    ClassField {
+                        name: "defenderId".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/util/UUID;".into()),
+                    },
+                    ClassField {
+                        name: "defenderName".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
+                ],
+            ))
+            .unwrap();
+        let combat_group = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                combat_group,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: combat_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Reference(None),
+                            FieldValue::Reference(None),
+                            FieldValue::Reference(Some(defender_id)),
+                            FieldValue::Reference(Some(defender_name)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let revealed_class = builder
+            .add_class(descriptor(
+                "mage.view.RevealedView",
+                &[
+                    ClassField {
+                        name: "cards".into(),
+                        type_code: b'L',
+                        signature: Some("Lmage/view/CardsView;".into()),
+                    },
+                    ClassField {
+                        name: "name".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
+                ],
+            ))
+            .unwrap();
+        let revealed = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                revealed,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: revealed_class,
+                        fields: vec![
+                            FieldValue::Reference(None),
+                            FieldValue::Reference(Some(revealed_name)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let list_class = builder
+            .add_class(descriptor("java.util.ArrayList", &[]))
+            .unwrap();
+        let combat_list = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                combat_list,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: list_class,
+                        fields: vec![],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 1]),
+                            CustomData::Value(combat_group),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+        let revealed_list = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                revealed_list,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: list_class,
+                        fields: vec![],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 1]),
+                            CustomData::Value(revealed),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let game_class = builder
+            .add_class(descriptor(
+                "mage.view.GameView",
+                &[
+                    ClassField {
+                        name: "combat".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/util/List;".into()),
+                    },
+                    ClassField {
+                        name: "revealed".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/util/List;".into()),
+                    },
+                ],
+            ))
+            .unwrap();
+        let game = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                game,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: game_class,
+                        fields: vec![
+                            FieldValue::Reference(Some(combat_list)),
+                            FieldValue::Reference(Some(revealed_list)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let graph = builder.finish().unwrap();
+        let view = project_game_snapshot(&graph, game).unwrap();
+        let combat = view.combat_groups.as_ref().unwrap()[0].as_ref().unwrap();
+        assert_eq!(combat.is_blocked, Some(true));
+        assert_eq!(combat.defender_id, Some(defender_id));
+        assert_eq!(
+            combat.defender_id_uuid.as_deref(),
+            Some("12345678-9abc-def0-0fed-cba987654321")
+        );
+        assert_eq!(combat.defender_name.as_deref(), Some("Alice"));
+        assert_eq!(
+            view.revealed_views.as_ref().unwrap()[0]
+                .as_ref()
+                .unwrap()
+                .name
+                .as_deref(),
+            Some("Known cards")
+        );
     }
 
     #[test]

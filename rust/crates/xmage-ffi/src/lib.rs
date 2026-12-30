@@ -617,10 +617,66 @@ fn game_snapshot_json(view: &GameSnapshotView) -> Value {
         "players_node": node_id(view.players),
         "player_views": view.player_views.as_ref().map(|players| players.iter().map(|player| player.as_ref().map(player_json)).collect::<Vec<_>>()),
         "combat_node": node_id(view.combat),
+        "combat_groups": view.combat_groups.as_ref().map(|items| items.iter().map(|item| item.as_ref().map(combat_group_json)).collect::<Vec<_>>()),
+        "companion_node": node_id(view.companion),
+        "companion_views": view.companion_views.as_ref().map(|items| items.iter().map(|item| item.as_ref().map(revealed_view_json)).collect::<Vec<_>>()),
+        "exiles_node": node_id(view.exiles),
+        "exile_views": view.exile_views.as_ref().map(|items| items.iter().map(|item| item.as_ref().map(exile_view_json)).collect::<Vec<_>>()),
+        "looked_at_node": node_id(view.looked_at),
+        "looked_at_views": view.looked_at_views.as_ref().map(|items| items.iter().map(|item| item.as_ref().map(looked_at_view_json)).collect::<Vec<_>>()),
         "stack_node": node_id(view.stack),
         "revealed_node": node_id(view.revealed),
+        "revealed_views": view.revealed_views.as_ref().map(|items| items.iter().map(|item| item.as_ref().map(revealed_view_json)).collect::<Vec<_>>()),
         "my_hand_node": node_id(view.my_hand),
         "opponent_hands_node": node_id(view.opponent_hands),
+    })
+}
+
+fn cards_view_json(view: &xmage_client_core::CardsViewProjection) -> Value {
+    json!({
+        "entries": view.entries.iter().map(|entry| json!({
+            "key_node": node_id(entry.key_node),
+            "key_uuid": entry.key_uuid,
+            "card_node": node_id(entry.card_node),
+            "card": entry.card.as_ref().map(card_json),
+        })).collect::<Vec<_>>(),
+    })
+}
+
+fn combat_group_json(view: &xmage_client_core::CombatGroupView) -> Value {
+    json!({
+        "is_blocked": view.is_blocked,
+        "attackers_node": node_id(view.attackers),
+        "attackers": view.attackers_cards.as_ref().map(cards_view_json),
+        "blockers_node": node_id(view.blockers),
+        "blockers": view.blockers_cards.as_ref().map(cards_view_json),
+        "defender_id_node": node_id(view.defender_id),
+        "defender_id": view.defender_id_uuid,
+        "defender_name": view.defender_name,
+    })
+}
+
+fn revealed_view_json(view: &xmage_client_core::RevealedView) -> Value {
+    json!({
+        "name": view.name,
+        "cards_node": node_id(view.cards),
+        "cards": view.cards_view.as_ref().map(cards_view_json),
+    })
+}
+
+fn exile_view_json(view: &xmage_client_core::ExileView) -> Value {
+    json!({
+        "id_node": node_id(view.id),
+        "id": view.id_uuid,
+        "name": view.name,
+        "cards": view.cards_view.as_ref().map(cards_view_json),
+    })
+}
+
+fn looked_at_view_json(view: &xmage_client_core::LookedAtView) -> Value {
+    json!({
+        "name": view.name,
+        "cards_node": node_id(view.cards),
     })
 }
 
