@@ -62,6 +62,8 @@ public struct XMageConnectionView: View {
 
             XMageSessionOverviewView(state: controller.clientState)
 
+            XMageLobbyTablesView(controller: controller, status: status)
+
             Divider()
 
             HStack {
@@ -348,6 +350,137 @@ private struct XMageSessionOverviewView: View {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.secondary.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
+    }
+}
+
+private struct XMageLobbyTablesView: View {
+    let controller: XMageSessionController
+    @ObservedObject var status: XMageSessionStatus
+
+    @State private var tables: [XMageLobbyTable] = []
+    @State private var isLoading = false
+    @State private var loadError: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("Main room tables", systemImage: "rectangle.3.group")
+                    .font(.headline)
+                Spacer()
+                Button {
+                    Task { await refresh() }
+                } label: {
+                    if isLoading {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else {
+                        Label("Refresh", systemImage: "arrow.clockwise")
+                    }
+                }
+                .disabled(!status.isConnected || isLoading)
+            }
+
+            if !status.isConnected {
+                Text("Connect to XMage to browse available tables.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if let loadError {
+                Text(loadError)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .textSelection(.enabled)
+            } else if isLoading && tables.isEmpty {
+                ProgressView("Loading room tables…")
+                    .controlSize(.small)
+            } else if tables.isEmpty {
+                Text("No tables are currently listed in the main room.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(tables) { table in
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack(alignment: .firstTextBaseline) {
+                                Text(table.tableName ?? "Unnamed table")
+                                    .font(.subheadline.weight(.semibold))
+                                    .lineLimit(1)
+                                Spacer(minLength: 8)
+                                Text(table.tableStateText ?? table.tableState ?? "Unknown state")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+
+                            HStack(spacing: 10) {
+                                if let gameType = table.gameType {
+                                    Text(gameType)
+                                }
+                                if let deckType = table.deckType, deckType != table.gameType {
+                                    Text(deckType)
+                                }
+                                if let seatsInfo = table.seatsInfo {
+                                    Text(seatsInfo)
+                                }
+                                Spacer(minLength: 0)
+                                if table.rated == true {
+                                    Label("Rated", systemImage: "star.fill")
+                                }
+                                if table.passworded == true {
+                                    Label("Password", systemImage: "lock.fill")
+                                }
+                                if table.spectatorsAllowed == true {
+                                    Label("Watch", systemImage: "eye")
+                                }
+                            }
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+
+                            let names = table.occupiedSeats.compactMap(\.playerName)
+                            if !names.isEmpty {
+                                Text(names.joined(separator: " · "))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            if let info = table.additionalInfoShort, !info.isEmpty {
+                                Text(info)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                            }
+                        }
+                        .padding(.vertical, 5)
+                        if table.id != tables.last?.id {
+                            Divider()
+                        }
+                    }
+                }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.secondary.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
+        .task(id: status.isConnected) {
+            if status.isConnected {
+                await refresh()
+            } else {
+                tables = []
+                loadError = nil
+            }
+        }
+    }
+
+    @MainActor
+    private func refresh() async {
+        guard status.isConnected, !isLoading else { return }
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            tables = try await controller.listTables()
+            loadError = nil
+        } catch {
+            loadError = error.localizedDescription
+        }
     }
 }
 
