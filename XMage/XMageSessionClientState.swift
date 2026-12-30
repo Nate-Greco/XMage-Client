@@ -140,11 +140,13 @@ public struct XMageGamePromptSnapshot: Equatable, Sendable {
     public let buttons: [String]
 
     public var supportsAmountResponse: Bool {
-        kind == "prompt.get_amount"
-            && gameID != nil
-            && minimum != nil
-            && maximum != nil
-            && minimum! <= maximum!
+        guard kind == "prompt.get_amount",
+              gameID != nil,
+              let minimum,
+              let maximum else {
+            return false
+        }
+        return minimum <= maximum
     }
 
     init?(event: XMageApplicationEvent) {
