@@ -12,10 +12,8 @@ gap deadlines, backpressure handling and orderly shutdown are implemented and
 CI-tested. The caller drives SessionRuntime::poll from its event loop; a
 server-requested action-4 connection still uses a bounded synchronous connect
 and ObjectStream handshake. This is not yet a release-ready playable client:
-complete nested game/prompt/lobby DTO coverage, prompt-response RPCs, app
-lifecycle integration and live-server interoperability remain outstanding. The xmage-ffi C ABI, universal macOS
-static library and Swift session owner wrapper are implemented; their
-arm64/x86_64 build and Swift link/run smoke test pass in CI. Track release acceptance in
+complete nested game/prompt/lobby DTO coverage, remaining prompt-response RPCs,
+and integration of session status/navigation into the deck-builder remain outstanding. The dedicated SwiftUI Network window, session controller and macOS lifecycle cleanup are implemented. The xmage-ffi C ABI, universal macOS static library and Swift session owner wrapper are implemented; their arm64/x86_64 build and Swift link/run smoke test pass in CI. Live beta transport/session acceptance passed on December 30, 2026, including real callback delivery and lease renewal; lobby/table/gameplay acceptance and forced-failure recovery remain outstanding. Track release acceptance in
 docs/rust-network-core-release-checklist.md.
 
 ## Runtime shape
@@ -206,8 +204,9 @@ healthy. reconnect_user_session_after_primary_loss replaces a dead primary
 socket, shuts down the stale local callback transport, and re-runs the
 callback-first login sequence with fresh caller-supplied credentials. Since the
 old primary is unavailable, its server-side callback lease cannot be explicitly
-removed and is left to expire. Connection pools and live-server verification
-remain outstanding.
+removed and is left to expire. Connection pools and forced-failure/active-game
+compatibility scenarios remain outstanding. The public beta transport/session
+acceptance passed on December 30, 2026; see the release checklist for the run.
 
 Use one writer owner per socket. Each request/response connection is serialized
 through its owner; do not concurrently write Java serialization records to one
