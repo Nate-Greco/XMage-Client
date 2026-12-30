@@ -4947,5 +4947,5 @@ struct DeckBuilderView: View {
 // MARK: - Preview
 
 #Preview {
-  ContentView(model: DeckAppModel())
+  ContentView(model: DeckAppModel(), sessionController: XMageSessionController())
 }
