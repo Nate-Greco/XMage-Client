@@ -157,7 +157,10 @@ pub struct CallbackTransport {
     listener_id: String,
     callback_host: String,
     callback_port: u16,
+    /// Base JBoss Client session ID used by MageServer RPCs and lease identity.
     callback_session_id: String,
+    /// JBoss 2.x scopes inbound callback requests as clientSessionId + "+" + listenerId.
+    callback_invocation_session_id: String,
     listener_registered: bool,
 }
 
@@ -219,6 +222,12 @@ impl CallbackTransport {
         )?;
         promote_address(&mut secondary_addresses, selected);
 
+        // ServerInvokerCallbackHandler sets its callback Client session ID to
+        // clientSessionId + "+" + listenerId. Keep this distinct from the base
+        // client session ID used for MageServer RPCs and ClientHolderKey leases.
+        let callback_invocation_session_id =
+            format!("{}+{}", config.callback_session_id, config.listener_id);
+
         Ok(Self {
             control,
             callback_socket: None,
@@ -231,6 +240,7 @@ impl CallbackTransport {
             callback_host: config.callback_host,
             callback_port: config.callback_port,
             callback_session_id: config.callback_session_id,
+            callback_invocation_session_id,
             listener_registered: false,
         })
     }
@@ -335,7 +345,7 @@ impl CallbackTransport {
             .try_receive_one_for_session(
                 socket,
                 self.decode_limits,
-                &self.callback_session_id,
+                &self.callback_invocation_session_id,
             )
             .map_err(CallbackTransportError::CallbackPoll)
     }
@@ -366,7 +376,7 @@ impl CallbackTransport {
             .receive_one_for_session(
                 socket,
                 self.decode_limits,
-                &self.callback_session_id,
+                &self.callback_invocation_session_id,
             )
             .map_err(CallbackTransportError::CallbackPoll)
     }
@@ -526,6 +536,40 @@ mod tests {
         .unwrap();
 
         assert_eq!(transport.control_peer_addr(), Some(fallback_address));
+        transport.shutdown();
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn callback_invocation_session_id_includes_listener_id() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+
+        let server = thread::spawn(move || {
+            let (mut control, _) = listener.accept().unwrap();
+            assert_eq!(read_action(&mut control), (2, "listener-scoped-id".into()));
+            let mut byte = [0u8; 1];
+            assert_eq!(control.read(&mut byte).unwrap(), 0);
+        });
+
+        let mut transport = CallbackTransport::connect(
+            CallbackTransportConfig::new(
+                address,
+                "listener-scoped-id",
+                "127.0.0.1",
+                45678,
+                "client-session",
+            )
+            .with_timeouts(Duration::from_secs(2), Duration::from_secs(2)),
+        )
+        .unwrap();
+
+        assert_eq!(transport.callback_session_id(), "client-session");
+        assert_eq!(
+            transport.callback_invocation_session_id,
+            "client-session+listener-scoped-id"
+        );
+
         transport.shutdown();
         server.join().unwrap();
     }
