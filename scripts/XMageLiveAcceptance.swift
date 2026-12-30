@@ -222,7 +222,7 @@ struct XMageLiveAcceptance {
 
         print("XMAGE_LIVE_TABLE_GAME_TYPE=\(gameType.name)")
         print("XMAGE_LIVE_TABLE_DECK_TYPE=\(deckType)")
-        print("XMAGE_LIVE_TABLE_CREATE=true")
+        print("XMAGE_LIVE_TABLE_CREATE_REQUESTED=true")
 
         let tableID = try await session.createTable(
             tableName: tableName,
