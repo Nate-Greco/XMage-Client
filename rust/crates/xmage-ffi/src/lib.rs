@@ -641,7 +641,10 @@ unsafe fn start_session(
     let listener_id = required_string(options.listener_id, "listener_id")?;
     let build_time = required_string(options.client_build_time, "client_build_time")?;
     let release_info = required_string(options.client_release_info, "client_release_info")?;
-    let restore_session_id = optional_string(options.restore_session_id)?;
+    // The pinned XMage SessionManagerImpl calls restoreSessionId.isEmpty()
+    // after successful login. Match the stock Java client's empty-string
+    // default instead of serializing Java null when no restore ID is supplied.
+    let restore_session_id = optional_string(options.restore_session_id)?.unwrap_or_default();
     let user_id_str = optional_string(options.user_id_str)?;
 
     if options.primary_port == 0 {
@@ -778,7 +781,7 @@ unsafe fn start_session(
             username: &username,
             password: &password,
             player_session_id: &player_session_id,
-            restore_session_id: restore_session_id.as_deref(),
+            restore_session_id: Some(&restore_session_id),
             version: &version,
             user_id_str: user_id_str.as_deref(),
             user_data: &user_data,
