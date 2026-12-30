@@ -22,8 +22,8 @@ use xmage_client_core::{
     ClientMageVersion, DraftClientMessageView, GameClientMessageView, GameEndView,
     GameSnapshotView, LobbyTableSummary, MageServerConnectionConfig, MageServerRpcSession,
     MageUserData, ManaType, MultiAmountMessageView, PermanentViewProjection, PlayerView,
-    RpcCallHandle, RpcError, RpcResponse, SessionRuntime, SessionRuntimeConfig,
-    SessionRuntimeError, SessionRuntimeLifecycle, TableClientMessageView, TypedCallbackPayload,
+    RpcCallHandle, SessionRuntime, SessionRuntimeConfig, SessionRuntimeError,
+    SessionRuntimeLifecycle, TableClientMessageView, TypedCallbackPayload,
     UserLoginRequest, UserRequestMessageView, project_lobby_table_list,
 };
 
@@ -1096,7 +1096,7 @@ unsafe fn poll_table_list_rpc(
         .map_err(|_| "session handle is poisoned".to_owned())?;
 
     let is_main_room_lookup = match state.pending_table_queries.get(&call_id) {
-        Some(pending) => matches!(pending.stage, PendingTableQueryStage::MainRoomId(_)),
+        Some(pending) => matches!(&pending.stage, PendingTableQueryStage::MainRoomId(_)),
         None => return Err(format!("unknown or already completed table query {call_id}")),
     };
     let completion = {
