@@ -1582,8 +1582,6 @@ unsafe fn enqueue_create_table_rpc(
         .iter()
         .find(|option| option.name == game_type_name)
         .ok_or_else(|| format!("game type '{game_type_name}' was not advertised by this server"))?;
-    let use_attack_option = game_type.use_attack_option;
-    let use_range = game_type.use_range;
     // Stock NewTableDialog derives this flag from the chosen deck type.
     let limited = is_limited_deck_type(&deck_type_name);
     let seats = default_table_player_count(game_type);
@@ -1602,8 +1600,6 @@ unsafe fn enqueue_create_table_rpc(
         limited,
         multi_player: false,
         wins_needed: 2,
-        use_attack_option,
-        use_range,
     };
     let mut builder = InvocationBuilder::new();
     let options_node = builder
