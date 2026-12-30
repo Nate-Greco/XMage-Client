@@ -37,7 +37,8 @@ const START_ERROR_NON_RETRYABLE: i32 = 2;
 const MAX_PENDING_RPC_CALLS: usize = 64;
 const MAX_DECK_JSON_BYTES: usize = 1_048_576;
 const MAX_DECK_ENTRIES: usize = 1_000;
-const MAX_CARD_QUANTITY: i64 = 10_000;
+const MAX_CARD_QUANTITY: i64 = 2_000;
+const MAX_TOTAL_DECK_CARDS: i64 = 2_000;
 
 /// C ABI input structure for one session. Required string pointers must refer
 /// to NUL-terminated UTF-8 strings and remain valid for xmage_session_start.
@@ -1583,6 +1584,16 @@ fn parse_deck_card_lists_json(
             "combined deck payload exceeds the {MAX_DECK_ENTRIES} entry limit"
         ));
     }
+    let total_cards: i64 = cards
+        .iter()
+        .chain(sideboard.iter())
+        .map(|entry| i64::from(entry.amount))
+        .sum();
+    if total_cards > MAX_TOTAL_DECK_CARDS {
+        return Err(format!(
+            "deck payload contains {total_cards} cards; XMage accepts at most {MAX_TOTAL_DECK_CARDS}"
+        ));
+    }
     Ok((cards, sideboard))
 }
 
@@ -2384,6 +2395,9 @@ mod tests {
         assert!(parse_deck_card_lists_json(r#"{"cards":[{"amount":1,"card_name":"A","set_code":"","card_number":"1"}],"sideboard":[]}"#).is_err());
         assert!(parse_deck_card_lists_json(r#"{"cards":[{"amount":1.5,"card_name":"A","set_code":"TST","card_number":"1"}],"sideboard":[]}"#).is_err());
         assert!(parse_deck_card_lists_json("not JSON").is_err());
+        assert!(parse_deck_card_lists_json(
+            r#"{"cards":[{"amount":2000,"card_name":"A","set_code":"TST","card_number":"1"},{"amount":1,"card_name":"B","set_code":"TST","card_number":"2"}],"sideboard":[]}"#
+        ).is_err());
     }
 
     #[test]
