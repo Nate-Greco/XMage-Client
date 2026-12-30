@@ -98,8 +98,10 @@ Do not mark the client release-ready until every required item is checked.
   window-close cleanup, system sleep and process termination.
 - [ ] Integrate connection status and navigation into the deck-builder's main
   application flow.
-- [ ] Decide and implement the app-background policy (continue polling versus
-  suspend and require a fresh connection).
+- [x] Keep callback polling while the macOS app is merely inactive,
+  minimized or in the background; the detached poll owner continues while the
+  process remains running. Explicit disconnect, Network window close, system
+  sleep and process termination stop the session; wake requires a fresh login.
 - [ ] Add app-level Swift integration tests for real callback delivery,
   reconnection, error propagation and shutdown.
 

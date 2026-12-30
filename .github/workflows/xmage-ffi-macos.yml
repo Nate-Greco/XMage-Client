@@ -53,6 +53,21 @@ jobs:
           struct Smoke {
               static func main() {
                   precondition(XMageNativeSession.apiVersion == 2)
+                  precondition(XMageNativeSessionError.isRetryableStartupError(
+                      XMageNativeSessionError.classifiedStart(
+                          "connection timed out",
+                          .retryableTransport
+                      )
+                  ))
+                  precondition(!XMageNativeSessionError.isRetryableStartupError(
+                      XMageNativeSessionError.classifiedStart(
+                          "authentication rejected",
+                          .nonRetryable
+                      )
+                  ))
+                  precondition(!XMageNativeSessionError.isRetryableStartupError(
+                      XMageNativeSessionError.poll("callback channel closed")
+                  ))
                   print("XMage native Swift bridge linked successfully.")
               }
           }
