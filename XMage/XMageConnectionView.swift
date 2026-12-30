@@ -9,6 +9,7 @@ import SwiftUI
 public struct XMageConnectionView: View {
     @ObservedObject private var controller: XMageSessionController
     @ObservedObject private var status: XMageSessionStatus
+    @ObservedObject private var deckModel: DeckAppModel
 
     @State private var primaryHost = "beta.xmage.today"
     @State private var primaryPort = "17171"
@@ -18,9 +19,10 @@ public struct XMageConnectionView: View {
     @State private var password = ""
     @State private var restoreSessionID = ""
 
-    public init(controller: XMageSessionController) {
+    public init(controller: XMageSessionController, deckModel: DeckAppModel) {
         self._controller = ObservedObject(wrappedValue: controller)
         self._status = ObservedObject(wrappedValue: controller.status)
+        self._deckModel = ObservedObject(wrappedValue: deckModel)
     }
 
     public var body: some View {
@@ -62,7 +64,7 @@ public struct XMageConnectionView: View {
 
             XMageSessionOverviewView(state: controller.clientState)
 
-            XMageLobbyTablesView(controller: controller, status: status)
+            XMageLobbyTablesView(controller: controller, status: status, deckModel: deckModel)
 
             Divider()
 
@@ -356,6 +358,7 @@ private struct XMageSessionOverviewView: View {
 private struct XMageLobbyTablesView: View {
     let controller: XMageSessionController
     @ObservedObject var status: XMageSessionStatus
+    @ObservedObject var deckModel: DeckAppModel
 
     @State private var tables: [XMageLobbyTable] = []
     @State private var isLoading = false
@@ -368,6 +371,9 @@ private struct XMageLobbyTablesView: View {
     @State private var selectedDeckType = ""
     @State private var isCreatingTable = false
     @State private var createStatusMessage: String?
+    @State private var joiningTableID: String?
+    @State private var joinPasswordDraft = ""
+    @State private var joinStatusMessage: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -409,6 +415,23 @@ private struct XMageLobbyTablesView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
+                if tables.contains(where: { $0.passworded == true }) {
+                    SecureField("Password for protected tables", text: $joinPasswordDraft)
+                        .textFieldStyle(.roundedBorder)
+                }
+                if !deckModel.selectedCards.contains(where: {
+                    !$0.isSideboard && $0.quantity > 0
+                }) {
+                    Text("Add at least one main-deck card before joining a table.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                if let joinStatusMessage {
+                    Text(joinStatusMessage)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
                 if let watchStatusMessage {
                     Text(watchStatusMessage)
                         .font(.caption)
@@ -465,9 +488,29 @@ private struct XMageLobbyTablesView: View {
                                     .foregroundStyle(.secondary)
                                     .lineLimit(2)
                             }
-                            if table.spectatorsAllowed == true {
-                                HStack {
-                                    Spacer()
+                            HStack {
+                                Spacer()
+                                Button {
+                                    Task { await join(table) }
+                                } label: {
+                                    if joiningTableID == table.id {
+                                        ProgressView()
+                                            .controlSize(.small)
+                                    } else {
+                                        Label("Join with deck", systemImage: "rectangle.portrait.and.arrow.right")
+                                    }
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                                .disabled(
+                                    joiningTableID != nil
+                                        || !status.isConnected
+                                        || table.tableId == nil
+                                        || !deckModel.selectedCards.contains(where: {
+                                            !$0.isSideboard && $0.quantity > 0
+                                        })
+                                )
+                                if table.spectatorsAllowed == true {
                                     Button {
                                         Task { await watch(table) }
                                     } label: {
@@ -475,7 +518,7 @@ private struct XMageLobbyTablesView: View {
                                             ProgressView()
                                                 .controlSize(.small)
                                         } else {
-                                            Label("Watch table", systemImage: "eye")
+                                            Label("Watch", systemImage: "eye")
                                         }
                                     }
                                     .buttonStyle(.bordered)
@@ -613,6 +656,55 @@ private struct XMageLobbyTablesView: View {
             await refresh()
         } catch {
             createStatusMessage = error.localizedDescription
+        }
+    }
+
+    @MainActor
+    private func join(_ table: XMageLobbyTable) async {
+        guard status.isConnected,
+              let tableID = table.tableId,
+              joiningTableID == nil else {
+            return
+        }
+
+        let mainDeck = deckModel.selectedCards.filter {
+            !$0.isSideboard && $0.quantity > 0
+        }.map {
+            XMageDeckCardEntry(
+                amount: $0.quantity,
+                cardName: $0.card.name,
+                setCode: $0.selectedSet,
+                cardNumber: $0.selectedCardNumber
+            )
+        }
+        let sideboard = deckModel.selectedCards.filter {
+            $0.isSideboard && $0.quantity > 0
+        }.map {
+            XMageDeckCardEntry(
+                amount: $0.quantity,
+                cardName: $0.card.name,
+                setCode: $0.selectedSet,
+                cardNumber: $0.selectedCardNumber
+            )
+        }
+
+        joiningTableID = table.id
+        joinStatusMessage = nil
+        defer { joiningTableID = nil }
+
+        do {
+            let payload = try XMageDeckListsPayload(cards: mainDeck, sideboard: sideboard)
+            try await controller.joinTable(
+                tableID: tableID,
+                deckName: deckModel.deckName,
+                deckJSON: try payload.encodedJSON(),
+                password: table.passworded == true ? joinPasswordDraft : nil
+            )
+            joinStatusMessage = "XMage accepted the player join request for \(table.tableName ?? "table")."
+            joinPasswordDraft = ""
+            await refresh()
+        } catch {
+            joinStatusMessage = error.localizedDescription
         }
     }
 
