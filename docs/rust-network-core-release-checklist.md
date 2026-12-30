@@ -52,8 +52,10 @@ Do not mark the client release-ready until every required item is checked.
   termination; surface the need to reconnect after wake.
 - [ ] Decide and implement the app-background policy (continue polling versus
   suspend and require a fresh connection).
-- [ ] Add bounded retry/backoff policy for callback-channel reconnect and an
-  app-level policy for primary reconnect with fresh user credentials.
+- [x] Add a bounded Swift primary-connect retry primitive that requests fresh
+  connection options on every attempt and lets the app classify retryable errors.
+- [ ] Add bounded callback-channel reconnect backoff in the Rust runtime and wire
+  the app to the retry primitive using an explicit transient-error policy.
 
 ### Typed application events
 
