@@ -98,9 +98,11 @@ Do not mark the client release-ready until every required item is checked.
   MatchOptions.limited follows the selected deck type: Limited decks and
   Freeform Unlimited Commander are limited; other deck types are not.
 - [x] Follow stock XMage owner flow: create the table, then join the creator's
-  human seat with the same password and deck. If the owner join fails, queue the
-  schema-pinned `tableRemove(sessionId, roomId, tableId)` cleanup RPC and report
-  cleanup failure separately rather than silently leaving an empty table.
+  human seat with the same password and deck. If the server explicitly returns
+  false for the owner join, queue the schema-pinned
+  `tableRemove(sessionId, roomId, tableId)` cleanup RPC and report cleanup
+  failure separately. Do not remove the table after an ambiguous transport
+  failure or server exception, since the join may already have succeeded.
 - [x] Add a Deck Builder toolbar entrypoint that opens an in-window lobby
   sheet with the same table browser and create/join/watch actions; the Network
   window remains available as a standalone connection and diagnostics surface.
