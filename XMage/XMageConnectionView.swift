@@ -69,6 +69,8 @@ public struct XMageConnectionView: View {
 
             XMageSessionOverviewView(state: controller.clientState)
 
+            XMageAmountPromptResponseView(controller: controller)
+
             XMageLobbyTablesView(controller: controller, status: status, deckSubmission: deckSubmission)
 
             Divider()
@@ -407,6 +409,155 @@ private struct XMageSessionOverviewView: View {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.secondary.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
+    }
+}
+
+struct XMageAmountPromptResponseView: View {
+    @ObservedObject var controller: XMageSessionController
+
+    @State private var amountText = ""
+    @State private var isSubmitting = false
+    @State private var responseMessage: String?
+
+    private var prompt: XMageGamePromptSnapshot? {
+        controller.clientState.latestPrompt
+    }
+
+    private var amountValue: Int? {
+        Int(amountText.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    private func validationMessage(for prompt: XMageGamePromptSnapshot) -> String? {
+        guard prompt.supportsAmountResponse,
+              let minimum = prompt.minimum,
+              let maximum = prompt.maximum else {
+            return "This prompt is missing a usable game ID or valid amount bounds."
+        }
+        guard let amountValue else {
+            return "Enter a whole number."
+        }
+        guard amountValue >= minimum, amountValue <= maximum else {
+            return "Enter an amount from \(minimum) to \(maximum)."
+        }
+        guard Int32(exactly: amountValue) != nil else {
+            return "The amount is outside the supported integer range."
+        }
+        return nil
+    }
+
+    var body: some View {
+        Group {
+            if let prompt {
+                VStack(alignment: .leading, spacing: 9) {
+                    HStack {
+                        Label("Game prompt", systemImage: "questionmark.circle")
+                            .font(.headline)
+                        Spacer()
+                        Text(prompt.kind.replacingOccurrences(of: "prompt.", with: "").replacingOccurrences(of: "_", with: " "))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    if let message = prompt.message, !message.isEmpty {
+                        Text(message)
+                            .font(.subheadline)
+                    }
+
+                    if prompt.kind == "prompt.get_amount" {
+                        HStack(spacing: 10) {
+                            TextField("Amount", text: $amountText)
+                                .textFieldStyle(.roundedBorder)
+                                .frame(width: 130)
+                                .onSubmit {
+                                    Task { await submit(prompt) }
+                                }
+                            if let minimum = prompt.minimum, let maximum = prompt.maximum {
+                                Text("Range: \(minimum)–\(maximum)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button("Cancel") {
+                                Task { await cancel(prompt) }
+                            }
+                            .buttonStyle(.bordered)
+                            .disabled(isSubmitting || !prompt.supportsAmountResponse)
+                            Button {
+                                Task { await submit(prompt) }
+                            } label: {
+                                if isSubmitting {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                } else {
+                                    Text("Submit")
+                                }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(isSubmitting || validationMessage(for: prompt) != nil)
+                        }
+                        if let error = validationMessage(for: prompt) {
+                            Text(error)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    } else {
+                        Text("This prompt type is visible, but its legal response choices are not yet modeled.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    if let responseMessage {
+                        Text(responseMessage)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                    }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.secondary.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
+                .onAppear {
+                    reset(for: prompt)
+                }
+                .onChange(of: prompt.messageID) { _ in
+                    reset(for: prompt)
+                }
+            }
+        }
+    }
+
+    private func reset(for prompt: XMageGamePromptSnapshot) {
+        amountText = prompt.minimum.map { String($0) } ?? ""
+        responseMessage = nil
+        isSubmitting = false
+    }
+
+    @MainActor
+    private func submit(_ prompt: XMageGamePromptSnapshot) async {
+        guard let amountValue, validationMessage(for: prompt) == nil, !isSubmitting else {
+            return
+        }
+        isSubmitting = true
+        defer { isSubmitting = false }
+        do {
+            try await controller.submitAmountPrompt(prompt, value: amountValue)
+            responseMessage = nil
+        } catch {
+            responseMessage = error.localizedDescription
+        }
+    }
+
+    @MainActor
+    private func cancel(_ prompt: XMageGamePromptSnapshot) async {
+        guard prompt.supportsAmountResponse, !isSubmitting else { return }
+        isSubmitting = true
+        defer { isSubmitting = false }
+        do {
+            try await controller.cancelAmountPrompt(prompt)
+            responseMessage = nil
+        } catch {
+            responseMessage = error.localizedDescription
+        }
     }
 }
 
