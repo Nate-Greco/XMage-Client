@@ -1,4 +1,6 @@
+import Combine
 import Foundation
+import Dispatch
 
 public enum XMageDeckListsValidationError: Error, LocalizedError, Equatable {
     case emptyMainDeck
@@ -85,5 +87,52 @@ public struct XMageDeckListsPayload: Codable, Equatable, Sendable {
             throw XMageDeckListsValidationError.emptyCardIdentity
         }
         return value
+    }
+}
+
+
+/// Compact immutable view of the active deck used by the networking window.
+public struct XMageDeckJoinSnapshot: Equatable, Sendable {
+    public let deckName: String
+    public let cards: [XMageDeckCardEntry]
+    public let sideboard: [XMageDeckCardEntry]
+
+    public var hasMainDeck: Bool { !cards.isEmpty }
+
+    public init(
+        deckName: String,
+        cards: [XMageDeckCardEntry],
+        sideboard: [XMageDeckCardEntry]
+    ) {
+        self.deckName = deckName
+        self.cards = cards
+        self.sideboard = sideboard
+    }
+}
+
+/// Type-erased observable bridge from the deck-builder model to networking UI.
+/// This keeps the network UI independent of the large SwiftUI deck-builder file.
+@MainActor
+public final class XMageDeckJoinSource: ObservableObject {
+    @Published public private(set) var snapshot: XMageDeckJoinSnapshot
+
+    private let snapshotProvider: @MainActor () -> XMageDeckJoinSnapshot
+    private var cancellable: AnyCancellable?
+
+    public init<P: Publisher>(
+        changes: P,
+        snapshotProvider: @escaping @MainActor () -> XMageDeckJoinSnapshot
+    ) where P.Output == Void, P.Failure == Never {
+        self.snapshotProvider = snapshotProvider
+        self.snapshot = snapshotProvider()
+        self.cancellable = changes.sink { [weak self] in
+            Task { @MainActor [weak self] in
+                // ObservableObject emits before @Published storage changes.
+                // Yield one actor turn so the snapshot reflects the new deck.
+                await Task.yield()
+                guard let self else { return }
+                self.snapshot = self.snapshotProvider()
+            }
+        }
     }
 }
