@@ -87,9 +87,14 @@ Do not mark the client release-ready until every required item is checked.
 - [x] Add a main-room table browser using serverGetMainRoomId and
   roomGetAllTables, with schema-pinned TableView/SeatView projections and a
   queued roomWatchTable action for spectator-enabled tables.
-- [ ] Add player table creation and join flows using validated MatchOptions,
-  PlayerType and DeckCardLists Java DTO construction; do not synthesize these
-  objects from incomplete or guessed server state.
+- [x] Add server-driven table creation using advertised game/deck types,
+  a schema-backed MatchOptions graph, and asynchronous TableView UUID result.
+- [x] Join tables with the authenticated HUMAN player, stock skill value 1,
+  server room/table UUIDs, optional password, and DeckCardLists built from the
+  active deck-builder's exact selected set/collector-number printings.
+- [x] Follow stock XMage owner flow: create the table, then join the creator's
+  human seat with the same password and deck; report partial success if the
+  table is created but the owner-seat join fails.
 - [ ] Integrate table browsing and create/join into the deck-builder's primary
   navigation rather than keeping it only in the dedicated Network window.
 - [ ] Add a user-facing diagnostic export for unknown fields/methods and raw
@@ -149,7 +154,8 @@ Do not mark the client release-ready until every required item is checked.
 - [ ] Verify invalid credentials against a password-protected test account.
   This was intentionally not enabled against the public anonymous beta.
 - [ ] Verify live lobby/table listing, player create/join, spectator watch,
-  chat and table transitions against XMage 1.4.64-V1.
+  chat and table transitions against XMage 1.4.64-V1. Code and CI coverage do
+  not substitute for a live server acceptance run.
 - [ ] Play a game vs AI and exercise each prompt family, including cancel,
   timeout, multi-choice and variable-amount prompts.
 - [x] Verify callback lease renewal during a 30-second live polling session; no
