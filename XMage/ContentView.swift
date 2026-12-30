@@ -1371,12 +1371,27 @@ private enum AppCardImageStorage {
     return try? CardImageStorage(rootURL: rootURL, processor: processor)
   }()
 
-  private static func cacheKey(for printingID: PrintingID, url: URL) -> NSString {
-    "\(printingID.rawValue)|\(url.absoluteString)" as NSString
+  private static func cacheKey(
+    for printingID: PrintingID,
+    url: URL,
+    targetWidth: Int,
+    targetHeight: Int
+  ) -> NSString {
+    "\(printingID.rawValue)|\(url.absoluteString)|\(targetWidth)x\(targetHeight)" as NSString
   }
 
-  static func cachedImage(for printingID: PrintingID, url: URL) -> NSImage? {
-    visibleImages.object(forKey: cacheKey(for: printingID, url: url))
+  static func cachedImage(
+    for printingID: PrintingID,
+    url: URL,
+    targetWidth: Int,
+    targetHeight: Int
+  ) -> NSImage? {
+    visibleImages.object(forKey: cacheKey(
+      for: printingID,
+      url: url,
+      targetWidth: targetWidth,
+      targetHeight: targetHeight
+    ))
   }
 
   static func image(
@@ -1386,7 +1401,12 @@ private enum AppCardImageStorage {
     targetHeight: Int,
     priority: ImagePriority
   ) async -> NSImage? {
-    let key = cacheKey(for: printingID, url: url)
+    let key = cacheKey(
+      for: printingID,
+      url: url,
+      targetWidth: targetWidth,
+      targetHeight: targetHeight
+    )
     if let cached = visibleImages.object(forKey: key) {
       return cached
     }
@@ -1605,9 +1625,22 @@ private struct RemoteCardArtwork: View {
   @State private var image: NSImage?
   @State private var didLoad = false
 
+  private var targetWidth: Int {
+    max(1, Int(((width ?? 150) * 2).rounded()))
+  }
+
+  private var targetHeight: Int {
+    max(1, Int(((height ?? 210) * 2).rounded()))
+  }
+
   var body: some View {
     Group {
-      if let image = image ?? AppCardImageStorage.cachedImage(for: printingID, url: url) {
+      if let image = image ?? AppCardImageStorage.cachedImage(
+        for: printingID,
+        url: url,
+        targetWidth: targetWidth,
+        targetHeight: targetHeight
+      ) {
         Image(nsImage: image)
           .resizable()
           .interpolation(.high)
@@ -1627,8 +1660,6 @@ private struct RemoteCardArtwork: View {
     .task(id: "\(printingID.rawValue)|\(url.absoluteString)") {
       image = nil
       didLoad = false
-      let targetWidth = max(1, Int(((width ?? 150) * 2).rounded()))
-      let targetHeight = max(1, Int(((height ?? 210) * 2).rounded()))
       let loadedImage = await AppCardImageStorage.image(
         for: printingID,
         url: url,
