@@ -4808,6 +4808,244 @@ mod tests {
     }
 
     #[test]
+    fn projects_pinned_lobby_table_and_seat_fields_from_room_table_list() {
+        let mut builder = GraphBuilder::new();
+
+        let uuid_class = builder
+            .add_class(descriptor(
+                "java.util.UUID",
+                &[
+                    ClassField {
+                        name: "mostSigBits".into(),
+                        type_code: b'J',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "leastSigBits".into(),
+                        type_code: b'J',
+                        signature: None,
+                    },
+                ],
+            ))
+            .unwrap();
+        let table_id = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                table_id,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: uuid_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Long(0x1234_5678_9abc_def0)),
+                            FieldValue::Primitive(PrimitiveValue::Long(0x0fed_cba9_8765_4321)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+        let player_id = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                player_id,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: uuid_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Long(0xaaaaaaaa_bbbb_cccc_u64 as i64)),
+                            FieldValue::Primitive(PrimitiveValue::Long(0xdddd_eeee_ffff_0001_u64 as i64)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let table_name = add_string(&mut builder, "Friday Commander");
+        let table_state = add_string(&mut builder, "WAITING");
+        let table_state_text = add_string(&mut builder, "Waiting for players");
+        let game_type = add_string(&mut builder, "Commander");
+        let deck_type = add_string(&mut builder, "Commander");
+        let controller_name = add_string(&mut builder, "Alice");
+        let seats_info = add_string(&mut builder, "1/4");
+        let player_name = add_string(&mut builder, "Alice");
+        let player_type = add_string(&mut builder, "HUMAN");
+        let flag_name = add_string(&mut builder, "CA");
+
+        let seat_class = builder
+            .add_class(descriptor(
+                "mage.view.SeatView",
+                &[
+                    ClassField {
+                        name: "constructedRating".into(),
+                        type_code: b'I',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "generalRating".into(),
+                        type_code: b'I',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "limitedRating".into(),
+                        type_code: b'I',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "flagName".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
+                    ClassField {
+                        name: "playerId".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/util/UUID;".into()),
+                    },
+                    ClassField {
+                        name: "playerName".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
+                    ClassField {
+                        name: "playerType".into(),
+                        type_code: b'L',
+                        signature: Some("Lmage/players/PlayerType;".into()),
+                    },
+                ],
+            ))
+            .unwrap();
+        let seat = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                seat,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: seat_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Int(1700)),
+                            FieldValue::Primitive(PrimitiveValue::Int(1650)),
+                            FieldValue::Primitive(PrimitiveValue::Int(1550)),
+                            FieldValue::Reference(Some(flag_name)),
+                            FieldValue::Reference(Some(player_id)),
+                            FieldValue::Reference(Some(player_name)),
+                            FieldValue::Reference(Some(player_type)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let list_class = builder
+            .add_class(descriptor("java.util.ArrayList", &[]))
+            .unwrap();
+        let seats = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                seats,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: list_class,
+                        fields: vec![],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 1]),
+                            CustomData::Value(seat),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let table_class = builder
+            .add_class(descriptor(
+                "mage.view.TableView",
+                &[
+                    ClassField { name: "isTournament".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "limited".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "passworded".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "rated".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "spectatorsAllowed".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "controllerName".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "deckType".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "gameType".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "seats".into(), type_code: b'L', signature: Some("Ljava/util/List;".into()) },
+                    ClassField { name: "seatsInfo".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "tableId".into(), type_code: b'L', signature: Some("Ljava/util/UUID;".into()) },
+                    ClassField { name: "tableName".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "tableState".into(), type_code: b'L', signature: Some("Lmage/constants/TableState;".into()) },
+                    ClassField { name: "tableStateText".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                ],
+            ))
+            .unwrap();
+        let table = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                table,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: table_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Reference(Some(controller_name)),
+                            FieldValue::Reference(Some(deck_type)),
+                            FieldValue::Reference(Some(game_type)),
+                            FieldValue::Reference(Some(seats)),
+                            FieldValue::Reference(Some(seats_info)),
+                            FieldValue::Reference(Some(table_id)),
+                            FieldValue::Reference(Some(table_name)),
+                            FieldValue::Reference(Some(table_state)),
+                            FieldValue::Reference(Some(table_state_text)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let tables = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                tables,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: list_class,
+                        fields: vec![],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 1]),
+                            CustomData::Value(table),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let graph = builder.finish().unwrap();
+        let projected = project_lobby_table_list(&graph, tables).unwrap();
+        assert_eq!(projected.len(), 1);
+        let table = &projected[0];
+        assert_eq!(table.table_id.as_deref(), Some("12345678-9abc-def0-0fed-cba987654321"));
+        assert_eq!(table.table_name.as_deref(), Some("Friday Commander"));
+        assert_eq!(table.table_state.as_deref(), Some("WAITING"));
+        assert_eq!(table.table_state_text.as_deref(), Some("Waiting for players"));
+        assert_eq!(table.game_type.as_deref(), Some("Commander"));
+        assert_eq!(table.controller_name.as_deref(), Some("Alice"));
+        assert_eq!(table.rated, Some(true));
+        assert_eq!(table.passworded, Some(false));
+        assert_eq!(table.spectators_allowed, Some(true));
+        assert_eq!(table.seats.len(), 1);
+        let seat = table.seats[0].as_ref().unwrap();
+        assert_eq!(seat.player_id.as_deref(), Some("aaaaaaa-bbbb-cccc-dddd-eeeeffff0001"));
+        assert_eq!(seat.player_name.as_deref(), Some("Alice"));
+        assert_eq!(seat.player_type.as_deref(), Some("HUMAN"));
+        assert_eq!(seat.general_rating, Some(1650));
+        assert_eq!(seat.flag_name.as_deref(), Some("CA"));
+    }
+
+    #[test]
     fn mismatched_known_payload_is_preserved_as_opaque_not_discarded() {
         let mut builder = GraphBuilder::new();
         let node = add_string(&mut builder, "wrong-shape");
