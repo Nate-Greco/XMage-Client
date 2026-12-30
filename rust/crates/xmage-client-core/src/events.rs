@@ -333,6 +333,32 @@ pub struct LookedAtView {
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct CounterView {
+    pub count: Option<i32>,
+    pub name: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ManaPoolView {
+    pub black: Option<i32>,
+    pub blue: Option<i32>,
+    pub colorless: Option<i32>,
+    pub green: Option<i32>,
+    pub red: Option<i32>,
+    pub white: Option<i32>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct UserDataProjection {
+    pub ask_move_to_grave_order: Option<bool>,
+    pub auto_target_level: Option<i32>,
+    pub avatar_id: Option<i32>,
+    pub confirm_empty_mana_pool: Option<bool>,
+    pub flag_name: Option<String>,
+    pub user_skip_priority_steps: Option<NodeId>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct PlayerView {
     pub buffer_time_left: Option<i32>,
     pub controlled: Option<bool>,
@@ -376,7 +402,10 @@ pub struct PlayerView {
     pub sideboard_cards: Option<CardsViewProjection>,
     pub command_list_cards: Option<CardsViewProjection>,
     pub helper_cards_view: Option<CardsViewProjection>,
+    pub counters_typed: Option<Vec<Option<CounterView>>>,
+    pub mana_pool_typed: Option<ManaPoolView>,
     pub user_data: Option<NodeId>,
+    pub user_data_typed: Option<UserDataProjection>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -931,6 +960,47 @@ fn enum_node(graph: &ObjectGraph, node: NodeId) -> Option<String> {
     }
 }
 
+fn project_counter_view(graph: &ObjectGraph, node: NodeId) -> Option<CounterView> {
+    const CLASS: &str = "mage.view.CounterView";
+    if class_name(graph, node).as_deref() != Some(CLASS) {
+        return None;
+    }
+    Some(CounterView {
+        count: int_field(graph, node, CLASS, "count"),
+        name: string_field(graph, node, CLASS, "name"),
+    })
+}
+
+fn project_mana_pool(graph: &ObjectGraph, node: NodeId) -> Option<ManaPoolView> {
+    const CLASS: &str = "mage.view.ManaPoolView";
+    if class_name(graph, node).as_deref() != Some(CLASS) {
+        return None;
+    }
+    Some(ManaPoolView {
+        black: int_field(graph, node, CLASS, "black"),
+        blue: int_field(graph, node, CLASS, "blue"),
+        colorless: int_field(graph, node, CLASS, "colorless"),
+        green: int_field(graph, node, CLASS, "green"),
+        red: int_field(graph, node, CLASS, "red"),
+        white: int_field(graph, node, CLASS, "white"),
+    })
+}
+
+fn project_user_data(graph: &ObjectGraph, node: NodeId) -> Option<UserDataProjection> {
+    const CLASS: &str = "mage.players.net.UserData";
+    if class_name(graph, node).as_deref() != Some(CLASS) {
+        return None;
+    }
+    Some(UserDataProjection {
+        ask_move_to_grave_order: bool_field(graph, node, CLASS, "askMoveToGraveOrder"),
+        auto_target_level: int_field(graph, node, CLASS, "autoTargetLevel"),
+        avatar_id: int_field(graph, node, CLASS, "avatarId"),
+        confirm_empty_mana_pool: bool_field(graph, node, CLASS, "confirmEmptyManaPool"),
+        flag_name: string_field(graph, node, CLASS, "flagName"),
+        user_skip_priority_steps: reference_field(graph, node, CLASS, "userSkipPrioritySteps"),
+    })
+}
+
 fn project_player_view(graph: &ObjectGraph, node: NodeId) -> Option<PlayerView> {
     const CLASS: &str = "mage.view.PlayerView";
     if class_name(graph, node).as_deref() != Some(CLASS) {
@@ -990,7 +1060,13 @@ fn project_player_view(graph: &ObjectGraph, node: NodeId) -> Option<PlayerView> 
             .and_then(|cards| project_cards_view(graph, cards)),
         helper_cards_view: reference_field(graph, node, CLASS, "helperCards")
             .and_then(|cards| project_cards_view(graph, cards)),
+        counters_typed: reference_field(graph, node, CLASS, "counters")
+            .and_then(|items| project_collection(graph, items, project_counter_view)),
+        mana_pool_typed: reference_field(graph, node, CLASS, "manaPool")
+            .and_then(|pool| project_mana_pool(graph, pool)),
         user_data: reference_field(graph, node, CLASS, "userData"),
+        user_data_typed: reference_field(graph, node, CLASS, "userData")
+            .and_then(|data| project_user_data(graph, data)),
     })
 }
 
@@ -2296,6 +2372,172 @@ mod tests {
         let card = cards.entries[0].card.as_ref().unwrap();
         assert_eq!(card.card_number.as_deref(), Some("010"));
         assert_eq!(card.name.as_deref(), Some("Sample Card"));
+    }
+
+    #[test]
+    fn projects_player_mana_counters_and_non_secret_user_preferences() {
+        let mut builder = GraphBuilder::new();
+        let flag_name = add_string(&mut builder, "CA");
+
+        let user_data_class = builder
+            .add_class(descriptor(
+                "mage.players.net.UserData",
+                &[
+                    ClassField { name: "askMoveToGraveOrder".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "autoTargetLevel".into(), type_code: b'I', signature: None },
+                    ClassField { name: "avatarId".into(), type_code: b'I', signature: None },
+                    ClassField { name: "confirmEmptyManaPool".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "flagName".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                ],
+            ))
+            .unwrap();
+        let user_data = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                user_data,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: user_data_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Primitive(PrimitiveValue::Int(2)),
+                            FieldValue::Primitive(PrimitiveValue::Int(17)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                            FieldValue::Reference(Some(flag_name)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let mana_pool_class = builder
+            .add_class(descriptor(
+                "mage.view.ManaPoolView",
+                &[
+                    ClassField { name: "black".into(), type_code: b'I', signature: None },
+                    ClassField { name: "blue".into(), type_code: b'I', signature: None },
+                    ClassField { name: "colorless".into(), type_code: b'I', signature: None },
+                    ClassField { name: "green".into(), type_code: b'I', signature: None },
+                    ClassField { name: "red".into(), type_code: b'I', signature: None },
+                    ClassField { name: "white".into(), type_code: b'I', signature: None },
+                ],
+            ))
+            .unwrap();
+        let mana_pool = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                mana_pool,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: mana_pool_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Int(1)),
+                            FieldValue::Primitive(PrimitiveValue::Int(2)),
+                            FieldValue::Primitive(PrimitiveValue::Int(3)),
+                            FieldValue::Primitive(PrimitiveValue::Int(4)),
+                            FieldValue::Primitive(PrimitiveValue::Int(5)),
+                            FieldValue::Primitive(PrimitiveValue::Int(6)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let counter_name = add_string(&mut builder, "Poison");
+        let counter_class = builder
+            .add_class(descriptor(
+                "mage.view.CounterView",
+                &[
+                    ClassField { name: "count".into(), type_code: b'I', signature: None },
+                    ClassField { name: "name".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                ],
+            ))
+            .unwrap();
+        let counter = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                counter,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: counter_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Int(3)),
+                            FieldValue::Reference(Some(counter_name)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+        let list_class = builder
+            .add_class(descriptor("java.util.ArrayList", &[]))
+            .unwrap();
+        let counters = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                counters,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: list_class,
+                        fields: vec![],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 1]),
+                            CustomData::Value(counter),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let player_class = builder
+            .add_class(descriptor(
+                "mage.view.PlayerView",
+                &[
+                    ClassField { name: "counters".into(), type_code: b'L', signature: Some("Ljava/util/List;".into()) },
+                    ClassField { name: "manaPool".into(), type_code: b'L', signature: Some("Lmage/view/ManaPoolView;".into()) },
+                    ClassField { name: "userData".into(), type_code: b'L', signature: Some("Lmage/players/net/UserData;".into()) },
+                ],
+            ))
+            .unwrap();
+        let player = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                player,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: player_class,
+                        fields: vec![
+                            FieldValue::Reference(Some(counters)),
+                            FieldValue::Reference(Some(mana_pool)),
+                            FieldValue::Reference(Some(user_data)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let graph = builder.finish().unwrap();
+        let view = project_player_view(&graph, player).unwrap();
+        assert_eq!(
+            view.counters_typed.as_ref().unwrap()[0]
+                .as_ref()
+                .unwrap()
+                .name
+                .as_deref(),
+            Some("Poison")
+        );
+        let mana = view.mana_pool_typed.as_ref().unwrap();
+        assert_eq!(mana.black, Some(1));
+        assert_eq!(mana.white, Some(6));
+        let preferences = view.user_data_typed.as_ref().unwrap();
+        assert_eq!(preferences.ask_move_to_grave_order, Some(true));
+        assert_eq!(preferences.auto_target_level, Some(2));
+        assert_eq!(preferences.avatar_id, Some(17));
+        assert_eq!(preferences.confirm_empty_mana_pool, Some(false));
+        assert_eq!(preferences.flag_name.as_deref(), Some("CA"));
     }
 
     #[test]

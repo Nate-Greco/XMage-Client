@@ -698,6 +698,35 @@ fn player_json(view: &PlayerView) -> Value {
         "graveyard_node": node_id(view.graveyard),
         "sideboard_node": node_id(view.sideboard),
         "top_card": view.top_card_typed.as_ref().map(card_json),
+        "counters": view.counters_typed.as_ref().map(|items| items.iter().map(|item| item.as_ref().map(counter_json)).collect::<Vec<_>>()),
+        "mana_pool": view.mana_pool_typed.as_ref().map(mana_pool_json),
+        "user_data": view.user_data_typed.as_ref().map(user_data_json),
+    })
+}
+
+fn counter_json(view: &xmage_client_core::CounterView) -> Value {
+    json!({ "count": view.count, "name": view.name })
+}
+
+fn mana_pool_json(view: &xmage_client_core::ManaPoolView) -> Value {
+    json!({
+        "black": view.black,
+        "blue": view.blue,
+        "colorless": view.colorless,
+        "green": view.green,
+        "red": view.red,
+        "white": view.white,
+    })
+}
+
+fn user_data_json(view: &xmage_client_core::UserDataProjection) -> Value {
+    json!({
+        "ask_move_to_grave_order": view.ask_move_to_grave_order,
+        "auto_target_level": view.auto_target_level,
+        "avatar_id": view.avatar_id,
+        "confirm_empty_mana_pool": view.confirm_empty_mana_pool,
+        "flag_name": view.flag_name,
+        "user_skip_priority_steps_node": node_id(view.user_skip_priority_steps),
     })
 }
 

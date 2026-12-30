@@ -29,11 +29,14 @@ pub use callback_transport::{
 };
 pub use events::{
     AbilityPickerView, CardMapEntryView, CardViewProjection, CardsViewProjection, ChatMessageView,
-    ClientEvent, ClientEventKind, ClientLocalEventKind, CombatGroupView, DraftClientMessageView,
+    ClientEvent, ClientEventKind, ClientLocalEventKind, CombatGroupView, CounterView,
+    DraftClientMessageView,
     DraftPickView, DraftView, ExileView, GameClientMessageView, GameEndView, GameSnapshotView,
-    LookedAtView, MessageEventKind, MultiAmountMessageView, PermanentViewProjection, PlayerView,
+    LookedAtView, ManaPoolView, MessageEventKind, MultiAmountMessageView,
+    PermanentViewProjection, PlayerView,
     PromptEventKind, RevealedView, TableChangeEventKind, TableClientMessageView,
-    TypedCallbackPayload, UpdateEventKind, UserRequestMessageView, classify_callback,
+    TypedCallbackPayload, UpdateEventKind, UserDataProjection, UserRequestMessageView,
+    classify_callback,
 };
 pub use runtime::{
     LeaseRenewalEvent, RpcCallHandle, RuntimeRpcFailureClass, SessionRuntime, SessionRuntimeConfig,
