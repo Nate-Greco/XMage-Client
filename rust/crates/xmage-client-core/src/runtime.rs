@@ -446,6 +446,7 @@ enum RpcCommand {
     Close {
         reply: mpsc::Sender<Result<(), RpcError>>,
     },
+}
 
 fn server_response_result(operation: &'static str, response: RpcResponse) -> Result<(), RpcError> {
     if response.is_exception() {
