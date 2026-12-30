@@ -179,18 +179,31 @@ pub fn decode_next_remoting_record(
     })
 }
 
-/// Decode one record from a callback socket. A one-byte transport version
-/// block containing ACK (1) is a standalone acknowledgement, not an RPC
-/// message; the callback socket owner must send the matching ACK reply.
+/// Decode one record from a callback socket using this client's negotiated
+/// Remoting 2.2 stream version. The standalone Bisocket ACK block is [1], which
+/// would collide with a legacy Remoting-v1 version block if the negotiated
+/// version were not considered explicitly.
 pub fn decode_next_callback_record(
     bytes: &[u8],
     limits: DecodeLimits,
+) -> Result<CallbackRecord, FrameError> {
+    decode_next_callback_record_for_version(bytes, limits, REMOTING_VERSION_2_2)
+}
+
+/// Version-aware callback decoder. When the negotiated stream version is 1,
+/// [1] is a valid message prefix and must not be consumed as a standalone ACK.
+/// The current XMage client sends Remoting 2.2, so its default entry point above
+/// reserves [1] for Bisocket transport acknowledgements.
+pub fn decode_next_callback_record_for_version(
+    bytes: &[u8],
+    limits: DecodeLimits,
+    remoting_version: u8,
 ) -> Result<CallbackRecord, FrameError> {
     let first = decode_prefix_items(bytes, limits, 1)?;
     let Some(StreamItem::BlockData(version_block)) = first.items.first() else {
         return Err(FrameError::MissingVersionBlock);
     };
-    if version_block.as_slice() == [1] {
+    if remoting_version != 1 && version_block.as_slice() == [1] {
         check_record_size(first.bytes_consumed, limits)?;
         return Ok(CallbackRecord::TransportAck {
             bytes_consumed: first.bytes_consumed,
@@ -251,6 +264,25 @@ mod tests {
             decode_next_callback_record(rest, limits()),
             Ok(CallbackRecord::Message { version: 22, .. })
         ));
+    }
+
+    #[test]
+    fn version_one_callback_messages_are_not_consumed_as_transport_acks() {
+        let legacy_message = [0x77, 0x01, 0x01, 0x79, 0x74, 0x00, 0x01, b'x'];
+
+        assert!(matches!(
+            decode_next_callback_record_for_version(&legacy_message, limits(), 1),
+            Ok(CallbackRecord::Message {
+                version: 1,
+                decoded,
+                ..
+            }) if decoded.bytes_consumed == legacy_message.len()
+        ));
+
+        assert_eq!(
+            decode_next_callback_record(&legacy_message, limits()),
+            Err(FrameError::Serialization(JavaSerError::UnexpectedEof))
+        );
     }
 
     #[test]
