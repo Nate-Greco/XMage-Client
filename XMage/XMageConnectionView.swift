@@ -1,4 +1,5 @@
 #if os(macOS)
+import AppKit
 import SwiftUI
 
 /// Minimal native session window. The deck-builder remains the app's main
@@ -99,6 +100,27 @@ public struct XMageConnectionView: View {
         .padding(20)
         .frame(minWidth: 660, minHeight: 620)
         .navigationTitle("XMage Connection")
+        .onReceive(
+            NSWorkspace.shared.notificationCenter.publisher(
+                for: NSWorkspace.willSleepNotification
+            )
+        ) { _ in
+            Task { await controller.handleSystemSleep() }
+        }
+        .onReceive(
+            NSWorkspace.shared.notificationCenter.publisher(
+                for: NSWorkspace.didWakeNotification
+            )
+        ) { _ in
+            controller.handleSystemWake()
+        }
+        .onReceive(
+            NotificationCenter.default.publisher(
+                for: NSApplication.willTerminateNotification
+            )
+        ) { _ in
+            Task { await controller.disconnect() }
+        }
     }
 
     private var connectionForm: some View {
