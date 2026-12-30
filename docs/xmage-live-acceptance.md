@@ -149,6 +149,8 @@ classified the rejection as non-retryable.
 The server reported build `2026-12-27 17:28`. The live protocol response does
 not expose the server JVM/JDK version. Invalid-password behavior was not tested:
 the public beta supports anonymous login and this run intentionally used an
-empty password. This acceptance is a live transport/session lifecycle pass,
-not a playable-game acceptance; table, lobby, gameplay prompts, and forced
-transport-recovery scenarios remain out of scope.
+empty password. This recorded run is a live transport/session lifecycle pass, not a
+playable-game acceptance. The optional live table create/join mode described
+above was added later and has not yet been run against the beta; lobby table
+creation/join, gameplay prompts, and forced transport-recovery remain
+unverified by this historical run.
