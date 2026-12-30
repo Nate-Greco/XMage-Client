@@ -16,12 +16,12 @@ use serde_json::{Value, json};
 use xmage_client_core::jboss_remoting::RemotingConnection;
 use xmage_client_core::{
     AbilityPickerView, CallbackLease, CallbackPollError, CallbackTransportConfig,
-    CallbackTransportError, CardViewProjection, ChatMessageView, ClientEvent, ClientMageVersion,
-    DraftClientMessageView, GameClientMessageView, GameEndView, GameSnapshotView,
-    MageServerConnectionConfig, MageServerRpcSession, MageUserData, MultiAmountMessageView,
-    ClientEventKind,
-    PermanentViewProjection, PlayerView, SessionRuntime, SessionRuntimeConfig, SessionRuntimeError,
-    TableClientMessageView, TypedCallbackPayload, UserLoginRequest, UserRequestMessageView,
+    CallbackTransportError, CardViewProjection, ChatMessageView, ClientEvent, ClientEventKind,
+    ClientMageVersion, DraftClientMessageView, GameClientMessageView, GameEndView,
+    GameSnapshotView, MageServerConnectionConfig, MageServerRpcSession, MageUserData,
+    MultiAmountMessageView, PermanentViewProjection, PlayerView, SessionRuntime,
+    SessionRuntimeConfig, SessionRuntimeError, TableClientMessageView, TypedCallbackPayload,
+    UserLoginRequest, UserRequestMessageView,
 };
 
 const API_VERSION: u32 = 1;
