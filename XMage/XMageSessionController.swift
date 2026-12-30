@@ -39,6 +39,7 @@ public final class XMageSessionStatus: ObservableObject {
     @Published public fileprivate(set) var isConnecting = false
     @Published public fileprivate(set) var isConnected = false
     @Published public fileprivate(set) var lastError: String?
+    @Published public fileprivate(set) var lobbyOptions: XMageServerLobbyOptions?
 }
  
 /// App-facing asynchronous owner for one native XMage session.
@@ -130,6 +131,9 @@ public final class XMageSessionController: ObservableObject {
             )
             nativeSession = session
             playerSessionID = options.playerSessionID
+            status.lobbyOptions = try? await Task.detached(priority: .utility) {
+                try session.lobbyOptions()
+            }.value
             streamContinuation = stream.continuation
             status.isConnecting = false
             status.isConnected = true
@@ -302,6 +306,7 @@ public final class XMageSessionController: ObservableObject {
         streamContinuation = nil
         nativeSession = nil
         playerSessionID = nil
+        status.lobbyOptions = nil
         status.isConnecting = false
         status.isConnected = false
     }
