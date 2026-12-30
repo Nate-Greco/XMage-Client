@@ -146,14 +146,14 @@ pub enum TypedCallbackPayload {
     None,
     Text(String),
     TextList(Vec<Option<String>>),
-    ChatMessage(ChatMessageView),
-    TableMessage(TableClientMessageView),
-    DraftMessage(DraftClientMessageView),
-    GameSnapshot(GameSnapshotView),
-    GameMessage(GameClientMessageView),
-    UserRequest(UserRequestMessageView),
-    AbilityPicker(AbilityPickerView),
-    GameEnd(GameEndView),
+    ChatMessage(Box<ChatMessageView>),
+    TableMessage(Box<TableClientMessageView>),
+    DraftMessage(Box<DraftClientMessageView>),
+    GameSnapshot(Box<GameSnapshotView>),
+    GameMessage(Box<GameClientMessageView>),
+    UserRequest(Box<UserRequestMessageView>),
+    AbilityPicker(Box<AbilityPickerView>),
+    GameEnd(Box<GameEndView>),
     Opaque {
         class_name: Option<String>,
         node: NodeId,
@@ -775,7 +775,7 @@ fn project_payload(
     match method {
         CallbackMethod::ChatMessage | CallbackMethod::ServerMessage => {
             project_chat_message(graph, node)
-                .map(TypedCallbackPayload::ChatMessage)
+                .map(|view| TypedCallbackPayload::ChatMessage(Box::new(view)))
                 .unwrap_or_else(|| opaque(graph, node))
         }
         CallbackMethod::ShowUserMessage => project_string_list(graph, node)
@@ -791,18 +791,18 @@ fn project_payload(
         | CallbackMethod::StartGame
         | CallbackMethod::ViewLimitedDeck
         | CallbackMethod::ViewSideboard => project_table_message(graph, node)
-            .map(TypedCallbackPayload::TableMessage)
+            .map(|view| TypedCallbackPayload::TableMessage(Box::new(view)))
             .unwrap_or_else(|| opaque(graph, node)),
         CallbackMethod::DraftInit | CallbackMethod::DraftPick | CallbackMethod::DraftUpdate => {
             project_draft_message(graph, node)
-                .map(TypedCallbackPayload::DraftMessage)
+                .map(|view| TypedCallbackPayload::DraftMessage(Box::new(view)))
                 .unwrap_or_else(|| opaque(graph, node))
         }
         CallbackMethod::GameInit
         | CallbackMethod::GameUpdate
         | CallbackMethod::ReplayInit
         | CallbackMethod::ReplayUpdate => project_game_snapshot(graph, node)
-            .map(TypedCallbackPayload::GameSnapshot)
+            .map(|view| TypedCallbackPayload::GameSnapshot(Box::new(view)))
             .unwrap_or_else(|| opaque(graph, node)),
         CallbackMethod::GameUpdateAndInform
         | CallbackMethod::GameInformPersonal
@@ -816,16 +816,16 @@ fn project_payload(
         | CallbackMethod::GameGetAmount
         | CallbackMethod::GameGetMultiAmount
         | CallbackMethod::GameOver => project_game_message(graph, node)
-            .map(TypedCallbackPayload::GameMessage)
+            .map(|view| TypedCallbackPayload::GameMessage(Box::new(view)))
             .unwrap_or_else(|| opaque(graph, node)),
         CallbackMethod::UserRequestDialog => project_user_request(graph, node)
-            .map(TypedCallbackPayload::UserRequest)
+            .map(|view| TypedCallbackPayload::UserRequest(Box::new(view)))
             .unwrap_or_else(|| opaque(graph, node)),
         CallbackMethod::GameChooseAbility => project_ability_picker(graph, node)
-            .map(TypedCallbackPayload::AbilityPicker)
+            .map(|view| TypedCallbackPayload::AbilityPicker(Box::new(view)))
             .unwrap_or_else(|| opaque(graph, node)),
         CallbackMethod::EndGameInfo => project_game_end(graph, node)
-            .map(TypedCallbackPayload::GameEnd)
+            .map(|view| TypedCallbackPayload::GameEnd(Box::new(view)))
             .unwrap_or_else(|| opaque(graph, node)),
         CallbackMethod::GameError | CallbackMethod::ReplayDone => string_node(graph, node)
             .map(TypedCallbackPayload::Text)
