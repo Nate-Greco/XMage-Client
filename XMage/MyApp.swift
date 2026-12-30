@@ -8,6 +8,11 @@ struct MyApp: App {
         WindowGroup {
             ContentView(model: model)
         }
+#if os(macOS)
+        WindowGroup("XMage Network") {
+            XMageConnectionView()
+        }
+#endif
 
         Window("Deck Builder", id: "deck-builder") {
             DeckBuilderWindowHost(model: model)
