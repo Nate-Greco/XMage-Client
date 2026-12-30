@@ -43,6 +43,11 @@ pub enum RpcError {
         operation: &'static str,
         response: Box<RpcResponse>,
     },
+    CallbackRegistrationCleanupFailed {
+        operation: &'static str,
+        failure: Box<RpcError>,
+        cleanup: Box<RpcError>,
+    },
     VersionMismatch {
         expected: Box<ClientMageVersion>,
         actual: Box<ClientMageVersion>,
@@ -79,6 +84,14 @@ impl fmt::Display for RpcError {
                 }
                 Ok(())
             }
+            Self::CallbackRegistrationCleanupFailed {
+                operation,
+                failure,
+                cleanup,
+            } => write!(
+                formatter,
+                "XMage {operation} failed: {failure}; removing the partially registered callback listener also failed: {cleanup}"
+            ),
             Self::VersionMismatch { expected, actual } => write!(
                 formatter,
                 "XMage version mismatch: client {}.{}.{}-{}, server {}.{}.{}-{}",
@@ -1493,16 +1506,34 @@ impl MageServerRpcSession {
 
         let open_stream =
             InvocationBuilder::new().build_callback_stream_open_request(callback_session_id)?;
+        // A transport error here leaves the primary request/response stream
+        // ambiguous; do not issue another RPC that could consume a late response
+        // as though it belonged to removeListener.
         let stream_open_response = self.exchange(
             open_stream,
             ExpectedSessionId::Explicit(callback_session_id),
         )?;
         if stream_open_response.is_exception() {
-            let _ = self.remove_callback_listener(listener_id, callback_session_id);
-            return Err(RpcError::ServerException {
+            let failure = RpcError::ServerException {
                 operation: "open callback stream",
                 response: Box::new(stream_open_response),
-            });
+            };
+            let cleanup = match self.remove_callback_listener(listener_id, callback_session_id) {
+                Ok(response) if response.is_exception() => Some(RpcError::ServerException {
+                    operation: "removeListener after callback stream-open failure",
+                    response: Box::new(response),
+                }),
+                Ok(_) => None,
+                Err(error) => Some(error),
+            };
+            if let Some(cleanup) = cleanup {
+                return Err(RpcError::CallbackRegistrationCleanupFailed {
+                    operation: "open callback stream",
+                    failure: Box::new(failure),
+                    cleanup: Box::new(cleanup),
+                });
+            }
+            return Err(failure);
         }
 
         Ok((add_listener_response, stream_open_response))
@@ -3816,6 +3847,90 @@ mod tests {
             .unwrap();
         assert!(!removed.is_exception());
 
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn reports_failed_listener_rollback_after_callback_stream_rejection() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut connection =
+                RemotingConnection::handshake(stream, Duration::from_secs(2), limits()).unwrap();
+
+            let add_listener = connection.receive_record().unwrap();
+            let RemotingRecord::Message { payload, decoded, .. } = add_listener else {
+                panic!("expected addListener request");
+            };
+            let request =
+                xmage_jboss_remoting::decode_invocation_request(&decoded.graph, payload).unwrap();
+            let invocation = xmage_jboss_remoting::decode_internal_invocation(
+                &decoded.graph,
+                request.argument.unwrap(),
+            )
+            .unwrap();
+            assert_eq!(invocation.method_name, "addListener");
+            InvocationBuilder::new()
+                .build_response(Some("callback-session"), false, None, None)
+                .unwrap()
+                .send(&mut connection)
+                .unwrap();
+
+            let stream_open = connection.receive_record().unwrap();
+            let RemotingRecord::Message { payload, decoded, .. } = stream_open else {
+                panic!("expected callback stream-open request");
+            };
+            let request =
+                xmage_jboss_remoting::decode_invocation_request(&decoded.graph, payload).unwrap();
+            assert!(request.argument.is_none());
+            InvocationBuilder::new()
+                .build_response(Some("callback-session"), true, None, None)
+                .unwrap()
+                .send(&mut connection)
+                .unwrap();
+
+            let remove_listener = connection.receive_record().unwrap();
+            let RemotingRecord::Message { payload, decoded, .. } = remove_listener else {
+                panic!("expected removeListener rollback request");
+            };
+            let request =
+                xmage_jboss_remoting::decode_invocation_request(&decoded.graph, payload).unwrap();
+            let invocation = xmage_jboss_remoting::decode_internal_invocation(
+                &decoded.graph,
+                request.argument.unwrap(),
+            )
+            .unwrap();
+            assert_eq!(invocation.method_name, "removeListener");
+            InvocationBuilder::new()
+                .build_response(Some("callback-session"), true, None, None)
+                .unwrap()
+                .send(&mut connection)
+                .unwrap();
+        });
+
+        let connection = RemotingConnection::connect(
+            address,
+            Duration::from_secs(2),
+            Duration::from_secs(2),
+            limits(),
+        )
+        .unwrap();
+        let mut session = MageServerRpcSession::new(connection, "transport-session");
+        let error = session
+            .register_callback_listener(
+                "listener-rollback",
+                "127.0.0.1",
+                45678,
+                "callback-session",
+            )
+            .unwrap_err();
+
+        assert!(matches!(
+            error,
+            RpcError::CallbackRegistrationCleanupFailed { .. }
+        ));
         server.join().unwrap();
     }
 
