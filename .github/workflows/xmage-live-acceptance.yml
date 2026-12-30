@@ -48,7 +48,7 @@ permissions:
 
 jobs:
   live-acceptance:
-    name: Login, callback polling, lease renewal and logout
+    name: Live session acceptance (optional table create/join)
     runs-on: macos-latest
     timeout-minutes: 15
     env:
