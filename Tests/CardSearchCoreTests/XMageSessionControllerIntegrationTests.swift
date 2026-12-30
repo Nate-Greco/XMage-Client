@@ -1,0 +1,270 @@
+import XCTest
+@testable import CardSearchCore
+
+@MainActor
+final class XMageSessionControllerIntegrationTests: XCTestCase {
+    func testCallbackIsPublishedAndReducedIntoClientState() async throws {
+        let event = makeChatEvent()
+        let driver = FakeSessionDriver(steps: [.callback(event)])
+        let controller = XMageSessionController(sessionFactory: { _ in driver })
+
+        try await controller.connect(options: makeConnectionOptions())
+
+        XCTAssertTrue(await waitUntil { controller.latestEvent?.messageID == event.messageID })
+        XCTAssertEqual(controller.events.map(\.messageID), [event.messageID])
+        XCTAssertEqual(controller.clientState.latestChat?.username, "Alice")
+        XCTAssertEqual(controller.clientState.latestChat?.message, "hello from integration test")
+        XCTAssertEqual(controller.latestEvent?.rawWireBytes, Data([0xAC, 0xED, 0x00, 0x05]))
+        XCTAssertTrue(controller.isConnected)
+
+        await controller.disconnect()
+        XCTAssertEqual(driver.shutdownCount, 1)
+        XCTAssertFalse(controller.isConnected)
+    }
+
+    func testPollFailureIsSurfacedAndClosesNativeSession() async throws {
+        let driver = FakeSessionDriver(steps: [.failure("first callback poll failure")])
+        let controller = XMageSessionController(sessionFactory: { _ in driver })
+
+        try await controller.connect(options: makeConnectionOptions())
+
+        XCTAssertTrue(await waitUntil { controller.lastError?.contains("first callback poll failure") == true })
+        XCTAssertFalse(controller.isConnected)
+        XCTAssertEqual(driver.shutdownCount, 1)
+
+        await controller.disconnect()
+        XCTAssertEqual(driver.shutdownCount, 1, "disconnect must not shut down the already-ended poll task twice")
+    }
+
+    func testDisconnectCancelsPollingAndAlwaysShutsDownDriver() async throws {
+        let driver = FakeSessionDriver(steps: [.empty])
+        let controller = XMageSessionController(sessionFactory: { _ in driver })
+
+        try await controller.connect(options: makeConnectionOptions())
+        XCTAssertTrue(controller.isConnected)
+
+        await controller.disconnect()
+
+        XCTAssertFalse(controller.isConnected)
+        XCTAssertNil(controller.status.lobbyOptions)
+        XCTAssertEqual(driver.shutdownCount, 1)
+    }
+
+    func testRetryBuildsFreshSessionAndRequestsFreshOptions() async throws {
+        let driver = FakeSessionDriver(steps: [.empty])
+        let factory = FakeSessionFactory(driver: driver, retryableFailures: 1)
+        let controller = XMageSessionController(sessionFactory: { options in
+            try factory.make(options)
+        })
+        var optionsRequests = 0
+
+        try await controller.connectWithRetry(
+            policy: XMageReconnectPolicy(
+                maxAttempts: 2,
+                initialDelayMilliseconds: 1,
+                maximumDelayMilliseconds: 1
+            ),
+            optionsProvider: {
+                optionsRequests += 1
+                return makeConnectionOptions(username: "test-\(optionsRequests)")
+            },
+            shouldRetry: XMageNativeSessionError.isRetryableStartupError
+        )
+
+        XCTAssertEqual(factory.attemptCount, 2)
+        XCTAssertEqual(optionsRequests, 2)
+        XCTAssertTrue(controller.isConnected)
+
+        await controller.disconnect()
+        XCTAssertEqual(driver.shutdownCount, 1)
+    }
+
+    func testNonRetryableStartupFailureDoesNotRetry() async throws {
+        let factory = FakeSessionFactory(
+            driver: FakeSessionDriver(steps: []),
+            retryableFailures: 0,
+            terminalFailure: true
+        )
+        let controller = XMageSessionController(sessionFactory: { options in
+            try factory.make(options)
+        })
+        var optionsRequests = 0
+
+        do {
+            try await controller.connectWithRetry(
+                policy: XMageReconnectPolicy(
+                    maxAttempts: 3,
+                    initialDelayMilliseconds: 1,
+                    maximumDelayMilliseconds: 1
+                ),
+                optionsProvider: {
+                    optionsRequests += 1
+                    return makeConnectionOptions()
+                },
+                shouldRetry: XMageNativeSessionError.isRetryableStartupError
+            )
+            XCTFail("non-retryable startup failures must not be retried")
+        } catch {
+            XCTAssertFalse(XMageNativeSessionError.isRetryableStartupError(error))
+        }
+
+        XCTAssertEqual(factory.attemptCount, 1)
+        XCTAssertEqual(optionsRequests, 1)
+        XCTAssertFalse(controller.isConnected)
+    }
+
+    func testSystemSleepDisconnectsAndWakeRequiresFreshLogin() async throws {
+        let driver = FakeSessionDriver(steps: [.empty])
+        let controller = XMageSessionController(sessionFactory: { _ in driver })
+
+        try await controller.connect(options: makeConnectionOptions())
+        await controller.handleSystemSleep()
+
+        XCTAssertFalse(controller.isConnected)
+        XCTAssertEqual(driver.shutdownCount, 1)
+        XCTAssertTrue(controller.lastError?.contains("before system sleep") == true)
+
+        controller.handleSystemWake()
+        XCTAssertTrue(controller.lastError?.contains("Reconnect to resume XMage") == true)
+    }
+
+    private func makeChatEvent() -> XMageNativeEvent {
+        XMageNativeEvent(
+            messageID: 42,
+            methodName: "CHATMESSAGE",
+            eventKind: "message.chat",
+            objectID: nil,
+            payloadJSON: """
+            {
+              "type": "chat_message",
+              "username": "Alice",
+              "message": "hello from integration test",
+              "turn_info": "Turn 1",
+              "message_type": "INFO"
+            }
+            """,
+            rawWireBytes: Data([0xAC, 0xED, 0x00, 0x05])
+        )
+    }
+
+    private func makeConnectionOptions(username: String = "integration-test") -> XMageNativeConnectionOptions {
+        XMageNativeConnectionOptions(
+            primaryHost: "127.0.0.1",
+            primaryPort: 17171,
+            callbackHost: "127.0.0.1",
+            callbackPort: 0,
+            username: username,
+            password: "",
+            clientMajor: 1,
+            clientMinor: 4,
+            clientRelease: 64,
+            clientBuildTime: "2026-12-27 17:28",
+            clientReleaseInfo: "integration-test"
+        )
+    }
+
+    private func waitUntil(
+        attempts: Int = 100,
+        condition: @MainActor () -> Bool
+    ) async -> Bool {
+        for _ in 0..<attempts {
+            if condition() { return true }
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        return condition()
+    }
+}
+
+private final class FakeSessionDriver: XMageSessionDriving, @unchecked Sendable {
+    enum Step {
+        case callback(XMageNativeEvent)
+        case empty
+        case failure(String)
+    }
+
+    private let lock = NSLock()
+    private var steps: [Step]
+    private var shutdownCalls = 0
+
+    init(steps: [Step]) {
+        self.steps = steps
+    }
+
+    var shutdownCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return shutdownCalls
+    }
+
+    func nextEvent() throws -> XMageNativeEvent? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !steps.isEmpty else { return nil }
+        switch steps.removeFirst() {
+        case .callback(let event):
+            return event
+        case .empty:
+            return nil
+        case .failure(let message):
+            throw XMageNativeSessionError.poll(message)
+        }
+    }
+
+    func lobbyOptions() throws -> XMageServerLobbyOptions {
+        let data = Data(#"{"deck_types":["Constructed - Freeform"],"draft_cubes":[],"game_types":[],"player_types":["HUMAN"],"test_mode":false}"#.utf8)
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try decoder.decode(XMageServerLobbyOptions.self, from: data)
+    }
+
+    func shutdown() throws {
+        lock.lock()
+        shutdownCalls += 1
+        lock.unlock()
+    }
+}
+
+private final class FakeSessionFactory: @unchecked Sendable {
+    private let lock = NSLock()
+    private let driver: any XMageSessionDriving
+    private let retryableFailures: Int
+    private let terminalFailure: Bool
+    private var attempts = 0
+
+    init(
+        driver: any XMageSessionDriving,
+        retryableFailures: Int,
+        terminalFailure: Bool = false
+    ) {
+        self.driver = driver
+        self.retryableFailures = retryableFailures
+        self.terminalFailure = terminalFailure
+    }
+
+    var attemptCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return attempts
+    }
+
+    func make(_ options: XMageNativeConnectionOptions) throws -> any XMageSessionDriving {
+        lock.lock()
+        attempts += 1
+        let attempt = attempts
+        lock.unlock()
+
+        if terminalFailure {
+            throw XMageNativeSessionError.classifiedStart(
+                "invalid server protocol",
+                .nonRetryable
+            )
+        }
+        if attempt <= retryableFailures {
+            throw XMageNativeSessionError.classifiedStart(
+                "temporary connection timeout",
+                .retryableTransport
+            )
+        }
+        return driver
+    }
+}
