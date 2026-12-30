@@ -337,35 +337,6 @@ private enum ScryfallPrintingVerifier {
     preferredSet: String,
     preferredCollectorNumber: String
   ) async -> PrintingRecord? {
-    guard let inSet = try? await search(
-      cardName: cardName,
-      setCode: preferredSet
-    ) else {
-      return nil
-    }
-
-    // Match the requested face, not only Scryfall's combined DFC/Adventure
-    // name. A number without the front-face suffix is accepted only when the
-    // selected front-face name identifies that exact printing.
-    return inSet.first {
-      ScryfallPrintingMatcher.cardNameMatches(
-        cardName,
-        combinedName: $0.name,
-        faceNames: $0.cardFaces?.compactMap(\.name) ?? []
-      )
-        && $0.set.caseInsensitiveCompare(preferredSet) == .orderedSame
-        && ScryfallPrintingMatcher.collectorNumbersMatch(
-          $0.collectorNumber,
-          requested: preferredCollectorNumber
-        )
-    }
-  }
-
-  private static func findPrinting(
-    cardName: String,
-    preferredSet: String,
-    preferredCollectorNumber: String
-  ) async -> PrintingRecord? {
     func matchingRecord(in records: [PrintingRecord]) -> PrintingRecord? {
       records.first {
         ScryfallPrintingMatcher.cardNameMatches(
