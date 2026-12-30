@@ -69,7 +69,7 @@ public struct XMageConnectionView: View {
 
             XMageSessionOverviewView(state: controller.clientState)
 
-            XMageAmountPromptResponseView(controller: controller)
+            XMageGamePromptResponseView(controller: controller)
 
             XMageLobbyTablesView(controller: controller, status: status, deckSubmission: deckSubmission)
 
@@ -412,7 +412,7 @@ private struct XMageSessionOverviewView: View {
     }
 }
 
-struct XMageAmountPromptResponseView: View {
+struct XMageGamePromptResponseView: View {
     @ObservedObject var controller: XMageSessionController
 
     @State private var amountText = ""
@@ -500,6 +500,25 @@ struct XMageAmountPromptResponseView: View {
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
+                    } else if prompt.kind == "prompt.ask" {
+                        HStack(spacing: 10) {
+                            Button("No") {
+                                Task { await answer(prompt, value: false) }
+                            }
+                            .buttonStyle(.bordered)
+                            .disabled(isSubmitting || !prompt.supportsBooleanResponse)
+
+                            Button("Yes") {
+                                Task { await answer(prompt, value: true) }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(isSubmitting || !prompt.supportsBooleanResponse)
+                        }
+                        if !prompt.supportsBooleanResponse {
+                            Text("This question has no valid game ID to receive a response.")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
                     } else {
                         Text("This prompt type is visible, but its legal response choices are not yet modeled.")
                             .font(.caption)
@@ -541,6 +560,19 @@ struct XMageAmountPromptResponseView: View {
         defer { isSubmitting = false }
         do {
             try await controller.submitAmountPrompt(prompt, value: amountValue)
+            responseMessage = nil
+        } catch {
+            responseMessage = error.localizedDescription
+        }
+    }
+
+    @MainActor
+    private func answer(_ prompt: XMageGamePromptSnapshot, value: Bool) async {
+        guard prompt.supportsBooleanResponse, !isSubmitting else { return }
+        isSubmitting = true
+        defer { isSubmitting = false }
+        do {
+            try await controller.answerBooleanPrompt(prompt, value: value)
             responseMessage = nil
         } catch {
             responseMessage = error.localizedDescription
