@@ -1350,20 +1350,22 @@ private enum AppCardImageStorage {
   }
 
   static func preload(for cards: [SelectedCard]) async {
-    let requests: [(PrintingID, URL)] = cards.map { selectedCard in
+    let requests: [(PrintingID, URL)] = cards.compactMap { selectedCard in
       let printing = CardPrinting(
         setCode: selectedCard.selectedSet,
         cardNumber: selectedCard.selectedCardNumber,
         rarity: "rare",
         isNightCard: false
       )
-      let url = CardPrintingVisibility.preferredImageURL(
+      guard let url = CardPrintingVisibility.preferredImageURL(
         cardName: selectedCard.card.name,
         setCode: selectedCard.selectedSet,
         cardNumber: selectedCard.selectedCardNumber,
         verifiedURL: selectedCard.verifiedArtworkURL,
         fallbackURL: printing.scryfallImageURL
-      ) ?? printing.scryfallImageURL
+      ) ?? printing.scryfallImageURL else {
+        return nil
+      }
       return (
         CardImageIdentity.printingID(
           cardName: selectedCard.card.name,
