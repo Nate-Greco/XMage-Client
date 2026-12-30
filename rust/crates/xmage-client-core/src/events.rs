@@ -2014,6 +2014,109 @@ mod tests {
     }
 
     #[test]
+    fn projects_cards_view_map_entries_in_linked_hash_map_order() {
+        let mut builder = GraphBuilder::new();
+        let base_class = builder.reserve_class().unwrap();
+        builder
+            .define_class(
+                base_class,
+                descriptor(
+                    "mage.view.SimpleCardView",
+                    &[ClassField {
+                        name: "cardNumber".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    }],
+                ),
+            )
+            .unwrap();
+        let mut card_descriptor = descriptor(
+            "mage.view.CardView",
+            &[ClassField {
+                name: "name".into(),
+                type_code: b'L',
+                signature: Some("Ljava/lang/String;".into()),
+            }],
+        );
+        card_descriptor.superclass = Some(base_class);
+        let card_class = builder.add_class(card_descriptor).unwrap();
+
+        let card_number = add_string(&mut builder, "010");
+        let card_name = add_string(&mut builder, "Sample Card");
+        let card_node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                card_node,
+                ValueNode::Object {
+                    class_data: vec![
+                        ClassData {
+                            class: base_class,
+                            fields: vec![FieldValue::Reference(Some(card_number))],
+                            custom_data: vec![],
+                        },
+                        ClassData {
+                            class: card_class,
+                            fields: vec![FieldValue::Reference(Some(card_name))],
+                            custom_data: vec![],
+                        },
+                    ],
+                },
+            )
+            .unwrap();
+
+        let key = add_string(&mut builder, "uuid-like-key");
+        let mut hash_map = descriptor("java.util.HashMap", &[]);
+        hash_map.flags = 0x03;
+        let hash_map_class = builder.add_class(hash_map).unwrap();
+        let mut linked_map = descriptor("java.util.LinkedHashMap", &[]);
+        linked_map.superclass = Some(hash_map_class);
+        linked_map.flags = 0x02;
+        let linked_map_class = builder.add_class(linked_map).unwrap();
+        let mut cards_view = descriptor("mage.view.CardsView", &[]);
+        cards_view.superclass = Some(linked_map_class);
+        let cards_view_class = builder.add_class(cards_view).unwrap();
+
+        let cards_node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                cards_node,
+                ValueNode::Object {
+                    class_data: vec![
+                        ClassData {
+                            class: hash_map_class,
+                            fields: vec![],
+                            custom_data: vec![
+                                CustomData::Block(vec![0, 0, 0, 1]),
+                                CustomData::Value(key),
+                                CustomData::Value(card_node),
+                            ],
+                        },
+                        ClassData {
+                            class: linked_map_class,
+                            fields: vec![],
+                            custom_data: vec![],
+                        },
+                        ClassData {
+                            class: cards_view_class,
+                            fields: vec![],
+                            custom_data: vec![],
+                        },
+                    ],
+                },
+            )
+            .unwrap();
+
+        let graph = builder.finish().unwrap();
+        let cards = project_cards_view(&graph, cards_node).unwrap();
+        assert_eq!(cards.entries.len(), 1);
+        assert_eq!(cards.entries[0].key_node, Some(key));
+        assert_eq!(cards.entries[0].card_node, Some(card_node));
+        let card = cards.entries[0].card.as_ref().unwrap();
+        assert_eq!(card.card_number.as_deref(), Some("010"));
+        assert_eq!(card.name.as_deref(), Some("Sample Card"));
+    }
+
+    #[test]
     fn mismatched_known_payload_is_preserved_as_opaque_not_discarded() {
         let mut builder = GraphBuilder::new();
         let node = add_string(&mut builder, "wrong-shape");
