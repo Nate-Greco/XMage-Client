@@ -157,20 +157,41 @@ public struct XMageConnectionView: View {
     }
 
     private var canConnect: Bool {
-        UInt16(primaryPort).map { $0 != 0 } == true &&
-        UInt16(callbackPort).map { $0 != 0 } == true &&
-        !primaryHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-        !callbackHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-        !username.isEmpty
+        let host = primaryHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        let primaryPortText = primaryPort.trimmingCharacters(in: .whitespacesAndNewlines)
+        let callbackPortText = callbackPort.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        guard !host.isEmpty,
+              let port = UInt16(primaryPortText),
+              port != 0,
+              !username.isEmpty else {
+            return false
+        }
+
+        // Empty callback overrides intentionally request automatic local
+        // interface/port selection in the Rust FFI.
+        return callbackPortText.isEmpty
+            || UInt16(callbackPortText).map { $0 != 0 } == true
     }
 
     private func connectionOptions() throws -> XMageNativeConnectionOptions {
-        guard let primaryPortValue = UInt16(primaryPort),
-              let callbackPortValue = UInt16(callbackPort),
-              primaryPortValue != 0,
-              callbackPortValue != 0 else {
-            throw XMageNativeSessionError.start("Both server ports must be between 1 and 65535.")
+        let primaryPortText = primaryPort.trimmingCharacters(in: .whitespacesAndNewlines)
+        let callbackPortText = callbackPort.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let primaryPortValue = UInt16(primaryPortText), primaryPortValue != 0 else {
+            throw XMageNativeSessionError.start("The primary server port must be between 1 and 65535.")
         }
+
+        let callbackPortValue: UInt16
+        if callbackPortText.isEmpty {
+            callbackPortValue = 0
+        } else if let parsed = UInt16(callbackPortText), parsed != 0 {
+            callbackPortValue = parsed
+        } else {
+            throw XMageNativeSessionError.start(
+                "The callback locator port must be empty or between 1 and 65535."
+            )
+        }
+
         return XMageNativeConnectionOptions(
             primaryHost: primaryHost.trimmingCharacters(in: .whitespacesAndNewlines),
             primaryPort: primaryPortValue,
