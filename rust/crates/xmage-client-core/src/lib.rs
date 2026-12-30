@@ -31,7 +31,8 @@ pub use events::{
     AbilityChoiceView, AbilityPickerView, CardMapEntryView, CardViewProjection,
     CardsViewProjection, ChatMessageView, ClientEvent, ClientEventKind, ClientLocalEventKind,
     CombatGroupView, CounterView, DraftClientMessageView, DraftPickSuggestView, DraftPickView,
-    DraftView, ExileView, GameClientMessageView, GameEndView, GameSnapshotView, LookedAtView,
+    DraftView, ExileView, GameClientMessageView, GameEndView, GameSnapshotView, LobbySeatSummary,
+    LobbyTableSummary, LookedAtView,
     ManaPoolView, MessageEventKind, MultiAmountMessageView, NamedSimpleCardsEntryView,
     NamedSimpleCardsMapProjection, PermanentViewProjection, PlayableObjectMapEntryView,
     PlayableObjectRecordView, PlayableObjectStatsProjection, PlayableObjectsProjection, PlayerView,
@@ -39,6 +40,7 @@ pub use events::{
     SimpleCardsViewProjection, SkipPriorityStepsProjection, TableChangeEventKind,
     TableClientMessageView, TypedCallbackPayload, UpdateEventKind, UserDataProjection,
     UserRequestMessageView, UserSkipPriorityStepsProjection, classify_callback,
+    project_lobby_table_list,
 };
 pub use runtime::{
     CallbackRecoveryEvent, LeaseRenewalEvent, ManaType, RpcCallHandle, RuntimeRpcFailureClass,
