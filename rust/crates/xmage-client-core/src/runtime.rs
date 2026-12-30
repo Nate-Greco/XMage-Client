@@ -1184,12 +1184,28 @@ impl SessionRuntime {
             .callback_transport
             .reconnect_control()?;
 
-        let registration = self.request_register_listener(
+        let registration = match self.request_register_listener(
             listener_id,
             callback_host,
             callback_port,
             callback_session_id,
-        )?;
+        ) {
+            Ok(registration) => registration,
+            Err(error) => {
+                // addListener may have succeeded even when opening the callback
+                // stream failed. If its compensating removeListener also failed,
+                // preserve the possibility that the server still owns a listener
+                // so shutdown or a later recovery will attempt removal again.
+                if callback_registration_may_be_active(&error) {
+                    self.connected
+                        .as_mut()
+                        .expect("runtime owns connected session")
+                        .callback_transport
+                        .set_listener_registered(true);
+                }
+                return Err(error);
+            }
+        };
 
         let connected = self
             .connected
@@ -1641,6 +1657,13 @@ fn classify_callback_recovery_failure(
     }
 }
 
+fn callback_registration_may_be_active(error: &SessionRuntimeError) -> bool {
+    matches!(
+        error,
+        SessionRuntimeError::Rpc(RpcError::CallbackRegistrationCleanupFailed { .. })
+    )
+}
+
 fn callback_error_is_backpressure(error: &CallbackTransportError) -> bool {
     match error {
         CallbackTransportError::CallbackPoll(CallbackPollError::Dispatch(error)) => {
@@ -2014,6 +2037,19 @@ mod tests {
         );
         assert_eq!(tracked_expected, None);
         assert_eq!(deadline, None);
+    }
+
+    #[test]
+    fn failed_callback_registration_rollback_keeps_listener_cleanup_eligible() {
+        let error = SessionRuntimeError::Rpc(RpcError::CallbackRegistrationCleanupFailed {
+            operation: "open callback stream",
+            failure: Box::new(RpcError::InvalidServerState),
+            cleanup: Box::new(RpcError::InvalidServerState),
+        });
+        assert!(callback_registration_may_be_active(&error));
+        assert!(!callback_registration_may_be_active(
+            &SessionRuntimeError::Rpc(RpcError::InvalidServerState)
+        ));
     }
 
     #[test]
