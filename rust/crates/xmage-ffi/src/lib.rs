@@ -957,9 +957,23 @@ unsafe fn start_session(
         Duration::from_millis(u64::from(options.io_timeout_ms))
     };
 
-    let primary_address = resolve_address(&primary_host, options.primary_port)?;
-    // JBoss derives callbackServerHost from the local interface selected by
-    // the route to the primary server and chooses an unused local port.
+    let primary_addresses = resolve_addresses(&primary_host, options.primary_port)?;
+    let primary_config = MageServerConnectionConfig::new(primary_addresses[0])
+        .with_timeouts(connect_timeout, io_timeout);
+    let (primary_address, connection) =
+        connect_primary_addresses(&primary_addresses, &primary_config).map_err(
+            |(error, attempted)| {
+                if is_retryable_primary_connect_error(&error) {
+                    set_start_error_code(error_code_out, START_ERROR_RETRYABLE_TRANSPORT);
+                }
+                format!(
+                    "primary connection failed after trying {attempted:?}: {error}"
+                )
+            },
+        )?;
+
+    // Derive callbackServerHost from the route to the address that actually
+    // accepted the Java stream handshake, not merely the first DNS result.
     let callback_host = if callback_host.trim().is_empty() {
         UdpSocket::bind((callback_wildcard_bind_host(primary_address), 0))
             .and_then(|socket| {
@@ -987,20 +1001,6 @@ unsafe fn start_session(
     } else {
         options.callback_port
     };
-    let primary_config =
-        MageServerConnectionConfig::new(primary_address).with_timeouts(connect_timeout, io_timeout);
-    let connection = RemotingConnection::connect(
-        primary_config.address,
-        primary_config.connect_timeout,
-        primary_config.io_timeout,
-        primary_config.decode_limits,
-    )
-    .map_err(|error| {
-        if is_retryable_primary_connect_error(&error) {
-            set_start_error_code(error_code_out, START_ERROR_RETRYABLE_TRANSPORT);
-        }
-        format!("primary connection failed: {error}")
-    })?;
     let mut session = MageServerRpcSession::new(connection, transport_session_id);
 
     let (_locator_response, locator) = session
@@ -2564,12 +2564,64 @@ fn game_end_json(view: &GameEndView) -> Value {
     })
 }
 
-fn resolve_address(host: &str, port: u16) -> Result<SocketAddr, String> {
-    (host, port)
+fn resolve_addresses(host: &str, port: u16) -> Result<Vec<SocketAddr>, String> {
+    let mut addresses = Vec::new();
+    for address in (host, port)
         .to_socket_addrs()
         .map_err(|error| format!("could not resolve {host}:{port}: {error}"))?
+    {
+        if !addresses.contains(&address) {
+            addresses.push(address);
+        }
+    }
+    if addresses.is_empty() {
+        return Err(format!("no address resolved for {host}:{port}"));
+    }
+    Ok(addresses)
+}
+
+fn resolve_address(host: &str, port: u16) -> Result<SocketAddr, String> {
+    resolve_addresses(host, port)?
+        .into_iter()
         .next()
         .ok_or_else(|| format!("no address resolved for {host}:{port}"))
+}
+
+/// Try every DNS result in order under one shared TCP-connect timeout. A failed
+/// address is local to that endpoint; the final error is retained for startup
+/// retry classification if all candidates fail.
+fn connect_primary_addresses(
+    addresses: &[SocketAddr],
+    config: &MageServerConnectionConfig,
+) -> Result<(SocketAddr, RemotingConnection), (ConnectionError, Vec<SocketAddr>)> {
+    let started = Instant::now();
+    let mut attempted = Vec::with_capacity(addresses.len());
+    let mut last_error = None;
+
+    for address in addresses {
+        let remaining = config.connect_timeout.saturating_sub(started.elapsed());
+        if remaining.is_zero() {
+            break;
+        }
+        attempted.push(*address);
+        match RemotingConnection::connect(
+            *address,
+            remaining,
+            config.io_timeout,
+            config.decode_limits,
+        ) {
+            Ok(connection) => return Ok((*address, connection)),
+            Err(error) => last_error = Some(error),
+        }
+    }
+
+    let error = last_error.unwrap_or_else(|| {
+        ConnectionError::Io(std::io::Error::new(
+            ErrorKind::TimedOut,
+            "primary connection timeout elapsed before an address could be attempted",
+        ))
+    });
+    Err((error, attempted))
 }
 
 fn unix_timestamp_ms() -> u128 {
@@ -2660,6 +2712,35 @@ unsafe fn free_c_string(value: *mut c_char) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn primary_connection_falls_back_to_next_resolved_address() {
+        use std::io::{Read, Write};
+        use std::thread;
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let fallback_address = listener.local_addr().unwrap();
+        let rejected_address: SocketAddr = "127.0.0.1:0".parse().unwrap();
+
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut header = [0u8; 4];
+            stream.read_exact(&mut header).unwrap();
+            assert_eq!(header, [0xac, 0xed, 0x00, 0x05]);
+            stream.write_all(&header).unwrap();
+            stream.flush().unwrap();
+        });
+
+        let config = MageServerConnectionConfig::new(rejected_address)
+            .with_timeouts(Duration::from_secs(2), Duration::from_secs(2));
+        let (selected, connection) =
+            connect_primary_addresses(&[rejected_address, fallback_address], &config).unwrap();
+
+        assert_eq!(selected, fallback_address);
+        assert_eq!(connection.peer_addr(), Some(fallback_address));
+        connection.shutdown();
+        server.join().unwrap();
+    }
 
     #[test]
     fn rpc_worker_stopped_is_terminal_but_queue_pressure_is_not() {
