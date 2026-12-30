@@ -643,6 +643,85 @@ impl SessionRuntime {
         })
     }
 
+    /// Queue XMage's typed Boolean prompt-response method.
+    ///
+    /// This invokes MageServer.sendPlayerBoolean(UUID, String, Boolean).
+    /// game_id and player_session_id are supplied by the active prompt/session;
+    /// the method does not infer either from callback payloads.
+    pub fn send_player_boolean(
+        &self,
+        game_id: u128,
+        player_session_id: impl Into<String>,
+        value: bool,
+    ) -> Result<RpcCallHandle, SessionRuntimeError> {
+        self.call(
+            "sendPlayerBoolean",
+            vec![
+                RpcArgument::Uuid(game_id),
+                RpcArgument::String(player_session_id.into()),
+                RpcArgument::Boolean(value),
+            ],
+        )
+    }
+
+    /// Queue XMage's typed Integer prompt-response method.
+    ///
+    /// This invokes MageServer.sendPlayerInteger(UUID, String, Integer).
+    pub fn send_player_integer(
+        &self,
+        game_id: u128,
+        player_session_id: impl Into<String>,
+        value: i32,
+    ) -> Result<RpcCallHandle, SessionRuntimeError> {
+        self.call(
+            "sendPlayerInteger",
+            vec![
+                RpcArgument::Uuid(game_id),
+                RpcArgument::String(player_session_id.into()),
+                RpcArgument::Integer(value),
+            ],
+        )
+    }
+
+    /// Queue XMage's typed String prompt-response method.
+    ///
+    /// This invokes MageServer.sendPlayerString(UUID, String, String).
+    pub fn send_player_string(
+        &self,
+        game_id: u128,
+        player_session_id: impl Into<String>,
+        value: impl Into<String>,
+    ) -> Result<RpcCallHandle, SessionRuntimeError> {
+        self.call(
+            "sendPlayerString",
+            vec![
+                RpcArgument::Uuid(game_id),
+                RpcArgument::String(player_session_id.into()),
+                RpcArgument::String(value.into()),
+            ],
+        )
+    }
+
+    /// Queue XMage's typed UUID prompt-response method.
+    ///
+    /// This invokes MageServer.sendPlayerUUID(UUID, String, UUID). UUID values
+    /// use the same canonical 128-bit representation as the wire builder.
+    pub fn send_player_uuid(
+        &self,
+        game_id: u128,
+        player_session_id: impl Into<String>,
+        value: u128,
+    ) -> Result<RpcCallHandle, SessionRuntimeError> {
+        self.call(
+            "sendPlayerUUID",
+            vec![
+                RpcArgument::Uuid(game_id),
+                RpcArgument::String(player_session_id.into()),
+                RpcArgument::Uuid(value),
+            ],
+        )
+    }
+
     /// Queue an invocation whose builder already contains complex DTO nodes.
     pub fn call_with_builder(
         &self,
@@ -1526,6 +1605,55 @@ mod tests {
 
         assert!(callback_error_is_backpressure(&error));
         assert!(!callback_error_needs_recovery(&error));
+    }
+
+    #[test]
+    fn typed_prompt_response_arguments_match_the_pinned_mage_server_catalog() {
+        let session_id = "prompt-session".to_owned();
+        let cases: [(&str, Vec<RpcArgument>); 4] = [
+            (
+                "sendPlayerBoolean",
+                vec![
+                    RpcArgument::Uuid(0x1234),
+                    RpcArgument::String(session_id.clone()),
+                    RpcArgument::Boolean(true),
+                ],
+            ),
+            (
+                "sendPlayerInteger",
+                vec![
+                    RpcArgument::Uuid(0x1234),
+                    RpcArgument::String(session_id.clone()),
+                    RpcArgument::Integer(7),
+                ],
+            ),
+            (
+                "sendPlayerString",
+                vec![
+                    RpcArgument::Uuid(0x1234),
+                    RpcArgument::String(session_id.clone()),
+                    RpcArgument::String("selected".to_owned()),
+                ],
+            ),
+            (
+                "sendPlayerUUID",
+                vec![
+                    RpcArgument::Uuid(0x1234),
+                    RpcArgument::String(session_id),
+                    RpcArgument::Uuid(0x5678),
+                ],
+            ),
+        ];
+
+        for (method, arguments) in cases {
+            let result = InvocationBuilder::new().build_mage_server_call_from_catalog(
+                method,
+                &arguments,
+                "transport-session",
+                &[],
+            );
+            assert!(result.is_ok(), "{method} arguments should match schema: {result:?}");
+        }
     }
 
     #[test]
