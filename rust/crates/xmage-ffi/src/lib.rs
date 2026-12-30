@@ -1515,8 +1515,14 @@ mod tests {
             ..GameClientMessageView::default()
         };
         let payload = game_message_json(&view);
-        assert_eq!(payload["cards_view1"]["entries"].as_array().unwrap().len(), 0);
-        assert_eq!(payload["cards_view2"]["entries"].as_array().unwrap().len(), 0);
+        assert_eq!(
+            payload["cards_view1"]["entries"].as_array().unwrap().len(),
+            0
+        );
+        assert_eq!(
+            payload["cards_view2"]["entries"].as_array().unwrap().len(),
+            0
+        );
         assert!(payload["cards_view1_node"].is_null());
         assert!(payload["cards_view2_node"].is_null());
     }
