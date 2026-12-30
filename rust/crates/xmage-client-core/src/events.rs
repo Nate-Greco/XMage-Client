@@ -5038,7 +5038,7 @@ mod tests {
         assert_eq!(table.spectators_allowed, Some(true));
         assert_eq!(table.seats.len(), 1);
         let seat = table.seats[0].as_ref().unwrap();
-        assert_eq!(seat.player_id.as_deref(), Some("aaaaaaa-bbbb-cccc-dddd-eeeeffff0001"));
+        assert_eq!(seat.player_id.as_deref(), Some("aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001"));
         assert_eq!(seat.player_name.as_deref(), Some("Alice"));
         assert_eq!(seat.player_type.as_deref(), Some("HUMAN"));
         assert_eq!(seat.general_rating, Some(1650));
