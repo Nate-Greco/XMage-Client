@@ -1099,6 +1099,9 @@ fn game_snapshot_json(view: &GameSnapshotView) -> Value {
         "revealed_views": view.revealed_views.as_ref().map(|items| items.iter().map(|item| item.as_ref().map(revealed_view_json)).collect::<Vec<_>>()),
         "my_hand_node": node_id(view.my_hand),
         "opponent_hands_node": node_id(view.opponent_hands),
+        "opponent_hands": view.opponent_hands_typed.as_ref().map(named_simple_cards_map_json),
+        "watched_hands_node": node_id(view.watched_hands),
+        "watched_hands": view.watched_hands_typed.as_ref().map(named_simple_cards_map_json),
     })
 }
 
@@ -1148,6 +1151,17 @@ fn looked_at_view_json(view: &xmage_client_core::LookedAtView) -> Value {
         "name": view.name,
         "cards_node": node_id(view.cards),
         "cards": view.cards_typed.as_ref().map(simple_cards_json),
+    })
+}
+
+fn named_simple_cards_map_json(view: &xmage_client_core::NamedSimpleCardsMapProjection) -> Value {
+    json!({
+        "entries": view.entries.iter().map(|entry| json!({
+            "player_name_node": node_id(entry.player_name_node),
+            "player_name": entry.player_name,
+            "cards_node": node_id(entry.cards_node),
+            "cards": entry.cards.as_ref().map(simple_cards_json),
+        })).collect::<Vec<_>>(),
     })
 }
 

@@ -520,6 +520,19 @@ pub struct MultiAmountMessageView {
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct NamedSimpleCardsEntryView {
+    pub player_name_node: Option<NodeId>,
+    pub player_name: Option<String>,
+    pub cards_node: Option<NodeId>,
+    pub cards: Option<SimpleCardsViewProjection>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct NamedSimpleCardsMapProjection {
+    pub entries: Vec<NamedSimpleCardsEntryView>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct GameSnapshotView {
     pub buffer_time: Option<i32>,
     pub game_cycle: Option<i32>,
@@ -546,6 +559,7 @@ pub struct GameSnapshotView {
     pub my_helper_emblems: Option<NodeId>,
     pub my_player_id: Option<NodeId>,
     pub opponent_hands: Option<NodeId>,
+    pub opponent_hands_typed: Option<NamedSimpleCardsMapProjection>,
     pub phase: Option<String>,
     pub players: Option<NodeId>,
     pub player_views: Option<Vec<Option<PlayerView>>>,
@@ -556,6 +570,7 @@ pub struct GameSnapshotView {
     pub stack: Option<NodeId>,
     pub step: Option<String>,
     pub watched_hands: Option<NodeId>,
+    pub watched_hands_typed: Option<NamedSimpleCardsMapProjection>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -1219,6 +1234,22 @@ fn project_playable_object_stats(
     })
 }
 
+fn project_named_simple_cards_map(
+    graph: &ObjectGraph,
+    node: NodeId,
+) -> Option<NamedSimpleCardsMapProjection> {
+    let entries = map_entry_nodes(graph, node)?
+        .into_iter()
+        .map(|(player_name_node, cards_node)| NamedSimpleCardsEntryView {
+            player_name: player_name_node.and_then(|name| string_node(graph, name)),
+            player_name_node,
+            cards: cards_node.and_then(|cards| project_simple_cards_view(graph, cards)),
+            cards_node,
+        })
+        .collect();
+    Some(NamedSimpleCardsMapProjection { entries })
+}
+
 fn project_playable_objects_list(
     graph: &ObjectGraph,
     node: NodeId,
@@ -1586,6 +1617,8 @@ fn project_game_snapshot(graph: &ObjectGraph, node: NodeId) -> Option<GameSnapsh
         my_helper_emblems: reference_field(graph, node, CLASS, "myHelperEmblems"),
         my_player_id: reference_field(graph, node, CLASS, "myPlayerId"),
         opponent_hands: reference_field(graph, node, CLASS, "opponentHands"),
+        opponent_hands_typed: reference_field(graph, node, CLASS, "opponentHands")
+            .and_then(|hands| project_named_simple_cards_map(graph, hands)),
         phase: enum_field(graph, node, CLASS, "phase"),
         players: reference_field(graph, node, CLASS, "players"),
         player_views: reference_field(graph, node, CLASS, "players")
@@ -1599,6 +1632,8 @@ fn project_game_snapshot(graph: &ObjectGraph, node: NodeId) -> Option<GameSnapsh
         stack: reference_field(graph, node, CLASS, "stack"),
         step: enum_field(graph, node, CLASS, "step"),
         watched_hands: reference_field(graph, node, CLASS, "watchedHands"),
+        watched_hands_typed: reference_field(graph, node, CLASS, "watchedHands")
+            .and_then(|hands| project_named_simple_cards_map(graph, hands)),
     })
 }
 
@@ -3136,6 +3171,177 @@ mod tests {
             Some("12345678-9abc-def0-0fed-cba987654321")
         );
         assert_eq!(choice.label.as_deref(), Some("Flying"));
+    }
+
+    #[test]
+    fn projects_opponent_and_watched_hands_with_player_names() {
+        let mut builder = GraphBuilder::new();
+        let player_name = add_string(&mut builder, "Opponent");
+        let card_number = add_string(&mut builder, "001");
+        let set_code = add_string(&mut builder, "M21");
+
+        let uuid_class = builder
+            .add_class(descriptor(
+                "java.util.UUID",
+                &[
+                    ClassField { name: "mostSigBits".into(), type_code: b'J', signature: None },
+                    ClassField { name: "leastSigBits".into(), type_code: b'J', signature: None },
+                ],
+            ))
+            .unwrap();
+        let card_id = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                card_id,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: uuid_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Long(0x1234_5678_9abc_def0)),
+                            FieldValue::Primitive(PrimitiveValue::Long(0x0fed_cba9_8765_4321)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let simple_card_class = builder
+            .add_class(descriptor(
+                "mage.view.SimpleCardView",
+                &[
+                    ClassField { name: "gameObject".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "isChoosable".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "isSelected".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "usesVariousArt".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "cardNumber".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "expansionSetCode".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "id".into(), type_code: b'L', signature: Some("Ljava/util/UUID;".into()) },
+                    ClassField { name: "playableStats".into(), type_code: b'L', signature: Some("Lmage/players/PlayableObjectStats;".into()) },
+                ],
+            ))
+            .unwrap();
+        let card = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                card,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: simple_card_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                            FieldValue::Reference(Some(card_number)),
+                            FieldValue::Reference(Some(set_code)),
+                            FieldValue::Reference(Some(card_id)),
+                            FieldValue::Reference(None),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let mut hash_map_descriptor = descriptor("java.util.HashMap", &[]);
+        hash_map_descriptor.flags = 0x03;
+        let hash_map_class = builder.add_class(hash_map_descriptor).unwrap();
+        let mut linked_map_descriptor = descriptor("java.util.LinkedHashMap", &[]);
+        linked_map_descriptor.flags = 0x02;
+        linked_map_descriptor.superclass = Some(hash_map_class);
+        let linked_map_class = builder.add_class(linked_map_descriptor).unwrap();
+        let mut simple_cards_descriptor = descriptor("mage.view.SimpleCardsView", &[]);
+        simple_cards_descriptor.superclass = Some(linked_map_class);
+        let simple_cards_class = builder.add_class(simple_cards_descriptor).unwrap();
+        let simple_cards = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                simple_cards,
+                ValueNode::Object {
+                    class_data: vec![
+                        ClassData {
+                            class: hash_map_class,
+                            fields: vec![],
+                            custom_data: vec![
+                                CustomData::Block(vec![0, 0, 0, 1]),
+                                CustomData::Value(card_id),
+                                CustomData::Value(card),
+                            ],
+                        },
+                        ClassData {
+                            class: linked_map_class,
+                            fields: vec![],
+                            custom_data: vec![],
+                        },
+                        ClassData {
+                            class: simple_cards_class,
+                            fields: vec![],
+                            custom_data: vec![],
+                        },
+                    ],
+                },
+            )
+            .unwrap();
+
+        let named_map = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                named_map,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: hash_map_class,
+                        fields: vec![],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 1]),
+                            CustomData::Value(player_name),
+                            CustomData::Value(simple_cards),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let game_class = builder
+            .add_class(descriptor(
+                "mage.view.GameView",
+                &[
+                    ClassField { name: "opponentHands".into(), type_code: b'L', signature: Some("Ljava/util/Map;".into()) },
+                    ClassField { name: "watchedHands".into(), type_code: b'L', signature: Some("Ljava/util/Map;".into()) },
+                ],
+            ))
+            .unwrap();
+        let game = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                game,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: game_class,
+                        fields: vec![
+                            FieldValue::Reference(Some(named_map)),
+                            FieldValue::Reference(Some(named_map)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let graph = builder.finish().unwrap();
+        let snapshot = project_game_snapshot(&graph, game).unwrap();
+        let opponent = &snapshot.opponent_hands_typed.as_ref().unwrap().entries[0];
+        assert_eq!(opponent.player_name.as_deref(), Some("Opponent"));
+        assert_eq!(
+            opponent.cards.as_ref().unwrap().entries[0].key_uuid.as_deref(),
+            Some("12345678-9abc-def0-0fed-cba987654321")
+        );
+        assert_eq!(
+            opponent.cards.as_ref().unwrap().entries[0].card.as_ref().unwrap().card_number.as_deref(),
+            Some("001")
+        );
+        let watched = &snapshot.watched_hands_typed.as_ref().unwrap().entries[0];
+        assert_eq!(watched.player_name.as_deref(), Some("Opponent"));
     }
 
     #[test]
