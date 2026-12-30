@@ -43,9 +43,7 @@ fn measure(name: &str, iterations: usize, mut operation: impl FnMut()) -> Durati
     samples.sort_unstable();
     let median = samples[SAMPLES / 2];
     let nanos_per_op = median.as_nanos() / iterations as u128;
-    println!(
-        "{name}: {nanos_per_op} ns/op (median of {SAMPLES} x {iterations})"
-    );
+    println!("{name}: {nanos_per_op} ns/op (median of {SAMPLES} x {iterations})");
     median
 }
 
@@ -55,11 +53,9 @@ fn bench_fixture(name: &str, bytes: &[u8], limits: DecodeLimits) {
         black_box(decode_stream(black_box(bytes), limits).unwrap());
     });
     measure(&format!("encode/{name}"), ITERATIONS, || {
-        black_box(encode_stream(
-            black_box(&decoded.graph),
-            black_box(&decoded.items),
-            limits,
-        ).unwrap());
+        black_box(
+            encode_stream(black_box(&decoded.graph), black_box(&decoded.items), limits).unwrap(),
+        );
     });
 }
 
@@ -146,9 +142,7 @@ fn main() {
     });
 
     measure("decode/callback-record", ITERATIONS, || {
-        black_box(
-            decode_next_callback_record(black_box(&callback_record), limits).unwrap(),
-        );
+        black_box(decode_next_callback_record(black_box(&callback_record), limits).unwrap());
     });
 
     measure("encode/bisocket-action-frame", ITERATIONS * 10, || {

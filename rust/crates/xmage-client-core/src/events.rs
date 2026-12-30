@@ -951,13 +951,11 @@ fn project_simple_cards_view(
     if !has_class_data(graph, node, CLASS) {
         return None;
     }
-    let entries = project_map_entries(graph, node, |key_node, card_node| {
-        SimpleCardMapEntryView {
-            key_uuid: key_node.and_then(|key| uuid_string_node(graph, key)),
-            key_node,
-            card: card_node.and_then(|card| project_simple_card_view(graph, card)),
-            card_node,
-        }
+    let entries = project_map_entries(graph, node, |key_node, card_node| SimpleCardMapEntryView {
+        key_uuid: key_node.and_then(|key| uuid_string_node(graph, key)),
+        key_node,
+        card: card_node.and_then(|card| project_simple_card_view(graph, card)),
+        card_node,
     })?;
     Some(SimpleCardsViewProjection { entries })
 }
@@ -1396,7 +1394,10 @@ fn project_player_view(graph: &ObjectGraph, node: NodeId) -> Option<PlayerView> 
         passed_turn: bool_field(graph, node, CLASS, "passedTurn"),
         passed_until_end_of_turn: bool_field(graph, node, CLASS, "passedUntilEndOfTurn"),
         passed_until_end_step_before_my_turn: bool_field(
-            graph, node, CLASS, "passedUntilEndStepBeforeMyTurn",
+            graph,
+            node,
+            CLASS,
+            "passedUntilEndStepBeforeMyTurn",
         ),
         passed_until_next_main: bool_field(graph, node, CLASS, "passedUntilNextMain"),
         passed_until_stack_resolved: bool_field(graph, node, CLASS, "passedUntilStackResolved"),
@@ -1613,8 +1614,7 @@ fn project_game_snapshot(graph: &ObjectGraph, node: NodeId) -> Option<GameSnapsh
         companion_views: companion
             .and_then(|items| project_collection(graph, items, project_revealed_view)),
         exiles,
-        exile_views: exiles
-            .and_then(|items| project_collection(graph, items, project_exile_view)),
+        exile_views: exiles.and_then(|items| project_collection(graph, items, project_exile_view)),
         looked_at,
         looked_at_views: looked_at
             .and_then(|items| project_collection(graph, items, project_looked_at_view)),
@@ -1673,7 +1673,11 @@ fn project_game_message(graph: &ObjectGraph, node: NodeId) -> Option<GameClientM
         targets,
         target_value_class_names: targets
             .and_then(|items| collection_nodes(graph, items))
-            .map(|nodes| nodes.map(|item| item.and_then(|id| class_name(graph, id))).collect()),
+            .map(|nodes| {
+                nodes
+                    .map(|item| item.and_then(|id| class_name(graph, id)))
+                    .collect()
+            }),
         target_ids: targets.and_then(|items| project_uuid_collection(graph, items)),
         cards_view1_typed: cards_view1.and_then(|cards| project_cards_view(graph, cards)),
         cards_view2_typed: cards_view2.and_then(|cards| project_cards_view(graph, cards)),
@@ -1773,9 +1777,9 @@ fn is_class(graph: &ObjectGraph, node: NodeId, expected: &str) -> bool {
         Some(ValueNode::String(_)) => expected == "java.lang.String",
         Some(ValueNode::Enum { class, .. })
         | Some(ValueNode::Array { class, .. })
-        | Some(ValueNode::Class(class)) => {
-            graph.class(*class).is_some_and(|descriptor| descriptor.name == expected)
-        }
+        | Some(ValueNode::Class(class)) => graph
+            .class(*class)
+            .is_some_and(|descriptor| descriptor.name == expected),
         Some(ValueNode::Object { class_data }) => class_data
             .iter()
             .rev()

@@ -427,10 +427,7 @@ impl<'a> ObjectStreamReader<'a> {
                 .builder
                 .class_descriptor(class)
                 .ok_or(JavaSerError::MissingClassDescriptor)?;
-            (
-                descriptor.name.as_bytes().get(1).copied(),
-                descriptor.flags,
-            )
+            (descriptor.name.as_bytes().get(1).copied(), descriptor.flags)
         };
 
         let length = self.read_i32()?;

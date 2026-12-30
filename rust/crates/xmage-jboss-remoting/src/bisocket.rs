@@ -288,7 +288,10 @@ pub fn action_frame(action: u8, listener_id: &str) -> Result<Vec<u8>, BisocketEr
     // The modified-UTF encoding is at most twice the UTF-8 byte length for
     // Rust strings (NUL is the widest case). Cap the initial reservation at
     // the Java writeUTF limit and grow only if the actual encoding requires it.
-    let capacity = 3 + listener_id.len().saturating_mul(2).min(usize::from(u16::MAX));
+    let capacity = 3 + listener_id
+        .len()
+        .saturating_mul(2)
+        .min(usize::from(u16::MAX));
     let mut frame = Vec::with_capacity(capacity);
     frame.extend_from_slice(&[action, 0, 0]);
 
