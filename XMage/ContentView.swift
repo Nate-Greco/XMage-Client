@@ -1286,6 +1286,11 @@ private struct BalancedStackColumnsLayout: Layout {
 // MARK: - Managed Card Artwork
 
 private enum AppCardImageStorage {
+  private static let decodedImages = AppleDecodedImageCache(
+    totalCostLimit: 192 * 1_024 * 1_024
+  )
+  private static let visibleImages = NSCache<NSString, NSImage>()
+
   static let shared: CardImageStorage? = {
     guard let applicationSupport = FileManager.default.urls(
       for: .applicationSupportDirectory,
@@ -1303,9 +1308,13 @@ private enum AppCardImageStorage {
     return try? CardImageStorage(rootURL: rootURL, processor: processor)
   }()
 
-  private static let decodedImages = AppleDecodedImageCache(
-    totalCostLimit: 192 * 1_024 * 1_024
-  )
+  private static func cacheKey(for printingID: PrintingID, url: URL) -> NSString {
+    "\(printingID.rawValue)|\(url.absoluteString)" as NSString
+  }
+
+  static func cachedImage(for printingID: PrintingID, url: URL) -> NSImage? {
+    visibleImages.object(forKey: cacheKey(for: printingID, url: url))
+  }
 
   static func image(
     for printingID: PrintingID,
@@ -1314,6 +1323,10 @@ private enum AppCardImageStorage {
     targetHeight: Int,
     priority: ImagePriority
   ) async -> NSImage? {
+    let key = cacheKey(for: printingID, url: url)
+    if let cached = visibleImages.object(forKey: key) {
+      return cached
+    }
     guard let shared else { return nil }
 
     do {
@@ -1325,12 +1338,60 @@ private enum AppCardImageStorage {
         priority: priority
       )
       let cgImage = try decodedImages.image(for: stored)
-      return NSImage(
+      let image = NSImage(
         cgImage: cgImage,
         size: NSSize(width: cgImage.width, height: cgImage.height)
       )
+      visibleImages.setObject(image, forKey: key, cost: cgImage.bytesPerRow * cgImage.height)
+      return image
     } catch {
       return nil
+    }
+  }
+
+  static func preload(for cards: [SelectedCard]) async {
+    let requests: [(PrintingID, URL)] = cards.map { selectedCard in
+      let printing = CardPrinting(
+        setCode: selectedCard.selectedSet,
+        cardNumber: selectedCard.selectedCardNumber,
+        rarity: "rare",
+        isNightCard: false
+      )
+      let url = CardPrintingVisibility.preferredImageURL(
+        cardName: selectedCard.card.name,
+        setCode: selectedCard.selectedSet,
+        cardNumber: selectedCard.selectedCardNumber,
+        verifiedURL: selectedCard.verifiedArtworkURL,
+        fallbackURL: printing.scryfallImageURL
+      ) ?? printing.scryfallImageURL
+      return (
+        CardImageIdentity.printingID(
+          cardName: selectedCard.card.name,
+          setCode: selectedCard.selectedSet,
+          collectorNumber: selectedCard.selectedCardNumber
+        ),
+        url
+      )
+    }
+
+    // Keep preloading bounded so large decks do not create hundreds of
+    // simultaneous tasks or compete with images currently on screen.
+    for start in stride(from: 0, to: requests.count, by: 4) {
+      let end = min(start + 4, requests.count)
+      let batch = Array(requests[start..<end])
+      await withTaskGroup(of: Void.self) { group in
+        for (printingID, url) in batch {
+          group.addTask {
+            _ = await image(
+              for: printingID,
+              url: url,
+              targetWidth: 300,
+              targetHeight: 420,
+              priority: .prefetch
+            )
+          }
+        }
+      }
     }
   }
 }
@@ -1481,7 +1542,7 @@ private struct RemoteCardArtwork: View {
 
   var body: some View {
     Group {
-      if let image {
+      if let image = image ?? AppCardImageStorage.cachedImage(for: printingID, url: url) {
         Image(nsImage: image)
           .resizable()
           .interpolation(.high)
@@ -4718,7 +4779,22 @@ struct DeckBuilderView: View {
       }
 
       guard let verification = printingVerifications[importedCards[index].id] else {
-        artworkVerificationWarnings.append(importedCards[index].card.name)
+        // Scryfall's collection/search API can miss a valid printing because
+        // of transient failures or collector-number formatting. The exact
+        // set + collector-number image endpoint is still a safe fallback,
+        // since it cannot silently substitute another printing by name.
+        let fallbackPrinting = CardPrinting(
+          setCode: importedCards[index].selectedSet,
+          cardNumber: importedCards[index].selectedCardNumber,
+          rarity: "rare",
+          isNightCard: false
+        )
+        if let fallbackURL = fallbackPrinting.scryfallImageURL {
+          importedCards[index].verifiedArtworkURL = fallbackURL
+          importedCards[index].requiresVerifiedArtwork = false
+        } else {
+          artworkVerificationWarnings.append(importedCards[index].card.name)
+        }
         continue
       }
 
@@ -4810,6 +4886,9 @@ struct DeckBuilderView: View {
     }
 
     selectedCards = importedCards
+    Task {
+      await AppCardImageStorage.preload(for: importedCards)
+    }
     isAddingToSideboard = false
     quantityDrafts.removeAll()
 
