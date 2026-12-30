@@ -2186,6 +2186,204 @@ mod tests {
     }
 
     #[test]
+    fn builds_match_options_with_pinned_enums_and_collection_types() {
+        let mut builder = InvocationBuilder::new();
+        let options = builder
+            .add_match_options(&MatchOptionsConfig {
+                name: "Friday Commander".into(),
+                password: None,
+                game_type: "Commander".into(),
+                deck_type: "Commander".into(),
+                player_types: vec!["HUMAN".into(); 4],
+                skill_level: "CASUAL".into(),
+                match_time_limit: "MIN__60".into(),
+                match_buffer_time: "NONE".into(),
+                mulligan_type: "GAME_DEFAULT".into(),
+                rated: false,
+                spectators_allowed: true,
+                limited: false,
+                multi_player: true,
+                wins_needed: 1,
+                use_attack_option: true,
+                use_range: true,
+            })
+            .unwrap();
+        let message = builder
+            .build_mage_server_call_from_catalog(
+                "roomCreateTable",
+                &[
+                    RpcArgument::String("player-session".into()),
+                    RpcArgument::Uuid(0x1234),
+                    RpcArgument::Existing(options),
+                ],
+                "transport-session",
+                &[],
+            )
+            .unwrap();
+        let decoded = xmage_java_ser::decode_stream(
+            &message.encode(DecodeLimits::default()).unwrap(),
+            DecodeLimits::default(),
+        )
+        .unwrap();
+        let request = decode_invocation_request(&decoded.graph, decoded.graph.roots()[0]).unwrap();
+        let invocation = decode_name_based_invocation(
+            &decoded.graph,
+            request.argument.expect("roomCreateTable argument"),
+        )
+        .unwrap();
+        assert_eq!(invocation.method_name, "roomCreateTable");
+        assert_eq!(invocation.parameters.len(), 3);
+
+        let options_node = invocation.parameters[2].expect("MatchOptions parameter");
+        let ValueNode::Object { class_data } = decoded.graph.node(options_node).unwrap() else {
+            panic!("MatchOptions should be a Java object");
+        };
+        let options_data = class_data
+            .iter()
+            .find(|data| {
+                decoded.graph.class(data.class).unwrap().name
+                    == "mage.game.match.MatchOptions"
+            })
+            .unwrap();
+        let descriptor = decoded.graph.class(options_data.class).unwrap();
+        let field_index = |name: &str| -> usize {
+            descriptor.fields.iter().position(|field| field.name == name).unwrap()
+        };
+        assert!(matches!(
+            options_data.fields[field_index("multiPlayer")],
+            FieldValue::Primitive(PrimitiveValue::Boolean(true))
+        ));
+        assert!(matches!(
+            options_data.fields[field_index("spectatorsAllowed")],
+            FieldValue::Primitive(PrimitiveValue::Boolean(true))
+        ));
+        assert!(matches!(
+            options_data.fields[field_index("name")],
+            FieldValue::Reference(Some(_))
+        ));
+
+        let reference_field = |name: &str| -> NodeId {
+            match options_data.fields[field_index(name)] {
+                FieldValue::Reference(Some(node)) => node,
+                value => panic!("expected {name} reference, got {value:?}"),
+            }
+        };
+        let collection_class = |node: NodeId| -> String {
+            let ValueNode::Object { class_data } = decoded.graph.node(node).unwrap() else {
+                panic!("expected collection object");
+            };
+            class_data
+                .iter()
+                .find_map(|data| decoded.graph.class(data.class).map(|class| class.name.clone()))
+                .unwrap()
+        };
+        assert_eq!(collection_class(reference_field("bannedUsers")), "java.util.HashSet");
+        assert_eq!(
+            collection_class(reference_field("globalEmblemCards")),
+            "java.util.ArrayList"
+        );
+        assert_eq!(
+            collection_class(reference_field("perPlayerEmblemCards")),
+            "java.util.ArrayList"
+        );
+        assert_eq!(collection_class(reference_field("playerTypes")), "java.util.ArrayList");
+
+        let ValueNode::Enum { constant, .. } =
+            decoded.graph.node(reference_field("skillLevel")).unwrap()
+        else {
+            panic!("skillLevel should be an enum");
+        };
+        assert_eq!(constant, "CASUAL");
+        let ValueNode::Enum { constant, .. } =
+            decoded.graph.node(reference_field("attackOption")).unwrap()
+        else {
+            panic!("attackOption should be an enum");
+        };
+        assert_eq!(constant, "MULTIPLE");
+        let ValueNode::Enum { constant, .. } =
+            decoded.graph.node(reference_field("range")).unwrap()
+        else {
+            panic!("range should be an enum");
+        };
+        assert_eq!(constant, "ALL");
+    }
+
+    #[test]
+    fn builds_deck_card_lists_with_schema_backed_deck_card_info() {
+        let mut builder = InvocationBuilder::new();
+        let deck = builder
+            .add_deck_card_lists(
+                "Commander Test",
+                "XMage Client",
+                &[DeckCardEntry {
+                    amount: 1,
+                    card_name: "Sol Ring".into(),
+                    set_code: "CMM".into(),
+                    card_number: "392".into(),
+                }],
+                &[DeckCardEntry {
+                    amount: 1,
+                    card_name: "Swords to Plowshares".into(),
+                    set_code: "CMM".into(),
+                    card_number: "62".into(),
+                }],
+            )
+            .unwrap();
+        let message = builder
+            .build_mage_server_call_from_catalog(
+                "roomJoinTable",
+                &[
+                    RpcArgument::String("player-session".into()),
+                    RpcArgument::Uuid(0x1234),
+                    RpcArgument::Uuid(0x5678),
+                    RpcArgument::String(String::new()),
+                    RpcArgument::Enum {
+                        class_name: "mage.players.PlayerType".into(),
+                        constant: "HUMAN".into(),
+                    },
+                    RpcArgument::Integer(0),
+                    RpcArgument::Existing(deck),
+                    RpcArgument::String("Commander Test".into()),
+                ],
+                "transport-session",
+                &[],
+            )
+            .unwrap();
+        let decoded = xmage_java_ser::decode_stream(
+            &message.encode(DecodeLimits::default()).unwrap(),
+            DecodeLimits::default(),
+        )
+        .unwrap();
+        let request = decode_invocation_request(&decoded.graph, decoded.graph.roots()[0]).unwrap();
+        let invocation = decode_name_based_invocation(
+            &decoded.graph,
+            request.argument.expect("roomJoinTable argument"),
+        )
+        .unwrap();
+        assert_eq!(invocation.method_name, "roomJoinTable");
+        assert_eq!(invocation.parameters.len(), 8);
+
+        let deck_node = invocation.parameters[6].expect("DeckCardLists parameter");
+        let ValueNode::Object { class_data } = decoded.graph.node(deck_node).unwrap() else {
+            panic!("DeckCardLists should be a Java object");
+        };
+        assert!(class_data.iter().any(|data| {
+            decoded.graph.class(data.class).unwrap().name == "mage.cards.decks.DeckCardLists"
+        }));
+        let card_info = decoded.graph.nodes().iter().enumerate().find_map(|(index, node)| {
+            let ValueNode::Object { class_data } = node else { return None };
+            class_data
+                .iter()
+                .any(|data| {
+                    decoded.graph.class(data.class).unwrap().name
+                        == "mage.cards.decks.DeckCardInfo"
+                })
+                .then_some(NodeId(index))
+        });
+        assert!(card_info.is_some(), "DeckCardInfo should be serialized");
+    }
+
+    #[test]
     fn builds_default_user_data_with_nested_priority_preferences() {
         let mut builder = InvocationBuilder::new();
         let user_data = builder.add_user_data(&MageUserData::default()).unwrap();
