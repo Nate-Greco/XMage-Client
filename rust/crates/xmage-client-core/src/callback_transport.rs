@@ -728,6 +728,130 @@ mod tests {
     }
 
     #[test]
+    fn server_requested_callback_socket_replacement_preserves_dispatcher_order() {
+        use crate::callback::CallbackEnvelope;
+        use crate::callback_dispatch::CallbackDispatchDisposition;
+        use bytes::Bytes;
+        use xmage_java_ser::ObjectGraph;
+
+        fn callback(message_id: i32) -> DecodedClientCallback {
+            DecodedClientCallback {
+                envelope: CallbackEnvelope::new(
+                    "GAME_SELECT",
+                    message_id,
+                    None,
+                    Bytes::from_static(b"callback"),
+                    None,
+                ),
+                payload_graph: ObjectGraph::default(),
+                payload_node: None,
+                payload_was_compressed: false,
+                decompressed_payload_bytes: 0,
+            }
+        }
+
+        fn accept_callback_socket(listener: &TcpListener) -> TcpStream {
+            let (mut callback, _) = listener.accept().unwrap();
+            assert_eq!(read_action(&mut callback), (4, "listener-replace".into()));
+            let mut header = [0u8; 4];
+            callback.read_exact(&mut header).unwrap();
+            assert_eq!(header, [0xac, 0xed, 0x00, 0x05]);
+            callback.write_all(&header).unwrap();
+            callback.flush().unwrap();
+            callback
+        }
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let (first_ready_tx, first_ready_rx) = mpsc::channel();
+        let (replace_tx, replace_rx) = mpsc::channel();
+        let (replacement_seen_tx, replacement_seen_rx) = mpsc::channel();
+
+        let server = thread::spawn(move || {
+            let (mut control, _) = listener.accept().unwrap();
+            assert_eq!(read_action(&mut control), (2, "listener-replace".into()));
+
+            control.write_all(&[4]).unwrap();
+            control.flush().unwrap();
+            let mut first_callback = accept_callback_socket(&listener);
+            first_ready_tx.send(()).unwrap();
+
+            replace_rx.recv().unwrap();
+            control.write_all(&[4]).unwrap();
+            control.flush().unwrap();
+            let mut second_callback = accept_callback_socket(&listener);
+
+            let mut byte = [0u8; 1];
+            assert_eq!(first_callback.read(&mut byte).unwrap(), 0);
+            replacement_seen_tx.send(()).unwrap();
+
+            // The replacement remains live until the owner shuts down the
+            // transport; the control peer is closed after its callback socket.
+            assert_eq!(second_callback.read(&mut byte).unwrap(), 0);
+            assert_eq!(control.read(&mut byte).unwrap(), 0);
+        });
+
+        let mut transport = CallbackTransport::connect(
+            CallbackTransportConfig::new(
+                address,
+                "listener-replace",
+                "127.0.0.1",
+                45678,
+                "callback-session",
+            )
+            .with_timeouts(Duration::from_secs(2), Duration::from_secs(2)),
+        )
+        .unwrap();
+
+        assert_eq!(
+            transport.receive_control_command().unwrap(),
+            BisocketCommand::CreateCallbackSocket
+        );
+        first_ready_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("first callback socket was not established");
+
+        // Buffer message 2 while message 1 is missing. Socket replacement must
+        // not discard either the retained callback or its ordering cursor.
+        assert!(matches!(
+            transport.dispatcher.offer(callback(2)).unwrap().disposition,
+            CallbackDispatchDisposition::Buffered { missing_id: 1 }
+        ));
+        assert_eq!(transport.expected_message_id(), 1);
+        assert_eq!(transport.pending_len(), 1);
+
+        replace_tx.send(()).unwrap();
+        assert_eq!(
+            transport.receive_control_command().unwrap(),
+            BisocketCommand::CreateCallbackSocket
+        );
+        replacement_seen_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("old callback socket was not closed after replacement");
+        assert!(transport.has_callback_socket());
+        assert_eq!(transport.pending_len(), 1);
+        assert_eq!(transport.expected_message_id(), 1);
+
+        let released = transport.dispatcher.offer(callback(1)).unwrap();
+        assert_eq!(
+            released.disposition,
+            CallbackDispatchDisposition::Ready { released: 2 }
+        );
+        assert_eq!(
+            transport.pop_ready().unwrap().envelope.message_id(),
+            1
+        );
+        assert_eq!(
+            transport.pop_ready().unwrap().envelope.message_id(),
+            2
+        );
+        assert_eq!(transport.expected_message_id(), 3);
+
+        transport.shutdown();
+        server.join().unwrap();
+    }
+
+    #[test]
     fn callback_socket_must_be_requested_before_receiving_events() {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let address = listener.local_addr().unwrap();
