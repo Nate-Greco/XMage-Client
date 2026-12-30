@@ -148,6 +148,34 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertTrue(state.latestPrompt?.supportsAmountResponse == true)
     }
 
+    func testAskPromptSupportsBooleanResponseOnlyWithGameUUID() {
+        var state = XMageSessionClientState()
+        state.consume(event(
+            id: 63,
+            method: "GAME_ASK",
+            kind: "prompt.ask",
+            objectID: "12345678-1234-5678-9abc-def012345678",
+            payload: #"{ "type": "game_message", "message": "Keep this hand?" }"#
+        ))
+
+        XCTAssertEqual(state.latestPrompt?.messageID, 63)
+        XCTAssertEqual(state.latestPrompt?.gameID, "12345678-1234-5678-9abc-def012345678")
+        XCTAssertTrue(state.latestPrompt?.supportsBooleanResponse == true)
+        XCTAssertFalse(state.latestPrompt?.supportsAmountResponse ?? true)
+    }
+
+    func testAskPromptWithoutGameUUIDCannotSendBooleanResponse() {
+        var state = XMageSessionClientState()
+        state.consume(event(
+            id: 64,
+            method: "GAME_ASK",
+            kind: "prompt.ask",
+            payload: #"{ "type": "game_message", "message": "Keep this hand?" }"#
+        ))
+
+        XCTAssertFalse(state.latestPrompt?.supportsBooleanResponse ?? true)
+    }
+
     func testAmountPromptWithoutGameUUIDOrValidBoundsCannotSubmit() {
         var state = XMageSessionClientState()
         state.consume(event(
