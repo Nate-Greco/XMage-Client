@@ -67,6 +67,7 @@ public final class XMageSessionController: ObservableObject {
 
     private var nativeSession: XMageNativeSession?
     private var playerSessionID: String?
+    private var playerName: String?
     private var pollTask: Task<Void, Never>?
     private var eventTask: Task<Void, Never>?
     private var streamContinuation: AsyncStream<XMageSessionStreamEvent>.Continuation?
@@ -131,6 +132,7 @@ public final class XMageSessionController: ObservableObject {
             )
             nativeSession = session
             playerSessionID = options.playerSessionID
+            playerName = options.username.trimmingCharacters(in: .whitespacesAndNewlines)
             status.lobbyOptions = try? await Task.detached(priority: .utility) {
                 try session.lobbyOptions()
             }.value
@@ -306,6 +308,7 @@ public final class XMageSessionController: ObservableObject {
         streamContinuation = nil
         nativeSession = nil
         playerSessionID = nil
+        playerName = nil
         status.lobbyOptions = nil
         status.isConnecting = false
         status.isConnected = false
@@ -360,6 +363,34 @@ public final class XMageSessionController: ObservableObject {
                 tableName: tableName,
                 gameType: gameType,
                 deckType: deckType,
+                password: password,
+                playerSessionID: playerSessionID
+            )
+        } catch {
+            status.lastError = error.localizedDescription
+            throw error
+        }
+    }
+
+    /// Join a main-room table using a validated payload from the current deck.
+    public func joinTable(
+        tableID: String,
+        deckName: String,
+        deckJSON: String,
+        password: String?
+    ) async throws {
+        guard status.isConnected,
+              let nativeSession,
+              let playerSessionID,
+              let playerName, !playerName.isEmpty else {
+            throw XMageNativeSessionError.rpc("not connected or missing player identity")
+        }
+        do {
+            try await nativeSession.joinTable(
+                tableID: tableID,
+                playerName: playerName,
+                deckName: deckName,
+                deckJSON: deckJSON,
                 password: password,
                 playerSessionID: playerSessionID
             )
