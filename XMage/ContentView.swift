@@ -227,12 +227,19 @@ private enum ScryfallPrintingVerifier {
         for selectedCard in referencedCards {
           let actual = records.first {
             $0.set.caseInsensitiveCompare(reference.setCode) == .orderedSame
-              && collectorNumbersMatch($0.collectorNumber, reference.cardNumber)
-              && cardNameMatches(selectedCard.card.name, record: $0)
+              && ScryfallPrintingMatcher.collectorNumbersMatch(
+                $0.collectorNumber,
+                requested: reference.cardNumber
+              )
+              && ScryfallPrintingMatcher.cardNameMatches(
+                selectedCard.card.name,
+                combinedName: $0.name,
+                faceNames: $0.cardFaces?.compactMap(\.name) ?? []
+              )
           }
           let resolvedRecord: PrintingRecord
 
-          if let actual, cardNameMatches(selectedCard.card.name, record: actual) {
+          if let actual {
             resolvedRecord = actual
           } else {
             let cacheKey = "\(selectedCard.card.name.lowercased())|\(reference.setCode.lowercased())|\(reference.cardNumber.lowercased())"
@@ -335,9 +342,16 @@ private enum ScryfallPrintingVerifier {
     // name. A number without the front-face suffix is accepted only when the
     // selected front-face name identifies that exact printing.
     return inSet.first {
-      cardNameMatches(cardName, record: $0)
+      ScryfallPrintingMatcher.cardNameMatches(
+        cardName,
+        combinedName: $0.name,
+        faceNames: $0.cardFaces?.compactMap(\.name) ?? []
+      )
         && $0.set.caseInsensitiveCompare(preferredSet) == .orderedSame
-        && collectorNumbersMatch($0.collectorNumber, preferredCollectorNumber)
+        && ScryfallPrintingMatcher.collectorNumbersMatch(
+          $0.collectorNumber,
+          requested: preferredCollectorNumber
+        )
     }
   }
 
@@ -380,53 +394,6 @@ private enum ScryfallPrintingVerifier {
     }
 
     return []
-  }
-
-  private static func cardNameMatches(
-    _ cardName: String,
-    record: PrintingRecord
-  ) -> Bool {
-    if namesMatch(cardName, record.name) {
-      return true
-    }
-
-    if let faces = record.cardFaces,
-       faces.contains(where: { face in
-         guard let faceName = face.name else { return false }
-         return namesMatch(cardName, faceName)
-       }) {
-      return true
-    }
-
-    // Some Scryfall layouts expose the combined name but omit face objects
-    // in simplified API responses.
-    return record.name
-      .components(separatedBy: "//")
-      .contains { namesMatch(cardName, $0) }
-  }
-
-  private static func collectorNumbersMatch(
-    _ lhs: String,
-    _ rhs: String
-  ) -> Bool {
-    func normalized(_ value: String) -> String {
-      let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        .replacingOccurrences(of: "*", with: "★")
-        .lowercased()
-      let digits = trimmed.prefix(while: { $0.isNumber })
-      guard !digits.isEmpty else { return trimmed }
-      let suffix = trimmed.dropFirst(digits.count)
-      let significantDigits = String(digits.drop(while: { $0 == "0" }))
-      return (significantDigits.isEmpty ? "0" : significantDigits) + suffix
-    }
-
-    let left = normalized(lhs)
-    let right = normalized(rhs)
-    if left == right { return true }
-
-    // XMage's legacy database sometimes omits the "a" suffix for the front
-    // face of a double-faced printing (e.g. 298a or 300a). Do not match "b".
-    return left == right + "a"
   }
 
   private static func namesMatch(_ lhs: String, _ rhs: String) -> Bool {
