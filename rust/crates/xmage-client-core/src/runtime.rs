@@ -1811,10 +1811,14 @@ mod tests {
             reply: second_reply,
         }).unwrap();
 
+        // Release the in-flight first call before sending the barrier: the
+        // application queue has capacity one, so enqueueing the barrier while
+        // the second call occupies it would block this test thread.
+        release_first_tx.send(()).unwrap();
+
         let (barrier_reply, barrier_result) = mpsc::channel();
         app_tx.send(RpcCommand::ApplicationBarrier { reply: barrier_reply }).unwrap();
 
-        release_first_tx.send(()).unwrap();
         let first_response = first_result.recv().unwrap();
         assert!(first_response.is_ok(), "first queued app RPC failed: {first_response:?}");
         let second_response = second_result.recv().unwrap();
