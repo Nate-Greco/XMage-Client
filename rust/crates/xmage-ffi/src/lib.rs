@@ -1375,6 +1375,14 @@ unsafe fn enqueue_remove_table_rpc(
     Ok(call_id)
 }
 
+fn default_table_player_count(game_type: &GameTypeOption) -> usize {
+    // Stock NewTableDialog restores its saved player count (default 2), then
+    // clamps it to the server-advertised limits for the selected game type.
+    let minimum = game_type.min_players.clamp(1, 16);
+    let maximum = game_type.max_players.clamp(minimum, 16);
+    2_i32.clamp(minimum, maximum) as usize
+}
+
 fn validate_total_deck_size(
     cards: &[DeckCardEntry],
     sideboard: &[DeckCardEntry],
@@ -1573,11 +1581,7 @@ unsafe fn enqueue_create_table_rpc(
     let use_range = game_type.use_range;
     // Stock NewTableDialog initializes MatchOptions with limited=false.
 
-    // Stock NewTableDialog restores its saved player count (default 2), then
-    // clamps it to the server-advertised limits for the selected game type.
-    let minimum = game_type.min_players.clamp(1, 16);
-    let maximum = game_type.max_players.clamp(minimum, 16);
-    let seats = 2_i32.clamp(minimum, maximum) as usize;
+    let seats = default_table_player_count(game_type);
     let options = MatchOptionsConfig {
         name: table_name,
         password,
@@ -2553,14 +2557,9 @@ mod tests {
             use_attack_option: true,
             use_range: true,
         };
-        let count = |game_type: &GameTypeOption| {
-            let minimum = game_type.min_players.clamp(1, 16);
-            let maximum = game_type.max_players.clamp(minimum, 16);
-            2_i32.clamp(minimum, maximum) as usize
-        };
-        assert_eq!(count(&game_type(2, 10)), 2);
-        assert_eq!(count(&game_type(4, 10)), 4);
-        assert_eq!(count(&game_type(1, 1)), 1);
+        assert_eq!(default_table_player_count(&game_type(2, 10)), 2);
+        assert_eq!(default_table_player_count(&game_type(4, 10)), 4);
+        assert_eq!(default_table_player_count(&game_type(1, 1)), 1);
     }
 
     #[test]
