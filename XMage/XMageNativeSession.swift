@@ -187,6 +187,7 @@ public enum XMageNativeSessionError: Error, LocalizedError {
     case poll(String)
     case shutdown(String)
     case rpc(String)
+    case rpcRejected(String)
     case invalidEvent
 
     public var errorDescription: String? {
@@ -196,6 +197,7 @@ public enum XMageNativeSessionError: Error, LocalizedError {
         case .poll(let message): return "XMage session poll failed: \(message)"
         case .shutdown(let message): return "XMage session shutdown failed: \(message)"
         case .rpc(let message): return "XMage prompt response failed: \(message)"
+        case .rpcRejected(let message): return "XMage rejected the requested operation: \(message)"
         case .invalidEvent: return "The Rust networking core returned an invalid event."
         }
     }
@@ -767,9 +769,15 @@ public final class XMageNativeSession: @unchecked Sendable {
         var errorPointer: UnsafeMutablePointer<CChar>?
         let status = xmage_session_poll_rpc(handle, callID, &errorPointer)
         guard status >= 0 else {
-            throw XMageNativeSessionError.rpc(
-                takeCString(&errorPointer) ?? "unknown error"
-            )
+            let message = takeCString(&errorPointer) ?? "unknown error"
+            let rejectionPrefix = "XMAGE_RPC_REJECTED:"
+            if message.hasPrefix(rejectionPrefix) {
+                let detail = message
+                    .dropFirst(rejectionPrefix.count)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                throw XMageNativeSessionError.rpcRejected(detail)
+            }
+            throw XMageNativeSessionError.rpc(message)
         }
         return status
     }
