@@ -8,6 +8,7 @@ import SwiftUI
 @MainActor
 public struct XMageConnectionView: View {
     @ObservedObject private var controller: XMageSessionController
+    @ObservedObject private var status: XMageSessionStatus
 
     @State private var primaryHost = "beta.xmage.today"
     @State private var primaryPort = "17171"
@@ -19,6 +20,7 @@ public struct XMageConnectionView: View {
 
     public init(controller: XMageSessionController) {
         self._controller = ObservedObject(wrappedValue: controller)
+        self._status = ObservedObject(wrappedValue: controller.status)
     }
 
     public var body: some View {
@@ -29,29 +31,29 @@ public struct XMageConnectionView: View {
                 Button {
                     connect()
                 } label: {
-                    if controller.isConnecting {
+                    if status.isConnecting {
                         ProgressView()
                             .controlSize(.small)
                     } else {
                         Label("Connect", systemImage: "network")
                     }
                 }
-                .disabled(controller.isConnecting || controller.isConnected || !canConnect)
+                .disabled(status.isConnecting || status.isConnected || !canConnect)
 
                 Button(role: .destructive) {
                     Task { await controller.disconnect() }
                 } label: {
                     Label("Disconnect", systemImage: "xmark.circle")
                 }
-                .disabled(!controller.isConnected && !controller.isConnecting)
+                .disabled(!status.isConnected && !status.isConnecting)
 
                 Spacer()
 
-                Text(controller.isConnected ? "Connected" : (controller.isConnecting ? "Connecting" : "Disconnected"))
-                    .foregroundStyle(controller.isConnected ? .green : .secondary)
+                Text(status.isConnected ? "Connected" : (status.isConnecting ? "Connecting" : "Disconnected"))
+                    .foregroundStyle(status.isConnected ? .green : .secondary)
             }
 
-            if let error = controller.lastError {
+            if let error = status.lastError {
                 Text(error)
                     .font(.callout)
                     .foregroundStyle(.red)
