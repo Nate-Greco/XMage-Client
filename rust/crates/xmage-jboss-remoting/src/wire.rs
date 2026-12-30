@@ -1530,8 +1530,7 @@ impl InvocationBuilder {
             let descriptor = self
                 .graph
                 .class_descriptor(class_id)
-                .ok_or(GraphError::ClassNotDefined(class_id))?
-                .clone();
+                .ok_or(GraphError::ClassNotDefined(class_id))?;
             let supplied = values.iter().find(|value| value.name == descriptor.name);
             let mut fields = Vec::with_capacity(descriptor.fields.len());
 

@@ -285,29 +285,47 @@ impl CallbackSocket {
 /// JBoss listener IDs are normally UUID strings. This encoder supports all
 /// Java UTF-16 code units, including NUL and supplementary Unicode values.
 pub fn action_frame(action: u8, listener_id: &str) -> Result<Vec<u8>, BisocketError> {
-    let mut encoded = Vec::with_capacity(listener_id.len().saturating_mul(3));
+    // The modified-UTF encoding is at most twice the UTF-8 byte length for
+    // Rust strings (NUL is the widest case). Cap the initial reservation at
+    // the Java writeUTF limit and grow only if the actual encoding requires it.
+    let capacity = 3 + listener_id.len().saturating_mul(2).min(usize::from(u16::MAX));
+    let mut frame = Vec::with_capacity(capacity);
+    frame.extend_from_slice(&[action, 0, 0]);
+
+    let mut encoded_len = 0usize;
     for unit in listener_id.encode_utf16() {
+        let width = match unit {
+            0x0001..=0x007f => 1,
+            0x0000..=0x07ff => 2,
+            _ => 3,
+        };
+        encoded_len = encoded_len
+            .checked_add(width)
+            .ok_or(BisocketError::InvalidListenerIdLength(usize::MAX))?;
+
+        // Stop growing once writeUTF's u16 limit is exceeded, but finish
+        // counting so the error reports the exact modified-UTF byte length.
+        if encoded_len > usize::from(u16::MAX) {
+            continue;
+        }
+
         match unit {
-            0x0001..=0x007f => encoded.push(unit as u8),
+            0x0001..=0x007f => frame.push(unit as u8),
             0x0000..=0x07ff => {
-                encoded.push((0xc0 | ((unit >> 6) & 0x1f)) as u8);
-                encoded.push((0x80 | (unit & 0x3f)) as u8);
+                frame.push((0xc0 | ((unit >> 6) & 0x1f)) as u8);
+                frame.push((0x80 | (unit & 0x3f)) as u8);
             }
             _ => {
-                encoded.push((0xe0 | ((unit >> 12) & 0x0f)) as u8);
-                encoded.push((0x80 | ((unit >> 6) & 0x3f)) as u8);
-                encoded.push((0x80 | (unit & 0x3f)) as u8);
+                frame.push((0xe0 | ((unit >> 12) & 0x0f)) as u8);
+                frame.push((0x80 | ((unit >> 6) & 0x3f)) as u8);
+                frame.push((0x80 | (unit & 0x3f)) as u8);
             }
         }
     }
 
-    let length = u16::try_from(encoded.len())
-        .map_err(|_| BisocketError::InvalidListenerIdLength(encoded.len()))?;
-
-    let mut frame = Vec::with_capacity(3 + encoded.len());
-    frame.push(action);
-    frame.extend_from_slice(&length.to_be_bytes());
-    frame.extend_from_slice(&encoded);
+    let length = u16::try_from(encoded_len)
+        .map_err(|_| BisocketError::InvalidListenerIdLength(encoded_len))?;
+    frame[1..3].copy_from_slice(&length.to_be_bytes());
     Ok(frame)
 }
 

@@ -279,11 +279,7 @@ impl<'a> ObjectStreamReader<'a> {
             let field_name = self.read_utf()?;
             self.budget.charge_field_name_bytes(field_name.len())?;
             let signature = if type_code == b'L' || type_code == b'[' {
-                Some(
-                    self.read_string_node(depth + 1)?
-                        .try_to_string()
-                        .ok_or(JavaSerError::InvalidUtf16)?,
-                )
+                Some(self.read_string_text(depth + 1)?)
             } else {
                 None
             };
@@ -357,23 +353,37 @@ impl<'a> ObjectStreamReader<'a> {
         let node = self.builder.reserve_node()?;
         self.push_handle(Handle::Node(node))?;
 
+        // Keep only the data needed while recursively reading object fields.
+        // Cloning ClassDescriptor here duplicated class/field/signature strings for
+        // every object even though only flags and field type codes are consulted.
         let mut hierarchy = Vec::new();
         let mut current = Some(class);
         while let Some(class_id) = current {
             let descriptor = self
                 .builder
                 .class_descriptor(class_id)
-                .ok_or(JavaSerError::MissingClassDescriptor)?
-                .clone();
+                .ok_or(JavaSerError::MissingClassDescriptor)?;
             current = descriptor.superclass;
-            hierarchy.push((class_id, descriptor));
+            hierarchy.push(class_id);
             self.budget.check_depth(depth + hierarchy.len())?;
         }
         hierarchy.reverse();
 
-        let mut class_data = Vec::with_capacity(hierarchy.len());
-        for (class_id, descriptor) in hierarchy {
+        let mut field_types = Vec::new();
+        let mut layouts = Vec::with_capacity(hierarchy.len());
+        for class_id in hierarchy {
+            let descriptor = self
+                .builder
+                .class_descriptor(class_id)
+                .ok_or(JavaSerError::MissingClassDescriptor)?;
+            let start = field_types.len();
             let flags = descriptor.flags;
+            field_types.extend(descriptor.fields.iter().map(|field| field.type_code));
+            layouts.push((class_id, flags, start, field_types.len()));
+        }
+
+        let mut class_data = Vec::with_capacity(layouts.len());
+        for (class_id, flags, start, end) in layouts {
             let mut fields = Vec::new();
             let mut custom_data = Vec::new();
 
@@ -383,15 +393,15 @@ impl<'a> ObjectStreamReader<'a> {
                 }
                 custom_data = self.read_annotations(depth + 1)?;
             } else if flags & SC_SERIALIZABLE != 0 {
-                self.budget.charge_collection(descriptor.fields.len())?;
-                fields.reserve(descriptor.fields.len());
-                for field in &descriptor.fields {
-                    fields.push(self.read_field_value(field.type_code, depth + 1)?);
+                self.budget.charge_collection(end - start)?;
+                fields.reserve(end - start);
+                for &type_code in &field_types[start..end] {
+                    fields.push(self.read_field_value(type_code, depth + 1)?);
                 }
                 if flags & SC_WRITE_METHOD != 0 {
                     custom_data = self.read_annotations(depth + 1)?;
                 }
-            } else if !descriptor.fields.is_empty() {
+            } else if start != end {
                 return Err(JavaSerError::UnsupportedClassFlags(flags));
             }
 
@@ -412,11 +422,16 @@ impl<'a> ObjectStreamReader<'a> {
         let class = self
             .read_class_descriptor(depth + 1)?
             .ok_or(JavaSerError::MissingClassDescriptor)?;
-        let descriptor = self
-            .builder
-            .class_descriptor(class)
-            .ok_or(JavaSerError::MissingClassDescriptor)?
-            .clone();
+        let (component, class_flags) = {
+            let descriptor = self
+                .builder
+                .class_descriptor(class)
+                .ok_or(JavaSerError::MissingClassDescriptor)?;
+            (
+                descriptor.name.as_bytes().get(1).copied(),
+                descriptor.flags,
+            )
+        };
 
         let length = self.read_i32()?;
         if length < 0 {
@@ -429,7 +444,6 @@ impl<'a> ObjectStreamReader<'a> {
         let node = self.builder.reserve_node()?;
         self.push_handle(Handle::Node(node))?;
 
-        let component = descriptor.name.as_bytes().get(1).copied();
         let elements = match component {
             Some(code @ (b'Z' | b'B' | b'C' | b'S' | b'I' | b'J' | b'F' | b'D')) => {
                 let mut values = Vec::with_capacity(length);
@@ -445,7 +459,7 @@ impl<'a> ObjectStreamReader<'a> {
                 }
                 ArrayElements::References(values)
             }
-            _ => return Err(JavaSerError::UnsupportedClassFlags(descriptor.flags)),
+            _ => return Err(JavaSerError::UnsupportedClassFlags(class_flags)),
         };
 
         self.builder
@@ -528,6 +542,18 @@ impl<'a> ObjectStreamReader<'a> {
                     None => annotations.push(CustomData::Null),
                 },
             }
+        }
+    }
+
+    fn read_string_text(&mut self, depth: usize) -> Result<String, JavaSerError> {
+        let node = self
+            .read_value(depth)?
+            .ok_or(JavaSerError::InvalidStringReference)?;
+        match self.builder.node_value(node) {
+            Some(ValueNode::String(value)) => {
+                value.try_to_string().ok_or(JavaSerError::InvalidUtf16)
+            }
+            _ => Err(JavaSerError::InvalidStringReference),
         }
     }
 

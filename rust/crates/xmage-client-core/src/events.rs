@@ -856,7 +856,7 @@ fn project_payload(
 
 fn project_chat_message(graph: &ObjectGraph, node: NodeId) -> Option<ChatMessageView> {
     const CLASS: &str = "mage.view.ChatMessage";
-    if class_name(graph, node).as_deref() != Some(CLASS) {
+    if !is_class(graph, node, CLASS) {
         return None;
     }
     Some(ChatMessageView {
@@ -872,7 +872,7 @@ fn project_chat_message(graph: &ObjectGraph, node: NodeId) -> Option<ChatMessage
 
 fn project_table_message(graph: &ObjectGraph, node: NodeId) -> Option<TableClientMessageView> {
     const CLASS: &str = "mage.view.TableClientMessage";
-    if class_name(graph, node).as_deref() != Some(CLASS) {
+    if !is_class(graph, node, CLASS) {
         return None;
     }
     Some(TableClientMessageView {
@@ -889,7 +889,7 @@ fn project_table_message(graph: &ObjectGraph, node: NodeId) -> Option<TableClien
 
 fn project_draft_message(graph: &ObjectGraph, node: NodeId) -> Option<DraftClientMessageView> {
     const CLASS: &str = "mage.view.DraftClientMessage";
-    if class_name(graph, node).as_deref() != Some(CLASS) {
+    if !is_class(graph, node, CLASS) {
         return None;
     }
     let draft_pick_view = reference_field(graph, node, CLASS, "draftPickView");
@@ -905,7 +905,7 @@ fn project_draft_message(graph: &ObjectGraph, node: NodeId) -> Option<DraftClien
 
 fn project_draft_view(graph: &ObjectGraph, node: NodeId) -> Option<DraftView> {
     const CLASS: &str = "mage.view.DraftView";
-    if class_name(graph, node).as_deref() != Some(CLASS) {
+    if !is_class(graph, node, CLASS) {
         return None;
     }
     Some(DraftView {
@@ -923,10 +923,11 @@ fn project_draft_view(graph: &ObjectGraph, node: NodeId) -> Option<DraftView> {
 
 fn project_simple_card_view(graph: &ObjectGraph, node: NodeId) -> Option<SimpleCardViewProjection> {
     const CLASS: &str = "mage.view.SimpleCardView";
-    if class_name(graph, node).as_deref() != Some(CLASS) {
+    if !is_class(graph, node, CLASS) {
         return None;
     }
     let id = reference_field(graph, node, CLASS, "id");
+    let playable_stats = reference_field(graph, node, CLASS, "playableStats");
     Some(SimpleCardViewProjection {
         game_object: bool_field(graph, node, CLASS, "gameObject"),
         is_choosable: bool_field(graph, node, CLASS, "isChoosable"),
@@ -936,8 +937,8 @@ fn project_simple_card_view(graph: &ObjectGraph, node: NodeId) -> Option<SimpleC
         expansion_set_code: string_field(graph, node, CLASS, "expansionSetCode"),
         id,
         id_uuid: id.and_then(|id| uuid_string_node(graph, id)),
-        playable_stats: reference_field(graph, node, CLASS, "playableStats"),
-        playable_stats_typed: reference_field(graph, node, CLASS, "playableStats")
+        playable_stats,
+        playable_stats_typed: playable_stats
             .and_then(|stats| project_playable_object_stats(graph, stats)),
     })
 }
@@ -950,21 +951,20 @@ fn project_simple_cards_view(
     if !has_class_data(graph, node, CLASS) {
         return None;
     }
-    let entries = map_entry_nodes(graph, node)?
-        .into_iter()
-        .map(|(key_node, card_node)| SimpleCardMapEntryView {
+    let entries = project_map_entries(graph, node, |key_node, card_node| {
+        SimpleCardMapEntryView {
             key_uuid: key_node.and_then(|key| uuid_string_node(graph, key)),
             key_node,
             card: card_node.and_then(|card| project_simple_card_view(graph, card)),
             card_node,
-        })
-        .collect();
+        }
+    })?;
     Some(SimpleCardsViewProjection { entries })
 }
 
 fn project_draft_pick_suggest(graph: &ObjectGraph, node: NodeId) -> Option<DraftPickSuggestView> {
     const CLASS: &str = "mage.game.draft.DraftPickSuggest";
-    if class_name(graph, node).as_deref() != Some(CLASS) {
+    if !is_class(graph, node, CLASS) {
         return None;
     }
     let card_id = reference_field(graph, node, CLASS, "cardId");
@@ -979,7 +979,7 @@ fn project_draft_pick_suggest(graph: &ObjectGraph, node: NodeId) -> Option<Draft
 
 fn project_draft_pick_view(graph: &ObjectGraph, node: NodeId) -> Option<DraftPickView> {
     const CLASS: &str = "mage.view.DraftPickView";
-    if class_name(graph, node).as_deref() != Some(CLASS) {
+    if !is_class(graph, node, CLASS) {
         return None;
     }
     let booster = reference_field(graph, node, CLASS, "booster");
@@ -1009,10 +1009,11 @@ fn has_class_data(graph: &ObjectGraph, node: NodeId, expected_class: &str) -> bo
     })
 }
 
-fn map_entry_nodes(
+fn project_map_entries<T>(
     graph: &ObjectGraph,
     node: NodeId,
-) -> Option<Vec<(Option<NodeId>, Option<NodeId>)>> {
+    mut project: impl FnMut(Option<NodeId>, Option<NodeId>) -> T,
+) -> Option<Vec<T>> {
     let ValueNode::Object { class_data } = graph.node(node)? else {
         return None;
     };
@@ -1021,37 +1022,27 @@ fn map_entry_nodes(
             .class(data.class)
             .is_some_and(|descriptor| descriptor.name == "java.util.HashMap")
     })?;
+    let mut values = map_data.custom_data.iter().filter_map(|item| match item {
+        CustomData::Block(_) => None,
+        CustomData::Value(node) => Some(Some(*node)),
+        CustomData::Null => Some(None),
+    });
+
+    // Materialize only the final projection and reject an unmatched trailing key.
     let mut entries = Vec::new();
-    let mut key: Option<Option<NodeId>> = None;
-    for item in &map_data.custom_data {
-        let value = match item {
-            CustomData::Block(_) => continue,
-            CustomData::Value(node) => Some(*node),
-            CustomData::Null => None,
-        };
-        match key.take() {
-            None => key = Some(value),
-            Some(key_node) => entries.push((key_node, value)),
-        }
-    }
-    if key.is_some() {
-        return None;
+    while let Some(key) = values.next() {
+        let value = values.next()?;
+        entries.push(project(key, value));
     }
     Some(entries)
 }
-
 fn project_uuid_string_map(graph: &ObjectGraph, node: NodeId) -> Option<Vec<AbilityChoiceView>> {
-    map_entry_nodes(graph, node)?
-        .into_iter()
-        .map(|(id_node, label_node)| {
-            Some(AbilityChoiceView {
-                id_uuid: id_node.and_then(|id| uuid_string_node(graph, id)),
-                id_node,
-                label: label_node.and_then(|label| string_node(graph, label)),
-                label_node,
-            })
-        })
-        .collect()
+    project_map_entries(graph, node, |id_node, label_node| AbilityChoiceView {
+        id_uuid: id_node.and_then(|id| uuid_string_node(graph, id)),
+        id_node,
+        label: label_node.and_then(|label| string_node(graph, label)),
+        label_node,
+    })
 }
 
 fn project_cards_view(graph: &ObjectGraph, node: NodeId) -> Option<CardsViewProjection> {
@@ -1059,41 +1050,13 @@ fn project_cards_view(graph: &ObjectGraph, node: NodeId) -> Option<CardsViewProj
     if !has_class_data(graph, node, CLASS) {
         return None;
     }
-    let ValueNode::Object { class_data } = graph.node(node)? else {
-        return None;
-    };
-    let map_data = class_data.iter().find(|data| {
-        graph
-            .class(data.class)
-            .is_some_and(|descriptor| descriptor.name == "java.util.HashMap")
+    // HashMap/LinkedHashMap entries alternate key/value after block metadata.
+    let entries = project_map_entries(graph, node, |key_node, card_node| CardMapEntryView {
+        key_uuid: key_node.and_then(|key| uuid_string_node(graph, key)),
+        key_node,
+        card_node,
+        card: card_node.and_then(|card| project_card_view(graph, card)),
     })?;
-
-    // HashMap/LinkedHashMap write entries as alternating key/value objects
-    // after their private block-data metadata. Preserve insertion order from
-    // the LinkedHashMap entry sequence used by CardsView.
-    let mut entries = Vec::new();
-    let mut key: Option<Option<NodeId>> = None;
-    for item in &map_data.custom_data {
-        let value = match item {
-            CustomData::Block(_) => continue,
-            CustomData::Value(node) => Some(*node),
-            CustomData::Null => None,
-        };
-        match key.take() {
-            None => key = Some(value),
-            Some(key_node) => {
-                entries.push(CardMapEntryView {
-                    key_uuid: key_node.and_then(|key| uuid_string_node(graph, key)),
-                    key_node,
-                    card_node: value,
-                    card: value.and_then(|card| project_card_view(graph, card)),
-                });
-            }
-        }
-    }
-    if key.is_some() {
-        return None;
-    }
     Some(CardsViewProjection { entries })
 }
 
@@ -1105,6 +1068,11 @@ fn project_card_view(graph: &ObjectGraph, node: NodeId) -> Option<CardViewProjec
         return None;
     }
 
+    let id = reference_field(graph, node, SIMPLE, "id");
+    let playable_stats = reference_field(graph, node, SIMPLE, "playableStats");
+    let rules = reference_field(graph, node, CARD, "rules");
+    let card_types = reference_field(graph, node, CARD, "cardTypes");
+    let super_types = reference_field(graph, node, CARD, "superTypes");
     let permanent = has_class_data(graph, node, PERMANENT).then(|| PermanentViewProjection {
         attached_controller_differs: bool_field(
             graph,
@@ -1139,9 +1107,9 @@ fn project_card_view(graph: &ObjectGraph, node: NodeId) -> Option<CardViewProjec
         uses_various_art: bool_field(graph, node, SIMPLE, "usesVariousArt"),
         card_number: string_field(graph, node, SIMPLE, "cardNumber"),
         expansion_set_code: string_field(graph, node, SIMPLE, "expansionSetCode"),
-        id: reference_field(graph, node, SIMPLE, "id"),
-        playable_stats: reference_field(graph, node, SIMPLE, "playableStats"),
-        playable_stats_typed: reference_field(graph, node, SIMPLE, "playableStats")
+        id,
+        playable_stats,
+        playable_stats_typed: playable_stats
             .and_then(|stats| project_playable_object_stats(graph, stats)),
         can_attack: bool_field(graph, node, CARD, "canAttack"),
         can_block: bool_field(graph, node, CARD, "canBlock"),
@@ -1171,12 +1139,9 @@ fn project_card_view(graph: &ObjectGraph, node: NodeId) -> Option<CardViewProjec
         toughness: string_field(graph, node, CARD, "toughness"),
         loyalty: string_field(graph, node, CARD, "loyalty"),
         defense: string_field(graph, node, CARD, "defense"),
-        rules: reference_field(graph, node, CARD, "rules")
-            .and_then(|rules| project_string_list(graph, rules)),
-        card_types: reference_field(graph, node, CARD, "cardTypes")
-            .and_then(|types| project_enum_list(graph, types)),
-        super_types: reference_field(graph, node, CARD, "superTypes")
-            .and_then(|types| project_enum_list(graph, types)),
+        rules: rules.and_then(|items| project_string_list(graph, items)),
+        card_types: card_types.and_then(|items| project_enum_list(graph, items)),
+        super_types: super_types.and_then(|items| project_enum_list(graph, items)),
         ability_type: enum_field(graph, node, CARD, "abilityType"),
         zone: enum_field(graph, node, CARD, "zone"),
         rarity: enum_field(graph, node, CARD, "rarity"),
@@ -1188,7 +1153,6 @@ fn project_card_view(graph: &ObjectGraph, node: NodeId) -> Option<CardViewProjec
 
 fn project_enum_list(graph: &ObjectGraph, node: NodeId) -> Option<Vec<Option<String>>> {
     collection_nodes(graph, node)?
-        .into_iter()
         .map(|item| match item {
             None => Some(None),
             Some(node) => enum_node(graph, node).map(Some),
@@ -1198,7 +1162,6 @@ fn project_enum_list(graph: &ObjectGraph, node: NodeId) -> Option<Vec<Option<Str
 
 fn project_uuid_collection(graph: &ObjectGraph, node: NodeId) -> Option<Vec<Option<String>>> {
     collection_nodes(graph, node)?
-        .into_iter()
         .map(|item| match item {
             None => Some(None),
             Some(node) => uuid_string_node(graph, node).map(Some),
@@ -1218,7 +1181,7 @@ fn project_playable_object_record(
     node: NodeId,
 ) -> Option<PlayableObjectRecordView> {
     const CLASS: &str = "mage.players.PlayableObjectRecord";
-    if class_name(graph, node).as_deref() != Some(CLASS) {
+    if !is_class(graph, node, CLASS) {
         return None;
     }
     let id = reference_field(graph, node, CLASS, "id");
@@ -1234,7 +1197,7 @@ fn project_playable_object_stats(
     node: NodeId,
 ) -> Option<PlayableObjectStatsProjection> {
     const CLASS: &str = "mage.players.PlayableObjectStats";
-    if class_name(graph, node).as_deref() != Some(CLASS) {
+    if !is_class(graph, node, CLASS) {
         return None;
     }
     Some(PlayableObjectStatsProjection {
@@ -1253,15 +1216,14 @@ fn project_named_simple_cards_map(
     graph: &ObjectGraph,
     node: NodeId,
 ) -> Option<NamedSimpleCardsMapProjection> {
-    let entries = map_entry_nodes(graph, node)?
-        .into_iter()
-        .map(|(player_name_node, cards_node)| NamedSimpleCardsEntryView {
+    let entries = project_map_entries(graph, node, |player_name_node, cards_node| {
+        NamedSimpleCardsEntryView {
             player_name: player_name_node.and_then(|name| string_node(graph, name)),
             player_name_node,
             cards: cards_node.and_then(|cards| project_simple_cards_view(graph, cards)),
             cards_node,
-        })
-        .collect();
+        }
+    })?;
     Some(NamedSimpleCardsMapProjection { entries })
 }
 
@@ -1270,25 +1232,24 @@ fn project_playable_objects_list(
     node: NodeId,
 ) -> Option<PlayableObjectsProjection> {
     const CLASS: &str = "mage.players.PlayableObjectsList";
-    if class_name(graph, node).as_deref() != Some(CLASS) {
+    if !is_class(graph, node, CLASS) {
         return None;
     }
     let objects = reference_field(graph, node, CLASS, "objects")?;
-    let entries = map_entry_nodes(graph, objects)?
-        .into_iter()
-        .map(|(key_node, stats_node)| PlayableObjectMapEntryView {
+    let entries = project_map_entries(graph, objects, |key_node, stats_node| {
+        PlayableObjectMapEntryView {
             key_uuid: key_node.and_then(|key| uuid_string_node(graph, key)),
             key_node,
             stats: stats_node.and_then(|stats| project_playable_object_stats(graph, stats)),
             stats_node,
-        })
-        .collect();
+        }
+    })?;
     Some(PlayableObjectsProjection { entries })
 }
 
 fn project_counter_view(graph: &ObjectGraph, node: NodeId) -> Option<CounterView> {
     const CLASS: &str = "mage.view.CounterView";
-    if class_name(graph, node).as_deref() != Some(CLASS) {
+    if !is_class(graph, node, CLASS) {
         return None;
     }
     Some(CounterView {
@@ -1299,7 +1260,7 @@ fn project_counter_view(graph: &ObjectGraph, node: NodeId) -> Option<CounterView
 
 fn project_mana_pool(graph: &ObjectGraph, node: NodeId) -> Option<ManaPoolView> {
     const CLASS: &str = "mage.view.ManaPoolView";
-    if class_name(graph, node).as_deref() != Some(CLASS) {
+    if !is_class(graph, node, CLASS) {
         return None;
     }
     Some(ManaPoolView {
@@ -1317,7 +1278,7 @@ fn project_skip_priority_steps(
     node: NodeId,
 ) -> Option<SkipPriorityStepsProjection> {
     const CLASS: &str = "mage.players.net.SkipPrioritySteps";
-    if class_name(graph, node).as_deref() != Some(CLASS) {
+    if !is_class(graph, node, CLASS) {
         return None;
     }
     Some(SkipPriorityStepsProjection {
@@ -1336,7 +1297,7 @@ fn project_user_skip_priority_steps(
     node: NodeId,
 ) -> Option<UserSkipPriorityStepsProjection> {
     const CLASS: &str = "mage.players.net.UserSkipPrioritySteps";
-    if class_name(graph, node).as_deref() != Some(CLASS) {
+    if !is_class(graph, node, CLASS) {
         return None;
     }
     let opponent_turn = reference_field(graph, node, CLASS, "opponentTurn");
@@ -1365,7 +1326,7 @@ fn project_user_skip_priority_steps(
 
 fn project_user_data(graph: &ObjectGraph, node: NodeId) -> Option<UserDataProjection> {
     const CLASS: &str = "mage.players.net.UserData";
-    if class_name(graph, node).as_deref() != Some(CLASS) {
+    if !is_class(graph, node, CLASS) {
         return None;
     }
     let user_skip_priority_steps = reference_field(graph, node, CLASS, "userSkipPrioritySteps");
@@ -1401,9 +1362,24 @@ fn project_user_data(graph: &ObjectGraph, node: NodeId) -> Option<UserDataProjec
 
 fn project_player_view(graph: &ObjectGraph, node: NodeId) -> Option<PlayerView> {
     const CLASS: &str = "mage.view.PlayerView";
-    if class_name(graph, node).as_deref() != Some(CLASS) {
+    if !is_class(graph, node, CLASS) {
         return None;
     }
+
+    let player_id = reference_field(graph, node, CLASS, "playerId");
+    let attachments = reference_field(graph, node, CLASS, "attachments");
+    let battlefield = reference_field(graph, node, CLASS, "battlefield");
+    let command_list = reference_field(graph, node, CLASS, "commandList");
+    let counters = reference_field(graph, node, CLASS, "counters");
+    let designation_names = reference_field(graph, node, CLASS, "designationNames");
+    let exile = reference_field(graph, node, CLASS, "exile");
+    let graveyard = reference_field(graph, node, CLASS, "graveyard");
+    let helper_cards = reference_field(graph, node, CLASS, "helperCards");
+    let mana_pool = reference_field(graph, node, CLASS, "manaPool");
+    let sideboard = reference_field(graph, node, CLASS, "sideboard");
+    let top_card = reference_field(graph, node, CLASS, "topCard");
+    let user_data = reference_field(graph, node, CLASS, "userData");
+
     Some(PlayerView {
         buffer_time_left: int_field(graph, node, CLASS, "bufferTimeLeft"),
         controlled: bool_field(graph, node, CLASS, "controlled"),
@@ -1420,10 +1396,7 @@ fn project_player_view(graph: &ObjectGraph, node: NodeId) -> Option<PlayerView> 
         passed_turn: bool_field(graph, node, CLASS, "passedTurn"),
         passed_until_end_of_turn: bool_field(graph, node, CLASS, "passedUntilEndOfTurn"),
         passed_until_end_step_before_my_turn: bool_field(
-            graph,
-            node,
-            CLASS,
-            "passedUntilEndStepBeforeMyTurn",
+            graph, node, CLASS, "passedUntilEndStepBeforeMyTurn",
         ),
         passed_until_next_main: bool_field(graph, node, CLASS, "passedUntilNextMain"),
         passed_until_stack_resolved: bool_field(graph, node, CLASS, "passedUntilStackResolved"),
@@ -1434,41 +1407,32 @@ fn project_player_view(graph: &ObjectGraph, node: NodeId) -> Option<PlayerView> 
         wins: int_field(graph, node, CLASS, "wins"),
         wins_needed: int_field(graph, node, CLASS, "winsNeeded"),
         name: string_field(graph, node, CLASS, "name"),
-        player_id: reference_field(graph, node, CLASS, "playerId"),
-        attachments: reference_field(graph, node, CLASS, "attachments"),
-        attachments_uuids: reference_field(graph, node, CLASS, "attachments")
-            .and_then(|items| project_uuid_collection(graph, items)),
-        battlefield: reference_field(graph, node, CLASS, "battlefield"),
-        command_list: reference_field(graph, node, CLASS, "commandList"),
-        counters: reference_field(graph, node, CLASS, "counters"),
-        designation_names: reference_field(graph, node, CLASS, "designationNames"),
-        designation_names_typed: reference_field(graph, node, CLASS, "designationNames")
+        player_id,
+        attachments,
+        attachments_uuids: attachments.and_then(|items| project_uuid_collection(graph, items)),
+        battlefield,
+        command_list,
+        counters,
+        designation_names,
+        designation_names_typed: designation_names
             .and_then(|items| project_string_list(graph, items)),
-        exile: reference_field(graph, node, CLASS, "exile"),
-        graveyard: reference_field(graph, node, CLASS, "graveyard"),
-        helper_cards: reference_field(graph, node, CLASS, "helperCards"),
-        mana_pool: reference_field(graph, node, CLASS, "manaPool"),
-        sideboard: reference_field(graph, node, CLASS, "sideboard"),
-        top_card: reference_field(graph, node, CLASS, "topCard"),
-        top_card_typed: reference_field(graph, node, CLASS, "topCard")
-            .and_then(|card| project_card_view(graph, card)),
-        battlefield_cards: reference_field(graph, node, CLASS, "battlefield")
-            .and_then(|cards| project_cards_view(graph, cards)),
-        graveyard_cards: reference_field(graph, node, CLASS, "graveyard")
-            .and_then(|cards| project_cards_view(graph, cards)),
-        sideboard_cards: reference_field(graph, node, CLASS, "sideboard")
-            .and_then(|cards| project_cards_view(graph, cards)),
-        command_list_cards: reference_field(graph, node, CLASS, "commandList")
-            .and_then(|cards| project_cards_view(graph, cards)),
-        helper_cards_view: reference_field(graph, node, CLASS, "helperCards")
-            .and_then(|cards| project_cards_view(graph, cards)),
-        counters_typed: reference_field(graph, node, CLASS, "counters")
+        exile,
+        graveyard,
+        helper_cards,
+        mana_pool,
+        sideboard,
+        top_card,
+        top_card_typed: top_card.and_then(|card| project_card_view(graph, card)),
+        battlefield_cards: battlefield.and_then(|cards| project_cards_view(graph, cards)),
+        graveyard_cards: graveyard.and_then(|cards| project_cards_view(graph, cards)),
+        sideboard_cards: sideboard.and_then(|cards| project_cards_view(graph, cards)),
+        command_list_cards: command_list.and_then(|cards| project_cards_view(graph, cards)),
+        helper_cards_view: helper_cards.and_then(|cards| project_cards_view(graph, cards)),
+        counters_typed: counters
             .and_then(|items| project_collection(graph, items, project_counter_view)),
-        mana_pool_typed: reference_field(graph, node, CLASS, "manaPool")
-            .and_then(|pool| project_mana_pool(graph, pool)),
-        user_data: reference_field(graph, node, CLASS, "userData"),
-        user_data_typed: reference_field(graph, node, CLASS, "userData")
-            .and_then(|data| project_user_data(graph, data)),
+        mana_pool_typed: mana_pool.and_then(|pool| project_mana_pool(graph, pool)),
+        user_data,
+        user_data_typed: user_data.and_then(|data| project_user_data(graph, data)),
     })
 }
 
@@ -1477,7 +1441,7 @@ fn project_multi_amount_message(
     node: NodeId,
 ) -> Option<MultiAmountMessageView> {
     const CLASS: &str = "mage.util.MultiAmountMessage";
-    if class_name(graph, node).as_deref() != Some(CLASS) {
+    if !is_class(graph, node, CLASS) {
         return None;
     }
     Some(MultiAmountMessageView {
@@ -1494,7 +1458,6 @@ fn project_collection<T>(
     project: impl Fn(&ObjectGraph, NodeId) -> Option<T>,
 ) -> Option<Vec<Option<T>>> {
     collection_nodes(graph, node)?
-        .into_iter()
         .map(|item| match item {
             None => Some(None),
             Some(node) => project(graph, node).map(Some),
@@ -1502,12 +1465,34 @@ fn project_collection<T>(
         .collect()
 }
 
-fn collection_nodes(graph: &ObjectGraph, node: NodeId) -> Option<Vec<Option<NodeId>>> {
+enum CollectionNodes<'a> {
+    References(std::slice::Iter<'a, Option<NodeId>>),
+    Custom(std::slice::Iter<'a, CustomData>),
+}
+
+impl Iterator for CollectionNodes<'_> {
+    type Item = Option<NodeId>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::References(items) => items.next().copied(),
+            Self::Custom(items) => loop {
+                match items.next()? {
+                    CustomData::Value(node) => return Some(Some(*node)),
+                    CustomData::Null => return Some(None),
+                    CustomData::Block(_) => {}
+                }
+            },
+        }
+    }
+}
+
+fn collection_nodes(graph: &ObjectGraph, node: NodeId) -> Option<CollectionNodes<'_>> {
     match graph.node(node)? {
         ValueNode::Array {
             elements: ArrayElements::References(values),
             ..
-        } => Some(values.clone()),
+        } => Some(CollectionNodes::References(values.iter())),
         ValueNode::Object { class_data } => {
             let data = class_data.iter().find(|data| {
                 graph.class(data.class).is_some_and(|descriptor| {
@@ -1521,15 +1506,7 @@ fn collection_nodes(graph: &ObjectGraph, node: NodeId) -> Option<Vec<Option<Node
                     )
                 })
             })?;
-            let mut values = Vec::new();
-            for item in &data.custom_data {
-                match item {
-                    CustomData::Value(value) => values.push(Some(*value)),
-                    CustomData::Null => values.push(None),
-                    CustomData::Block(_) => {}
-                }
-            }
-            Some(values)
+            Some(CollectionNodes::Custom(data.custom_data.iter()))
         }
         _ => None,
     }
@@ -1537,7 +1514,7 @@ fn collection_nodes(graph: &ObjectGraph, node: NodeId) -> Option<Vec<Option<Node
 
 fn project_combat_group(graph: &ObjectGraph, node: NodeId) -> Option<CombatGroupView> {
     const CLASS: &str = "mage.view.CombatGroupView";
-    if class_name(graph, node).as_deref() != Some(CLASS) {
+    if !is_class(graph, node, CLASS) {
         return None;
     }
     let attackers = reference_field(graph, node, CLASS, "attackers");
@@ -1557,7 +1534,7 @@ fn project_combat_group(graph: &ObjectGraph, node: NodeId) -> Option<CombatGroup
 
 fn project_revealed_view(graph: &ObjectGraph, node: NodeId) -> Option<RevealedView> {
     const CLASS: &str = "mage.view.RevealedView";
-    if class_name(graph, node).as_deref() != Some(CLASS) {
+    if !is_class(graph, node, CLASS) {
         return None;
     }
     let cards = reference_field(graph, node, CLASS, "cards");
@@ -1570,7 +1547,7 @@ fn project_revealed_view(graph: &ObjectGraph, node: NodeId) -> Option<RevealedVi
 
 fn project_exile_view(graph: &ObjectGraph, node: NodeId) -> Option<ExileView> {
     const CLASS: &str = "mage.view.ExileView";
-    if class_name(graph, node).as_deref() != Some(CLASS) {
+    if !is_class(graph, node, CLASS) {
         return None;
     }
     let id = reference_field(graph, node, CLASS, "id");
@@ -1584,7 +1561,7 @@ fn project_exile_view(graph: &ObjectGraph, node: NodeId) -> Option<ExileView> {
 
 fn project_looked_at_view(graph: &ObjectGraph, node: NodeId) -> Option<LookedAtView> {
     const CLASS: &str = "mage.view.LookedAtView";
-    if class_name(graph, node).as_deref() != Some(CLASS) {
+    if !is_class(graph, node, CLASS) {
         return None;
     }
     let cards = reference_field(graph, node, CLASS, "cards");
@@ -1597,9 +1574,24 @@ fn project_looked_at_view(graph: &ObjectGraph, node: NodeId) -> Option<LookedAtV
 
 fn project_game_snapshot(graph: &ObjectGraph, node: NodeId) -> Option<GameSnapshotView> {
     const CLASS: &str = "mage.view.GameView";
-    if class_name(graph, node).as_deref() != Some(CLASS) {
+    if !is_class(graph, node, CLASS) {
         return None;
     }
+
+    let active_player_id = reference_field(graph, node, CLASS, "activePlayerId");
+    let can_play_objects = reference_field(graph, node, CLASS, "canPlayObjects");
+    let combat = reference_field(graph, node, CLASS, "combat");
+    let companion = reference_field(graph, node, CLASS, "companion");
+    let exiles = reference_field(graph, node, CLASS, "exiles");
+    let looked_at = reference_field(graph, node, CLASS, "lookedAt");
+    let my_hand = reference_field(graph, node, CLASS, "myHand");
+    let my_player_id = reference_field(graph, node, CLASS, "myPlayerId");
+    let opponent_hands = reference_field(graph, node, CLASS, "opponentHands");
+    let players = reference_field(graph, node, CLASS, "players");
+    let revealed = reference_field(graph, node, CLASS, "revealed");
+    let stack = reference_field(graph, node, CLASS, "stack");
+    let watched_hands = reference_field(graph, node, CLASS, "watchedHands");
+
     Some(GameSnapshotView {
         buffer_time: int_field(graph, node, CLASS, "bufferTime"),
         game_cycle: int_field(graph, node, CLASS, "gameCycle"),
@@ -1609,92 +1601,88 @@ fn project_game_snapshot(graph: &ObjectGraph, node: NodeId) -> Option<GameSnapsh
         total_effects_count: int_field(graph, node, CLASS, "totalEffectsCount"),
         total_errors_count: int_field(graph, node, CLASS, "totalErrorsCount"),
         turn: int_field(graph, node, CLASS, "turn"),
-        active_player_id: reference_field(graph, node, CLASS, "activePlayerId"),
+        active_player_id,
         active_player_name: string_field(graph, node, CLASS, "activePlayerName"),
-        can_play_objects: reference_field(graph, node, CLASS, "canPlayObjects"),
-        can_play_objects_typed: reference_field(graph, node, CLASS, "canPlayObjects")
+        can_play_objects,
+        can_play_objects_typed: can_play_objects
             .and_then(|objects| project_playable_objects_list(graph, objects)),
-        combat: reference_field(graph, node, CLASS, "combat"),
-        combat_groups: reference_field(graph, node, CLASS, "combat")
+        combat,
+        combat_groups: combat
             .and_then(|items| project_collection(graph, items, project_combat_group)),
-        companion: reference_field(graph, node, CLASS, "companion"),
-        companion_views: reference_field(graph, node, CLASS, "companion")
+        companion,
+        companion_views: companion
             .and_then(|items| project_collection(graph, items, project_revealed_view)),
-        exiles: reference_field(graph, node, CLASS, "exiles"),
-        exile_views: reference_field(graph, node, CLASS, "exiles")
+        exiles,
+        exile_views: exiles
             .and_then(|items| project_collection(graph, items, project_exile_view)),
-        looked_at: reference_field(graph, node, CLASS, "lookedAt"),
-        looked_at_views: reference_field(graph, node, CLASS, "lookedAt")
+        looked_at,
+        looked_at_views: looked_at
             .and_then(|items| project_collection(graph, items, project_looked_at_view)),
-        my_hand: reference_field(graph, node, CLASS, "myHand"),
-        my_hand_cards: reference_field(graph, node, CLASS, "myHand")
-            .and_then(|cards| project_cards_view(graph, cards)),
+        my_hand,
+        my_hand_cards: my_hand.and_then(|cards| project_cards_view(graph, cards)),
         my_helper_emblems: reference_field(graph, node, CLASS, "myHelperEmblems"),
-        my_player_id: reference_field(graph, node, CLASS, "myPlayerId"),
-        opponent_hands: reference_field(graph, node, CLASS, "opponentHands"),
-        opponent_hands_typed: reference_field(graph, node, CLASS, "opponentHands")
+        my_player_id,
+        opponent_hands,
+        opponent_hands_typed: opponent_hands
             .and_then(|hands| project_named_simple_cards_map(graph, hands)),
         phase: enum_field(graph, node, CLASS, "phase"),
-        players: reference_field(graph, node, CLASS, "players"),
-        player_views: reference_field(graph, node, CLASS, "players")
-            .and_then(|players| project_collection(graph, players, project_player_view)),
+        players,
+        player_views: players
+            .and_then(|items| project_collection(graph, items, project_player_view)),
         priority_player_name: string_field(graph, node, CLASS, "priorityPlayerName"),
-        revealed: reference_field(graph, node, CLASS, "revealed"),
-        revealed_cards: reference_field(graph, node, CLASS, "revealed")
-            .and_then(|cards| project_cards_view(graph, cards)),
-        revealed_views: reference_field(graph, node, CLASS, "revealed")
+        revealed,
+        revealed_cards: revealed.and_then(|cards| project_cards_view(graph, cards)),
+        revealed_views: revealed
             .and_then(|items| project_collection(graph, items, project_revealed_view)),
-        stack: reference_field(graph, node, CLASS, "stack"),
+        stack,
         step: enum_field(graph, node, CLASS, "step"),
-        watched_hands: reference_field(graph, node, CLASS, "watchedHands"),
-        watched_hands_typed: reference_field(graph, node, CLASS, "watchedHands")
+        watched_hands,
+        watched_hands_typed: watched_hands
             .and_then(|hands| project_named_simple_cards_map(graph, hands)),
     })
 }
 
 fn project_game_message(graph: &ObjectGraph, node: NodeId) -> Option<GameClientMessageView> {
     const CLASS: &str = "mage.view.GameClientMessage";
-    if class_name(graph, node).as_deref() != Some(CLASS) {
+    if !is_class(graph, node, CLASS) {
         return None;
     }
+
+    let cards_view1 = reference_field(graph, node, CLASS, "cardsView1");
+    let cards_view2 = reference_field(graph, node, CLASS, "cardsView2");
+    let choice = reference_field(graph, node, CLASS, "choice");
+    let messages = reference_field(graph, node, CLASS, "messages");
+    let options = reference_field(graph, node, CLASS, "options");
+    let targets = reference_field(graph, node, CLASS, "targets");
+
     Some(GameClientMessageView {
         flag: bool_field(graph, node, CLASS, "flag"),
         max: int_field(graph, node, CLASS, "max"),
         min: int_field(graph, node, CLASS, "min"),
-        cards_view1: reference_field(graph, node, CLASS, "cardsView1"),
-        cards_view2: reference_field(graph, node, CLASS, "cardsView2"),
-        choice: reference_field(graph, node, CLASS, "choice"),
-        choice_class_name: reference_field(graph, node, CLASS, "choice")
-            .and_then(|choice| class_name(graph, choice)),
+        cards_view1,
+        cards_view2,
+        choice,
+        choice_class_name: choice.and_then(|choice| class_name(graph, choice)),
         game_view: reference_field(graph, node, CLASS, "gameView"),
         message: string_field(graph, node, CLASS, "message"),
-        messages: reference_field(graph, node, CLASS, "messages"),
-        multi_amount_messages: reference_field(graph, node, CLASS, "messages")
-            .and_then(|messages| project_collection(graph, messages, project_multi_amount_message)),
-        options: reference_field(graph, node, CLASS, "options"),
-        options_entries: reference_field(graph, node, CLASS, "options")
-            .and_then(|options| project_opaque_map_entries(graph, options)),
-        targets: reference_field(graph, node, CLASS, "targets"),
-        target_value_class_names: reference_field(graph, node, CLASS, "targets")
-            .and_then(|targets| collection_nodes(graph, targets))
-            .map(|nodes| {
-                nodes
-                    .into_iter()
-                    .map(|node| node.and_then(|id| class_name(graph, id)))
-                    .collect()
-            }),
-        target_ids: reference_field(graph, node, CLASS, "targets")
-            .and_then(|targets| project_uuid_collection(graph, targets)),
-        cards_view1_typed: reference_field(graph, node, CLASS, "cardsView1")
-            .and_then(|cards| project_cards_view(graph, cards)),
-        cards_view2_typed: reference_field(graph, node, CLASS, "cardsView2")
-            .and_then(|cards| project_cards_view(graph, cards)),
+        messages,
+        multi_amount_messages: messages
+            .and_then(|items| project_collection(graph, items, project_multi_amount_message)),
+        options,
+        options_entries: options.and_then(|items| project_opaque_map_entries(graph, items)),
+        targets,
+        target_value_class_names: targets
+            .and_then(|items| collection_nodes(graph, items))
+            .map(|nodes| nodes.map(|item| item.and_then(|id| class_name(graph, id))).collect()),
+        target_ids: targets.and_then(|items| project_uuid_collection(graph, items)),
+        cards_view1_typed: cards_view1.and_then(|cards| project_cards_view(graph, cards)),
+        cards_view2_typed: cards_view2.and_then(|cards| project_cards_view(graph, cards)),
     })
 }
 
 fn project_user_request(graph: &ObjectGraph, node: NodeId) -> Option<UserRequestMessageView> {
     const CLASS: &str = "mage.view.UserRequestMessage";
-    if class_name(graph, node).as_deref() != Some(CLASS) {
+    if !is_class(graph, node, CLASS) {
         return None;
     }
     Some(UserRequestMessageView {
@@ -1719,7 +1707,7 @@ fn project_user_request(graph: &ObjectGraph, node: NodeId) -> Option<UserRequest
 
 fn project_ability_picker(graph: &ObjectGraph, node: NodeId) -> Option<AbilityPickerView> {
     const CLASS: &str = "mage.view.AbilityPickerView";
-    if class_name(graph, node).as_deref() != Some(CLASS) {
+    if !is_class(graph, node, CLASS) {
         return None;
     }
     let choices = reference_field(graph, node, CLASS, "choices");
@@ -1733,7 +1721,7 @@ fn project_ability_picker(graph: &ObjectGraph, node: NodeId) -> Option<AbilityPi
 
 fn project_game_end(graph: &ObjectGraph, node: NodeId) -> Option<GameEndView> {
     const CLASS: &str = "mage.view.GameEndView";
-    if class_name(graph, node).as_deref() != Some(CLASS) {
+    if !is_class(graph, node, CLASS) {
         return None;
     }
     Some(GameEndView {
@@ -1756,22 +1744,16 @@ fn project_opaque_map_entries(
     graph: &ObjectGraph,
     node: NodeId,
 ) -> Option<Vec<OpaqueMapEntryView>> {
-    map_entry_nodes(graph, node).map(|entries| {
-        entries
-            .into_iter()
-            .map(|(key_node, value_node)| OpaqueMapEntryView {
-                key_text: key_node.and_then(|key| string_node(graph, key)),
-                key_node,
-                value_class_name: value_node.and_then(|value| class_name(graph, value)),
-                value_node,
-            })
-            .collect()
+    project_map_entries(graph, node, |key_node, value_node| OpaqueMapEntryView {
+        key_text: key_node.and_then(|key| string_node(graph, key)),
+        key_node,
+        value_class_name: value_node.and_then(|value| class_name(graph, value)),
+        value_node,
     })
 }
 
 fn project_string_list(graph: &ObjectGraph, node: NodeId) -> Option<Vec<Option<String>>> {
     collection_nodes(graph, node)?
-        .into_iter()
         .map(|item| match item {
             None => Some(None),
             Some(node) => string_node(graph, node).map(Some),
@@ -1783,6 +1765,23 @@ fn opaque(graph: &ObjectGraph, node: NodeId) -> TypedCallbackPayload {
     TypedCallbackPayload::Opaque {
         class_name: class_name(graph, node),
         node,
+    }
+}
+
+fn is_class(graph: &ObjectGraph, node: NodeId, expected: &str) -> bool {
+    match graph.node(node) {
+        Some(ValueNode::String(_)) => expected == "java.lang.String",
+        Some(ValueNode::Enum { class, .. })
+        | Some(ValueNode::Array { class, .. })
+        | Some(ValueNode::Class(class)) => {
+            graph.class(*class).is_some_and(|descriptor| descriptor.name == expected)
+        }
+        Some(ValueNode::Object { class_data }) => class_data
+            .iter()
+            .rev()
+            .find_map(|data| graph.class(data.class))
+            .is_some_and(|descriptor| descriptor.name == expected),
+        None => false,
     }
 }
 

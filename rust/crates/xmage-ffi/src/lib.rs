@@ -218,8 +218,46 @@ pub unsafe extern "C" fn xmage_session_next_event(
     }
 }
 
+/// Queue a prompt RPC and translate its result into the shared C ABI convention.
+fn queue_prompt_rpc_ffi(
+    call_id_out: *mut u64,
+    error_out: *mut *mut c_char,
+    panic_message: &'static str,
+    enqueue: impl FnOnce() -> Result<u64, String>,
+) -> i32 {
+    clear_error(error_out);
+    if call_id_out.is_null() {
+        set_error(error_out, "call_id_out must not be null");
+        return -1;
+    }
+    unsafe { *call_id_out = 0 };
+
+    match catch_unwind(AssertUnwindSafe(enqueue)) {
+        Ok(Ok(call_id)) => {
+            unsafe { *call_id_out = call_id };
+            0
+        }
+        Ok(Err(error)) => {
+            set_error(error_out, error);
+            -1
+        }
+        Err(_) => {
+            set_error(error_out, panic_message);
+            -1
+        }
+    }
+}
+
+fn prompt_identity(
+    game_id: *const c_char,
+    player_session_id: *const c_char,
+) -> Result<(u128, String), String> {
+    let game_id = parse_uuid_string(&required_string(game_id, "game_id")?, "game_id")?;
+    let player_session_id = required_string(player_session_id, "player_session_id")?;
+    Ok((game_id, player_session_id))
+}
+
 /// Queue a Boolean prompt response. Returns 0 when queued and writes call_id_out.
-/// Poll xmage_session_poll_rpc to observe completion without blocking callbacks.
 ///
 /// # Safety
 /// handle must be live and not concurrently destroyed. UUID/session string
@@ -234,43 +272,25 @@ pub unsafe extern "C" fn xmage_session_send_player_boolean(
     call_id_out: *mut u64,
     error_out: *mut *mut c_char,
 ) -> i32 {
-    clear_error(error_out);
-    if call_id_out.is_null() {
-        set_error(error_out, "call_id_out must not be null");
-        return -1;
-    }
-    unsafe { *call_id_out = 0 };
-    if value > 1 {
-        set_error(error_out, "Boolean prompt response must be 0 or 1");
-        return -1;
-    }
-    let result = catch_unwind(AssertUnwindSafe(|| unsafe {
-        let game_id = parse_uuid_string(&required_string(game_id, "game_id")?, "game_id")?;
-        let player_session_id = required_string(player_session_id, "player_session_id")?;
-        enqueue_prompt_rpc(handle, |runtime| {
-            runtime.send_player_boolean(game_id, player_session_id, value != 0)
-        })
-    }));
-    match result {
-        Ok(Ok(call_id)) => {
-            unsafe { *call_id_out = call_id };
-            0
-        }
-        Ok(Err(error)) => {
-            set_error(error_out, error);
-            -1
-        }
-        Err(_) => {
-            set_error(
-                error_out,
-                "Rust networking core panicked while queuing Boolean response",
-            );
-            -1
-        }
-    }
+    queue_prompt_rpc_ffi(
+        call_id_out,
+        error_out,
+        "Rust networking core panicked while queuing Boolean response",
+        || {
+            if value > 1 {
+                return Err("Boolean prompt response must be 0 or 1".to_owned());
+            }
+            let (game_id, player_session_id) = prompt_identity(game_id, player_session_id)?;
+            unsafe {
+                enqueue_prompt_rpc(handle, |runtime| {
+                    runtime.send_player_boolean(game_id, player_session_id, value != 0)
+                })
+            }
+        },
+    )
 }
 
-/// Queue an Integer prompt response. Poll xmage_session_poll_rpc for completion.
+/// Queue an Integer prompt response. Poll xmage_session_poll_rpc to observe completion.
 ///
 /// # Safety
 /// handle must be live and not concurrently destroyed. UUID/session string
@@ -285,39 +305,22 @@ pub unsafe extern "C" fn xmage_session_send_player_integer(
     call_id_out: *mut u64,
     error_out: *mut *mut c_char,
 ) -> i32 {
-    clear_error(error_out);
-    if call_id_out.is_null() {
-        set_error(error_out, "call_id_out must not be null");
-        return -1;
-    }
-    unsafe { *call_id_out = 0 };
-    let result = catch_unwind(AssertUnwindSafe(|| unsafe {
-        let game_id = parse_uuid_string(&required_string(game_id, "game_id")?, "game_id")?;
-        let player_session_id = required_string(player_session_id, "player_session_id")?;
-        enqueue_prompt_rpc(handle, |runtime| {
-            runtime.send_player_integer(game_id, player_session_id, value)
-        })
-    }));
-    match result {
-        Ok(Ok(call_id)) => {
-            unsafe { *call_id_out = call_id };
-            0
-        }
-        Ok(Err(error)) => {
-            set_error(error_out, error);
-            -1
-        }
-        Err(_) => {
-            set_error(
-                error_out,
-                "Rust networking core panicked while queuing Integer response",
-            );
-            -1
-        }
-    }
+    queue_prompt_rpc_ffi(
+        call_id_out,
+        error_out,
+        "Rust networking core panicked while queuing Integer response",
+        || {
+            let (game_id, player_session_id) = prompt_identity(game_id, player_session_id)?;
+            unsafe {
+                enqueue_prompt_rpc(handle, |runtime| {
+                    runtime.send_player_integer(game_id, player_session_id, value)
+                })
+            }
+        },
+    )
 }
 
-/// Queue a String prompt response. Poll xmage_session_poll_rpc for completion.
+/// Queue a String prompt response. Poll xmage_session_poll_rpc to observe completion.
 ///
 /// # Safety
 /// handle must be live and not concurrently destroyed. UUID/session/value string
@@ -332,40 +335,23 @@ pub unsafe extern "C" fn xmage_session_send_player_string(
     call_id_out: *mut u64,
     error_out: *mut *mut c_char,
 ) -> i32 {
-    clear_error(error_out);
-    if call_id_out.is_null() {
-        set_error(error_out, "call_id_out must not be null");
-        return -1;
-    }
-    unsafe { *call_id_out = 0 };
-    let result = catch_unwind(AssertUnwindSafe(|| unsafe {
-        let game_id = parse_uuid_string(&required_string(game_id, "game_id")?, "game_id")?;
-        let player_session_id = required_string(player_session_id, "player_session_id")?;
-        let value = required_string(value, "value")?;
-        enqueue_prompt_rpc(handle, |runtime| {
-            runtime.send_player_string(game_id, player_session_id, value)
-        })
-    }));
-    match result {
-        Ok(Ok(call_id)) => {
-            unsafe { *call_id_out = call_id };
-            0
-        }
-        Ok(Err(error)) => {
-            set_error(error_out, error);
-            -1
-        }
-        Err(_) => {
-            set_error(
-                error_out,
-                "Rust networking core panicked while queuing String response",
-            );
-            -1
-        }
-    }
+    queue_prompt_rpc_ffi(
+        call_id_out,
+        error_out,
+        "Rust networking core panicked while queuing String response",
+        || {
+            let (game_id, player_session_id) = prompt_identity(game_id, player_session_id)?;
+            let value = required_string(value, "value")?;
+            unsafe {
+                enqueue_prompt_rpc(handle, |runtime| {
+                    runtime.send_player_string(game_id, player_session_id, value)
+                })
+            }
+        },
+    )
 }
 
-/// Queue a UUID prompt response. Poll xmage_session_poll_rpc for completion.
+/// Queue a UUID prompt response. Poll xmage_session_poll_rpc to observe completion.
 ///
 /// # Safety
 /// handle must be live and not concurrently destroyed. UUID/session string
@@ -380,38 +366,21 @@ pub unsafe extern "C" fn xmage_session_send_player_uuid(
     call_id_out: *mut u64,
     error_out: *mut *mut c_char,
 ) -> i32 {
-    clear_error(error_out);
-    if call_id_out.is_null() {
-        set_error(error_out, "call_id_out must not be null");
-        return -1;
-    }
-    unsafe { *call_id_out = 0 };
-    let result = catch_unwind(AssertUnwindSafe(|| unsafe {
-        let game_id = parse_uuid_string(&required_string(game_id, "game_id")?, "game_id")?;
-        let player_session_id = required_string(player_session_id, "player_session_id")?;
-        let value_uuid =
-            parse_uuid_string(&required_string(value_uuid, "value_uuid")?, "value_uuid")?;
-        enqueue_prompt_rpc(handle, |runtime| {
-            runtime.send_player_uuid(game_id, player_session_id, value_uuid)
-        })
-    }));
-    match result {
-        Ok(Ok(call_id)) => {
-            unsafe { *call_id_out = call_id };
-            0
-        }
-        Ok(Err(error)) => {
-            set_error(error_out, error);
-            -1
-        }
-        Err(_) => {
-            set_error(
-                error_out,
-                "Rust networking core panicked while queuing UUID response",
-            );
-            -1
-        }
-    }
+    queue_prompt_rpc_ffi(
+        call_id_out,
+        error_out,
+        "Rust networking core panicked while queuing UUID response",
+        || {
+            let (game_id, player_session_id) = prompt_identity(game_id, player_session_id)?;
+            let value_uuid =
+                parse_uuid_string(&required_string(value_uuid, "value_uuid")?, "value_uuid")?;
+            unsafe {
+                enqueue_prompt_rpc(handle, |runtime| {
+                    runtime.send_player_uuid(game_id, player_session_id, value_uuid)
+                })
+            }
+        },
+    )
 }
 
 /// Queue a schema-pinned ManaType prompt response.
@@ -430,40 +399,29 @@ pub unsafe extern "C" fn xmage_session_send_player_mana_type(
     call_id_out: *mut u64,
     error_out: *mut *mut c_char,
 ) -> i32 {
-    clear_error(error_out);
-    if call_id_out.is_null() {
-        set_error(error_out, "call_id_out must not be null");
-        return -1;
-    }
-    unsafe { *call_id_out = 0 };
-    let result = catch_unwind(AssertUnwindSafe(|| unsafe {
-        let first_uuid =
-            parse_uuid_string(&required_string(first_uuid, "first_uuid")?, "first_uuid")?;
-        let second_uuid =
-            parse_uuid_string(&required_string(second_uuid, "second_uuid")?, "second_uuid")?;
-        let player_session_id = required_string(player_session_id, "player_session_id")?;
-        let mana_type = parse_mana_type(&required_string(mana_type, "mana_type")?)?;
-        enqueue_prompt_rpc(handle, |runtime| {
-            runtime.send_player_mana_type(first_uuid, second_uuid, player_session_id, mana_type)
-        })
-    }));
-    match result {
-        Ok(Ok(call_id)) => {
-            unsafe { *call_id_out = call_id };
-            0
-        }
-        Ok(Err(error)) => {
-            set_error(error_out, error);
-            -1
-        }
-        Err(_) => {
-            set_error(
-                error_out,
-                "Rust networking core panicked while queuing ManaType response",
-            );
-            -1
-        }
-    }
+    queue_prompt_rpc_ffi(
+        call_id_out,
+        error_out,
+        "Rust networking core panicked while queuing ManaType response",
+        || {
+            let first_uuid =
+                parse_uuid_string(&required_string(first_uuid, "first_uuid")?, "first_uuid")?;
+            let second_uuid =
+                parse_uuid_string(&required_string(second_uuid, "second_uuid")?, "second_uuid")?;
+            let player_session_id = required_string(player_session_id, "player_session_id")?;
+            let mana_type = parse_mana_type(&required_string(mana_type, "mana_type")?)?;
+            unsafe {
+                enqueue_prompt_rpc(handle, |runtime| {
+                    runtime.send_player_mana_type(
+                        first_uuid,
+                        second_uuid,
+                        player_session_id,
+                        mana_type,
+                    )
+                })
+            }
+        },
+    )
 }
 
 /// Poll a queued RPC. Returns 0 while pending, 1 on success, or -1 on failure.
@@ -887,24 +845,32 @@ fn parse_mana_type(value: &str) -> Result<ManaType, String> {
 }
 
 fn parse_uuid_string(value: &str, name: &str) -> Result<u128, String> {
-    let compact = match value.len() {
-        32 => value.to_owned(),
-        36 => {
-            let bytes = value.as_bytes();
-            if [8, 13, 18, 23].iter().any(|index| bytes[*index] != b'-') {
-                return Err(format!("{name} must be a 32-digit or hyphenated UUID"));
-            }
-            value
-                .chars()
-                .filter(|character| *character != '-')
-                .collect()
-        }
+    let bytes = value.as_bytes();
+    let hyphenated = match bytes.len() {
+        32 => false,
+        36 => true,
         _ => return Err(format!("{name} must be a 32-digit or hyphenated UUID")),
     };
-    if !compact.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err(format!("{name} contains non-hexadecimal UUID characters"));
+
+    let mut uuid = 0u128;
+    for (index, &byte) in bytes.iter().enumerate() {
+        if hyphenated && matches!(index, 8 | 13 | 18 | 23) {
+            if byte != b'-' {
+                return Err(format!("{name} must be a 32-digit or hyphenated UUID"));
+            }
+            continue;
+        }
+
+        let digit = match byte {
+            b'0'..=b'9' => byte - b'0',
+            b'a'..=b'f' => byte - b'a' + 10,
+            b'A'..=b'F' => byte - b'A' + 10,
+            _ => return Err(format!("{name} contains non-hexadecimal UUID characters")),
+        };
+        uuid = (uuid << 4) | u128::from(digit);
     }
-    u128::from_str_radix(&compact, 16).map_err(|_| format!("{name} is not a valid UUID"))
+
+    Ok(uuid)
 }
 
 fn attempt_callback_recovery(runtime: &mut SessionRuntime) -> Result<bool, String> {

@@ -251,7 +251,7 @@ public final class XMageNativeSession: @unchecked Sendable {
         playerSessionID: String,
         value: Bool
     ) async throws {
-        let callID = try await Task.detached(priority: .userInitiated) {
+        try await sendPromptRPC {
             try self.queueRPC { handle, callIDOut, errorOut in
                 withCStringPointers([gameID, playerSessionID]) { pointers in
                     xmage_session_send_player_boolean(
@@ -264,8 +264,7 @@ public final class XMageNativeSession: @unchecked Sendable {
                     )
                 }
             }
-        }.value
-        try await waitForRPC(callID)
+        }
     }
 
     /// Send an Integer prompt response without blocking callback delivery.
@@ -274,7 +273,7 @@ public final class XMageNativeSession: @unchecked Sendable {
         playerSessionID: String,
         value: Int32
     ) async throws {
-        let callID = try await Task.detached(priority: .userInitiated) {
+        try await sendPromptRPC {
             try self.queueRPC { handle, callIDOut, errorOut in
                 withCStringPointers([gameID, playerSessionID]) { pointers in
                     xmage_session_send_player_integer(
@@ -287,8 +286,7 @@ public final class XMageNativeSession: @unchecked Sendable {
                     )
                 }
             }
-        }.value
-        try await waitForRPC(callID)
+        }
     }
 
     /// Send a String prompt response without blocking callback delivery.
@@ -297,7 +295,7 @@ public final class XMageNativeSession: @unchecked Sendable {
         playerSessionID: String,
         value: String
     ) async throws {
-        let callID = try await Task.detached(priority: .userInitiated) {
+        try await sendPromptRPC {
             try self.queueRPC { handle, callIDOut, errorOut in
                 withCStringPointers([gameID, playerSessionID, value]) { pointers in
                     xmage_session_send_player_string(
@@ -310,8 +308,7 @@ public final class XMageNativeSession: @unchecked Sendable {
                     )
                 }
             }
-        }.value
-        try await waitForRPC(callID)
+        }
     }
 
     /// Send a typed ManaType prompt response using the pinned XMage enum.
@@ -321,7 +318,7 @@ public final class XMageNativeSession: @unchecked Sendable {
         playerSessionID: String,
         manaType: XMageManaType
     ) async throws {
-        let callID = try await Task.detached(priority: .userInitiated) {
+        try await sendPromptRPC {
             try self.queueRPC { handle, callIDOut, errorOut in
                 withCStringPointers([firstUUID, secondUUID, playerSessionID, manaType.rawValue]) { pointers in
                     xmage_session_send_player_mana_type(
@@ -335,8 +332,7 @@ public final class XMageNativeSession: @unchecked Sendable {
                     )
                 }
             }
-        }.value
-        try await waitForRPC(callID)
+        }
     }
 
     /// Send a UUID prompt response without blocking callback delivery.
@@ -345,7 +341,7 @@ public final class XMageNativeSession: @unchecked Sendable {
         playerSessionID: String,
         valueUUID: String
     ) async throws {
-        let callID = try await Task.detached(priority: .userInitiated) {
+        try await sendPromptRPC {
             try self.queueRPC { handle, callIDOut, errorOut in
                 withCStringPointers([gameID, playerSessionID, valueUUID]) { pointers in
                     xmage_session_send_player_uuid(
@@ -358,8 +354,7 @@ public final class XMageNativeSession: @unchecked Sendable {
                     )
                 }
             }
-        }.value
-        try await waitForRPC(callID)
+        }
     }
 
     private typealias PromptRpcEnqueue = (
@@ -367,6 +362,16 @@ public final class XMageNativeSession: @unchecked Sendable {
         UnsafeMutablePointer<UInt64>,
         UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>
     ) -> Int32
+
+    private func sendPromptRPC(
+        _ enqueue: @escaping @Sendable () throws -> UInt64
+    ) async throws {
+        let callID = try await Task.detached(
+            priority: .userInitiated,
+            operation: enqueue
+        ).value
+        try await waitForRPC(callID)
+    }
 
     private func queueRPC(_ enqueue: PromptRpcEnqueue) throws -> UInt64 {
         lock.lock()
@@ -419,16 +424,21 @@ public final class XMageNativeSession: @unchecked Sendable {
     }
 
     private func waitForRPC(_ callID: UInt64) async throws {
-        do {
+        let pollingTask = Task.detached(priority: .userInitiated) {
             while true {
                 try Task.checkCancellation()
-                let status = try await Task.detached(priority: .userInitiated) {
-                    try self.pollRPC(callID)
-                }.value
-                if status == 1 {
+                if try self.pollRPC(callID) == 1 {
                     return
                 }
                 try await Task.sleep(nanoseconds: 10_000_000)
+            }
+        }
+
+        do {
+            try await withTaskCancellationHandler {
+                try await pollingTask.value
+            } onCancel: {
+                pollingTask.cancel()
             }
         } catch is CancellationError {
             _ = try? await Task.detached(priority: .utility) {

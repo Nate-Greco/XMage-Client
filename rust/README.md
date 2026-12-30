@@ -24,6 +24,18 @@ From the repository root:
 cargo test --manifest-path rust/Cargo.toml --workspace
 ```
 
+For a release-mode diagnostic of the serialization, callback-frame and Bisocket
+hot paths, run:
+
+```sh
+cargo run --release --manifest-path rust/Cargo.toml -p xmage-jboss-remoting --example bench_hotpaths
+```
+
+The harness exercises the checked-in JDK fixtures and a synthetic graph with
+512 objects sharing a 256-field Java descriptor. Use repeated runs on the same
+machine when comparing revisions; these microbenchmarks are diagnostics, not
+a substitute for profiling full game snapshots or a live application.
+
 The current implementation is a tested network-protocol and session
 foundation, but it is not yet a release-ready playable client. It can establish
 the primary RPC and Bisocket callback channels, perform callback-first user

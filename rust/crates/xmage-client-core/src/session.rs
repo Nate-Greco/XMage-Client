@@ -1334,17 +1334,12 @@ impl MageServerRpcSession {
         &mut self,
         config: CallbackTransportConfig,
     ) -> Result<(CallbackTransport, CallbackTransportRegistration), RpcError> {
-        let listener_id = config.listener_id.clone();
-        let callback_host = config.callback_host.clone();
-        let callback_port = config.callback_port;
-        let callback_session_id = config.callback_session_id.clone();
-
         let mut transport = CallbackTransport::connect(config)?;
         match self.register_callback_listener(
-            &listener_id,
-            &callback_host,
-            callback_port,
-            &callback_session_id,
+            transport.listener_id(),
+            transport.callback_host(),
+            transport.callback_port(),
+            transport.callback_session_id(),
         ) {
             Ok((add_listener_response, stream_open_response)) => {
                 transport.set_listener_registered(true);

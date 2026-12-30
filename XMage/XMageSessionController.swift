@@ -256,107 +256,86 @@ public final class XMageSessionController: ObservableObject {
         isConnected = false
     }
 
-    /// Send a typed Boolean prompt response through the serialized Rust RPC worker.
     public func sendPlayerBoolean(
         gameID: String,
         playerSessionID: String,
         value: Bool
     ) async throws {
-        guard isConnected, let nativeSession else {
-            throw XMageNativeSessionError.rpc("not connected")
-        }
-        do {
-            try await nativeSession.sendPlayerBoolean(
+        try await sendPrompt {
+            try await $0.sendPlayerBoolean(
                 gameID: gameID,
                 playerSessionID: playerSessionID,
                 value: value
             )
-        } catch {
-            lastError = error.localizedDescription
-            throw error
         }
     }
 
-    /// Send a typed Integer prompt response through the serialized Rust RPC worker.
     public func sendPlayerInteger(
         gameID: String,
         playerSessionID: String,
         value: Int32
     ) async throws {
-        guard isConnected, let nativeSession else {
-            throw XMageNativeSessionError.rpc("not connected")
-        }
-        do {
-            try await nativeSession.sendPlayerInteger(
+        try await sendPrompt {
+            try await $0.sendPlayerInteger(
                 gameID: gameID,
                 playerSessionID: playerSessionID,
                 value: value
             )
-        } catch {
-            lastError = error.localizedDescription
-            throw error
         }
     }
 
-    /// Send a typed String prompt response through the serialized Rust RPC worker.
     public func sendPlayerString(
         gameID: String,
         playerSessionID: String,
         value: String
     ) async throws {
-        guard isConnected, let nativeSession else {
-            throw XMageNativeSessionError.rpc("not connected")
-        }
-        do {
-            try await nativeSession.sendPlayerString(
+        try await sendPrompt {
+            try await $0.sendPlayerString(
                 gameID: gameID,
                 playerSessionID: playerSessionID,
                 value: value
             )
-        } catch {
-            lastError = error.localizedDescription
-            throw error
         }
     }
 
-    /// Send a schema-pinned ManaType choice through the serialized Rust RPC worker.
     public func sendPlayerManaType(
         firstUUID: String,
         secondUUID: String,
         playerSessionID: String,
         manaType: XMageManaType
     ) async throws {
-        guard isConnected, let nativeSession else {
-            throw XMageNativeSessionError.rpc("not connected")
-        }
-        do {
-            try await nativeSession.sendPlayerManaType(
+        try await sendPrompt {
+            try await $0.sendPlayerManaType(
                 firstUUID: firstUUID,
                 secondUUID: secondUUID,
                 playerSessionID: playerSessionID,
                 manaType: manaType
             )
-        } catch {
-            lastError = error.localizedDescription
-            throw error
         }
     }
 
-    /// Send a typed UUID prompt response through the serialized Rust RPC worker.
     public func sendPlayerUUID(
         gameID: String,
         playerSessionID: String,
         valueUUID: String
     ) async throws {
-        guard isConnected, let nativeSession else {
-            throw XMageNativeSessionError.rpc("not connected")
-        }
-        do {
-            try await nativeSession.sendPlayerUUID(
+        try await sendPrompt {
+            try await $0.sendPlayerUUID(
                 gameID: gameID,
                 playerSessionID: playerSessionID,
                 valueUUID: valueUUID
             )
+        }
+    }
+
+    private func sendPrompt(
+        _ operation: (XMageNativeSession) async throws -> Void
+    ) async throws {
+        guard isConnected, let nativeSession else {
+            throw XMageNativeSessionError.rpc("not connected")
+        }
+        do {
+            try await operation(nativeSession)
         } catch {
             lastError = error.localizedDescription
             throw error
