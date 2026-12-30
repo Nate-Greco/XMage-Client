@@ -94,6 +94,27 @@ public struct XMageNativeEvent: Sendable {
     public let rawWireBytes: Data
 }
 
+public struct XMageDeckCardEntry: Encodable, Equatable, Sendable {
+    public let amount: Int
+    public let cardName: String
+    public let setCode: String
+    public let cardNumber: String
+
+    public init(amount: Int, cardName: String, setCode: String, cardNumber: String) {
+        self.amount = amount
+        self.cardName = cardName
+        self.setCode = setCode
+        self.cardNumber = cardNumber
+    }
+}
+
+private struct XMageDeckSubmissionPayload: Encodable {
+    let name: String
+    let author: String
+    let cards: [XMageDeckCardEntry]
+    let sideboard: [XMageDeckCardEntry]
+}
+
 public struct XMageServerGameType: Decodable, Equatable, Sendable, Identifiable {
     public let name: String
     public let minPlayers: Int
@@ -363,16 +384,16 @@ public final class XMageNativeSession: @unchecked Sendable {
         }
     }
 
-    /// Create a main-room table using a MatchOptions object built from
-    /// the choices supplied by this authenticated XMage server.
+    /// Create a main-room table and return the table UUID from the server's
+    /// TableView response so the owner can immediately take the human seat.
     public func createTable(
         tableName: String,
         gameType: String,
         deckType: String,
         password: String?,
         playerSessionID: String
-    ) async throws {
-        try await sendPromptRPC {
+    ) async throws -> String {
+        let callID = try await Task.detached(priority: .userInitiated) {
             try self.queueRPC { handle, callIDOut, errorOut in
                 withCStringPointers([
                     playerSessionID,
@@ -382,6 +403,55 @@ public final class XMageNativeSession: @unchecked Sendable {
                     password ?? ""
                 ]) { pointers in
                     xmage_session_create_table(
+                        handle,
+                        pointers[0],
+                        pointers[1],
+                        pointers[2],
+                        pointers[3],
+                        pointers[4],
+                        callIDOut,
+                        errorOut
+                    )
+                }
+            }
+        }.value
+        return try await waitForCreatedTable(callID)
+    }
+
+    /// Join a table with the current deck-builder's exact printing references.
+    public func joinTable(
+        tableID: String,
+        playerName: String,
+        deckName: String,
+        author: String,
+        cards: [XMageDeckCardEntry],
+        sideboard: [XMageDeckCardEntry],
+        password: String,
+        playerSessionID: String
+    ) async throws {
+        let payload = XMageDeckSubmissionPayload(
+            name: deckName,
+            author: author,
+            cards: cards,
+            sideboard: sideboard
+        )
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        let data = try encoder.encode(payload)
+        guard let deckJSON = String(data: data, encoding: .utf8) else {
+            throw XMageNativeSessionError.rpc("could not encode the selected deck")
+        }
+
+        try await sendPromptRPC {
+            try self.queueRPC { handle, callIDOut, errorOut in
+                withCStringPointers([
+                    playerSessionID,
+                    tableID,
+                    playerName,
+                    deckJSON,
+                    password
+                ]) { pointers in
+                    xmage_session_join_table(
                         handle,
                         pointers[0],
                         pointers[1],
@@ -415,6 +485,57 @@ public final class XMageNativeSession: @unchecked Sendable {
             throw XMageNativeSessionError.rpc("Rust returned an invalid table-list call ID")
         }
         return callID
+    }
+
+    private func pollCreatedTable(_ callID: UInt64) throws -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let handle else {
+            throw XMageNativeSessionError.rpc("session has already been shut down")
+        }
+
+        var tableIDPointer: UnsafeMutablePointer<CChar>?
+        var errorPointer: UnsafeMutablePointer<CChar>?
+        let status = xmage_session_poll_created_table(
+            handle,
+            callID,
+            &tableIDPointer,
+            &errorPointer
+        )
+        guard status >= 0 else {
+            throw XMageNativeSessionError.rpc(
+                takeCString(&errorPointer) ?? "table creation failed"
+            )
+        }
+        guard status == 1 else { return nil }
+        guard let tableID = takeCString(&tableIDPointer) else {
+            throw XMageNativeSessionError.invalidEvent
+        }
+        return tableID
+    }
+
+    private func waitForCreatedTable(_ callID: UInt64) async throws -> String {
+        let pollingTask = Task.detached(priority: .userInitiated) {
+            while true {
+                try Task.checkCancellation()
+                if let tableID = try self.pollCreatedTable(callID) {
+                    return tableID
+                }
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+        }
+        do {
+            return try await withTaskCancellationHandler {
+                try await pollingTask.value
+            } onCancel: {
+                pollingTask.cancel()
+            }
+        } catch is CancellationError {
+            _ = try? await Task.detached(priority: .utility) {
+                try self.cancelRPC(callID)
+            }.value
+            throw CancellationError()
+        }
     }
 
     private func pollTableList(_ callID: UInt64) throws -> String? {
