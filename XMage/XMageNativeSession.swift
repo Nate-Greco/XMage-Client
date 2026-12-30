@@ -396,6 +396,41 @@ public final class XMageNativeSession: @unchecked Sendable {
         }
     }
 
+    /// Join a main-room table using the selected deck's exact printing identities.
+    public func joinTable(
+        tableID: String,
+        playerName: String,
+        deckName: String,
+        deckJSON: String,
+        password: String?,
+        playerSessionID: String
+    ) async throws {
+        try await sendPromptRPC {
+            try self.queueRPC { handle, callIDOut, errorOut in
+                withCStringPointers([
+                    playerSessionID,
+                    tableID,
+                    playerName,
+                    deckName,
+                    deckJSON,
+                    password ?? ""
+                ]) { pointers in
+                    xmage_session_join_table(
+                        handle,
+                        pointers[0],
+                        pointers[1],
+                        pointers[2],
+                        pointers[3],
+                        pointers[4],
+                        pointers[5],
+                        callIDOut,
+                        errorOut
+                    )
+                }
+            }
+        }
+    }
+
     private func queueTableList() throws -> UInt64 {
         lock.lock()
         defer { lock.unlock() }
