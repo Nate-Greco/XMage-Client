@@ -147,8 +147,22 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertEqual(state.latestPrompt?.buttons, ["Join", "Decline"])
     }
 
-    func testGameEndPayloadStoresResultAndChangesPhase() {
+    func testGameEndPayloadStoresResultClearsActiveSnapshotAndChangesPhase() {
         var state = XMageSessionClientState()
+        state.consume(event(
+            id: 7,
+            method: "GAME_UPDATE",
+            kind: "update.game_snapshot",
+            payload: """
+            {
+              "type": "game_snapshot",
+              "turn": 9,
+              "player_views": [{"name": "Alice", "life": 3}]
+            }
+            """
+        ))
+        XCTAssertNotNil(state.gameSnapshot)
+
         state.consume(event(
             id: 8,
             method: "END_GAME_INFO",
@@ -169,6 +183,8 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertEqual(state.gameResult?.wins, 2)
         XCTAssertEqual(state.gameResult?.winsNeeded, 2)
         XCTAssertEqual(state.gameResult?.additionalInfo, "Match complete")
+        XCTAssertNil(state.gameSnapshot)
+        XCTAssertNil(state.draftSnapshot)
     }
 
     func testUnknownEventsRemainVisibleInBoundedRecentHistory() {
