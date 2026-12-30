@@ -16,8 +16,8 @@ use serde_json::{Value, json};
 use xmage_client_core::jboss_remoting::RemotingConnection;
 use xmage_client_core::{
     AbilityPickerView, CallbackLease, CallbackPollError, CallbackTransportConfig,
-    CallbackTransportError, CardViewProjection, ChatMessageView, ClientEvent, ClientEventKind,
-    ClientMageVersion, DraftClientMessageView, DraftPickView, DraftView, GameClientMessageView,
+    CallbackTransportError, CardViewProjection, ChatMessageView, ClientEvent,
+    ClientMageVersion, DraftClientMessageView, GameClientMessageView,
     GameEndView, GameSnapshotView, MageServerConnectionConfig, MageServerRpcSession, MageUserData,
     MultiAmountMessageView, PermanentViewProjection, PlayerView, SessionRuntime,
     SessionRuntimeConfig, SessionRuntimeError, TableClientMessageView, TypedCallbackPayload,
