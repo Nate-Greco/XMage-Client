@@ -8,29 +8,49 @@ must not run on every push or against an unapproved public server.
 
 Add these repository secrets:
 
-- \`XMAGE_LIVE_PRIMARY_HOST\`: hostname or IP of the pinned XMage 1.4.64-V1 server.
-- \`XMAGE_LIVE_USERNAME\` and \`XMAGE_LIVE_PASSWORD\`: a dedicated test account.
-- \`XMAGE_LIVE_CALLBACK_HOST\` (optional): callback locator host advertised to
-  the server. It defaults to \`XMAGE_LIVE_PRIMARY_HOST\`.
+- `XMAGE_LIVE_PRIMARY_HOST`: hostname or IP of the pinned XMage 1.4.64-V1 server.
+- `XMAGE_LIVE_USERNAME` and `XMAGE_LIVE_PASSWORD`: a dedicated test account.
+- `XMAGE_LIVE_CALLBACK_HOST` (optional): callback locator host advertised to
+  the server. It defaults to `XMAGE_LIVE_PRIMARY_HOST`.
 
 Optional repository variables:
 
-- \`XMAGE_LIVE_PRIMARY_PORT\` (default \`17171\`).
-- \`XMAGE_LIVE_CALLBACK_PORT\` (default \`17172\`).
+- `XMAGE_LIVE_PRIMARY_PORT` (default `17171`).
+- `XMAGE_LIVE_CALLBACK_PORT` (default `17172`).
 
-Run **Actions → XMage live acceptance → Run workflow** on
-\`feat/rust-network-core\`. The workflow builds the native library on macOS,
-compiles the Swift acceptance runner, then invokes the real session startup and
-shutdown paths.
+GitHub only enables `workflow_dispatch` after the workflow file is
+present on the repository's default branch. This workflow is being introduced
+on `feat/rust-network-core`, so the Actions button becomes available after the
+workflow lands on `main`; at dispatch time, select
+`feat/rust-network-core` as the ref to test this implementation.
+
+Until then, the same runner can be executed locally on macOS after setting
+`XMAGE_PRIMARY_HOST`, `XMAGE_USERNAME`, and `XMAGE_PASSWORD` (and, when
+needed, `XMAGE_CALLBACK_HOST`):
+
+```sh
+cargo build --manifest-path rust/Cargo.toml -p xmage-ffi --release
+swiftc \
+  -I rust/crates/xmage-ffi/include \
+  -L rust/target/release -lxmage_ffi \
+  XMage/XMageNativeSession.swift \
+  scripts/XMageLiveAcceptance.swift \
+  -o rust/target/release/xmage-live-acceptance
+XMAGE_PRIMARY_HOST=... XMAGE_USERNAME=... XMAGE_PASSWORD=... \
+  rust/target/release/xmage-live-acceptance
+```
+
+The workflow builds the native library on macOS, compiles the Swift acceptance
+runner, then invokes the real session startup and shutdown paths.
 
 ## What it verifies
 
 The default run:
 
-1. Starts a native session using the pinned client version \`1.4.64-V1\`. Startup
+1. Starts a native session using the pinned client version `1.4.64-V1`. Startup
    includes primary RPC connection, secondary Bisocket discovery, callback lease
-   bootstrap, callback registration/socket establishment, \`connectUser\`,
-   server-state version validation and \`connectSetUserData\`.
+   bootstrap, callback registration/socket establishment, `connectUser`,
+   server-state version validation and `connectSetUserData`.
 2. Drives the same event poll path used by the app for at least 12 seconds. The
    default window crosses the server's normal callback lease renewal deadline;
    any transport, callback or lease-maintenance error fails the run.
@@ -38,16 +58,16 @@ The default run:
    and strictly increasing message IDs. Payloads are not written to CI logs.
 4. Performs orderly listener removal, callback socket shutdown, lease release
    and primary RPC close. It calls shutdown a second time to verify idempotency.
-5. Attempts client version \`1.4.63\` and requires the server to reject it as a
+5. Attempts client version `1.4.63` and requires the server to reject it as a
    non-retryable version mismatch.
 
-The \`require_callback\` dispatch input makes the run fail unless at least one
+The `require_callback` dispatch input makes the run fail unless at least one
 real callback is observed. Use it when the test server is idle only after a
 second client logs in or another server-side action is arranged to generate a
 callback during the window. An idle login is not assumed to produce an
 unsolicited callback.
 
-The optional \`check_invalid_credentials\` input retries startup with a wrong
+The optional `check_invalid_credentials` input retries startup with a wrong
 password and requires the server's authentication-rejection error. Enable this
 only when authentication is active and the dedicated test account is protected
 from lockout policies.
