@@ -128,7 +128,10 @@ public final class XMageSessionController: ObservableObject {
             }
 
             let stream = AsyncStream<XMageSessionStreamEvent>.makeStream(
-                bufferingPolicy: .bufferingNewest(256)
+                // Keep the handoff bounded. If the main-actor consumer falls
+                // behind far enough to lose a callback, fail the session rather
+                // than silently continue with a potentially stale game state.
+                bufferingPolicy: .bufferingNewest(16)
             )
             nativeSession = session
             playerSessionID = options.playerSessionID
@@ -175,7 +178,15 @@ public final class XMageSessionController: ObservableObject {
                 do {
                     while !Task.isCancelled {
                         if let event = try session.nextEvent() {
-                            stream.continuation.yield(.callback(event))
+                            let yieldResult = stream.continuation.yield(.callback(event))
+                            guard XMageAsyncRPCPolicy.isLosslessStreamYield(yieldResult) else {
+                                if case .dropped = yieldResult {
+                                    _ = stream.continuation.yield(.failure(
+                                        "The XMage event consumer fell behind and callbacks were dropped. The session was closed to avoid continuing with incomplete game state."
+                                    ))
+                                }
+                                return
+                            }
                         } else {
                             // poll() is nonblocking when no network data is
                             // ready. A short sleep prevents a busy-spin while

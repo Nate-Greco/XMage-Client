@@ -1,6 +1,13 @@
 import Foundation
 
 enum XMageAsyncRPCPolicy {
+    static func isLosslessStreamYield<Element>(
+        _ result: AsyncStream<Element>.Continuation.YieldResult
+    ) -> Bool {
+        if case .enqueued = result { return true }
+        return false
+    }
+
     /// Await a submitted RPC's detached poller without propagating caller
     /// cancellation to it. JBoss cannot retract an invocation already queued
     /// on the socket, so the final server response must still be consumed.

@@ -10,6 +10,28 @@ final class XMageAsyncRPCPolicyTests: XCTestCase {
         }
     }
 
+    func testCallbackStreamOverflowIsDetectedInsteadOfSilentlyAccepted() {
+        let stream = AsyncStream<Int>.makeStream(
+            bufferingPolicy: .bufferingNewest(1)
+        )
+
+        XCTAssertTrue(XMageAsyncRPCPolicy.isLosslessStreamYield(
+            stream.continuation.yield(1)
+        ))
+        let overflow = stream.continuation.yield(2)
+        XCTAssertFalse(XMageAsyncRPCPolicy.isLosslessStreamYield(overflow))
+        if case .dropped(let dropped) = overflow {
+            XCTAssertEqual(dropped, 1)
+        } else {
+            XCTFail("expected the bounded stream to report the dropped callback")
+        }
+
+        stream.continuation.finish()
+        XCTAssertFalse(XMageAsyncRPCPolicy.isLosslessStreamYield(
+            stream.continuation.yield(3)
+        ))
+    }
+
     func testCancelledTableCreationRunsCompensatingCleanupBeforeThrowing() async throws {
         let recorder = CleanupRecorder()
         let submittedRPC = Task.detached(priority: .userInitiated) {
