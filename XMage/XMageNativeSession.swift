@@ -292,17 +292,10 @@ public final class XMageNativeSession: @unchecked Sendable {
         let callID = try await Task.detached(priority: .userInitiated) {
             try self.queueTableList()
         }.value
-        do {
-            let payload = try await waitForTableList(callID)
-            let decoder = JSONDecoder()
-            decoder.keyDecodingStrategy = .convertFromSnakeCase
-            return try decoder.decode([XMageLobbyTable].self, from: Data(payload.utf8))
-        } catch is CancellationError {
-            _ = try? await Task.detached(priority: .utility) {
-                try self.cancelRPC(callID)
-            }.value
-            throw CancellationError()
-        }
+        let payload = try await waitForTableList(callID)
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try decoder.decode([XMageLobbyTable].self, from: Data(payload.utf8))
     }
 
     private func queueTableList() throws -> UInt64 {
