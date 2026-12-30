@@ -2375,8 +2375,11 @@ mod tests {
                 _ => None,
             })
             .collect::<Vec<_>>();
-        assert_eq!(players.len(), 2);
-        assert_eq!(players[0], players[1], "HUMAN entries must share the Java enum singleton");
+        assert_eq!(players.len(), 4);
+        assert!(
+            players.iter().all(|node| *node == players[0]),
+            "HUMAN entries must share the Java enum singleton"
+        );
 
         let ValueNode::Enum { constant, .. } =
             decoded.graph.node(reference_field("skillLevel")).unwrap()
