@@ -12,8 +12,8 @@ gap deadlines, backpressure handling and orderly shutdown are implemented and
 CI-tested. The caller drives SessionRuntime::poll from its event loop; a
 server-requested action-4 connection still uses a bounded synchronous connect
 and ObjectStream handshake. This is not yet a release-ready playable client:
-complete nested game/prompt/lobby DTO coverage, remaining prompt-response RPCs,
-and a full playable lobby/game experience in the deck-builder remain outstanding. The dedicated SwiftUI Network window, shared session controller, low-churn connection-status model, typed Swift session-state reducer, and macOS lifecycle cleanup are implemented. The Network window presents the currently projected lobby/table phase, draft progress, game turn/phase/player summaries, latest prompt, chat line, and game result; this is an initial state projection, not yet a playable lobby or game surface. The Swift UI retains at most 250 diagnostic events and caps their estimated payload history at 8 MiB; the latest event is kept separately for immediate inspection. The xmage-ffi C ABI, universal macOS static library and Swift session owner wrapper are implemented; their arm64/x86_64 build and Swift link/run smoke test pass in CI. Live beta transport/session acceptance passed on December 30, 2026, including real callback delivery and lease renewal; lobby/table/gameplay acceptance and forced-failure recovery remain outstanding. Track release acceptance in
+complete nested game/prompt/lobby DTO coverage, remaining object-valued prompt-response RPCs,
+and a full playable lobby/game experience in the deck-builder remain outstanding. The dedicated SwiftUI Network window, shared session controller, low-churn connection-status model, typed Swift session-state reducer, main-room table browser, spectator watch request, and macOS lifecycle cleanup are implemented. The Network window presents lobby/table rows from the pinned TableView/SeatView schema, the current activity phase, draft progress, game turn/phase/player summaries, latest prompt, chat line, and game result. Player table creation/join and a playable game surface remain outstanding. The Swift UI retains at most 250 diagnostic events and caps their estimated payload history at 8 MiB; the latest event is kept separately for immediate inspection. The xmage-ffi C ABI, universal macOS static library and Swift session owner wrapper are implemented; their arm64/x86_64 build and Swift link/run smoke test pass in CI. Live beta transport/session acceptance passed on December 30, 2026, including real callback delivery and lease renewal; lobby/table/gameplay acceptance and forced-failure recovery remain outstanding. Track release acceptance in
 docs/rust-network-core-release-checklist.md.
 
 ## Runtime shape
@@ -31,8 +31,8 @@ SwiftUI
        - callback queue/backpressure and gap-deadline scheduling
        - primary RPC reconnect with fresh callback-first authentication
        - C ABI session start/event/shutdown surface and Swift handle owner
-       - remaining: admin auth, deck-builder lobby/game navigation,
-         and app-level reconnect policy
+       - remaining: admin auth, player table creation/join, playable
+         prompt/game navigation, and app-level reconnect policy
        - game/lobby/table application models
        - optional JSONL diagnostics
        - xmage-protocol (generated DTOs + handwritten callback taxonomy)
