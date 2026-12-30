@@ -147,6 +147,40 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertEqual(state.latestPrompt?.buttons, ["Join", "Decline"])
     }
 
+    func testStartingDraftClearsStaleGameAndResultState() {
+        var state = XMageSessionClientState()
+        state.consume(event(
+            id: 20,
+            method: "GAME_UPDATE",
+            kind: "update.game_snapshot",
+            payload: #"{"type":"game_snapshot","turn":3}"#
+        ))
+        XCTAssertNotNil(state.gameSnapshot)
+
+        state.consume(event(id: 21, method: "START_DRAFT", kind: "table.start_draft"))
+
+        XCTAssertEqual(state.phase, .draft)
+        XCTAssertNil(state.gameSnapshot)
+        XCTAssertNil(state.gameResult)
+    }
+
+    func testWatchingNewGameClearsStaleDraftAndGameState() {
+        var state = XMageSessionClientState()
+        state.consume(event(
+            id: 30,
+            method: "DRAFT_UPDATE",
+            kind: "update.draft",
+            payload: #"{"type":"draft_message","draft_view":{"booster_num":1,"card_num":2}}"#
+        ))
+        XCTAssertNotNil(state.draftSnapshot)
+
+        state.consume(event(id: 31, method: "WATCHGAME", kind: "table.watch_game"))
+
+        XCTAssertEqual(state.phase, .startingGame)
+        XCTAssertNil(state.draftSnapshot)
+        XCTAssertNil(state.gameSnapshot)
+    }
+
     func testGameEndPayloadStoresResultClearsActiveSnapshotAndChangesPhase() {
         var state = XMageSessionClientState()
         state.consume(event(
