@@ -176,7 +176,7 @@ struct XMageLiveAcceptance {
 
         // Resolve and cache the real main-room UUID before issuing create/join RPCs.
         _ = try await session.listTables()
-        let suffix = runID.filter { $0.isNumber || $0.isLetter }.suffix(18)
+        let suffix = String(runID.filter { $0.isNumber || $0.isLetter }.suffix(18))
         let tableName = "CI Join (suffix)"
         let deckName = "XMage Live Acceptance"
         let deck = [
