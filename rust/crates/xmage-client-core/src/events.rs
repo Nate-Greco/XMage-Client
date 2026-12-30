@@ -3139,8 +3139,16 @@ mod tests {
             .add_class(descriptor(
                 "java.util.UUID",
                 &[
-                    ClassField { name: "mostSigBits".into(), type_code: b'J', signature: None },
-                    ClassField { name: "leastSigBits".into(), type_code: b'J', signature: None },
+                    ClassField {
+                        name: "mostSigBits".into(),
+                        type_code: b'J',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "leastSigBits".into(),
+                        type_code: b'J',
+                        signature: None,
+                    },
                 ],
             ))
             .unwrap();
@@ -3166,8 +3174,16 @@ mod tests {
             .add_class(descriptor(
                 "mage.players.PlayableObjectRecord",
                 &[
-                    ClassField { name: "id".into(), type_code: b'L', signature: Some("Ljava/util/UUID;".into()) },
-                    ClassField { name: "value".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField {
+                        name: "id".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/util/UUID;".into()),
+                    },
+                    ClassField {
+                        name: "value".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
                 ],
             ))
             .unwrap();
@@ -3212,10 +3228,26 @@ mod tests {
             .add_class(descriptor(
                 "mage.players.PlayableObjectStats",
                 &[
-                    ClassField { name: "basicCastAbilities".into(), type_code: b'L', signature: Some("Ljava/util/List;".into()) },
-                    ClassField { name: "basicManaAbilities".into(), type_code: b'L', signature: Some("Ljava/util/List;".into()) },
-                    ClassField { name: "basicPlayAbilities".into(), type_code: b'L', signature: Some("Ljava/util/List;".into()) },
-                    ClassField { name: "other".into(), type_code: b'L', signature: Some("Ljava/util/List;".into()) },
+                    ClassField {
+                        name: "basicCastAbilities".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/util/List;".into()),
+                    },
+                    ClassField {
+                        name: "basicManaAbilities".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/util/List;".into()),
+                    },
+                    ClassField {
+                        name: "basicPlayAbilities".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/util/List;".into()),
+                    },
+                    ClassField {
+                        name: "other".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/util/List;".into()),
+                    },
                 ],
             ))
             .unwrap();
@@ -3315,7 +3347,13 @@ mod tests {
             entry.key_uuid.as_deref(),
             Some("12345678-9abc-def0-0fed-cba987654321")
         );
-        let abilities = entry.stats.as_ref().unwrap().basic_cast_abilities.as_ref().unwrap();
+        let abilities = entry
+            .stats
+            .as_ref()
+            .unwrap()
+            .basic_cast_abilities
+            .as_ref()
+            .unwrap();
         assert_eq!(
             abilities[0].as_ref().unwrap().value.as_deref(),
             Some("Cast")
