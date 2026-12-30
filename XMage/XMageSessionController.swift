@@ -41,8 +41,8 @@ public struct XMageReconnectPolicy: Sendable {
 /// connection badge.
 @MainActor
 public final class XMageSessionStatus: ObservableObject {
-    @Published public fileprivate(set) var status.isConnecting = false
-    @Published public fileprivate(set) var status.isConnected = false
+    @Published public fileprivate(set) var isConnecting = false
+    @Published public fileprivate(set) var isConnected = false
     @Published public fileprivate(set) var lastError: String?
 }
 
