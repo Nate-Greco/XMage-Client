@@ -648,16 +648,13 @@ impl InvocationBuilder {
             self.add_enum("mage.constants.MatchBufferTime", &options.match_buffer_time)?;
         let mulligan_type =
             self.add_enum("mage.game.mulligan.MulliganType", &options.mulligan_type)?;
-        let attack_option = if options.use_attack_option {
-            Some(self.add_enum("mage.constants.MultiplayerAttackOption", "MULTIPLE")?)
-        } else {
-            None
-        };
-        let range = if options.use_range {
-            Some(self.add_enum("mage.constants.RangeOfInfluence", "ALL")?)
-        } else {
-            None
-        };
+        // Stock NewTableDialog sets both values even when the game type
+        // hides/disables those controls; Java defaults are not relied upon
+        // during ObjectInputStream deserialization.
+        let attack_option = Some(
+            self.add_enum("mage.constants.MultiplayerAttackOption", "MULTIPLE")?,
+        );
+        let range = Some(self.add_enum("mage.constants.RangeOfInfluence", "ALL")?);
 
         let fields = HashMap::from([
             ("customStartHandSize".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(7))),
@@ -2204,8 +2201,10 @@ mod tests {
                 limited: false,
                 multi_player: true,
                 wins_needed: 1,
-                use_attack_option: true,
-                use_range: true,
+                // The stock dialog still serializes these selected defaults
+                // even when this game type disables the corresponding controls.
+                use_attack_option: false,
+                use_range: false,
             })
             .unwrap();
         let message = builder
