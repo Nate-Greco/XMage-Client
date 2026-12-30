@@ -149,6 +149,10 @@ public struct XMageGamePromptSnapshot: Equatable, Sendable {
         return minimum <= maximum
     }
 
+    public var supportsBooleanResponse: Bool {
+        kind == "prompt.ask" && gameID != nil
+    }
+
     init?(event: XMageApplicationEvent) {
         guard event.eventKind.hasPrefix("prompt.") else { return nil }
         guard let data = event.payloadJSON.data(using: .utf8),
