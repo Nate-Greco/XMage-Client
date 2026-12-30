@@ -816,6 +816,28 @@ fn parse_uuid_string(value: &str, name: &str) -> Result<u128, String> {
     u128::from_str_radix(&compact, 16).map_err(|_| format!("{name} is not a valid UUID"))
 }
 
+fn attempt_callback_recovery(runtime: &mut SessionRuntime) -> Result<bool, String> {
+    match runtime
+        .recover_callback_transport_at(std::time::Instant::now())
+        .map_err(|error| format!("callback recovery failed: {error}"))?
+    {
+        xmage_client_core::CallbackRecoveryEvent::Recovered => Ok(true),
+        xmage_client_core::CallbackRecoveryEvent::NotDue { .. }
+        | xmage_client_core::CallbackRecoveryEvent::RetryScheduled { .. } => Ok(false),
+        xmage_client_core::CallbackRecoveryEvent::ReconnectRequired { error } => Err(format!(
+            "callback recovery requires a fresh authenticated session: {error}"
+        )),
+        xmage_client_core::CallbackRecoveryEvent::TerminalFailure { error } => {
+            Err(format!("callback recovery stopped on a terminal failure: {error}"))
+        }
+        xmage_client_core::CallbackRecoveryEvent::RetriesExhausted { attempts, error } => {
+            Err(format!(
+                "callback recovery exhausted {attempts} retries: {error}"
+            ))
+        }
+    }
+}
+
 unsafe fn next_event(handle: *mut XmageSessionHandle) -> Result<Option<XmageOwnedEvent>, String> {
     if handle.is_null() {
         return Err("session handle must not be null".to_owned());
@@ -825,6 +847,15 @@ unsafe fn next_event(handle: *mut XmageSessionHandle) -> Result<Option<XmageOwne
         .state
         .lock()
         .map_err(|_| "session handle is poisoned".to_owned())?;
+
+    // A failed callback channel is retried by this existing poll owner. While
+    // backoff is pending, no second reader is started and queued callbacks remain
+    // available to the consumer.
+    if state.runtime.lifecycle() == SessionRuntimeLifecycle::CallbackNeedsRecovery
+        && !attempt_callback_recovery(&mut state.runtime)?
+    {
+        return Ok(state.runtime.pop_ready_event().map(owned_event));
+    }
 
     let mut dispatch_backpressure = false;
     if let Some(callback) = state.retry_callback.take() {
@@ -849,6 +880,11 @@ unsafe fn next_event(handle: *mut XmageSessionHandle) -> Result<Option<XmageOwne
                 CallbackPollError::Dispatch(error),
             ))) => {
                 state.retry_callback = Some(*error.callback);
+            }
+            Err(error) if state.runtime.lifecycle() == SessionRuntimeLifecycle::CallbackNeedsRecovery => {
+                // The initial failure has transitioned the runtime into recovery.
+                // Attempt immediately once; subsequent attempts are backoff-driven.
+                let _ = attempt_callback_recovery(&mut state.runtime)?;
             }
             Err(error) => return Err(format!("session poll failed: {error}")),
         }

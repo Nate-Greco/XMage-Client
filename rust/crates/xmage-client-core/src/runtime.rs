@@ -86,6 +86,12 @@ pub struct SessionRuntimeConfig {
     pub lease_retry_max: Duration,
     /// Number of transient retries after the initial renewal failure.
     pub max_lease_retry_attempts: u32,
+    /// First delay before retrying callback-channel recovery.
+    pub callback_recovery_retry_initial: Duration,
+    /// Maximum delay between callback-channel recovery attempts.
+    pub callback_recovery_retry_max: Duration,
+    /// Number of transient callback recovery retries after the initial attempt.
+    pub max_callback_recovery_retries: u32,
 }
 
 impl Default for SessionRuntimeConfig {
@@ -95,6 +101,9 @@ impl Default for SessionRuntimeConfig {
             lease_retry_initial: Duration::from_millis(250),
             lease_retry_max: Duration::from_secs(2),
             max_lease_retry_attempts: 5,
+            callback_recovery_retry_initial: Duration::from_millis(250),
+            callback_recovery_retry_max: Duration::from_secs(4),
+            max_callback_recovery_retries: 5,
         }
     }
 }
@@ -117,6 +126,19 @@ impl SessionRuntimeConfig {
         self
     }
 
+    pub fn with_callback_recovery_retry(
+        mut self,
+        initial: Duration,
+        maximum: Duration,
+        max_retries: u32,
+    ) -> Self {
+        self.callback_recovery_retry_initial = initial.max(Duration::from_millis(1));
+        self.callback_recovery_retry_max = maximum
+            .max(self.callback_recovery_retry_initial);
+        self.max_callback_recovery_retries = max_retries;
+        self
+    }
+
     fn retry_delay(self, attempt: u32) -> Duration {
         let exponent = attempt.saturating_sub(1).min(31);
         let multiplier = 1u32.checked_shl(exponent).unwrap_or(u32::MAX);
@@ -124,6 +146,15 @@ impl SessionRuntimeConfig {
             .max(Duration::from_millis(1))
             .saturating_mul(multiplier)
             .min(self.lease_retry_max.max(Duration::from_millis(1)))
+    }
+
+    fn callback_recovery_retry_delay(self, retry: u32) -> Duration {
+        let exponent = retry.saturating_sub(1).min(31);
+        let multiplier = 1u32.checked_shl(exponent).unwrap_or(u32::MAX);
+        self.callback_recovery_retry_initial
+            .max(Duration::from_millis(1))
+            .saturating_mul(multiplier)
+            .min(self.callback_recovery_retry_max.max(Duration::from_millis(1)))
     }
 }
 
@@ -183,6 +214,43 @@ pub enum SessionRuntimeLifecycle {
     Closed,
 }
 
+/// Result of one bounded callback-channel recovery attempt.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum CallbackRecoveryEvent {
+    /// Recovery is waiting for its scheduled retry deadline.
+    NotDue {
+        retry_at: Instant,
+    },
+    /// The control channel and listener registration were re-established.
+    Recovered,
+    /// A transient failure was classified and a retry was scheduled.
+    RetryScheduled {
+        attempt: u32,
+        retry_at: Instant,
+        error: String,
+    },
+    /// The primary RPC connection or authenticated session must be rebuilt.
+    ReconnectRequired {
+        error: String,
+    },
+    /// The failure is not safe to retry on the current session.
+    TerminalFailure {
+        error: String,
+    },
+    /// All configured callback-channel retries have been consumed.
+    RetriesExhausted {
+        attempts: u32,
+        error: String,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CallbackRecoveryFailureClass {
+    Transient,
+    ReconnectRequired,
+    Terminal,
+}
+
 /// Lease-renewal transition emitted by a runtime poll.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum LeaseRenewalEvent {
@@ -222,6 +290,11 @@ pub enum SessionRuntimeError {
     InvalidLifecycle(SessionRuntimeLifecycle),
     CallbackTransport(CallbackTransportError),
     CallbackSocketRecovery(BisocketError),
+    CallbackRecoveryPending {
+        retry_at: Instant,
+        message: String,
+    },
+    CallbackRecoveryStopped(String),
     Reorder(ReorderError),
     Rpc(RpcError),
     RpcQueueFull,
@@ -241,6 +314,12 @@ impl std::fmt::Display for SessionRuntimeError {
             Self::CallbackTransport(error) => write!(formatter, "callback transport: {error}"),
             Self::CallbackSocketRecovery(error) => {
                 write!(formatter, "callback socket recovery: {error}")
+            }
+            Self::CallbackRecoveryPending { retry_at, message } => {
+                write!(formatter, "callback recovery retry pending at {retry_at:?}: {message}")
+            }
+            Self::CallbackRecoveryStopped(message) => {
+                write!(formatter, "callback recovery stopped: {message}")
             }
             Self::Reorder(error) => write!(formatter, "callback reorder: {error:?}"),
             Self::Rpc(error) => write!(formatter, "MageServer RPC: {error}"),
@@ -521,6 +600,8 @@ pub struct SessionRuntime {
     rpc_worker: Option<JoinHandle<()>>,
     renewal_in_flight: Option<Receiver<Result<Instant, RpcError>>>,
     renewal_attempts: u32,
+    callback_recovery_attempts: u32,
+    callback_recovery_retry_at: Option<Instant>,
     gap_deadline_expected: Option<i64>,
     gap_deadline: Option<Instant>,
 }
@@ -563,6 +644,8 @@ impl SessionRuntime {
             rpc_worker: Some(worker),
             renewal_in_flight: None,
             renewal_attempts: 0,
+            callback_recovery_attempts: 0,
+            callback_recovery_retry_at: None,
             gap_deadline_expected: None,
             gap_deadline: None,
         })
@@ -848,7 +931,7 @@ impl SessionRuntime {
             Ok(callback_poll) => result.callback_transport = callback_poll,
             Err(error) => {
                 if callback_error_needs_recovery(&error) {
-                    self.lifecycle = SessionRuntimeLifecycle::CallbackNeedsRecovery;
+                    self.enter_callback_recovery(now);
                 } else if !callback_error_is_backpressure(&error) {
                     self.lifecycle = SessionRuntimeLifecycle::Failed;
                 }
@@ -907,11 +990,11 @@ impl SessionRuntime {
                 result.callback_transport.control_command = control_command;
             }
             Err(error) => {
-                self.lifecycle = if callback_error_needs_recovery(&error) {
-                    SessionRuntimeLifecycle::CallbackNeedsRecovery
+                if callback_error_needs_recovery(&error) {
+                    self.enter_callback_recovery(now);
                 } else {
-                    SessionRuntimeLifecycle::Failed
-                };
+                    self.lifecycle = SessionRuntimeLifecycle::Failed;
+                }
                 return Err(SessionRuntimeError::CallbackTransport(error));
             }
         }
@@ -927,6 +1010,9 @@ impl SessionRuntime {
     /// Earliest timer deadline the app should include in its event loop.
     /// Returns None while the lease RPC is in flight or the runtime is inactive.
     pub fn next_deadline(&self) -> Option<Instant> {
+        if self.lifecycle == SessionRuntimeLifecycle::CallbackNeedsRecovery {
+            return self.callback_recovery_retry_at;
+        }
         if self.lifecycle != SessionRuntimeLifecycle::Active {
             return None;
         }
@@ -942,15 +1028,119 @@ impl SessionRuntime {
         }
     }
 
-    /// Recover an action-2/control or action-4/callback socket failure while
-    /// preserving the dispatcher's queued callbacks and message-ID cursor.
-    /// This operation performs primary RPCs and socket handshakes synchronously;
-    /// run it on a session-management task, not a UI rendering thread.
-    pub fn recover_callback_transport(&mut self) -> Result<(), SessionRuntimeError> {
+    /// Retry callback-channel recovery when its bounded backoff deadline is due.
+    /// The dispatcher and its queued callbacks/message cursor are retained.
+    /// This operation performs synchronous RPCs and socket handshakes, so call
+    /// it from the session-management/polling task rather than a UI thread.
+    pub fn recover_callback_transport_at(
+        &mut self,
+        now: Instant,
+    ) -> Result<CallbackRecoveryEvent, SessionRuntimeError> {
         if self.lifecycle != SessionRuntimeLifecycle::CallbackNeedsRecovery {
             return Err(SessionRuntimeError::InvalidLifecycle(self.lifecycle));
         }
 
+        let retry_at = self.callback_recovery_retry_at.unwrap_or(now);
+        if now < retry_at {
+            return Ok(CallbackRecoveryEvent::NotDue { retry_at });
+        }
+
+        match self.recover_callback_transport_once() {
+            Ok(()) => {
+                self.lifecycle = SessionRuntimeLifecycle::Active;
+                self.callback_recovery_attempts = 0;
+                self.callback_recovery_retry_at = None;
+                self.gap_deadline_expected = None;
+                self.gap_deadline = None;
+                Ok(CallbackRecoveryEvent::Recovered)
+            }
+            Err(error) => {
+                let message = error.to_string();
+                let failure_class = classify_callback_recovery_failure(&error, self.lifecycle);
+                match failure_class {
+                    CallbackRecoveryFailureClass::Transient => {
+                        self.callback_recovery_attempts =
+                            self.callback_recovery_attempts.saturating_add(1);
+                        if self.callback_recovery_attempts
+                            > self.config.max_callback_recovery_retries
+                        {
+                            self.lifecycle = SessionRuntimeLifecycle::Failed;
+                            self.callback_recovery_retry_at = None;
+                            Ok(CallbackRecoveryEvent::RetriesExhausted {
+                                attempts: self.callback_recovery_attempts.saturating_sub(1),
+                                error: message,
+                            })
+                        } else {
+                            let attempt = self.callback_recovery_attempts;
+                            let delay = self.config.callback_recovery_retry_delay(attempt);
+                            let retry_at = now.checked_add(delay).unwrap_or(now);
+                            self.callback_recovery_retry_at = Some(retry_at);
+                            Ok(CallbackRecoveryEvent::RetryScheduled {
+                                attempt,
+                                retry_at,
+                                error: message,
+                            })
+                        }
+                    }
+                    CallbackRecoveryFailureClass::ReconnectRequired => {
+                        self.lifecycle = SessionRuntimeLifecycle::ReconnectRequired;
+                        self.callback_recovery_retry_at = None;
+                        Ok(CallbackRecoveryEvent::ReconnectRequired { error: message })
+                    }
+                    CallbackRecoveryFailureClass::Terminal => {
+                        self.lifecycle = SessionRuntimeLifecycle::Failed;
+                        self.callback_recovery_retry_at = None;
+                        Ok(CallbackRecoveryEvent::TerminalFailure { error: message })
+                    }
+                }
+            }
+        }
+    }
+
+    /// Current callback recovery deadline, if callback-channel recovery is pending.
+    pub fn callback_recovery_deadline(&self) -> Option<Instant> {
+        if self.lifecycle == SessionRuntimeLifecycle::CallbackNeedsRecovery {
+            self.callback_recovery_retry_at
+        } else {
+            None
+        }
+    }
+
+    /// Compatibility wrapper for callers that expect a synchronous Result.
+    /// Prefer recover_callback_transport_at to distinguish scheduled retries
+    /// from terminal and primary-reconnect outcomes.
+    pub fn recover_callback_transport(&mut self) -> Result<(), SessionRuntimeError> {
+        match self.recover_callback_transport_at(Instant::now())? {
+            CallbackRecoveryEvent::Recovered => Ok(()),
+            CallbackRecoveryEvent::NotDue { retry_at } => {
+                Err(SessionRuntimeError::CallbackRecoveryPending {
+                    retry_at,
+                    message: "backoff deadline has not elapsed".to_owned(),
+                })
+            }
+            CallbackRecoveryEvent::RetryScheduled {
+                retry_at, error, ..
+            } => Err(SessionRuntimeError::CallbackRecoveryPending {
+                retry_at,
+                message: error,
+            }),
+            CallbackRecoveryEvent::ReconnectRequired { error }
+            | CallbackRecoveryEvent::TerminalFailure { error }
+            | CallbackRecoveryEvent::RetriesExhausted { error, .. } => {
+                Err(SessionRuntimeError::CallbackRecoveryStopped(error))
+            }
+        }
+    }
+
+    fn enter_callback_recovery(&mut self, now: Instant) {
+        if self.lifecycle != SessionRuntimeLifecycle::CallbackNeedsRecovery {
+            self.callback_recovery_attempts = 0;
+            self.callback_recovery_retry_at = Some(now);
+        }
+        self.lifecycle = SessionRuntimeLifecycle::CallbackNeedsRecovery;
+    }
+
+    fn recover_callback_transport_once(&mut self) -> Result<(), SessionRuntimeError> {
         self.wait_for_renewal_during_recovery()?;
 
         let (listener_id, callback_session_id, callback_host, callback_port, registered) = {
@@ -996,9 +1186,6 @@ impl SessionRuntime {
             .expect("runtime owns connected session");
         connected.callback_transport.set_listener_registered(true);
         connected.callback_registration = registration;
-        self.lifecycle = SessionRuntimeLifecycle::Active;
-        self.gap_deadline_expected = None;
-        self.gap_deadline = None;
         Ok(())
     }
 
@@ -1366,6 +1553,66 @@ fn refresh_gap_deadline(
     } else if *tracked_expected != Some(expected_message_id) || deadline.is_none() {
         *tracked_expected = Some(expected_message_id);
         *deadline = Some(now.checked_add(timeout).unwrap_or(now));
+    }
+}
+
+fn is_transient_callback_io(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::WouldBlock
+            | io::ErrorKind::Interrupted
+            | io::ErrorKind::TimedOut
+            | io::ErrorKind::ConnectionRefused
+            | io::ErrorKind::ConnectionReset
+            | io::ErrorKind::ConnectionAborted
+            | io::ErrorKind::BrokenPipe
+            | io::ErrorKind::UnexpectedEof
+            | io::ErrorKind::NotConnected
+            | io::ErrorKind::AddrNotAvailable
+            | io::ErrorKind::AddrInUse
+    )
+}
+
+fn classify_callback_recovery_failure(
+    error: &SessionRuntimeError,
+    lifecycle: SessionRuntimeLifecycle,
+) -> CallbackRecoveryFailureClass {
+    match lifecycle {
+        SessionRuntimeLifecycle::ReconnectRequired => {
+            return CallbackRecoveryFailureClass::ReconnectRequired;
+        }
+        SessionRuntimeLifecycle::Failed => return CallbackRecoveryFailureClass::Terminal,
+        _ => {}
+    }
+
+    match error {
+        SessionRuntimeError::CallbackSocketRecovery(BisocketError::Io(error))
+        | SessionRuntimeError::CallbackSocketRecovery(BisocketError::Connection(
+            xmage_jboss_remoting::ConnectionError::Io(error),
+        )) if is_transient_callback_io(error) => CallbackRecoveryFailureClass::Transient,
+        SessionRuntimeError::CallbackSocketRecovery(BisocketError::Connection(
+            xmage_jboss_remoting::ConnectionError::Closed,
+        )) => CallbackRecoveryFailureClass::Transient,
+        SessionRuntimeError::CallbackSocketRecovery(_) => {
+            CallbackRecoveryFailureClass::Terminal
+        }
+        SessionRuntimeError::Rpc(error) => match classify_rpc_failure(error) {
+            RuntimeRpcFailureClass::Transient => CallbackRecoveryFailureClass::Transient,
+            RuntimeRpcFailureClass::ReconnectRequired => {
+                CallbackRecoveryFailureClass::ReconnectRequired
+            }
+            RuntimeRpcFailureClass::Terminal => CallbackRecoveryFailureClass::Terminal,
+        },
+        SessionRuntimeError::RpcQueueFull => CallbackRecoveryFailureClass::Transient,
+        SessionRuntimeError::RpcWorkerStopped => {
+            CallbackRecoveryFailureClass::ReconnectRequired
+        }
+        SessionRuntimeError::CallbackTransport(error)
+            if callback_error_needs_recovery(error) =>
+        {
+            CallbackRecoveryFailureClass::Transient
+        }
+        _ => CallbackRecoveryFailureClass::Terminal,
     }
 }
 
@@ -1760,6 +2007,103 @@ mod tests {
             );
         }
         assert_eq!(ManaType::from_java_constant("SNOW"), None);
+    }
+
+    #[test]
+    fn callback_recovery_backoff_is_exponential_and_bounded() {
+        let config = SessionRuntimeConfig::default();
+        assert_eq!(
+            config.callback_recovery_retry_delay(1),
+            Duration::from_millis(250)
+        );
+        assert_eq!(
+            config.callback_recovery_retry_delay(2),
+            Duration::from_millis(500)
+        );
+        assert_eq!(
+            config.callback_recovery_retry_delay(3),
+            Duration::from_secs(1)
+        );
+        assert_eq!(
+            config.callback_recovery_retry_delay(4),
+            Duration::from_secs(2)
+        );
+        assert_eq!(
+            config.callback_recovery_retry_delay(5),
+            Duration::from_secs(4)
+        );
+        assert_eq!(
+            config.callback_recovery_retry_delay(6),
+            Duration::from_secs(4)
+        );
+
+        let custom = config.with_callback_recovery_retry(
+            Duration::from_millis(100),
+            Duration::from_millis(300),
+            2,
+        );
+        assert_eq!(
+            custom.callback_recovery_retry_delay(1),
+            Duration::from_millis(100)
+        );
+        assert_eq!(
+            custom.callback_recovery_retry_delay(2),
+            Duration::from_millis(200)
+        );
+        assert_eq!(
+            custom.callback_recovery_retry_delay(3),
+            Duration::from_millis(300)
+        );
+    }
+
+    #[test]
+    fn callback_recovery_failures_are_classified_without_replaying_primary_rpc() {
+        let transient_socket = SessionRuntimeError::CallbackSocketRecovery(
+            BisocketError::Io(io::Error::new(
+                io::ErrorKind::ConnectionRefused,
+                "temporary secondary listener refusal",
+            )),
+        );
+        assert_eq!(
+            classify_callback_recovery_failure(
+                &transient_socket,
+                SessionRuntimeLifecycle::CallbackNeedsRecovery,
+            ),
+            CallbackRecoveryFailureClass::Transient
+        );
+
+        let primary_timeout = SessionRuntimeError::Rpc(RpcError::Connection(
+            ConnectionError::Io(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "primary response outcome is ambiguous",
+            )),
+        ));
+        assert_eq!(
+            classify_callback_recovery_failure(
+                &primary_timeout,
+                SessionRuntimeLifecycle::CallbackNeedsRecovery,
+            ),
+            CallbackRecoveryFailureClass::ReconnectRequired
+        );
+
+        let invalid_control = SessionRuntimeError::CallbackSocketRecovery(
+            BisocketError::UnexpectedCommand(99),
+        );
+        assert_eq!(
+            classify_callback_recovery_failure(
+                &invalid_control,
+                SessionRuntimeLifecycle::CallbackNeedsRecovery,
+            ),
+            CallbackRecoveryFailureClass::Terminal
+        );
+
+        assert_eq!(
+            classify_callback_recovery_failure(
+                &SessionRuntimeError::RpcQueueFull,
+                SessionRuntimeLifecycle::CallbackNeedsRecovery,
+            ),
+            CallbackRecoveryFailureClass::Transient
+        );
     }
 
     #[test]

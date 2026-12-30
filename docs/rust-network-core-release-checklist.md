@@ -54,8 +54,12 @@ Do not mark the client release-ready until every required item is checked.
   suspend and require a fresh connection).
 - [x] Add a bounded Swift primary-connect retry primitive that requests fresh
   connection options on every attempt and lets the app classify retryable errors.
-- [ ] Add bounded callback-channel reconnect backoff in the Rust runtime and wire
-  the app to the retry primitive using an explicit transient-error policy.
+- [x] Add bounded callback-channel reconnect backoff in the Rust runtime;
+  C event polling retries transient callback failures on the existing poll owner,
+  while primary-RPC ambiguity requires fresh authentication and terminal protocol
+  failures stop recovery.
+- [ ] Wire the app's primary-connect retry primitive using an explicit
+  transient-error policy.
 
 ### Typed application events
 

@@ -41,7 +41,8 @@ pub use events::{
     UserRequestMessageView, UserSkipPriorityStepsProjection, classify_callback,
 };
 pub use runtime::{
-    LeaseRenewalEvent, ManaType, RpcCallHandle, RuntimeRpcFailureClass, SessionRuntime,
+    CallbackRecoveryEvent, LeaseRenewalEvent, ManaType, RpcCallHandle,
+    RuntimeRpcFailureClass, SessionRuntime,
     SessionRuntimeConfig, SessionRuntimeError, SessionRuntimeLifecycle, SessionRuntimePoll,
     SessionRuntimeShutdownError, SessionRuntimeShutdownIssue, SessionRuntimeStartError,
     classify_rpc_failure,
