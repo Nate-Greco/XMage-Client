@@ -3431,6 +3431,21 @@ mod tests {
         );
         assert_eq!(connected.login.server_state.version.release, 64);
         assert_eq!(connected.login.user_data_accepted, Some(true));
+        assert!(!connected.callback_transport.has_callback_socket());
+        assert_eq!(
+            connected
+                .callback_transport
+                .receive_control_command()
+                .unwrap(),
+            crate::jboss_remoting::BisocketCommand::Ping
+        );
+        assert_eq!(
+            connected
+                .callback_transport
+                .receive_control_command()
+                .unwrap(),
+            crate::jboss_remoting::BisocketCommand::CreateCallbackSocket
+        );
         assert!(connected.callback_transport.has_callback_socket());
 
         let removed = session
