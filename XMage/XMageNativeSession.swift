@@ -363,6 +363,39 @@ public final class XMageNativeSession: @unchecked Sendable {
         }
     }
 
+    /// Create a main-room table using a MatchOptions object built from
+    /// the choices supplied by this authenticated XMage server.
+    public func createTable(
+        tableName: String,
+        gameType: String,
+        deckType: String,
+        password: String?,
+        playerSessionID: String
+    ) async throws {
+        try await sendPromptRPC {
+            try self.queueRPC { handle, callIDOut, errorOut in
+                withCStringPointers([
+                    playerSessionID,
+                    tableName,
+                    gameType,
+                    deckType,
+                    password ?? ""
+                ]) { pointers in
+                    xmage_session_create_table(
+                        handle,
+                        pointers[0],
+                        pointers[1],
+                        pointers[2],
+                        pointers[3],
+                        pointers[4],
+                        callIDOut,
+                        errorOut
+                    )
+                }
+            }
+        }
+    }
+
     private func queueTableList() throws -> UInt64 {
         lock.lock()
         defer { lock.unlock() }
