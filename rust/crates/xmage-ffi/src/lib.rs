@@ -702,6 +702,7 @@ fn game_message_json(view: &GameClientMessageView) -> Value {
         "multi_amount_messages": view.multi_amount_messages.as_ref().map(|messages| messages.iter().map(|item| item.as_ref().map(multi_amount_json)).collect::<Vec<_>>()),
         "options_node": node_id(view.options),
         "targets_node": node_id(view.targets),
+        "target_ids": view.target_ids,
     })
 }
 

@@ -401,6 +401,8 @@ pub struct GameClientMessageView {
     pub multi_amount_messages: Option<Vec<Option<MultiAmountMessageView>>>,
     pub options: Option<NodeId>,
     pub targets: Option<NodeId>,
+    /// Canonical UUIDs for the target set when its serialized collection is recognized.
+    pub target_ids: Option<Vec<Option<String>>>,
     pub cards_view1_typed: Option<CardsViewProjection>,
     pub cards_view2_typed: Option<CardsViewProjection>,
 }
@@ -874,6 +876,19 @@ fn project_enum_list(graph: &ObjectGraph, node: NodeId) -> Option<Vec<Option<Str
         .collect()
 }
 
+fn project_uuid_collection(
+    graph: &ObjectGraph,
+    node: NodeId,
+) -> Option<Vec<Option<String>>> {
+    collection_nodes(graph, node)?
+        .into_iter()
+        .map(|item| match item {
+            None => Some(None),
+            Some(node) => uuid_string_node(graph, node).map(Some),
+        })
+        .collect()
+}
+
 fn enum_node(graph: &ObjectGraph, node: NodeId) -> Option<String> {
     match graph.node(node)? {
         ValueNode::Enum { constant, .. } | ValueNode::String(constant) => constant.try_to_string(),
@@ -985,7 +1000,11 @@ fn collection_nodes(graph: &ObjectGraph, node: NodeId) -> Option<Vec<Option<Node
                 graph.class(data.class).is_some_and(|descriptor| {
                     matches!(
                         descriptor.name.as_str(),
-                        "java.util.ArrayList" | "java.util.LinkedList" | "java.util.Vector"
+                        "java.util.ArrayList"
+                            | "java.util.LinkedList"
+                            | "java.util.Vector"
+                            | "java.util.HashSet"
+                            | "java.util.LinkedHashSet"
                     )
                 })
             })?;
@@ -1063,6 +1082,8 @@ fn project_game_message(graph: &ObjectGraph, node: NodeId) -> Option<GameClientM
             .and_then(|messages| project_collection(graph, messages, project_multi_amount_message)),
         options: reference_field(graph, node, CLASS, "options"),
         targets: reference_field(graph, node, CLASS, "targets"),
+        target_ids: reference_field(graph, node, CLASS, "targets")
+            .and_then(|targets| project_uuid_collection(graph, targets)),
         cards_view1_typed: reference_field(graph, node, CLASS, "cardsView1")
             .and_then(|cards| project_cards_view(graph, cards)),
         cards_view2_typed: reference_field(graph, node, CLASS, "cardsView2")
@@ -2172,6 +2193,117 @@ mod tests {
         let card = cards.entries[0].card.as_ref().unwrap();
         assert_eq!(card.card_number.as_deref(), Some("010"));
         assert_eq!(card.name.as_deref(), Some("Sample Card"));
+    }
+
+    #[test]
+    fn projects_game_message_target_uuid_set_without_discarding_source_node() {
+        let mut builder = GraphBuilder::new();
+        let uuid_class = builder
+            .add_class(descriptor(
+                "java.util.UUID",
+                &[
+                    ClassField {
+                        name: "mostSigBits".into(),
+                        type_code: b'J',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "leastSigBits".into(),
+                        type_code: b'J',
+                        signature: None,
+                    },
+                ],
+            ))
+            .unwrap();
+
+        let first_uuid = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                first_uuid,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: uuid_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Long(0x1234_5678_9abc_def0)),
+                            FieldValue::Primitive(PrimitiveValue::Long(0x0fed_cba9_8765_4321)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+        let second_uuid = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                second_uuid,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: uuid_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Long(0)),
+                            FieldValue::Primitive(PrimitiveValue::Long(2)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let mut set_descriptor = descriptor("java.util.HashSet", &[]);
+        set_descriptor.flags = 0x03;
+        let set_class = builder.add_class(set_descriptor).unwrap();
+        let targets = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                targets,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: set_class,
+                        fields: vec![],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 2]),
+                            CustomData::Value(first_uuid),
+                            CustomData::Value(second_uuid),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let message_class = builder
+            .add_class(descriptor(
+                "mage.view.GameClientMessage",
+                &[ClassField {
+                    name: "targets".into(),
+                    type_code: b'L',
+                    signature: Some("Ljava/util/Set;".into()),
+                }],
+            ))
+            .unwrap();
+        let message = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                message,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: message_class,
+                        fields: vec![FieldValue::Reference(Some(targets))],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let graph = builder.finish().unwrap();
+        let view = project_game_message(&graph, message).unwrap();
+        assert_eq!(view.targets, Some(targets));
+        assert_eq!(
+            view.target_ids,
+            Some(vec![
+                Some("12345678-9abc-def0-0fed-cba987654321".to_owned()),
+                Some("00000000-0000-0000-0000-000000000002".to_owned()),
+            ])
+        );
     }
 
     #[test]
