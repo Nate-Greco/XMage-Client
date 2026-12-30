@@ -35,8 +35,8 @@ pub use events::{
     ManaPoolView, MessageEventKind, MultiAmountMessageView, PermanentViewProjection, PlayerView,
     PromptEventKind, RevealedView, SimpleCardMapEntryView, SimpleCardViewProjection,
     SimpleCardsViewProjection, SkipPriorityStepsProjection, TableChangeEventKind,
-    TableClientMessageView, TypedCallbackPayload, UserSkipPriorityStepsProjection,
-    UpdateEventKind, UserDataProjection, UserRequestMessageView, classify_callback,
+    TableClientMessageView, TypedCallbackPayload, UpdateEventKind, UserDataProjection,
+    UserRequestMessageView, UserSkipPriorityStepsProjection, classify_callback,
 };
 pub use runtime::{
     LeaseRenewalEvent, ManaType, RpcCallHandle, RuntimeRpcFailureClass, SessionRuntime,

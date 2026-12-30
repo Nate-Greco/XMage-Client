@@ -1206,10 +1206,16 @@ fn project_user_skip_priority_steps(
         stop_on_all_main_phases: bool_field(graph, node, CLASS, "stopOnAllMainPhases"),
         stop_on_declare_attackers: bool_field(graph, node, CLASS, "stopOnDeclareAttackers"),
         stop_on_declare_blockers_with_any_permanents: bool_field(
-            graph, node, CLASS, "stopOnDeclareBlockersWithAnyPermanents"
+            graph,
+            node,
+            CLASS,
+            "stopOnDeclareBlockersWithAnyPermanents",
         ),
         stop_on_declare_blockers_with_zero_permanents: bool_field(
-            graph, node, CLASS, "stopOnDeclareBlockersWithZeroPermanents"
+            graph,
+            node,
+            CLASS,
+            "stopOnDeclareBlockersWithZeroPermanents",
         ),
         stop_on_stack_new_objects: bool_field(graph, node, CLASS, "stopOnStackNewObjects"),
         opponent_turn: opponent_turn.and_then(|steps| project_skip_priority_steps(graph, steps)),
@@ -1222,8 +1228,7 @@ fn project_user_data(graph: &ObjectGraph, node: NodeId) -> Option<UserDataProjec
     if class_name(graph, node).as_deref() != Some(CLASS) {
         return None;
     }
-    let user_skip_priority_steps =
-        reference_field(graph, node, CLASS, "userSkipPrioritySteps");
+    let user_skip_priority_steps = reference_field(graph, node, CLASS, "userSkipPrioritySteps");
     Some(UserDataProjection {
         allow_request_show_hand_cards: bool_field(graph, node, CLASS, "allowRequestShowHandCards"),
         ask_move_to_grave_order: bool_field(graph, node, CLASS, "askMoveToGraveOrder"),
@@ -1233,12 +1238,20 @@ fn project_user_data(graph: &ObjectGraph, node: NodeId) -> Option<UserDataProjec
         confirm_empty_mana_pool: bool_field(graph, node, CLASS, "confirmEmptyManaPool"),
         flag_name: string_field(graph, node, CLASS, "flagName"),
         mana_pool_automatic: bool_field(graph, node, CLASS, "manaPoolAutomatic"),
-        mana_pool_automatic_restricted: bool_field(graph, node, CLASS, "manaPoolAutomaticRestricted"),
+        mana_pool_automatic_restricted: bool_field(
+            graph,
+            node,
+            CLASS,
+            "manaPoolAutomaticRestricted",
+        ),
         pass_priority_activation: bool_field(graph, node, CLASS, "passPriorityActivation"),
         pass_priority_cast: bool_field(graph, node, CLASS, "passPriorityCast"),
         use_first_mana_ability: bool_field(graph, node, CLASS, "useFirstManaAbility"),
         use_same_settings_for_replacement_effects: bool_field(
-            graph, node, CLASS, "useSameSettingsForReplacementEffects"
+            graph,
+            node,
+            CLASS,
+            "useSameSettingsForReplacementEffects",
         ),
         user_skip_priority_steps,
         user_skip_priority_steps_typed: user_skip_priority_steps
@@ -3032,108 +3045,212 @@ mod tests {
             .add_class(descriptor(
                 "mage.players.net.SkipPrioritySteps",
                 &[
-                    ClassField { name: "beforeCombat".into(), type_code: b'Z', signature: None },
-                    ClassField { name: "draw".into(), type_code: b'Z', signature: None },
-                    ClassField { name: "endOfCombat".into(), type_code: b'Z', signature: None },
-                    ClassField { name: "endOfTurn".into(), type_code: b'Z', signature: None },
-                    ClassField { name: "main1".into(), type_code: b'Z', signature: None },
-                    ClassField { name: "main2".into(), type_code: b'Z', signature: None },
-                    ClassField { name: "upkeep".into(), type_code: b'Z', signature: None },
+                    ClassField {
+                        name: "beforeCombat".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "draw".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "endOfCombat".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "endOfTurn".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "main1".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "main2".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "upkeep".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
                 ],
             ))
             .unwrap();
         let make_steps = |builder: &mut GraphBuilder, values: [bool; 7]| {
             let node = builder.reserve_node().unwrap();
-            builder.define_node(
-                node,
-                ValueNode::Object {
-                    class_data: vec![ClassData {
-                        class: skip_class,
-                        fields: values.into_iter()
-                            .map(|value| FieldValue::Primitive(PrimitiveValue::Boolean(value)))
-                            .collect(),
-                        custom_data: vec![],
-                    }],
-                },
-            ).unwrap();
+            builder
+                .define_node(
+                    node,
+                    ValueNode::Object {
+                        class_data: vec![ClassData {
+                            class: skip_class,
+                            fields: values
+                                .into_iter()
+                                .map(|value| FieldValue::Primitive(PrimitiveValue::Boolean(value)))
+                                .collect(),
+                            custom_data: vec![],
+                        }],
+                    },
+                )
+                .unwrap();
             node
         };
-        let opponent_steps = make_steps(&mut builder, [true, false, true, false, true, false, true]);
+        let opponent_steps =
+            make_steps(&mut builder, [true, false, true, false, true, false, true]);
         let your_steps = make_steps(&mut builder, [false, true, false, true, false, true, false]);
 
         let user_skip_class = builder
             .add_class(descriptor(
                 "mage.players.net.UserSkipPrioritySteps",
                 &[
-                    ClassField { name: "stopOnAllEndPhases".into(), type_code: b'Z', signature: None },
-                    ClassField { name: "stopOnAllMainPhases".into(), type_code: b'Z', signature: None },
-                    ClassField { name: "stopOnDeclareAttackers".into(), type_code: b'Z', signature: None },
-                    ClassField { name: "stopOnDeclareBlockersWithAnyPermanents".into(), type_code: b'Z', signature: None },
-                    ClassField { name: "stopOnDeclareBlockersWithZeroPermanents".into(), type_code: b'Z', signature: None },
-                    ClassField { name: "stopOnStackNewObjects".into(), type_code: b'Z', signature: None },
-                    ClassField { name: "opponentTurn".into(), type_code: b'L', signature: Some("Lmage/players/net/SkipPrioritySteps;".into()) },
-                    ClassField { name: "yourTurn".into(), type_code: b'L', signature: Some("Lmage/players/net/SkipPrioritySteps;".into()) },
+                    ClassField {
+                        name: "stopOnAllEndPhases".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "stopOnAllMainPhases".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "stopOnDeclareAttackers".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "stopOnDeclareBlockersWithAnyPermanents".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "stopOnDeclareBlockersWithZeroPermanents".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "stopOnStackNewObjects".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "opponentTurn".into(),
+                        type_code: b'L',
+                        signature: Some("Lmage/players/net/SkipPrioritySteps;".into()),
+                    },
+                    ClassField {
+                        name: "yourTurn".into(),
+                        type_code: b'L',
+                        signature: Some("Lmage/players/net/SkipPrioritySteps;".into()),
+                    },
                 ],
             ))
             .unwrap();
         let user_skip = builder.reserve_node().unwrap();
-        builder.define_node(
-            user_skip,
-            ValueNode::Object {
-                class_data: vec![ClassData {
-                    class: user_skip_class,
-                    fields: vec![
-                        FieldValue::Primitive(PrimitiveValue::Boolean(true)),
-                        FieldValue::Primitive(PrimitiveValue::Boolean(false)),
-                        FieldValue::Primitive(PrimitiveValue::Boolean(true)),
-                        FieldValue::Primitive(PrimitiveValue::Boolean(false)),
-                        FieldValue::Primitive(PrimitiveValue::Boolean(true)),
-                        FieldValue::Primitive(PrimitiveValue::Boolean(false)),
-                        FieldValue::Reference(Some(opponent_steps)),
-                        FieldValue::Reference(Some(your_steps)),
-                    ],
-                    custom_data: vec![],
-                }],
-            },
-        ).unwrap();
+        builder
+            .define_node(
+                user_skip,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: user_skip_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                            FieldValue::Reference(Some(opponent_steps)),
+                            FieldValue::Reference(Some(your_steps)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
 
         let user_data_class = builder
             .add_class(descriptor(
                 "mage.players.net.UserData",
                 &[
-                    ClassField { name: "allowRequestShowHandCards".into(), type_code: b'Z', signature: None },
-                    ClassField { name: "autoOrderTrigger".into(), type_code: b'Z', signature: None },
-                    ClassField { name: "manaPoolAutomatic".into(), type_code: b'Z', signature: None },
-                    ClassField { name: "manaPoolAutomaticRestricted".into(), type_code: b'Z', signature: None },
-                    ClassField { name: "passPriorityActivation".into(), type_code: b'Z', signature: None },
-                    ClassField { name: "passPriorityCast".into(), type_code: b'Z', signature: None },
-                    ClassField { name: "useFirstManaAbility".into(), type_code: b'Z', signature: None },
-                    ClassField { name: "useSameSettingsForReplacementEffects".into(), type_code: b'Z', signature: None },
-                    ClassField { name: "userSkipPrioritySteps".into(), type_code: b'L', signature: Some("Lmage/players/net/UserSkipPrioritySteps;".into()) },
+                    ClassField {
+                        name: "allowRequestShowHandCards".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "autoOrderTrigger".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "manaPoolAutomatic".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "manaPoolAutomaticRestricted".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "passPriorityActivation".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "passPriorityCast".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "useFirstManaAbility".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "useSameSettingsForReplacementEffects".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "userSkipPrioritySteps".into(),
+                        type_code: b'L',
+                        signature: Some("Lmage/players/net/UserSkipPrioritySteps;".into()),
+                    },
                 ],
             ))
             .unwrap();
         let user_data = builder.reserve_node().unwrap();
-        builder.define_node(
-            user_data,
-            ValueNode::Object {
-                class_data: vec![ClassData {
-                    class: user_data_class,
-                    fields: vec![
-                        FieldValue::Primitive(PrimitiveValue::Boolean(true)),
-                        FieldValue::Primitive(PrimitiveValue::Boolean(false)),
-                        FieldValue::Primitive(PrimitiveValue::Boolean(true)),
-                        FieldValue::Primitive(PrimitiveValue::Boolean(false)),
-                        FieldValue::Primitive(PrimitiveValue::Boolean(true)),
-                        FieldValue::Primitive(PrimitiveValue::Boolean(false)),
-                        FieldValue::Primitive(PrimitiveValue::Boolean(true)),
-                        FieldValue::Primitive(PrimitiveValue::Boolean(false)),
-                        FieldValue::Reference(Some(user_skip)),
-                    ],
-                    custom_data: vec![],
-                }],
-            },
-        ).unwrap();
+        builder
+            .define_node(
+                user_data,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: user_data_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                            FieldValue::Reference(Some(user_skip)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
 
         let graph = builder.finish().unwrap();
         let view = project_user_data(&graph, user_data).unwrap();

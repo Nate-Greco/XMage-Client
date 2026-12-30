@@ -1219,7 +1219,9 @@ fn skip_priority_steps_json(view: &xmage_client_core::SkipPriorityStepsProjectio
     })
 }
 
-fn user_skip_priority_steps_json(view: &xmage_client_core::UserSkipPriorityStepsProjection) -> Value {
+fn user_skip_priority_steps_json(
+    view: &xmage_client_core::UserSkipPriorityStepsProjection,
+) -> Value {
     json!({
         "stop_on_all_end_phases": view.stop_on_all_end_phases,
         "stop_on_all_main_phases": view.stop_on_all_main_phases,
