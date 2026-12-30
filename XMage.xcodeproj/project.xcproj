@@ -28,7 +28,6 @@
       "product-type": "application",
       "build-phases": [
         "compile-sources",
-        "frameworks",
         {
           "always-out-of-date": true,
           "kind": "script",
@@ -69,6 +68,8 @@
             "echo \"Built universal libxmage_ffi.a for arm64 and x86_64.\""
           ]
         },
+        "frameworks",
+
 
         "resources",
         {
