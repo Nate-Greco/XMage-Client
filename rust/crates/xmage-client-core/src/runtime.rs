@@ -1852,7 +1852,7 @@ mod tests {
             }
         });
 
-        let primary = RemotingConnection::connect(
+        let primary = xmage_jboss_remoting::RemotingConnection::connect(
             primary_address,
             Duration::from_secs(2),
             Duration::from_secs(2),
