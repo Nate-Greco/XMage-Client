@@ -284,6 +284,20 @@ pub struct PermanentViewProjection {
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct CardsViewProjection {
+    pub entries: Vec<CardMapEntryView>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct CardMapEntryView {
+    /// Map key is normally a java.util.UUID. The original graph node is kept
+    /// even when its Java shape is not recognized by this projection.
+    pub key_node: Option<NodeId>,
+    pub card_node: Option<NodeId>,
+    pub card: Option<CardViewProjection>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct PlayerView {
     pub buffer_time_left: Option<i32>,
     pub controlled: Option<bool>,
@@ -322,6 +336,11 @@ pub struct PlayerView {
     pub sideboard: Option<NodeId>,
     pub top_card: Option<NodeId>,
     pub top_card_typed: Option<CardViewProjection>,
+    pub battlefield_cards: Option<CardsViewProjection>,
+    pub graveyard_cards: Option<CardsViewProjection>,
+    pub sideboard_cards: Option<CardsViewProjection>,
+    pub command_list_cards: Option<CardsViewProjection>,
+    pub helper_cards_view: Option<CardsViewProjection>,
     pub user_data: Option<NodeId>,
 }
 
@@ -351,6 +370,7 @@ pub struct GameSnapshotView {
     pub exiles: Option<NodeId>,
     pub looked_at: Option<NodeId>,
     pub my_hand: Option<NodeId>,
+    pub my_hand_cards: Option<CardsViewProjection>,
     pub my_helper_emblems: Option<NodeId>,
     pub my_player_id: Option<NodeId>,
     pub opponent_hands: Option<NodeId>,
@@ -359,6 +379,7 @@ pub struct GameSnapshotView {
     pub player_views: Option<Vec<Option<PlayerView>>>,
     pub priority_player_name: Option<String>,
     pub revealed: Option<NodeId>,
+    pub revealed_cards: Option<CardsViewProjection>,
     pub stack: Option<NodeId>,
     pub step: Option<String>,
     pub watched_hands: Option<NodeId>,
@@ -378,6 +399,8 @@ pub struct GameClientMessageView {
     pub multi_amount_messages: Option<Vec<Option<MultiAmountMessageView>>>,
     pub options: Option<NodeId>,
     pub targets: Option<NodeId>,
+    pub cards_view1_typed: Option<CardsViewProjection>,
+    pub cards_view2_typed: Option<CardsViewProjection>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -709,6 +732,48 @@ fn has_class_data(graph: &ObjectGraph, node: NodeId, expected_class: &str) -> bo
     })
 }
 
+fn project_cards_view(graph: &ObjectGraph, node: NodeId) -> Option<CardsViewProjection> {
+    const CLASS: &str = "mage.view.CardsView";
+    if !has_class_data(graph, node, CLASS) {
+        return None;
+    }
+    let ValueNode::Object { class_data } = graph.node(node)? else {
+        return None;
+    };
+    let map_data = class_data.iter().find(|data| {
+        graph.class(data.class).is_some_and(|descriptor| {
+            descriptor.name == "java.util.HashMap"
+        })
+    })?;
+
+    // HashMap/LinkedHashMap write entries as alternating key/value objects
+    // after their private block-data metadata. Preserve insertion order from
+    // the LinkedHashMap entry sequence used by CardsView.
+    let mut entries = Vec::new();
+    let mut key: Option<Option<NodeId>> = None;
+    for item in &map_data.custom_data {
+        let value = match item {
+            CustomData::Block(_) => continue,
+            CustomData::Value(node) => Some(*node),
+            CustomData::Null => None,
+        };
+        match key.take() {
+            None => key = Some(value),
+            Some(key_node) => {
+                entries.push(CardMapEntryView {
+                    key_node,
+                    card_node: value,
+                    card: value.and_then(|card| project_card_view(graph, card)),
+                });
+            }
+        }
+    }
+    if key.is_some() {
+        return None;
+    }
+    Some(CardsViewProjection { entries })
+}
+
 fn project_card_view(graph: &ObjectGraph, node: NodeId) -> Option<CardViewProjection> {
     const SIMPLE: &str = "mage.view.SimpleCardView";
     const CARD: &str = "mage.view.CardView";
@@ -862,6 +927,16 @@ fn project_player_view(graph: &ObjectGraph, node: NodeId) -> Option<PlayerView> 
         top_card: reference_field(graph, node, CLASS, "topCard"),
         top_card_typed: reference_field(graph, node, CLASS, "topCard")
             .and_then(|card| project_card_view(graph, card)),
+        battlefield_cards: reference_field(graph, node, CLASS, "battlefield")
+            .and_then(|cards| project_cards_view(graph, cards)),
+        graveyard_cards: reference_field(graph, node, CLASS, "graveyard")
+            .and_then(|cards| project_cards_view(graph, cards)),
+        sideboard_cards: reference_field(graph, node, CLASS, "sideboard")
+            .and_then(|cards| project_cards_view(graph, cards)),
+        command_list_cards: reference_field(graph, node, CLASS, "commandList")
+            .and_then(|cards| project_cards_view(graph, cards)),
+        helper_cards_view: reference_field(graph, node, CLASS, "helperCards")
+            .and_then(|cards| project_cards_view(graph, cards)),
         user_data: reference_field(graph, node, CLASS, "userData"),
     })
 }
@@ -947,6 +1022,8 @@ fn project_game_snapshot(graph: &ObjectGraph, node: NodeId) -> Option<GameSnapsh
         exiles: reference_field(graph, node, CLASS, "exiles"),
         looked_at: reference_field(graph, node, CLASS, "lookedAt"),
         my_hand: reference_field(graph, node, CLASS, "myHand"),
+        my_hand_cards: reference_field(graph, node, CLASS, "myHand")
+            .and_then(|cards| project_cards_view(graph, cards)),
         my_helper_emblems: reference_field(graph, node, CLASS, "myHelperEmblems"),
         my_player_id: reference_field(graph, node, CLASS, "myPlayerId"),
         opponent_hands: reference_field(graph, node, CLASS, "opponentHands"),
@@ -956,6 +1033,8 @@ fn project_game_snapshot(graph: &ObjectGraph, node: NodeId) -> Option<GameSnapsh
             .and_then(|players| project_collection(graph, players, project_player_view)),
         priority_player_name: string_field(graph, node, CLASS, "priorityPlayerName"),
         revealed: reference_field(graph, node, CLASS, "revealed"),
+        revealed_cards: reference_field(graph, node, CLASS, "revealed")
+            .and_then(|cards| project_cards_view(graph, cards)),
         stack: reference_field(graph, node, CLASS, "stack"),
         step: enum_field(graph, node, CLASS, "step"),
         watched_hands: reference_field(graph, node, CLASS, "watchedHands"),
@@ -981,6 +1060,10 @@ fn project_game_message(graph: &ObjectGraph, node: NodeId) -> Option<GameClientM
             .and_then(|messages| project_collection(graph, messages, project_multi_amount_message)),
         options: reference_field(graph, node, CLASS, "options"),
         targets: reference_field(graph, node, CLASS, "targets"),
+        cards_view1_typed: reference_field(graph, node, CLASS, "cardsView1")
+            .and_then(|cards| project_cards_view(graph, cards)),
+        cards_view2_typed: reference_field(graph, node, CLASS, "cardsView2")
+            .and_then(|cards| project_cards_view(graph, cards)),
     })
 }
 
