@@ -9,7 +9,7 @@ public struct ImageIODownsampler: ImageProcessor {
     private let derivedRoot: URL
     private let processorVersion: Int
 
-    public init(rootURL: URL, processorVersion: Int = 1) throws {
+    public init(rootURL: URL, processorVersion: Int = 2) throws {
         self.derivedRoot = rootURL.appendingPathComponent("Derived/v\(processorVersion)", isDirectory: true)
         self.processorVersion = processorVersion
         try FileManager.default.createDirectory(
