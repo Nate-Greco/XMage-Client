@@ -100,6 +100,66 @@ final class CardSearchFilterTests: XCTestCase {
         )
     }
 
+    func testMatchesBalambGardenFrontFaceOfDoubleFacedPrinting() {
+        XCTAssertTrue(ScryfallPrintingMatcher.cardNameMatches(
+            "Balamb Garden, SeeD Academy",
+            combinedName: "Balamb Garden, SeeD Academy // Balamb Garden, Airborne",
+            faceNames: ["Balamb Garden, SeeD Academy", "Balamb Garden, Airborne"]
+        ))
+        XCTAssertTrue(ScryfallPrintingMatcher.collectorNumbersMatch(
+            "272",
+            requested: "272"
+        ))
+    }
+
+    func testMatchesEtaliFrontFaceWhenLegacyNumberOmitsSuffix() {
+        XCTAssertTrue(ScryfallPrintingMatcher.cardNameMatches(
+            "Etali, Primal Conqueror",
+            combinedName: "Etali, Primal Conqueror // Etali, Primal Sickness",
+            faceNames: ["Etali, Primal Conqueror", "Etali, Primal Sickness"]
+        ))
+        XCTAssertTrue(ScryfallPrintingMatcher.collectorNumbersMatch(
+            "298a",
+            requested: "298"
+        ))
+    }
+
+    func testMatchesRosethornAcolyteAdventurePrinting() {
+        XCTAssertTrue(ScryfallPrintingMatcher.cardNameMatches(
+            "Rosethorn Acolyte",
+            combinedName: "Rosethorn Acolyte // Seasonal Ritual",
+            faceNames: ["Rosethorn Acolyte", "Seasonal Ritual"]
+        ))
+        XCTAssertTrue(ScryfallPrintingMatcher.collectorNumbersMatch(
+            "300a",
+            requested: "300"
+        ))
+    }
+
+    func testMatchesNicolBolasStarCollectorNumber() {
+        XCTAssertTrue(ScryfallPrintingMatcher.cardNameMatches(
+            "Nicol Bolas, Dragon-God",
+            combinedName: "Nicol Bolas, Dragon-God",
+            faceNames: []
+        ))
+        XCTAssertTrue(ScryfallPrintingMatcher.collectorNumbersMatch(
+            "207★",
+            requested: "207*"
+        ))
+    }
+
+    func testDoesNotTreatBackFaceSuffixAsFrontFaceMatch() {
+        XCTAssertFalse(ScryfallPrintingMatcher.collectorNumbersMatch(
+            "298b",
+            requested: "298"
+        ))
+        XCTAssertFalse(ScryfallPrintingMatcher.cardNameMatches(
+            "Etali, Primal Conqueror",
+            combinedName: "Another Dinosaur",
+            faceNames: ["Another Dinosaur"]
+        ))
+    }
+
     func testCompatibilityIncludesLegalAndRestrictedCards() {
         XCTAssertTrue(CardSearchFilter.isCompatible(legality: "legal"))
         XCTAssertTrue(CardSearchFilter.isCompatible(legality: "restricted"))
