@@ -215,10 +215,10 @@ struct XMageLiveAcceptance {
             $0.name.localizedCaseInsensitiveContains("freeform")
         })
         let selection: (XMageServerGameType, String)?
-        if let standardGameType, let standardDeckType {
-            selection = (standardGameType, standardDeckType)
-        } else if let freeformGameType, let freeformDeckType {
+        if let freeformGameType, let freeformDeckType {
             selection = (freeformGameType, freeformDeckType)
+        } else if let standardGameType, let standardDeckType {
+            selection = (standardGameType, standardDeckType)
         } else if let fallbackGame = compatibleGames.first(where: { $0.maxPlayers == 2 })
                     ?? compatibleGames.first,
                   let fallbackDeck = standardDeckType ?? freeformDeckType ?? nonLimitedDeckTypes.first {
@@ -296,7 +296,11 @@ struct XMageLiveAcceptance {
             }
             print("XMAGE_LIVE_TABLE_OWNER_SEAT_VERIFIED=true")
         } catch let error as XMageNativeSessionError {
-            if case .rpcRejected = error {
+            if joinAccepted {
+                // Once the join RPC succeeds, never use tableRemove: leave the
+                // occupied seat through the stock PlayerActions path.
+                try await cleanupAcceptedTable(session, tableID: tableID, playerSessionID: options.playerSessionID)
+            } else if case .rpcRejected = error {
                 do {
                     try await session.removeTable(
                         tableID: tableID,
@@ -308,10 +312,6 @@ struct XMageLiveAcceptance {
                         message: "The server rejected the owner join and table cleanup also failed; remove temporary table \(tableID) manually: \(error.localizedDescription)"
                     )
                 }
-            } else if joinAccepted {
-                // The server accepted the join; it is now safe to remove our
-                // known temporary table even if seat projection did not refresh.
-                try await cleanupAcceptedTable(session, tableID: tableID, playerSessionID: options.playerSessionID)
             } else {
                 // Transport/server exceptions are ambiguous. Do not remove a
                 // table whose join may already have succeeded on the server.
