@@ -153,6 +153,7 @@ jobs:
             -L build/xmage-ffi -lxmage_ffi \
             -framework SwiftUI \
             XMage/XMageNativeSession.swift \
+            XMage/XMageAsyncRPCPolicy.swift \
             XMage/XMageSessionController.swift \
             XMage/XMageConnectionEndpointSettings.swift \
             XMage/XMageSessionClientState.swift \
@@ -169,6 +170,7 @@ jobs:
             -I rust/crates/xmage-ffi/include \
             -L build/xmage-ffi -lxmage_ffi \
             XMage/XMageNativeSession.swift \
+            XMage/XMageAsyncRPCPolicy.swift \
             XMage/XMageTableOptionSelection.swift \
             scripts/XMageLiveAcceptance.swift \
             -o build/xmage-ffi/live-acceptance
