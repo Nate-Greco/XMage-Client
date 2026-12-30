@@ -70,6 +70,62 @@ int32_t xmage_session_next_event(
     char **error_out
 );
 
+/*
+ * Typed prompt responses are queued on the serialized RPC worker. Queue calls
+ * return immediately with a call ID; poll separately while xmage_session_next_event
+ * continues dispatching callbacks. poll: 0 = pending, 1 = success, -1 = error.
+ * UUID inputs accept canonical hyphenated or 32-hex-digit forms.
+ */
+int32_t xmage_session_send_player_boolean(
+    XmageSessionHandle *handle,
+    const char *game_id,
+    const char *player_session_id,
+    uint8_t value,
+    uint64_t *call_id_out,
+    char **error_out
+);
+
+int32_t xmage_session_send_player_integer(
+    XmageSessionHandle *handle,
+    const char *game_id,
+    const char *player_session_id,
+    int32_t value,
+    uint64_t *call_id_out,
+    char **error_out
+);
+
+int32_t xmage_session_send_player_string(
+    XmageSessionHandle *handle,
+    const char *game_id,
+    const char *player_session_id,
+    const char *value,
+    uint64_t *call_id_out,
+    char **error_out
+);
+
+int32_t xmage_session_send_player_uuid(
+    XmageSessionHandle *handle,
+    const char *game_id,
+    const char *player_session_id,
+    const char *value_uuid,
+    uint64_t *call_id_out,
+    char **error_out
+);
+
+/* 0 = pending, 1 = completed successfully, -1 = failed. */
+int32_t xmage_session_poll_rpc(
+    XmageSessionHandle *handle,
+    uint64_t call_id,
+    char **error_out
+);
+
+/* Releases local pending state; the remote request may already be in flight. */
+int32_t xmage_session_cancel_rpc(
+    XmageSessionHandle *handle,
+    uint64_t call_id,
+    char **error_out
+);
+
 /* Consumes the handle and attempts orderly remote and local cleanup. */
 int32_t xmage_session_shutdown(
     XmageSessionHandle *handle,

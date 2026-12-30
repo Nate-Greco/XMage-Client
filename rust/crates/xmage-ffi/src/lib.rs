@@ -5,6 +5,7 @@
 //! thread: a CREATE_CALLBACK_SOCKET command can perform a bounded connect and
 //! Java ObjectStream handshake.
 
+use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char};
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -20,7 +21,8 @@ use xmage_client_core::{
     ClientMageVersion, DraftClientMessageView, GameClientMessageView, GameEndView,
     GameSnapshotView, MageServerConnectionConfig, MageServerRpcSession, MageUserData,
     MultiAmountMessageView, PermanentViewProjection, PlayerView, SessionRuntime,
-    SessionRuntimeConfig, SessionRuntimeError, TableClientMessageView, TypedCallbackPayload,
+    RpcCallHandle, SessionRuntimeConfig, SessionRuntimeError, TableClientMessageView,
+    TypedCallbackPayload,
     UserLoginRequest, UserRequestMessageView,
 };
 
@@ -69,6 +71,9 @@ struct SessionState {
     /// A dispatch-rejected callback is returned intact by the Rust core.
     /// Retain that one callback and retry it after the consumer drains events.
     retry_callback: Option<xmage_client_core::DecodedClientCallback>,
+    /// Queued prompt responses are completed separately from callback polling.
+    pending_rpc_calls: HashMap<u64, RpcCallHandle>,
+    next_rpc_call_id: u64,
 }
 
 /// Owned event returned by xmage_session_next_event. Release with
@@ -108,6 +113,8 @@ pub unsafe extern "C" fn xmage_session_start(
             state: Mutex::new(SessionState {
                 runtime,
                 retry_callback: None,
+                pending_rpc_calls: HashMap::new(),
+                next_rpc_call_id: 1,
             }),
         })),
         Ok(Err(error)) => {
@@ -164,6 +171,255 @@ pub unsafe extern "C" fn xmage_session_next_event(
                 error_out,
                 "Rust networking core panicked while polling the session",
             );
+            -1
+        }
+    }
+}
+
+/// Queue a Boolean prompt response. Returns 0 when queued and writes call_id_out.
+/// Poll xmage_session_poll_rpc to observe completion without blocking callbacks.
+///
+/// # Safety
+/// handle must be live and not concurrently destroyed. UUID/session string
+/// pointers must be valid NUL-terminated UTF-8 strings. call_id_out must be
+/// writable; error_out must be null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_send_player_boolean(
+    handle: *mut XmageSessionHandle,
+    game_id: *const c_char,
+    player_session_id: *const c_char,
+    value: u8,
+    call_id_out: *mut u64,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    clear_error(error_out);
+    if call_id_out.is_null() {
+        set_error(error_out, "call_id_out must not be null");
+        return -1;
+    }
+    unsafe { *call_id_out = 0 };
+    if value > 1 {
+        set_error(error_out, "Boolean prompt response must be 0 or 1");
+        return -1;
+    }
+    let result = catch_unwind(AssertUnwindSafe(|| unsafe {
+        let game_id = parse_uuid_string(&required_string(game_id, "game_id")?, "game_id")?;
+        let player_session_id = required_string(player_session_id, "player_session_id")?;
+        enqueue_prompt_rpc(handle, |runtime| {
+            runtime.send_player_boolean(game_id, player_session_id, value != 0)
+        })
+    }));
+    match result {
+        Ok(Ok(call_id)) => {
+            unsafe { *call_id_out = call_id };
+            0
+        }
+        Ok(Err(error)) => {
+            set_error(error_out, error);
+            -1
+        }
+        Err(_) => {
+            set_error(error_out, "Rust networking core panicked while queuing Boolean response");
+            -1
+        }
+    }
+}
+
+/// Queue an Integer prompt response. Poll xmage_session_poll_rpc for completion.
+///
+/// # Safety
+/// handle must be live and not concurrently destroyed. UUID/session string
+/// pointers must be valid NUL-terminated UTF-8 strings. call_id_out must be
+/// writable; error_out must be null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_send_player_integer(
+    handle: *mut XmageSessionHandle,
+    game_id: *const c_char,
+    player_session_id: *const c_char,
+    value: i32,
+    call_id_out: *mut u64,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    clear_error(error_out);
+    if call_id_out.is_null() {
+        set_error(error_out, "call_id_out must not be null");
+        return -1;
+    }
+    unsafe { *call_id_out = 0 };
+    let result = catch_unwind(AssertUnwindSafe(|| unsafe {
+        let game_id = parse_uuid_string(&required_string(game_id, "game_id")?, "game_id")?;
+        let player_session_id = required_string(player_session_id, "player_session_id")?;
+        enqueue_prompt_rpc(handle, |runtime| {
+            runtime.send_player_integer(game_id, player_session_id, value)
+        })
+    }));
+    match result {
+        Ok(Ok(call_id)) => {
+            unsafe { *call_id_out = call_id };
+            0
+        }
+        Ok(Err(error)) => {
+            set_error(error_out, error);
+            -1
+        }
+        Err(_) => {
+            set_error(error_out, "Rust networking core panicked while queuing Integer response");
+            -1
+        }
+    }
+}
+
+/// Queue a String prompt response. Poll xmage_session_poll_rpc for completion.
+///
+/// # Safety
+/// handle must be live and not concurrently destroyed. UUID/session/value string
+/// pointers must be valid NUL-terminated UTF-8 strings. call_id_out must be
+/// writable; error_out must be null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_send_player_string(
+    handle: *mut XmageSessionHandle,
+    game_id: *const c_char,
+    player_session_id: *const c_char,
+    value: *const c_char,
+    call_id_out: *mut u64,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    clear_error(error_out);
+    if call_id_out.is_null() {
+        set_error(error_out, "call_id_out must not be null");
+        return -1;
+    }
+    unsafe { *call_id_out = 0 };
+    let result = catch_unwind(AssertUnwindSafe(|| unsafe {
+        let game_id = parse_uuid_string(&required_string(game_id, "game_id")?, "game_id")?;
+        let player_session_id = required_string(player_session_id, "player_session_id")?;
+        let value = required_string(value, "value")?;
+        enqueue_prompt_rpc(handle, |runtime| {
+            runtime.send_player_string(game_id, player_session_id, value)
+        })
+    }));
+    match result {
+        Ok(Ok(call_id)) => {
+            unsafe { *call_id_out = call_id };
+            0
+        }
+        Ok(Err(error)) => {
+            set_error(error_out, error);
+            -1
+        }
+        Err(_) => {
+            set_error(error_out, "Rust networking core panicked while queuing String response");
+            -1
+        }
+    }
+}
+
+/// Queue a UUID prompt response. Poll xmage_session_poll_rpc for completion.
+///
+/// # Safety
+/// handle must be live and not concurrently destroyed. UUID/session string
+/// pointers must be valid NUL-terminated UTF-8 strings. call_id_out must be
+/// writable; error_out must be null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_send_player_uuid(
+    handle: *mut XmageSessionHandle,
+    game_id: *const c_char,
+    player_session_id: *const c_char,
+    value_uuid: *const c_char,
+    call_id_out: *mut u64,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    clear_error(error_out);
+    if call_id_out.is_null() {
+        set_error(error_out, "call_id_out must not be null");
+        return -1;
+    }
+    unsafe { *call_id_out = 0 };
+    let result = catch_unwind(AssertUnwindSafe(|| unsafe {
+        let game_id = parse_uuid_string(&required_string(game_id, "game_id")?, "game_id")?;
+        let player_session_id = required_string(player_session_id, "player_session_id")?;
+        let value_uuid = parse_uuid_string(&required_string(value_uuid, "value_uuid")?, "value_uuid")?;
+        enqueue_prompt_rpc(handle, |runtime| {
+            runtime.send_player_uuid(game_id, player_session_id, value_uuid)
+        })
+    }));
+    match result {
+        Ok(Ok(call_id)) => {
+            unsafe { *call_id_out = call_id };
+            0
+        }
+        Ok(Err(error)) => {
+            set_error(error_out, error);
+            -1
+        }
+        Err(_) => {
+            set_error(error_out, "Rust networking core panicked while queuing UUID response");
+            -1
+        }
+    }
+}
+
+/// Poll a queued RPC. Returns 0 while pending, 1 on success, or -1 on failure.
+///
+/// # Safety
+/// handle must be live and not concurrently destroyed. error_out must be null
+/// or point to writable char-pointer storage.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_poll_rpc(
+    handle: *mut XmageSessionHandle,
+    call_id: u64,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    clear_error(error_out);
+    let result = catch_unwind(AssertUnwindSafe(|| unsafe { poll_prompt_rpc(handle, call_id) }));
+    match result {
+        Ok(Ok(None)) => 0,
+        Ok(Ok(Some(()))) => 1,
+        Ok(Err(error)) => {
+            set_error(error_out, error);
+            -1
+        }
+        Err(_) => {
+            set_error(error_out, "Rust networking core panicked while polling RPC response");
+            -1
+        }
+    }
+}
+
+/// Remove a queued RPC result after caller cancellation. This does not replay
+/// or cancel bytes already sent to XMage; it only releases local pending state.
+///
+/// # Safety
+/// handle must be live and not concurrently destroyed. error_out must be null
+/// or point to writable char-pointer storage.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_cancel_rpc(
+    handle: *mut XmageSessionHandle,
+    call_id: u64,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    clear_error(error_out);
+    if handle.is_null() {
+        set_error(error_out, "session handle must not be null");
+        return -1;
+    }
+    let result = catch_unwind(AssertUnwindSafe(|| unsafe {
+        let handle = &*handle;
+        let mut state = handle.state.lock().map_err(|_| "session handle is poisoned")?;
+        if state.pending_rpc_calls.remove(&call_id).is_some() {
+            Ok(())
+        } else {
+            Err(format!("unknown or already completed RPC call {call_id}"))
+        }
+    }));
+    match result {
+        Ok(Ok(())) => 0,
+        Ok(Err(error)) => {
+            set_error(error_out, error);
+            -1
+        }
+        Err(_) => {
+            set_error(error_out, "Rust networking core panicked while cancelling RPC response");
             -1
         }
     }
@@ -385,6 +641,91 @@ unsafe fn start_session(options: *const XmageSessionOptions) -> Result<SessionRu
         lease_established_at,
     )
     .map_err(|error| format!("session runtime start failed: {error}"))
+}
+
+unsafe fn enqueue_prompt_rpc(
+    handle: *mut XmageSessionHandle,
+    enqueue: impl FnOnce(&SessionRuntime) -> Result<RpcCallHandle, SessionRuntimeError>,
+) -> Result<u64, String> {
+    if handle.is_null() {
+        return Err("session handle must not be null".to_owned());
+    }
+    let handle = unsafe { &*handle };
+    let mut state = handle
+        .state
+        .lock()
+        .map_err(|_| "session handle is poisoned".to_owned())?;
+    let call = enqueue(&state.runtime).map_err(|error| error.to_string())?;
+
+    let mut call_id = state.next_rpc_call_id.max(1);
+    while state.pending_rpc_calls.contains_key(&call_id) {
+        call_id = call_id.wrapping_add(1).max(1);
+    }
+    state.next_rpc_call_id = call_id.wrapping_add(1).max(1);
+    state.pending_rpc_calls.insert(call_id, call);
+    Ok(call_id)
+}
+
+unsafe fn poll_prompt_rpc(
+    handle: *mut XmageSessionHandle,
+    call_id: u64,
+) -> Result<Option<()>, String> {
+    if handle.is_null() {
+        return Err("session handle must not be null".to_owned());
+    }
+    let handle = unsafe { &*handle };
+    let mut state = handle
+        .state
+        .lock()
+        .map_err(|_| "session handle is poisoned".to_owned())?;
+
+    let completion = {
+        let call = state
+            .pending_rpc_calls
+            .get_mut(&call_id)
+            .ok_or_else(|| format!("unknown or already completed RPC call {call_id}"))?;
+        call.try_complete()
+    };
+
+    match completion {
+        Ok(None) => Ok(None),
+        Ok(Some(Ok(response))) => {
+            state.pending_rpc_calls.remove(&call_id);
+            if response.is_exception() {
+                Err("XMage rejected the prompt response with a server exception".to_owned())
+            } else {
+                Ok(Some(()))
+            }
+        }
+        Ok(Some(Err(error))) => {
+            state.pending_rpc_calls.remove(&call_id);
+            state.runtime.report_rpc_failure(&error);
+            Err(error.to_string())
+        }
+        Err(error) => {
+            state.pending_rpc_calls.remove(&call_id);
+            Err(error.to_string())
+        }
+    }
+}
+
+fn parse_uuid_string(value: &str, name: &str) -> Result<u128, String> {
+    let compact = match value.len() {
+        32 => value.to_owned(),
+        36 => {
+            let bytes = value.as_bytes();
+            if [8, 13, 18, 23].iter().any(|index| bytes[*index] != b'-') {
+                return Err(format!("{name} must be a 32-digit or hyphenated UUID"));
+            }
+            value.chars().filter(|character| *character != '-').collect()
+        }
+        _ => return Err(format!("{name} must be a 32-digit or hyphenated UUID")),
+    };
+    if !compact.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(format!("{name} contains non-hexadecimal UUID characters"));
+    }
+    u128::from_str_radix(&compact, 16)
+        .map_err(|_| format!("{name} is not a valid UUID"))
 }
 
 unsafe fn next_event(handle: *mut XmageSessionHandle) -> Result<Option<XmageOwnedEvent>, String> {
@@ -963,6 +1304,22 @@ mod tests {
     #[test]
     fn c_abi_version_is_explicit() {
         assert_eq!(xmage_ffi_api_version(), 1);
+    }
+
+    #[test]
+    fn parses_standard_and_compact_uuids_for_c_abi_requests() {
+        let expected = 0x1234_5678_9abc_def0_0fed_cba9_8765_4321_u128;
+        assert_eq!(
+            parse_uuid_string("12345678-9abc-def0-0fed-cba987654321", "uuid").unwrap(),
+            expected
+        );
+        assert_eq!(
+            parse_uuid_string("123456789abcdef00fedcba987654321", "uuid").unwrap(),
+            expected
+        );
+        assert!(parse_uuid_string("12345678-9abc-def0-0fed-cba98765432z", "uuid").is_err());
+        assert!(parse_uuid_string("1234", "uuid").is_err());
+        assert!(parse_uuid_string("12345678_9abc_def0_0fed_cba987654321", "uuid").is_err());
     }
 
     #[test]
