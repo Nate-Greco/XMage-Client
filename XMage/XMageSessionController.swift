@@ -17,6 +17,7 @@ public final class XMageSessionController: ObservableObject {
     @Published public private(set) var isConnecting = false
     @Published public private(set) var isConnected = false
     @Published public private(set) var latestEvent: XMageNativeEvent?
+    @Published public private(set) var events: [XMageNativeEvent] = []
     @Published public private(set) var lastError: String?
 
     private var nativeSession: XMageNativeSession?
@@ -34,6 +35,7 @@ public final class XMageSessionController: ObservableObject {
         isConnecting = true
         lastError = nil
         latestEvent = nil
+        events = []
 
         do {
             let session = try await Task.detached(priority: .userInitiated) {
@@ -54,6 +56,10 @@ public final class XMageSessionController: ObservableObject {
                     switch event {
                     case .callback(let callback):
                         self.latestEvent = callback
+                        self.events.append(callback)
+                        if self.events.count > 250 {
+                            self.events.removeFirst(self.events.count - 250)
+                        }
                     case .failure(let message):
                         self.lastError = message
                         self.isConnected = false
