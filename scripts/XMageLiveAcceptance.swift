@@ -128,11 +128,11 @@ struct XMageLiveAcceptance {
             eventPump.cancel()
             let pumpResult = await eventPump.value
             if let failure = pumpResult.failure {
-                throw AcceptanceFailure(message: "Callback polling failed during live table acceptance: \\(failure)")
+                throw AcceptanceFailure(message: "Callback polling failed during live table acceptance: \(failure)")
             }
             callbacks += pumpResult.count
             previousMessageID = pumpResult.lastMessageID
-            print("XMAGE_LIVE_TABLE_POLL_CALLBACKS=\\(pumpResult.count)")
+            print("XMAGE_LIVE_TABLE_POLL_CALLBACKS=\(pumpResult.count)")
         }
         let pollSeconds = requireCallback ? max(idleSeconds, callbackTimeout) : idleSeconds
         let deadline = ProcessInfo.processInfo.systemUptime + Double(pollSeconds)
