@@ -16,8 +16,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 use xmage_client_core::jboss_remoting::{
-    ConnectionError, DeckCardEntry, InvocationBuilder, MatchOptionsConfig, RemotingConnection,
-    RpcArgument,
+    ConnectionError, InvocationBuilder, MatchOptionsConfig, RemotingConnection, RpcArgument,
 };
 use xmage_client_core::{
     AbilityPickerView, CallbackLease, CallbackPollError, CallbackTransportConfig,
