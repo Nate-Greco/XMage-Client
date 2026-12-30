@@ -40,6 +40,9 @@ swiftc \
   -I rust/crates/xmage-ffi/include \
   -L rust/target/release -lxmage_ffi \
   XMage/XMageNativeSession.swift \
+  XMage/XMageNativeSessionModels.swift \
+  XMage/XMageAsyncRPCPolicy.swift \
+  XMage/XMageTableOptionSelection.swift \
   scripts/XMageLiveAcceptance.swift \
   -o rust/target/release/xmage-live-acceptance
 XMAGE_PRIMARY_HOST=... XMAGE_USERNAME=... XMAGE_PASSWORD=... \
