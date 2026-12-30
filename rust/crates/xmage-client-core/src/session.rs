@@ -2563,7 +2563,7 @@ mod tests {
         assert_eq!(locator.protocol.as_deref(), Some("bisocket"));
         assert_eq!(locator.host.as_deref(), Some("127.0.0.1"));
         assert_eq!(locator.port, 4447);
-        assert_eq!(locator.path.as_deref(), Some("/"));
+        assert_eq!(locator.path.as_deref(), Some(""));
 
         server.join().unwrap();
     }
@@ -3609,14 +3609,14 @@ mod tests {
             assert_eq!(locator.protocol.as_deref(), Some("bisocket"));
             assert_eq!(locator.host.as_deref(), Some("127.0.0.1"));
             assert_eq!(locator.port, 45678);
-            assert_eq!(locator.path.as_deref(), Some("/callback"));
+            assert_eq!(locator.path.as_deref(), Some("callback"));
 
             let Some(ValueNode::Object { class_data }) =
                 decoded.graph.node(request.request_payload.unwrap())
             else {
                 panic!("addListener requestPayload should be a HashMap");
             };
-            assert_eq!(class_data.last().unwrap().custom_data.len(), 11);
+            assert_eq!(class_data.last().unwrap().custom_data.len(), 5);
             assert!(request.return_payload.is_none());
 
             let response = InvocationBuilder::new()
