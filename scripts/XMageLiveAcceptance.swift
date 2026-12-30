@@ -105,7 +105,7 @@ struct XMageLiveAcceptance {
                             previous = event.messageID
                             count += 1
                         } else {
-                            Thread.sleep(forTimeInterval: 0.01)
+                            try? await Task.sleep(nanoseconds: 10_000_000)
                         }
                     } catch {
                         if Task.isCancelled { break }
@@ -192,43 +192,19 @@ struct XMageLiveAcceptance {
             throw AcceptanceFailure(message: "The live server did not advertise the HUMAN player type.")
         }
 
-        let compatibleGames = lobby.gameTypes.filter {
-            $0.minPlayers <= 2 && $0.maxPlayers >= 2
+        let gameOptions = lobby.gameTypes.map {
+            XMageTableGameType(name: $0.name, minPlayers: $0.minPlayers, maxPlayers: $0.maxPlayers)
         }
-        let nonLimitedDeckTypes = lobby.deckTypes.filter {
-            !$0.hasPrefix("Limited")
-                && !$0.hasPrefix("Variant Magic - Freeform Unlimited Commander")
+        guard let selection = XMageTableOptionSelection.selectBasicLandTestPair(
+            gameTypes: gameOptions,
+            deckTypes: lobby.deckTypes
+        ) else {
+            throw AcceptanceFailure(
+                message: "The live server does not advertise a non-variant two-player game compatible with Constructed - Freeform; refusing to send an invalid table request."
+            )
         }
-        let standardDeckType = nonLimitedDeckTypes.first(where: {
-            $0.localizedCaseInsensitiveCompare("standard") == .orderedSame
-        })
-        let freeformDeckType = nonLimitedDeckTypes.first(where: {
-            $0.localizedCaseInsensitiveContains("freeform")
-        })
-
-        // Prefer a coherent Constructed/Standard or Freeform/Freeform pair.
-        let standardGameType = compatibleGames.first(where: {
-            let name = $0.name.lowercased()
-            return name.contains("standard") || name.contains("constructed")
-        })
-        let freeformGameType = compatibleGames.first(where: {
-            $0.name.localizedCaseInsensitiveContains("freeform")
-        })
-        let selection: (XMageServerGameType, String)?
-        if let freeformGameType, let freeformDeckType {
-            selection = (freeformGameType, freeformDeckType)
-        } else if let standardGameType, let standardDeckType {
-            selection = (standardGameType, standardDeckType)
-        } else if let fallbackGame = compatibleGames.first(where: { $0.maxPlayers == 2 })
-                    ?? compatibleGames.first,
-                  let fallbackDeck = standardDeckType ?? freeformDeckType ?? nonLimitedDeckTypes.first {
-            selection = (fallbackGame, fallbackDeck)
-        } else {
-            selection = nil
-        }
-        guard let (gameType, deckType) = selection else {
-            throw AcceptanceFailure(message: "The live server did not advertise a compatible two-player game/deck-type pair.")
-        }
+        let gameType = lobby.gameTypes.first { $0.name == selection.gameType.name }!
+        let deckType = selection.deckType
 
         // Resolve and cache the real main-room UUID before issuing create/join RPCs.
         _ = try await session.listTables()
