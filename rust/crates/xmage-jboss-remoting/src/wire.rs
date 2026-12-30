@@ -2336,14 +2336,15 @@ mod tests {
                     RpcArgument::String("player-session".into()),
                     RpcArgument::Uuid(0x1234),
                     RpcArgument::Uuid(0x5678),
-                    RpcArgument::String(String::new()),
+                    RpcArgument::String("XMage Client".into()),
                     RpcArgument::Enum {
                         class_name: "mage.players.PlayerType".into(),
                         constant: "HUMAN".into(),
                     },
-                    RpcArgument::Integer(0),
+                    // Stock XMage's NewTableDialog joins the creator as skill 1.
+                    RpcArgument::Integer(1),
                     RpcArgument::Existing(deck),
-                    RpcArgument::String("Commander Test".into()),
+                    RpcArgument::String(String::new()),
                 ],
                 "transport-session",
                 &[],
