@@ -27,6 +27,9 @@ struct XMageLiveAcceptance {
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let primaryPort = try port("XMAGE_PRIMARY_PORT", defaultValue: 17_171, in: environment)
         let callbackPort = try port("XMAGE_CALLBACK_PORT", defaultValue: 0, in: environment)
+        guard primaryPort > 0 else {
+            throw AcceptanceFailure(message: "XMAGE_PRIMARY_PORT must be a non-zero TCP port.")
+        }
         let idleSeconds = try seconds("XMAGE_LIVE_IDLE_SECONDS", defaultValue: 12, in: environment)
         let callbackTimeout = try seconds(
             "XMAGE_LIVE_CALLBACK_TIMEOUT_SECONDS",
@@ -191,7 +194,7 @@ struct XMageLiveAcceptance {
         in environment: [String: String]
     ) throws -> UInt16 {
         guard let raw = environment[key], !raw.isEmpty else { return defaultValue }
-        guard let value = UInt16(raw), value > 0 else {
+        guard let value = UInt16(raw) else {
             throw AcceptanceFailure(message: "\(key) must be a valid TCP port.")
         }
         return value
