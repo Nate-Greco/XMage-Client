@@ -553,4 +553,155 @@ public final class XMageSessionController: ObservableObject {
         streamContinuation?.finish()
     }
 }
+#endif    /// Submit the integer value for a schema-validated GAME_GET_AMOUNT prompt.
+    public func submitAmountPrompt(
+        _ prompt: XMageGamePromptSnapshot,
+        value: Int
+    ) async throws {
+        guard clientState.latestPrompt?.messageID == prompt.messageID,
+              prompt.supportsAmountResponse,
+              let gameID = prompt.gameID,
+              let minimum = prompt.minimum,
+              let maximum = prompt.maximum,
+              value >= minimum,
+              value <= maximum,
+              let response = Int32(exactly: value),
+              let playerSessionID else {
+            throw XMageNativeSessionError.rpc("amount response is invalid or the prompt is no longer active")
+        }
+        try await sendPlayerInteger(
+            gameID: gameID,
+            playerSessionID: playerSessionID,
+            value: response
+        )
+        clientState.dismissPrompt(messageID: prompt.messageID)
+    }
+
+    /// Answer the stock Yes/No GAME_ASK prompt with the corresponding Boolean.
+    public func answerBooleanPrompt(
+        _ prompt: XMageGamePromptSnapshot,
+        value: Bool
+    ) async throws {
+        guard clientState.latestPrompt?.messageID == prompt.messageID,
+              prompt.supportsBooleanResponse,
+              let gameID = prompt.gameID,
+              let playerSessionID else {
+            throw XMageNativeSessionError.rpc("yes/no prompt is no longer active")
+        }
+        try await sendPlayerBoolean(
+            gameID: gameID,
+            playerSessionID: playerSessionID,
+            value: value
+        )
+        clientState.dismissPrompt(messageID: prompt.messageID)
+    }
+
+    /// Cancel a numeric prompt using XMage's stock Boolean-false response.
+    public func cancelAmountPrompt(_ prompt: XMageGamePromptSnapshot) async throws {
+        guard clientState.latestPrompt?.messageID == prompt.messageID,
+              prompt.supportsAmountResponse,
+              let gameID = prompt.gameID,
+              let playerSessionID else {
+            throw XMageNativeSessionError.rpc("amount prompt is no longer active")
+        }
+        try await sendPlayerBoolean(
+            gameID: gameID,
+            playerSessionID: playerSessionID,
+            value: false
+        )
+        clientState.dismissPrompt(messageID: prompt.messageID)
+    }
+
+    public func sendPlayerBoolean(
+        gameID: String,
+        playerSessionID: String,
+        value: Bool
+    ) async throws {
+        try await sendPrompt {
+            try await $0.sendPlayerBoolean(
+                gameID: gameID,
+                playerSessionID: playerSessionID,
+                value: value
+            )
+        }
+    }
+
+    public func sendPlayerInteger(
+        gameID: String,
+        playerSessionID: String,
+        value: Int32
+    ) async throws {
+        try await sendPrompt {
+            try await $0.sendPlayerInteger(
+                gameID: gameID,
+                playerSessionID: playerSessionID,
+                value: value
+            )
+        }
+    }
+
+    public func sendPlayerString(
+        gameID: String,
+        playerSessionID: String,
+        value: String
+    ) async throws {
+        try await sendPrompt {
+            try await $0.sendPlayerString(
+                gameID: gameID,
+                playerSessionID: playerSessionID,
+                value: value
+            )
+        }
+    }
+
+    public func sendPlayerManaType(
+        firstUUID: String,
+        secondUUID: String,
+        playerSessionID: String,
+        manaType: XMageManaType
+    ) async throws {
+        try await sendPrompt {
+            try await $0.sendPlayerManaType(
+                firstUUID: firstUUID,
+                secondUUID: secondUUID,
+                playerSessionID: playerSessionID,
+                manaType: manaType
+            )
+        }
+    }
+
+    public func sendPlayerUUID(
+        gameID: String,
+        playerSessionID: String,
+        valueUUID: String
+    ) async throws {
+        try await sendPrompt {
+            try await $0.sendPlayerUUID(
+                gameID: gameID,
+                playerSessionID: playerSessionID,
+                valueUUID: valueUUID
+            )
+        }
+    }
+
+    private func sendPrompt(
+        _ operation: (XMageNativeSession) async throws -> Void
+    ) async throws {
+        guard isConnected, let nativeSession else {
+            throw XMageNativeSessionError.rpc("not connected")
+        }
+        do {
+            try await operation(nativeSession)
+        } catch {
+            status.lastError = error.localizedDescription
+            throw error
+        }
+    }
+
+    deinit {
+        pollTask?.cancel()
+        eventTask?.cancel()
+        streamContinuation?.finish()
+    }
+}
 #endif

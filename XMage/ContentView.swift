@@ -2240,7 +2240,7 @@ struct DeckBuilderWindowHost: View {
             NavigationStack {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
-                        XMageAmountPromptResponseView(controller: sessionController)
+                        XMageGamePromptResponseView(controller: sessionController)
                         XMageLobbyTablesView(
                             controller: sessionController,
                             status: sessionController.status,
