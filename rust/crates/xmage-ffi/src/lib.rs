@@ -151,7 +151,7 @@ unsafe fn start_session_handle(
                     next_rpc_call_id: 1,
                 }),
             }))
-        },
+        }
         Ok(Err(error)) => {
             set_error(error_out, error);
             ptr::null_mut()
