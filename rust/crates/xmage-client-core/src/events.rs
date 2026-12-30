@@ -876,10 +876,7 @@ fn project_enum_list(graph: &ObjectGraph, node: NodeId) -> Option<Vec<Option<Str
         .collect()
 }
 
-fn project_uuid_collection(
-    graph: &ObjectGraph,
-    node: NodeId,
-) -> Option<Vec<Option<String>>> {
+fn project_uuid_collection(graph: &ObjectGraph, node: NodeId) -> Option<Vec<Option<String>>> {
     collection_nodes(graph, node)?
         .into_iter()
         .map(|item| match item {
