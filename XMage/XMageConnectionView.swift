@@ -358,7 +358,7 @@ private struct XMageSessionOverviewView: View {
     }
 }
 
-private struct XMageLobbyTablesView: View {
+struct XMageLobbyTablesView: View {
     let controller: XMageSessionController
     @ObservedObject var status: XMageSessionStatus
     @ObservedObject var deckSubmission: XMageDeckSubmissionModel
