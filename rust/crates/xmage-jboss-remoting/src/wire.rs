@@ -719,11 +719,7 @@ impl InvocationBuilder {
 
     /// Add a Java enum constant after validating both the enum class and
     /// constant against the pinned XMage schema.
-    pub fn add_enum(
-        &mut self,
-        class_name: &str,
-        constant: &str,
-    ) -> Result<NodeId, WireError> {
+    pub fn add_enum(&mut self, class_name: &str, constant: &str) -> Result<NodeId, WireError> {
         let schema = xmage_protocol::generated::JAVA_CLASSES
             .iter()
             .find(|class| class.name == class_name)
@@ -804,9 +800,10 @@ impl InvocationBuilder {
             RpcArgument::Integer(value) => self.add_integer(*value).map(Some),
             RpcArgument::Long(value) => self.add_long(*value).map(Some),
             RpcArgument::Uuid(value) => self.add_uuid(*value).map(Some),
-            RpcArgument::Enum { class_name, constant } => {
-                self.add_enum(class_name, constant).map(Some)
-            }
+            RpcArgument::Enum {
+                class_name,
+                constant,
+            } => self.add_enum(class_name, constant).map(Some),
             RpcArgument::Existing(value) => Ok(Some(*value)),
         }
     }
@@ -2597,8 +2594,7 @@ mod tests {
             DecodeLimits::default(),
         )
         .unwrap();
-        let request =
-            decode_invocation_request(&decoded.graph, decoded.graph.roots()[0]).unwrap();
+        let request = decode_invocation_request(&decoded.graph, decoded.graph.roots()[0]).unwrap();
         let invocation = decode_name_based_invocation(
             &decoded.graph,
             request.argument.expect("sendPlayerManaType argument"),
@@ -2627,10 +2623,7 @@ mod tests {
 
     #[test]
     fn rejects_unknown_java_enum_constants_before_serialization() {
-        let result = InvocationBuilder::new().add_enum(
-            "mage.constants.ManaType",
-            "ULTRAVIOLET",
-        );
+        let result = InvocationBuilder::new().add_enum("mage.constants.ManaType", "ULTRAVIOLET");
         assert!(matches!(result, Err(WireError::InvalidEnumConstant { .. })));
     }
 
