@@ -327,7 +327,23 @@ impl CallbackDispatcher {
     /// Advance over a timed-out gap explicitly. The skipped ID range is
     /// returned for diagnostics; no missing message is silently fabricated.
     pub fn skip_expired_gap(&mut self) -> Result<CallbackGapResult, ReorderError> {
-        let gap = self.reorder.skip_expired_gap()?;
+        self.apply_gap_result(self.reorder.skip_expired_gap()?)
+    }
+
+    /// Skip a timeout gap only up to a callback currently held by the caller.
+    pub fn skip_expired_gap_before(
+        &mut self,
+        protected_message_id: i32,
+    ) -> Result<CallbackGapResult, ReorderError> {
+        self.apply_gap_result(
+            self.reorder.skip_expired_gap_before(protected_message_id)?,
+        )
+    }
+
+    fn apply_gap_result(
+        &mut self,
+        gap: crate::callback_order::GapResult<DecodedClientCallback>,
+    ) -> Result<CallbackGapResult, ReorderError> {
         let released = gap.delivered.len();
         self.ready.extend(gap.delivered);
         Ok(CallbackGapResult {
@@ -507,6 +523,38 @@ mod tests {
         assert_eq!(dispatcher.pop_ready().unwrap().envelope.message_id(), 1);
         dispatcher.offer(*error.callback).unwrap();
         assert_eq!(dispatcher.pop_ready().unwrap().envelope.message_id(), 2);
+    }
+
+    #[test]
+    fn held_missing_callback_can_be_retried_after_a_protected_gap_skip() {
+        let mut dispatcher = CallbackDispatcher::new(1, limits(1, 1024));
+        dispatcher.offer(callback(3, b"third")).unwrap();
+
+        let rejected = dispatcher.offer(callback(2, b"second")).unwrap_err();
+        assert_eq!(rejected.callback.envelope.message_id(), 2);
+        assert_eq!(
+            rejected.kind,
+            CallbackDispatchErrorKind::QueueFull { limit: 1 }
+        );
+
+        let gap = dispatcher.skip_expired_gap_before(2).unwrap();
+        assert_eq!(
+            gap.disposition,
+            GapDisposition::Skipped {
+                first_missing: 1,
+                last_missing: 1,
+            }
+        );
+        assert_eq!(dispatcher.expected_message_id(), 2);
+        assert_eq!(dispatcher.pending_len(), 1);
+        assert_eq!(dispatcher.ready_len(), 0);
+
+        let retry = dispatcher.offer(*rejected.callback).unwrap();
+        assert_eq!(retry.disposition, CallbackDispatchDisposition::Ready { released: 2 });
+        assert_eq!(dispatcher.pop_ready().unwrap().envelope.message_id(), 2);
+        assert_eq!(dispatcher.pop_ready().unwrap().envelope.message_id(), 3);
+        assert_eq!(dispatcher.expected_message_id(), 4);
+        assert!(dispatcher.is_empty());
     }
 
     #[test]

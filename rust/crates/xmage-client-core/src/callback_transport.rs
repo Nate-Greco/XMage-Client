@@ -387,6 +387,14 @@ impl CallbackTransport {
         self.dispatcher.skip_expired_gap()
     }
 
+    pub fn skip_expired_gap_before(
+        &mut self,
+        protected_message_id: i32,
+    ) -> Result<CallbackGapResult, ReorderError> {
+        self.dispatcher
+            .skip_expired_gap_before(protected_message_id)
+    }
+
     pub fn ready_len(&self) -> usize {
         self.dispatcher.ready_len()
     }
