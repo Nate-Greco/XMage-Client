@@ -28,10 +28,11 @@ pub use callback_transport::{
     CallbackTransportPoll,
 };
 pub use events::{
-    AbilityPickerView, CardViewProjection, ChatMessageView, ClientEvent, ClientEventKind,
-    ClientLocalEventKind, DraftClientMessageView, DraftPickView, DraftView, GameClientMessageView,
-    GameEndView, GameSnapshotView, MessageEventKind, MultiAmountMessageView,
-    PermanentViewProjection, PlayerView, PromptEventKind, TableChangeEventKind,
+    AbilityPickerView, CardMapEntryView, CardViewProjection, CardsViewProjection,
+    ChatMessageView, ClientEvent, ClientEventKind, ClientLocalEventKind, CombatGroupView,
+    DraftClientMessageView, DraftPickView, DraftView, ExileView, GameClientMessageView,
+    GameEndView, GameSnapshotView, LookedAtView, MessageEventKind, MultiAmountMessageView,
+    PermanentViewProjection, PlayerView, PromptEventKind, RevealedView, TableChangeEventKind,
     TableClientMessageView, TypedCallbackPayload, UpdateEventKind, UserRequestMessageView,
     classify_callback,
 };
