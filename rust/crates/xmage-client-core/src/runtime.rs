@@ -984,7 +984,17 @@ impl SessionRuntime {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis();
-        self.poll_maintenance_at_with_gap_policy(now, unix_ms, false)
+        self.poll_maintenance_preserving_callback_gap_at(now, unix_ms)
+    }
+
+    /// Deterministic-clock variant used while the FFI owns a callback that has
+    /// not yet been accepted by the dispatcher.
+    pub fn poll_maintenance_preserving_callback_gap_at(
+        &mut self,
+        now: Instant,
+        unix_timestamp_ms: u128,
+    ) -> Result<SessionRuntimePoll, SessionRuntimeError> {
+        self.poll_maintenance_at_with_gap_policy(now, unix_timestamp_ms, false)
     }
 
     /// Deterministic-clock variant of poll_maintenance.
@@ -1765,6 +1775,7 @@ mod tests {
 
     use crate::callback::CallbackEnvelope;
     use crate::callback_dispatch::CallbackDispatchErrorKind;
+    use crate::session::{ClientMageVersion, ServerStateView, UserLoginResult};
 
     fn test_callback(message_id: i32) -> DecodedClientCallback {
         DecodedClientCallback {
@@ -1780,6 +1791,138 @@ mod tests {
             payload_was_compressed: false,
             decompressed_payload_bytes: 0,
         }
+    }
+
+    fn empty_rpc_response(session_id: &str) -> RpcResponse {
+        RpcResponse {
+            graph: ObjectGraph::default(),
+            envelope: xmage_jboss_remoting::InvocationResponseView {
+                session_id: Some(session_id.to_owned()),
+                is_exception: false,
+                result: None,
+                payload: None,
+            },
+        }
+    }
+
+    fn runtime_with_idle_callback_channels() -> (
+        SessionRuntime,
+        thread::JoinHandle<()>,
+        thread::JoinHandle<()>,
+    ) {
+        use std::io::{Read, Write};
+
+        let primary_listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let primary_address = primary_listener.local_addr().unwrap();
+        let primary_server = thread::spawn(move || {
+            let (mut stream, _) = primary_listener.accept().unwrap();
+            let mut header = [0u8; 4];
+            stream.read_exact(&mut header).unwrap();
+            assert_eq!(header, [0xac, 0xed, 0x00, 0x05]);
+            stream.write_all(&header).unwrap();
+            stream.flush().unwrap();
+
+            let mut buffer = [0u8; 32];
+            loop {
+                match stream.read(&mut buffer) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {}
+                }
+            }
+        });
+
+        let secondary_listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let secondary_address = secondary_listener.local_addr().unwrap();
+        let secondary_server = thread::spawn(move || {
+            let (mut stream, _) = secondary_listener.accept().unwrap();
+            let mut header = [0u8; 3];
+            stream.read_exact(&mut header).unwrap();
+            assert_eq!(header[0], 2);
+            let length = u16::from_be_bytes([header[1], header[2]]) as usize;
+            let mut listener_id = vec![0u8; length];
+            stream.read_exact(&mut listener_id).unwrap();
+            assert_eq!(listener_id, b"listener-gap-policy");
+
+            let mut buffer = [0u8; 32];
+            loop {
+                match stream.read(&mut buffer) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {}
+                }
+            }
+        });
+
+        let primary = RemotingConnection::connect(
+            primary_address,
+            Duration::from_secs(2),
+            Duration::from_secs(2),
+            xmage_java_ser::DecodeLimits::default(),
+        )
+        .unwrap();
+        let rpc_session = MageServerRpcSession::new(primary, "runtime-session");
+        let mut callback_transport = crate::callback_transport::CallbackTransport::connect(
+            crate::callback_transport::CallbackTransportConfig::new(
+                secondary_address,
+                "listener-gap-policy",
+                "127.0.0.1",
+                45678,
+                "runtime-session",
+            )
+            .with_timeouts(Duration::from_secs(2), Duration::from_secs(2)),
+        )
+        .unwrap();
+        callback_transport.set_listener_registered(true);
+
+        let response = empty_rpc_response("runtime-session");
+        let connected = ConnectedUserSession {
+            callback_transport,
+            callback_registration: CallbackTransportRegistration {
+                add_listener_response: response.clone(),
+                stream_open_response: response.clone(),
+            },
+            login: UserLoginResult {
+                connect_user_response: response.clone(),
+                server_state_response: response.clone(),
+                server_state: ServerStateView {
+                    cards_content_version: 0,
+                    expansions_content_version: 0,
+                    test_mode: false,
+                    deck_types: Vec::new(),
+                    draft_cubes: Vec::new(),
+                    game_types: None,
+                    game_type_options: None,
+                    player_types: None,
+                    player_type_names: None,
+                    tournament_types: None,
+                    tournament_type_options: None,
+                    version: ClientMageVersion {
+                        major: 1,
+                        minor: 4,
+                        release: 64,
+                        build_time: "test".to_owned(),
+                        release_info: "test".to_owned(),
+                    },
+                },
+                user_data_response: response,
+                user_data_accepted: Some(true),
+            },
+        };
+        let lease = CallbackLease::new(
+            "lease-session",
+            "lease-pinger",
+            "runtime-session",
+            5_000,
+        );
+        let runtime = SessionRuntime::start(
+            rpc_session,
+            connected,
+            lease,
+            SessionRuntimeConfig::default(),
+            Instant::now(),
+        )
+        .unwrap();
+
+        (runtime, primary_server, secondary_server)
     }
 
     fn read_rpc_method_and_first_string(
@@ -2190,6 +2333,37 @@ mod tests {
             );
         }
         assert_eq!(ManaType::from_java_constant("SNOW"), None);
+    }
+
+    #[test]
+    fn maintenance_preserves_gap_deadline_while_callback_is_held_for_retry() {
+        let (mut runtime, primary_server, secondary_server) =
+            runtime_with_idle_callback_channels();
+        let now = Instant::now();
+        let deadline = now + Duration::from_secs(1);
+        runtime.gap_deadline_expected = Some(1);
+        runtime.gap_deadline = Some(deadline);
+
+        let held = runtime
+            .poll_maintenance_preserving_callback_gap_at(
+                now + Duration::from_secs(2),
+                1_735_000_000_000,
+            )
+            .unwrap();
+        assert_eq!(held.skipped_gap, None);
+        assert_eq!(runtime.gap_deadline_expected, Some(1));
+        assert_eq!(runtime.gap_deadline, Some(deadline));
+
+        let normal = runtime
+            .poll_maintenance_at(now + Duration::from_secs(2), 1_735_000_000_000)
+            .unwrap();
+        assert_eq!(normal.skipped_gap, None);
+        assert_eq!(runtime.gap_deadline_expected, None);
+        assert_eq!(runtime.gap_deadline, None);
+
+        drop(runtime);
+        primary_server.join().unwrap();
+        secondary_server.join().unwrap();
     }
 
     #[test]
