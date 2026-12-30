@@ -16,7 +16,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 use xmage_client_core::jboss_remoting::{
-    ConnectionError, InvocationBuilder, MatchOptionsConfig, RemotingConnection, RpcArgument,
+    ConnectionError, DeckCardEntry, InvocationBuilder, MatchOptionsConfig, RemotingConnection, RpcArgument,
 };
 use xmage_client_core::{
     AbilityPickerView, CallbackLease, CallbackPollError, CallbackTransportConfig,
@@ -35,6 +35,9 @@ const START_ERROR_NONE: i32 = 0;
 const START_ERROR_RETRYABLE_TRANSPORT: i32 = 1;
 const START_ERROR_NON_RETRYABLE: i32 = 2;
 const MAX_PENDING_RPC_CALLS: usize = 64;
+const MAX_DECK_JSON_BYTES: usize = 1_048_576;
+const MAX_DECK_ENTRIES: usize = 1_000;
+const MAX_CARD_QUANTITY: i64 = 10_000;
 
 /// C ABI input structure for one session. Required string pointers must refer
 /// to NUL-terminated UTF-8 strings and remain valid for xmage_session_start.
@@ -548,6 +551,42 @@ pub unsafe extern "C" fn xmage_session_create_table(
                 table_name,
                 game_type,
                 deck_type,
+                password,
+            )
+        },
+    )
+}
+
+/// Queue MageServer.roomJoinTable using the cached main-room UUID and a
+/// validated, schema-backed DeckCardLists object. Poll with xmage_session_poll_rpc.
+///
+/// # Safety
+/// handle must be live and not concurrently destroyed. All non-null strings must
+/// be valid NUL-terminated UTF-8 strings; call_id_out must be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_join_table(
+    handle: *mut XmageSessionHandle,
+    player_session_id: *const c_char,
+    table_id: *const c_char,
+    player_name: *const c_char,
+    deck_name: *const c_char,
+    deck_json: *const c_char,
+    password: *const c_char,
+    call_id_out: *mut u64,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    queue_prompt_rpc_ffi(
+        call_id_out,
+        error_out,
+        "Rust networking core panicked while queuing roomJoinTable",
+        || unsafe {
+            enqueue_join_table_rpc(
+                handle,
+                player_session_id,
+                table_id,
+                player_name,
+                deck_name,
+                deck_json,
                 password,
             )
         },
@@ -1121,7 +1160,7 @@ unsafe fn poll_prompt_rpc(
             if response.is_exception() {
                 Err("XMage rejected the prompt response with a server exception".to_owned())
             } else if response.result_boolean() == Some(false) {
-                Err("XMage did not accept the requested table watch operation".to_owned())
+                Err("XMage did not accept the requested RPC operation".to_owned())
             } else {
                 Ok(Some(()))
             }
@@ -1172,6 +1211,80 @@ unsafe fn enqueue_watch_table_rpc(
             ],
         )
         .map_err(|error| format!("could not queue XMage roomWatchTable: {error}"))?;
+    let call_id = allocate_pending_call_id(&mut state);
+    state.pending_rpc_calls.insert(call_id, call);
+    Ok(call_id)
+}
+
+unsafe fn enqueue_join_table_rpc(
+    handle: *mut XmageSessionHandle,
+    player_session_id: *const c_char,
+    table_id: *const c_char,
+    player_name: *const c_char,
+    deck_name: *const c_char,
+    deck_json: *const c_char,
+    password: *const c_char,
+) -> Result<u64, String> {
+    if handle.is_null() {
+        return Err("session handle must not be null".to_owned());
+    }
+    let player_session_id = required_string(player_session_id, "player_session_id")?;
+    let table_id = parse_uuid_string(&required_string(table_id, "table_id")?, "table_id")?;
+    let player_name = required_string(player_name, "player_name")?.trim().to_owned();
+    if player_name.is_empty() {
+        return Err("player_name must not be empty".to_owned());
+    }
+    let deck_name = required_string(deck_name, "deck_name")?.trim().to_owned();
+    if deck_name.is_empty() {
+        return Err("deck_name must not be empty".to_owned());
+    }
+    let deck_json = required_string(deck_json, "deck_json")?;
+    let password = optional_string(password)?.unwrap_or_default();
+    let (cards, sideboard) = parse_deck_card_lists_json(&deck_json)?;
+
+    let handle = unsafe { &*handle };
+    let mut state = handle
+        .state
+        .lock()
+        .map_err(|_| "session handle is poisoned".to_owned())?;
+    if state.pending_rpc_calls.len() + state.pending_table_queries.len() >= MAX_PENDING_RPC_CALLS {
+        return Err(format!(
+            "too many outstanding session RPCs (limit {MAX_PENDING_RPC_CALLS})"
+        ));
+    }
+    let room_id = state
+        .main_room_id
+        .ok_or_else(|| "load the main-room table list before joining a table".to_owned())?;
+    if !state.lobby_options.player_type_names.iter().any(|name| name == "HUMAN") {
+        return Err("the server did not advertise the HUMAN player type".to_owned());
+    }
+
+    // Match the pinned stock XMage NewTableDialog call exactly:
+    // player name, HUMAN, skill level 1, DeckCardLists, then table password.
+    let mut builder = InvocationBuilder::new();
+    let deck_node = builder
+        .add_deck_card_lists(&deck_name, &player_name, &cards, &sideboard)
+        .map_err(|error| format!("could not serialize DeckCardLists: {error}"))?;
+    let call = state
+        .runtime
+        .call_with_builder(
+            builder,
+            "roomJoinTable",
+            vec![
+                RpcArgument::String(player_session_id),
+                RpcArgument::Uuid(room_id),
+                RpcArgument::Uuid(table_id),
+                RpcArgument::String(player_name),
+                RpcArgument::Enum {
+                    class_name: "mage.players.PlayerType".to_owned(),
+                    constant: "HUMAN".to_owned(),
+                },
+                RpcArgument::Integer(1),
+                RpcArgument::Existing(deck_node),
+                RpcArgument::String(password),
+            ],
+        )
+        .map_err(|error| format!("could not queue XMage roomJoinTable: {error}"))?;
     let call_id = allocate_pending_call_id(&mut state);
     state.pending_rpc_calls.insert(call_id, call);
     Ok(call_id)
@@ -1399,6 +1512,78 @@ unsafe fn poll_table_list_rpc(
             Ok(Some(json))
         }
     }
+}
+
+fn parse_deck_card_lists_json(
+    input: &str,
+) -> Result<(Vec<DeckCardEntry>, Vec<DeckCardEntry>), String> {
+    if input.len() > MAX_DECK_JSON_BYTES {
+        return Err(format!(
+            "deck payload exceeds the {} byte limit",
+            MAX_DECK_JSON_BYTES
+        ));
+    }
+    let root: Value = serde_json::from_str(input)
+        .map_err(|error| format!("deck payload is not valid JSON: {error}"))?;
+    if !root.is_object() {
+        return Err("deck payload must be a JSON object".to_owned());
+    }
+
+    let parse_entries = |key: &str| -> Result<Vec<DeckCardEntry>, String> {
+        let entries = root
+            .get(key)
+            .and_then(Value::as_array)
+            .ok_or_else(|| format!("deck payload field '{key}' must be an array"))?;
+        if entries.len() > MAX_DECK_ENTRIES {
+            return Err(format!(
+                "deck payload field '{key}' exceeds the {MAX_DECK_ENTRIES} entry limit"
+            ));
+        }
+        entries
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| {
+                let field = |name: &str| {
+                    entry
+                        .get(name)
+                        .and_then(Value::as_str)
+                        .filter(|value| !value.trim().is_empty())
+                        .map(str::to_owned)
+                        .ok_or_else(|| {
+                            format!("deck payload {key}[{index}].{name} must be a non-empty string")
+                        })
+                };
+                let amount = entry
+                    .get("amount")
+                    .and_then(Value::as_i64)
+                    .filter(|amount| (1..=MAX_CARD_QUANTITY).contains(amount))
+                    .ok_or_else(|| {
+                        format!(
+                            "deck payload {key}[{index}].amount must be between 1 and {MAX_CARD_QUANTITY}"
+                        )
+                    })?;
+                Ok(DeckCardEntry {
+                    amount: i32::try_from(amount)
+                        .map_err(|_| format!("deck payload {key}[{index}].amount is out of range"))?,
+                    card_name: field("card_name")?,
+                    set_code: field("set_code")?,
+                    card_number: field("card_number")?,
+                })
+            })
+            .collect()
+    };
+
+    let cards = parse_entries("cards")?;
+    let sideboard = parse_entries("sideboard")?;
+    if cards.is_empty() {
+        return Err("the main deck must contain at least one card entry".to_owned());
+    }
+    if cards.len() + sideboard.len() > MAX_DECK_ENTRIES {
+        return Err(format!(
+            "combined deck payload exceeds the {MAX_DECK_ENTRIES} entry limit"
+        ));
+    }
+    Ok((cards, sideboard))
 }
 
 fn parse_mana_type(value: &str) -> Result<ManaType, String> {
@@ -2171,6 +2356,35 @@ unsafe fn free_c_string(value: *mut c_char) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_deck_payload_preserving_printing_identity_and_sideboard() {
+        let payload = r#"{
+            "cards": [
+                {"amount": 2, "card_name": "Sol Ring", "set_code": "CMM", "card_number": "392"},
+                {"amount": 1, "card_name": "Hulking Raptor", "set_code": "PMEI", "card_number": "2026-7"}
+            ],
+            "sideboard": [
+                {"amount": 3, "card_name": "Swords to Plowshares", "set_code": "CMM", "card_number": "62"}
+            ]
+        }"#;
+        let (cards, sideboard) = parse_deck_card_lists_json(payload).unwrap();
+        assert_eq!(cards.len(), 2);
+        assert_eq!(cards[0].amount, 2);
+        assert_eq!(cards[1].set_code, "PMEI");
+        assert_eq!(cards[1].card_number, "2026-7");
+        assert_eq!(sideboard.len(), 1);
+        assert_eq!(sideboard[0].amount, 3);
+    }
+
+    #[test]
+    fn rejects_empty_or_malformed_deck_payloads() {
+        assert!(parse_deck_card_lists_json(r#"{"cards":[],"sideboard":[]}"#).is_err());
+        assert!(parse_deck_card_lists_json(r#"{"cards":[{"amount":0,"card_name":"A","set_code":"TST","card_number":"1"}],"sideboard":[]}"#).is_err());
+        assert!(parse_deck_card_lists_json(r#"{"cards":[{"amount":1,"card_name":"A","set_code":"","card_number":"1"}],"sideboard":[]}"#).is_err());
+        assert!(parse_deck_card_lists_json(r#"{"cards":[{"amount":1.5,"card_name":"A","set_code":"TST","card_number":"1"}],"sideboard":[]}"#).is_err());
+        assert!(parse_deck_card_lists_json("not JSON").is_err());
+    }
 
     #[test]
     fn c_abi_version_is_explicit() {
