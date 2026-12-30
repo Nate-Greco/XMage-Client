@@ -757,3 +757,35 @@ unsafe fn free_c_string(value: *mut c_char) {
         drop(unsafe { CString::from_raw(value) });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn c_abi_version_is_explicit() {
+        assert_eq!(xmage_ffi_api_version(), 1);
+    }
+
+    #[test]
+    fn event_kind_strings_are_stable_and_not_debug_formatted() {
+        assert_eq!(
+            event_kind_name(ClientEventKind::Prompt(
+                xmage_client_core::PromptEventKind::GetAmount
+            )),
+            "prompt.get_amount"
+        );
+        assert_eq!(
+            event_kind_name(ClientEventKind::Update(
+                xmage_client_core::UpdateEventKind::GameSnapshotWithInform
+            )),
+            "update.game_snapshot_with_inform"
+        );
+        assert_eq!(
+            event_kind_name(ClientEventKind::Message(
+                xmage_client_core::MessageEventKind::Chat
+            )),
+            "message.chat"
+        );
+    }
+}
