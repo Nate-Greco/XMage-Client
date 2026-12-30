@@ -153,7 +153,7 @@ struct XMageLiveAcceptance {
                 // Do not print callback payloads: they can contain account or game data.
                 print("XMAGE_LIVE_CALLBACK=\(event.methodName) kind=\(event.eventKind) id=\(event.messageID) bytes=\(event.rawWireBytes.count)")
             } else {
-                Thread.sleep(forTimeInterval: 0.01)
+                try await Task.sleep(nanoseconds: 10_000_000)
             }
         }
 
