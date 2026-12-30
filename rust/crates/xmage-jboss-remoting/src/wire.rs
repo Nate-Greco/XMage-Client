@@ -372,6 +372,7 @@ struct ClassValues {
 pub struct InvocationBuilder {
     graph: GraphBuilder,
     class_ids: HashMap<String, ClassId>,
+    enum_ids: HashMap<(String, String), NodeId>,
 }
 
 impl Default for InvocationBuilder {
@@ -385,6 +386,7 @@ impl InvocationBuilder {
         Self {
             graph: GraphBuilder::new(),
             class_ids: HashMap::new(),
+            enum_ids: HashMap::new(),
         }
     }
 
@@ -1037,6 +1039,13 @@ impl InvocationBuilder {
                 constant: constant.to_owned(),
             });
         }
+        // Java enum constants are singleton instances. Reuse one graph node
+        // so repeated values are encoded as TC_REFERENCE, like ObjectOutputStream.
+        let key = (class_name.to_owned(), constant.to_owned());
+        if let Some(node) = self.enum_ids.get(&key) {
+            return Ok(*node);
+        }
+
         let class = self.ensure_class(class_name)?;
         let node = self.graph.reserve_node()?;
         self.graph.define_node(
@@ -1046,6 +1055,7 @@ impl InvocationBuilder {
                 constant: JavaString::from(constant.to_owned()),
             },
         )?;
+        self.enum_ids.insert(key, node);
         Ok(node)
     }
 
@@ -2352,6 +2362,21 @@ mod tests {
             "java.util.Collections$EmptySet"
         );
         assert_eq!(collection_class(reference_field("playerTypes")), "java.util.ArrayList");
+        let ValueNode::Object { class_data: player_types_data } =
+            decoded.graph.node(reference_field("playerTypes")).unwrap()
+        else {
+            panic!("playerTypes should be an ArrayList");
+        };
+        let players = player_types_data
+            .iter()
+            .flat_map(|data| data.custom_data.iter())
+            .filter_map(|item| match item {
+                CustomData::Value(node) => Some(*node),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(players.len(), 2);
+        assert_eq!(players[0], players[1], "HUMAN entries must share the Java enum singleton");
 
         let ValueNode::Enum { constant, .. } =
             decoded.graph.node(reference_field("skillLevel")).unwrap()
