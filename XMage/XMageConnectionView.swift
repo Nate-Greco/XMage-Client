@@ -9,7 +9,7 @@ import SwiftUI
 public struct XMageConnectionView: View {
     @ObservedObject private var controller: XMageSessionController
     @ObservedObject private var status: XMageSessionStatus
-    @ObservedObject private var deckModel: DeckAppModel
+    @ObservedObject private var deckSubmission: XMageDeckSubmissionModel
 
     @State private var primaryHost = "beta.xmage.today"
     @State private var primaryPort = "17171"
@@ -19,10 +19,13 @@ public struct XMageConnectionView: View {
     @State private var password = ""
     @State private var restoreSessionID = ""
 
-    public init(controller: XMageSessionController, deckModel: DeckAppModel) {
+    public init(
+        controller: XMageSessionController,
+        deckSubmission: XMageDeckSubmissionModel
+    ) {
         self._controller = ObservedObject(wrappedValue: controller)
         self._status = ObservedObject(wrappedValue: controller.status)
-        self._deckModel = ObservedObject(wrappedValue: deckModel)
+        self._deckSubmission = ObservedObject(wrappedValue: deckSubmission)
     }
 
     public var body: some View {
@@ -64,7 +67,7 @@ public struct XMageConnectionView: View {
 
             XMageSessionOverviewView(state: controller.clientState)
 
-            XMageLobbyTablesView(controller: controller, status: status, deckModel: deckModel)
+            XMageLobbyTablesView(controller: controller, status: status, deckSubmission: deckSubmission)
 
             Divider()
 
@@ -358,7 +361,7 @@ private struct XMageSessionOverviewView: View {
 private struct XMageLobbyTablesView: View {
     let controller: XMageSessionController
     @ObservedObject var status: XMageSessionStatus
-    @ObservedObject var deckModel: DeckAppModel
+    @ObservedObject var deckSubmission: XMageDeckSubmissionModel
 
     @State private var tables: [XMageLobbyTable] = []
     @State private var isLoading = false
@@ -631,46 +634,30 @@ private struct XMageLobbyTablesView: View {
     }
 
     private var normalizedDeckName: String {
-        let value = deckModel.deckName.trimmingCharacters(in: .whitespacesAndNewlines)
-        return value.isEmpty ? "Untitled" : value
+        deckSubmission.deckName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "Untitled"
+            : deckSubmission.deckName
     }
 
     private var mainDeckEntries: [XMageDeckCardEntry] {
-        deckModel.selectedCards
-            .filter { !$0.isSideboard }
-            .map {
-                XMageDeckCardEntry(
-                    amount: $0.quantity,
-                    cardName: $0.card.name,
-                    setCode: $0.selectedSet,
-                    cardNumber: $0.selectedCardNumber
-                )
-            }
+        deckSubmission.mainDeck
     }
 
     private var sideboardEntries: [XMageDeckCardEntry] {
-        deckModel.selectedCards
-            .filter(\.isSideboard)
-            .map {
-                XMageDeckCardEntry(
-                    amount: $0.quantity,
-                    cardName: $0.card.name,
-                    setCode: $0.selectedSet,
-                    cardNumber: $0.selectedCardNumber
-                )
-            }
+        deckSubmission.sideboard
     }
 
     private var deckSubmissionError: String? {
         guard !mainDeckEntries.isEmpty else {
             return "Add at least one main-deck card before creating or joining a table."
         }
-        guard deckModel.selectedCards.allSatisfy({ $0.quantity > 0 }) else {
+        guard (mainDeckEntries + sideboardEntries).allSatisfy({ $0.amount > 0 }) else {
             return "All deck card quantities must be positive."
         }
-        guard deckModel.selectedCards.allSatisfy({
-            !$0.selectedSet.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                && !$0.selectedCardNumber.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard (mainDeckEntries + sideboardEntries).allSatisfy({
+            !$0.cardName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && !$0.setCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && !$0.cardNumber.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }) else {
             return "Every selected card needs an exact set code and collector number."
         }
