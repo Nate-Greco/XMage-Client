@@ -657,8 +657,12 @@ impl InvocationBuilder {
         let player_types = self.add_array_list(&player_types)?;
 
         let banned_users = self.add_linked_hash_set(&[])?;
-        let global_emblem_cards = self.add_empty_set()?;
-        let per_player_emblem_cards = self.add_empty_set()?;
+        // Collections.emptySet() is a shared singleton in the stock Java
+        // client. Reuse its NodeId so ObjectOutputStream emits TC_REFERENCE
+        // for both fields rather than serializing two distinct empty sets.
+        let empty_emblem_cards = self.add_empty_set()?;
+        let global_emblem_cards = empty_emblem_cards;
+        let per_player_emblem_cards = empty_emblem_cards;
         let skill_level = self.add_enum("mage.constants.SkillLevel", &options.skill_level)?;
         let match_time_limit =
             self.add_enum("mage.constants.MatchTimeLimit", &options.match_time_limit)?;
@@ -2334,6 +2338,11 @@ mod tests {
                 .unwrap()
         };
         assert_eq!(collection_class(reference_field("bannedUsers")), "java.util.LinkedHashSet");
+        assert_eq!(
+            reference_field("globalEmblemCards"),
+            reference_field("perPlayerEmblemCards"),
+            "Collections.emptySet() fields must preserve the shared singleton object identity"
+        );
         assert_eq!(
             collection_class(reference_field("globalEmblemCards")),
             "java.util.Collections$EmptySet"
