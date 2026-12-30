@@ -31,6 +31,45 @@ use crate::session::{
     RpcError, RpcResponse,
 };
 
+/// Schema-pinned color choices accepted by MageServer.sendPlayerManaType.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ManaType {
+    Black,
+    Blue,
+    Green,
+    Red,
+    White,
+    Generic,
+    Colorless,
+}
+
+impl ManaType {
+    pub const fn java_constant(self) -> &'static str {
+        match self {
+            Self::Black => "BLACK",
+            Self::Blue => "BLUE",
+            Self::Green => "GREEN",
+            Self::Red => "RED",
+            Self::White => "WHITE",
+            Self::Generic => "GENERIC",
+            Self::Colorless => "COLORLESS",
+        }
+    }
+
+    pub fn from_java_constant(value: &str) -> Option<Self> {
+        match value {
+            "BLACK" => Some(Self::Black),
+            "BLUE" => Some(Self::Blue),
+            "GREEN" => Some(Self::Green),
+            "RED" => Some(Self::Red),
+            "WHITE" => Some(Self::White),
+            "GENERIC" => Some(Self::Generic),
+            "COLORLESS" => Some(Self::Colorless),
+            _ => None,
+        }
+    }
+}
+
 const RPC_QUEUE_CAPACITY: usize = 1;
 const RPC_CONTROL_QUEUE_CAPACITY: usize = 4;
 const RPC_PRIORITY_POLL_INTERVAL: Duration = Duration::from_millis(10);
@@ -718,6 +757,31 @@ impl SessionRuntime {
                 RpcArgument::Uuid(game_id),
                 RpcArgument::String(player_session_id.into()),
                 RpcArgument::Uuid(value),
+            ],
+        )
+    }
+
+    /// Queue MageServer.sendPlayerManaType(UUID, UUID, String, ManaType).
+    ///
+    /// Both UUID arguments are preserved in their schema-defined order. The
+    /// session ID and closed ManaType enum are supplied by the active prompt.
+    pub fn send_player_mana_type(
+        &self,
+        first_uuid: u128,
+        second_uuid: u128,
+        player_session_id: impl Into<String>,
+        mana_type: ManaType,
+    ) -> Result<RpcCallHandle, SessionRuntimeError> {
+        self.call(
+            "sendPlayerManaType",
+            vec![
+                RpcArgument::Uuid(first_uuid),
+                RpcArgument::Uuid(second_uuid),
+                RpcArgument::String(player_session_id.into()),
+                RpcArgument::Enum {
+                    class_name: "mage.constants.ManaType".to_owned(),
+                    constant: mana_type.java_constant().to_owned(),
+                },
             ],
         )
     }
@@ -1657,6 +1721,42 @@ mod tests {
                 "{method} arguments should match schema: {result:?}"
             );
         }
+    }
+
+    #[test]
+    fn typed_mana_response_uses_only_pinned_mana_type_constants() {
+        let constants = [
+            ManaType::Black,
+            ManaType::Blue,
+            ManaType::Green,
+            ManaType::Red,
+            ManaType::White,
+            ManaType::Generic,
+            ManaType::Colorless,
+        ];
+        for mana_type in constants {
+            assert_eq!(
+                ManaType::from_java_constant(mana_type.java_constant()),
+                Some(mana_type)
+            );
+            let args = vec![
+                RpcArgument::Uuid(0x1234),
+                RpcArgument::Uuid(0x5678),
+                RpcArgument::String("player-session".into()),
+                RpcArgument::Enum {
+                    class_name: "mage.constants.ManaType".into(),
+                    constant: mana_type.java_constant().to_owned(),
+                },
+            ];
+            let result = InvocationBuilder::new().build_mage_server_call_from_catalog(
+                "sendPlayerManaType",
+                &args,
+                "transport-session",
+                &[],
+            );
+            assert!(result.is_ok(), "{mana_type:?} should match the pinned schema");
+        }
+        assert_eq!(ManaType::from_java_constant("SNOW"), None);
     }
 
     #[test]

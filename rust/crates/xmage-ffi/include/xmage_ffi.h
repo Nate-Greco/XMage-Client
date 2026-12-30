@@ -112,6 +112,16 @@ int32_t xmage_session_send_player_uuid(
     char **error_out
 );
 
+int32_t xmage_session_send_player_mana_type(
+    XmageSessionHandle *handle,
+    const char *first_uuid,
+    const char *second_uuid,
+    const char *player_session_id,
+    const char *mana_type,
+    uint64_t *call_id_out,
+    char **error_out
+);
+
 /* 0 = pending, 1 = completed successfully, -1 = failed. */
 int32_t xmage_session_poll_rpc(
     XmageSessionHandle *handle,

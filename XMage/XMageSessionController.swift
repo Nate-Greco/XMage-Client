@@ -227,6 +227,29 @@ public final class XMageSessionController: ObservableObject {
         }
     }
 
+    /// Send a schema-pinned ManaType choice through the serialized Rust RPC worker.
+    public func sendPlayerManaType(
+        firstUUID: String,
+        secondUUID: String,
+        playerSessionID: String,
+        manaType: XMageManaType
+    ) async throws {
+        guard isConnected, let nativeSession else {
+            throw XMageNativeSessionError.rpc("not connected")
+        }
+        do {
+            try await nativeSession.sendPlayerManaType(
+                firstUUID: firstUUID,
+                secondUUID: secondUUID,
+                playerSessionID: playerSessionID,
+                manaType: manaType
+            )
+        } catch {
+            lastError = error.localizedDescription
+            throw error
+        }
+    }
+
     /// Send a typed UUID prompt response through the serialized Rust RPC worker.
     public func sendPlayerUUID(
         gameID: String,

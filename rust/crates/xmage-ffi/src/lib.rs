@@ -20,7 +20,8 @@ use xmage_client_core::{
     CallbackTransportError, CardViewProjection, ChatMessageView, ClientEvent, ClientEventKind,
     ClientMageVersion, DraftClientMessageView, GameClientMessageView, GameEndView,
     GameSnapshotView, MageServerConnectionConfig, MageServerRpcSession, MageUserData,
-    MultiAmountMessageView, PermanentViewProjection, PlayerView, RpcCallHandle, SessionRuntime,
+    ManaType, MultiAmountMessageView, PermanentViewProjection, PlayerView, RpcCallHandle,
+    SessionRuntime,
     SessionRuntimeConfig, SessionRuntimeError, TableClientMessageView, TypedCallbackPayload,
     UserLoginRequest, UserRequestMessageView,
 };
@@ -367,6 +368,58 @@ pub unsafe extern "C" fn xmage_session_send_player_uuid(
                 error_out,
                 "Rust networking core panicked while queuing UUID response",
             );
+            -1
+        }
+    }
+}
+
+/// Queue a schema-pinned ManaType prompt response.
+///
+/// # Safety
+/// handle must be live and not concurrently destroyed. UUID/session/type string
+/// pointers must be valid NUL-terminated UTF-8 strings. call_id_out must be
+/// writable; error_out must be null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_send_player_mana_type(
+    handle: *mut XmageSessionHandle,
+    first_uuid: *const c_char,
+    second_uuid: *const c_char,
+    player_session_id: *const c_char,
+    mana_type: *const c_char,
+    call_id_out: *mut u64,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    clear_error(error_out);
+    if call_id_out.is_null() {
+        set_error(error_out, "call_id_out must not be null");
+        return -1;
+    }
+    unsafe { *call_id_out = 0 };
+    let result = catch_unwind(AssertUnwindSafe(|| unsafe {
+        let first_uuid = parse_uuid_string(&required_string(first_uuid, "first_uuid")?, "first_uuid")?;
+        let second_uuid = parse_uuid_string(&required_string(second_uuid, "second_uuid")?, "second_uuid")?;
+        let player_session_id = required_string(player_session_id, "player_session_id")?;
+        let mana_type = parse_mana_type(&required_string(mana_type, "mana_type")?)?;
+        enqueue_prompt_rpc(handle, |runtime| {
+            runtime.send_player_mana_type(
+                first_uuid,
+                second_uuid,
+                player_session_id,
+                mana_type,
+            )
+        })
+    }));
+    match result {
+        Ok(Ok(call_id)) => {
+            unsafe { *call_id_out = call_id };
+            0
+        }
+        Ok(Err(error)) => {
+            set_error(error_out, error);
+            -1
+        }
+        Err(_) => {
+            set_error(error_out, "Rust networking core panicked while queuing ManaType response");
             -1
         }
     }
@@ -736,6 +789,11 @@ unsafe fn poll_prompt_rpc(
             Err(error.to_string())
         }
     }
+}
+
+fn parse_mana_type(value: &str) -> Result<ManaType, String> {
+    ManaType::from_java_constant(value)
+        .ok_or_else(|| format!("unsupported XMage ManaType constant {value:?}"))
 }
 
 fn parse_uuid_string(value: &str, name: &str) -> Result<u128, String> {
@@ -1335,6 +1393,14 @@ mod tests {
     #[test]
     fn c_abi_version_is_explicit() {
         assert_eq!(xmage_ffi_api_version(), 1);
+    }
+
+    #[test]
+    fn parses_only_schema_pinned_mana_type_values() {
+        assert_eq!(parse_mana_type("BLUE").unwrap(), ManaType::Blue);
+        assert_eq!(parse_mana_type("COLORLESS").unwrap(), ManaType::Colorless);
+        assert!(parse_mana_type("SNOW").is_err());
+        assert!(parse_mana_type("blue").is_err());
     }
 
     #[test]

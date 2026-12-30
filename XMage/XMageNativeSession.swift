@@ -75,6 +75,16 @@ public struct XMageNativeConnectionOptions: Sendable {
     }
 }
 
+public enum XMageManaType: String, CaseIterable, Sendable {
+    case black = "BLACK"
+    case blue = "BLUE"
+    case green = "GREEN"
+    case red = "RED"
+    case white = "WHITE"
+    case generic = "GENERIC"
+    case colorless = "COLORLESS"
+}
+
 public struct XMageNativeEvent: Sendable {
     public let messageID: Int32
     public let methodName: String
@@ -273,6 +283,31 @@ public final class XMageNativeSession: @unchecked Sendable {
                         pointers[0],
                         pointers[1],
                         pointers[2],
+                        callIDOut,
+                        errorOut
+                    )
+                }
+            }
+        }.value
+        try await waitForRPC(callID)
+    }
+
+    /// Send a typed ManaType prompt response using the pinned XMage enum.
+    public func sendPlayerManaType(
+        firstUUID: String,
+        secondUUID: String,
+        playerSessionID: String,
+        manaType: XMageManaType
+    ) async throws {
+        let callID = try await Task.detached(priority: .userInitiated) {
+            try self.queueRPC { handle, callIDOut, errorOut in
+                withCStringPointers([firstUUID, secondUUID, playerSessionID, manaType.rawValue]) { pointers in
+                    xmage_session_send_player_mana_type(
+                        handle,
+                        pointers[0],
+                        pointers[1],
+                        pointers[2],
+                        pointers[3],
                         callIDOut,
                         errorOut
                     )
