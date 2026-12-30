@@ -4,6 +4,7 @@ import SwiftUI
 struct MyApp: App {
     @StateObject private var model = DeckAppModel()
     @StateObject private var sessionController = XMageSessionController()
+    @StateObject private var deckSubmission = XMageDeckSubmissionModel()
 
     var body: some Scene {
         WindowGroup {
@@ -11,12 +12,16 @@ struct MyApp: App {
         }
 #if os(macOS)
         Window("XMage Network", id: "xmage-network") {
-            XMageConnectionView(controller: sessionController, deckModel: model)
+            XMageConnectionView(controller: sessionController, deckSubmission: deckSubmission)
         }
 #endif
 
         Window("Deck Builder", id: "deck-builder") {
-            DeckBuilderWindowHost(model: model, sessionController: sessionController)
+            DeckBuilderWindowHost(
+                model: model,
+                sessionController: sessionController,
+                deckSubmission: deckSubmission
+            )
         }
         .defaultSize(width: 1200, height: 850)
         .windowResizability(.contentMinSize)
