@@ -649,7 +649,7 @@ impl InvocationBuilder {
         let mulligan_type =
             self.add_enum("mage.game.mulligan.MulliganType", &options.mulligan_type)?;
         let attack_option = if options.use_attack_option {
-            Some(self.add_enum("mage.constants.MultiplayerAttackOption", "LEFT")?)
+            Some(self.add_enum("mage.constants.MultiplayerAttackOption", "MULTIPLE")?)
         } else {
             None
         };
@@ -2299,7 +2299,7 @@ mod tests {
         else {
             panic!("attackOption should be an enum");
         };
-        assert_eq!(constant.try_to_string().as_deref(), Some("LEFT"));
+        assert_eq!(constant.try_to_string().as_deref(), Some("MULTIPLE"));
         let ValueNode::Enum { constant, .. } =
             decoded.graph.node(reference_field("range")).unwrap()
         else {
@@ -2336,14 +2336,14 @@ mod tests {
                     RpcArgument::String("player-session".into()),
                     RpcArgument::Uuid(0x1234),
                     RpcArgument::Uuid(0x5678),
-                    RpcArgument::String(String::new()),
+                    RpcArgument::String("XMage Client".into()),
                     RpcArgument::Enum {
                         class_name: "mage.players.PlayerType".into(),
                         constant: "HUMAN".into(),
                     },
                     RpcArgument::Integer(1),
                     RpcArgument::Existing(deck),
-                    RpcArgument::String("Commander Test".into()),
+                    RpcArgument::String(String::new()),
                 ],
                 "transport-session",
                 &[],
@@ -2362,6 +2362,68 @@ mod tests {
         .unwrap();
         assert_eq!(invocation.method_name, "roomJoinTable");
         assert_eq!(invocation.parameters.len(), 8);
+        assert_eq!(
+            invocation.signature,
+            vec![
+                "java.lang.String",
+                "java.util.UUID",
+                "java.util.UUID",
+                "java.lang.String",
+                "mage.players.PlayerType",
+                "int",
+                "mage.cards.decks.DeckCardLists",
+                "java.lang.String",
+            ]
+        );
+        let ValueNode::String(player_name) = decoded
+            .graph
+            .node(invocation.parameters[3].expect("player name parameter"))
+            .unwrap()
+        else {
+            panic!("player name should be a Java String");
+        };
+        assert_eq!(player_name.try_to_string().as_deref(), Some("XMage Client"));
+        let ValueNode::Enum { class, constant } = decoded
+            .graph
+            .node(invocation.parameters[4].expect("player type parameter"))
+            .unwrap()
+        else {
+            panic!("player type should be a Java enum");
+        };
+        assert_eq!(
+            decoded.graph.class(*class).unwrap().name,
+            "mage.players.PlayerType"
+        );
+        assert_eq!(constant.try_to_string().as_deref(), Some("HUMAN"));
+        let ValueNode::Object { class_data } = decoded
+            .graph
+            .node(invocation.parameters[5].expect("skill parameter"))
+            .unwrap()
+        else {
+            panic!("skill should be boxed as java.lang.Integer");
+        };
+        let integer_data = class_data
+            .iter()
+            .find(|data| decoded.graph.class(data.class).unwrap().name == "java.lang.Integer")
+            .unwrap();
+        let integer_descriptor = decoded.graph.class(integer_data.class).unwrap();
+        let integer_value_index = integer_descriptor
+            .fields
+            .iter()
+            .position(|field| field.name == "value")
+            .unwrap();
+        assert!(matches!(
+            integer_data.fields[integer_value_index],
+            FieldValue::Primitive(PrimitiveValue::Int(1))
+        ));
+        let ValueNode::String(password) = decoded
+            .graph
+            .node(invocation.parameters[7].expect("password parameter"))
+            .unwrap()
+        else {
+            panic!("password should be a Java String");
+        };
+        assert_eq!(password.try_to_string().as_deref(), Some(""));
 
         let deck_node = invocation.parameters[6].expect("DeckCardLists parameter");
         let ValueNode::Object { class_data } = decoded.graph.node(deck_node).unwrap() else {
