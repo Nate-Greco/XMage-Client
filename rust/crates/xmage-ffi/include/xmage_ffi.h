@@ -172,6 +172,34 @@ int32_t xmage_session_create_table(
 );
 
 /*
+ * Poll a queued roomCreateTable request. 0 = pending, 1 = table_id_out contains
+ * an allocated UUID string, -1 = failed. Release table_id_out with xmage_string_free.
+ */
+int32_t xmage_session_poll_created_table(
+    XmageSessionHandle *handle,
+    uint64_t call_id,
+    char **table_id_out,
+    char **error_out
+);
+
+/*
+ * Queue MageServer.roomJoinTable with the currently selected human player's
+ * name and a JSON DeckCardLists payload. Deck JSON uses snake_case keys:
+ * name, author, cards and sideboard; card entries use amount, card_name,
+ * set_code and card_number. Poll the call with xmage_session_poll_rpc.
+ */
+int32_t xmage_session_join_table(
+    XmageSessionHandle *handle,
+    const char *player_session_id,
+    const char *table_id,
+    const char *player_name,
+    const char *deck_json,
+    const char *password,
+    uint64_t *call_id_out,
+    char **error_out
+);
+
+/*
  * Queue MageServer.roomWatchTable using the main-room UUID resolved by the
  * latest table-list query. Poll the returned call ID with xmage_session_poll_rpc.
  */
