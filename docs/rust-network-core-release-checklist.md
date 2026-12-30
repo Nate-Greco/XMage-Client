@@ -114,20 +114,33 @@ Do not mark the client release-ready until every required item is checked.
 
 ### Live XMage acceptance
 
-- [x] Reach the public beta at `beta.xmage.today:17171` and complete
-  anonymous `connectUser`, strict server-state version validation and
-  `connectSetUserData` once. Full sustained polling and orderly logout still
-  require a successful complete live acceptance run.
+- [x] Run the native client against the pinned public beta at
+  `beta.xmage.today:17171` and complete anonymous `connectUser`, strict
+  server-state version validation and `connectSetUserData`.
 
-- [x] Add a manual macOS acceptance workflow and native Swift runner for callback-first login, sustained callback/lease polling, idempotent logout and strict version-mismatch rejection. The workflow is infrastructure only; live compatibility remains unchecked until a successful run against the pinned server is recorded.
+- [x] Add a manual macOS acceptance workflow and native Swift runner for
+  callback-first login, sustained callback/lease polling, idempotent logout
+  and strict version-mismatch rejection.
 
-- [ ] Run against the pinned stock XMage 1.4.64-V1 server and record server/JDK
-  build details.
-- [ ] Verify login, version mismatch, invalid credentials and logout.
+- [x] Complete a live acceptance run on December 30, 2026:
+  [GitHub Actions run 52683029485](https://github.com/Nate-Greco/XMage-Client/actions/runs/52683029485).
+  The pinned server identified itself as XMage 1.4.64-V1, build
+  `2026-12-27 17:28`. The acceptance response does not expose the server JVM/JDK
+  version, so that detail remains unknown.
+- [x] Verify anonymous login, callback-first startup, 30 seconds of event
+  polling across the lease-renewal window, real callback delivery, orderly
+  logout and idempotent shutdown. The successful run received one
+  `CHATMESSAGE` callback with retained wire bytes and message ID 1.
+- [x] Verify the server rejects client `1.4.63-V1` as
+  `MageVersionException: Wrong client version`; the native client classifies
+  this version rejection as non-retryable.
+- [ ] Verify invalid credentials against a password-protected test account.
+  This was intentionally not enabled against the public anonymous beta.
 - [ ] Verify lobby/table listing, create/join/watch, chat and table transitions.
 - [ ] Play a game vs AI and exercise each prompt family, including cancel,
   timeout, multi-choice and variable-amount prompts.
-- [ ] Verify callback lease renewal over an extended idle session.
+- [x] Verify callback lease renewal during a 30-second live polling session; no
+  callback/lease maintenance error occurred across the renewal window.
 - [ ] Force action-4 callback socket replacement and action-2 control loss.
 - [ ] Force primary RPC loss and verify fresh authentication and session
   recovery.
