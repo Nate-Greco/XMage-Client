@@ -774,7 +774,7 @@ struct XMageLobbyTablesView: View {
                     await refresh()
                     return
                 }
-                let joinError = joinFailure.localizedDescription ?? "the server rejected the owner join"
+                let joinError = joinFailure.localizedDescription
                 do {
                     try await controller.removeTable(tableID: tableID)
                     createStatusMessage = "Owner join was rejected; the newly created table was removed: \(joinError)"
