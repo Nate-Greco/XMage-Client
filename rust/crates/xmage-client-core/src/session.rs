@@ -324,12 +324,7 @@ impl RpcResponse {
         }
 
         let root = self.result().or(self.payload())?;
-        visit(
-            &self.graph,
-            root,
-            &mut std::collections::HashSet::new(),
-            0,
-        )
+        visit(&self.graph, root, &mut std::collections::HashSet::new(), 0)
     }
 
     pub fn result(&self) -> Option<xmage_java_ser::NodeId> {
