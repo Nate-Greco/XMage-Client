@@ -3184,8 +3184,16 @@ mod tests {
             .add_class(descriptor(
                 "java.util.UUID",
                 &[
-                    ClassField { name: "mostSigBits".into(), type_code: b'J', signature: None },
-                    ClassField { name: "leastSigBits".into(), type_code: b'J', signature: None },
+                    ClassField {
+                        name: "mostSigBits".into(),
+                        type_code: b'J',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "leastSigBits".into(),
+                        type_code: b'J',
+                        signature: None,
+                    },
                 ],
             ))
             .unwrap();
@@ -3210,14 +3218,46 @@ mod tests {
             .add_class(descriptor(
                 "mage.view.SimpleCardView",
                 &[
-                    ClassField { name: "gameObject".into(), type_code: b'Z', signature: None },
-                    ClassField { name: "isChoosable".into(), type_code: b'Z', signature: None },
-                    ClassField { name: "isSelected".into(), type_code: b'Z', signature: None },
-                    ClassField { name: "usesVariousArt".into(), type_code: b'Z', signature: None },
-                    ClassField { name: "cardNumber".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
-                    ClassField { name: "expansionSetCode".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
-                    ClassField { name: "id".into(), type_code: b'L', signature: Some("Ljava/util/UUID;".into()) },
-                    ClassField { name: "playableStats".into(), type_code: b'L', signature: Some("Lmage/players/PlayableObjectStats;".into()) },
+                    ClassField {
+                        name: "gameObject".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "isChoosable".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "isSelected".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "usesVariousArt".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "cardNumber".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
+                    ClassField {
+                        name: "expansionSetCode".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
+                    ClassField {
+                        name: "id".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/util/UUID;".into()),
+                    },
+                    ClassField {
+                        name: "playableStats".into(),
+                        type_code: b'L',
+                        signature: Some("Lmage/players/PlayableObjectStats;".into()),
+                    },
                 ],
             ))
             .unwrap();
@@ -3306,8 +3346,16 @@ mod tests {
             .add_class(descriptor(
                 "mage.view.GameView",
                 &[
-                    ClassField { name: "opponentHands".into(), type_code: b'L', signature: Some("Ljava/util/Map;".into()) },
-                    ClassField { name: "watchedHands".into(), type_code: b'L', signature: Some("Ljava/util/Map;".into()) },
+                    ClassField {
+                        name: "opponentHands".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/util/Map;".into()),
+                    },
+                    ClassField {
+                        name: "watchedHands".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/util/Map;".into()),
+                    },
                 ],
             ))
             .unwrap();
@@ -3333,11 +3381,18 @@ mod tests {
         let opponent = &snapshot.opponent_hands_typed.as_ref().unwrap().entries[0];
         assert_eq!(opponent.player_name.as_deref(), Some("Opponent"));
         assert_eq!(
-            opponent.cards.as_ref().unwrap().entries[0].key_uuid.as_deref(),
+            opponent.cards.as_ref().unwrap().entries[0]
+                .key_uuid
+                .as_deref(),
             Some("12345678-9abc-def0-0fed-cba987654321")
         );
         assert_eq!(
-            opponent.cards.as_ref().unwrap().entries[0].card.as_ref().unwrap().card_number.as_deref(),
+            opponent.cards.as_ref().unwrap().entries[0]
+                .card
+                .as_ref()
+                .unwrap()
+                .card_number
+                .as_deref(),
             Some("001")
         );
         let watched = &snapshot.watched_hands_typed.as_ref().unwrap().entries[0];
