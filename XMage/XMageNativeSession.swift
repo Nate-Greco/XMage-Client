@@ -5,7 +5,7 @@ import XmageFFI
 
 /// Swift-owned connection settings. Session credentials are copied into Rust
 /// at start and should not be retained longer than the app requires.
-public struct XMageNativeConnectionOptions {
+public struct XMageNativeConnectionOptions: Sendable {
     public var primaryHost: String
     public var primaryPort: UInt16
     public var callbackHost: String
@@ -75,7 +75,7 @@ public struct XMageNativeConnectionOptions {
     }
 }
 
-public struct XMageNativeEvent {
+public struct XMageNativeEvent: Sendable {
     public let messageID: Int32
     public let methodName: String
     public let eventKind: String
@@ -103,7 +103,8 @@ public enum XMageNativeSessionError: Error, LocalizedError {
 /// Owns one Rust session handle. Call nextEvent from a background task; the
 /// underlying transport is polled synchronously and may perform a bounded
 /// action-4 socket handshake. Always call shutdown on logout when possible.
-public final class XMageNativeSession {
+public final class XMageNativeSession: @unchecked Sendable {
+    private let lock = NSLock()
     private var handle: OpaquePointer?
 
     public static var apiVersion: UInt32 {
@@ -163,6 +164,8 @@ public final class XMageNativeSession {
 
     /// Returns nil when no callback is ready. Invoke off the main UI thread.
     public func nextEvent() throws -> XMageNativeEvent? {
+        lock.lock()
+        defer { lock.unlock() }
         guard let handle else {
             throw XMageNativeSessionError.poll("session has already been shut down")
         }
@@ -211,6 +214,8 @@ public final class XMageNativeSession {
     /// Consumes the native handle and attempts removeListener, lease release,
     /// callback socket shutdown, and primary RPC close.
     public func shutdown() throws {
+        lock.lock()
+        defer { lock.unlock() }
         guard let handle else { return }
         self.handle = nil
         var errorPointer: UnsafeMutablePointer<CChar>?
