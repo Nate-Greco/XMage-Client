@@ -3377,8 +3377,16 @@ mod tests {
             .add_class(descriptor(
                 "java.util.UUID",
                 &[
-                    ClassField { name: "mostSigBits".into(), type_code: b'J', signature: None },
-                    ClassField { name: "leastSigBits".into(), type_code: b'J', signature: None },
+                    ClassField {
+                        name: "mostSigBits".into(),
+                        type_code: b'J',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "leastSigBits".into(),
+                        type_code: b'J',
+                        signature: None,
+                    },
                 ],
             ))
             .unwrap();
@@ -3476,7 +3484,9 @@ mod tests {
         assert_eq!(view.attachments, Some(attachments));
         assert_eq!(
             view.attachments_uuids,
-            Some(vec![Some("12345678-9abc-def0-0fed-cba987654321".to_owned())])
+            Some(vec![Some(
+                "12345678-9abc-def0-0fed-cba987654321".to_owned()
+            )])
         );
         assert_eq!(view.designation_names, Some(designations));
         assert_eq!(
