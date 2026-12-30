@@ -42,6 +42,22 @@ jobs:
       - name: Test SQLite database builder
         run: python3 scripts/test_build_card_database.py
 
+      - name: Install Rust toolchain and Apple targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Build universal Rust networking library for Xcode
+        run: |
+          cargo build --manifest-path rust/Cargo.toml -p xmage-ffi --release --target aarch64-apple-darwin
+          cargo build --manifest-path rust/Cargo.toml -p xmage-ffi --release --target x86_64-apple-darwin
+          mkdir -p "$RUNNER_TEMP/DerivedData/Build/Products/Debug"
+          lipo -create \
+            rust/target/aarch64-apple-darwin/release/libxmage_ffi.a \
+            rust/target/x86_64-apple-darwin/release/libxmage_ffi.a \
+            -output "$RUNNER_TEMP/DerivedData/Build/Products/Debug/libxmage_ffi.a"
+          test -s "$RUNNER_TEMP/DerivedData/Build/Products/Debug/libxmage_ffi.a"
+
       - name: Build macOS app
         run: |
           set -o pipefail
