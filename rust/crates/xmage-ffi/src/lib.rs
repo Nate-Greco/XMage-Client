@@ -885,7 +885,7 @@ unsafe fn next_event(handle: *mut XmageSessionHandle) -> Result<Option<XmageOwne
             ))) => {
                 state.retry_callback = Some(*error.callback);
             }
-            Err(error)
+            Err(_)
                 if state.runtime.lifecycle() == SessionRuntimeLifecycle::CallbackNeedsRecovery =>
             {
                 // The initial failure has transitioned the runtime into recovery.
