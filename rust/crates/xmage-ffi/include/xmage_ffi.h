@@ -34,6 +34,18 @@ typedef struct XmageSessionOptions {
     uint32_t callback_gap_timeout_ms;
 } XmageSessionOptions;
 
+/*
+ * event_kind is a stable dot-separated identifier, for example:
+ *   message.chat
+ *   table.joined
+ *   update.game_snapshot
+ *   prompt.get_amount
+ *   client_local.redraw_game_gui
+ * payload_json is a UTF-8 JSON object with a "type" field and known typed
+ * projections. Nested values that are not projected remain represented by
+ * node identifiers; raw_wire_bytes always retains the original callback
+ * record independently of the JSON projection.
+ */
 typedef struct XmageOwnedEvent {
     int32_t message_id;
     char *method_name;
