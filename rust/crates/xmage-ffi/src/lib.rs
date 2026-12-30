@@ -425,7 +425,7 @@ pub unsafe extern "C" fn xmage_session_cancel_rpc(
         let mut state = handle
             .state
             .lock()
-            .map_err(|_| "session handle is poisoned")?;
+            .map_err(|_| "session handle is poisoned".to_owned())?;
         if state.pending_rpc_calls.remove(&call_id).is_some() {
             Ok(())
         } else {

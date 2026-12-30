@@ -88,6 +88,7 @@ public enum XMageNativeSessionError: Error, LocalizedError {
     case start(String)
     case poll(String)
     case shutdown(String)
+    case rpc(String)
     case invalidEvent
 
     public var errorDescription: String? {
@@ -95,6 +96,7 @@ public enum XMageNativeSessionError: Error, LocalizedError {
         case .start(let message): return "XMage session start failed: \(message)"
         case .poll(let message): return "XMage session poll failed: \(message)"
         case .shutdown(let message): return "XMage session shutdown failed: \(message)"
+        case .rpc(let message): return "XMage prompt response failed: \(message)"
         case .invalidEvent: return "The Rust networking core returned an invalid event."
         }
     }
@@ -209,6 +211,174 @@ public final class XMageNativeSession: @unchecked Sendable {
             payloadJSON: String(cString: payload),
             rawWireBytes: rawBytes
         )
+    }
+
+    /// Send a Boolean prompt response without blocking callback delivery.
+    public func sendPlayerBoolean(
+        gameID: String,
+        playerSessionID: String,
+        value: Bool
+    ) async throws {
+        let callID = try await Task.detached(priority: .userInitiated) {
+            try self.queueRPC { handle, callIDOut, errorOut in
+                withCStringPointers([gameID, playerSessionID]) { pointers in
+                    xmage_session_send_player_boolean(
+                        handle,
+                        pointers[0],
+                        pointers[1],
+                        value ? 1 : 0,
+                        callIDOut,
+                        errorOut
+                    )
+                }
+            }
+        }.value
+        try await waitForRPC(callID)
+    }
+
+    /// Send an Integer prompt response without blocking callback delivery.
+    public func sendPlayerInteger(
+        gameID: String,
+        playerSessionID: String,
+        value: Int32
+    ) async throws {
+        let callID = try await Task.detached(priority: .userInitiated) {
+            try self.queueRPC { handle, callIDOut, errorOut in
+                withCStringPointers([gameID, playerSessionID]) { pointers in
+                    xmage_session_send_player_integer(
+                        handle,
+                        pointers[0],
+                        pointers[1],
+                        value,
+                        callIDOut,
+                        errorOut
+                    )
+                }
+            }
+        }.value
+        try await waitForRPC(callID)
+    }
+
+    /// Send a String prompt response without blocking callback delivery.
+    public func sendPlayerString(
+        gameID: String,
+        playerSessionID: String,
+        value: String
+    ) async throws {
+        let callID = try await Task.detached(priority: .userInitiated) {
+            try self.queueRPC { handle, callIDOut, errorOut in
+                withCStringPointers([gameID, playerSessionID, value]) { pointers in
+                    xmage_session_send_player_string(
+                        handle,
+                        pointers[0],
+                        pointers[1],
+                        pointers[2],
+                        callIDOut,
+                        errorOut
+                    )
+                }
+            }
+        }.value
+        try await waitForRPC(callID)
+    }
+
+    /// Send a UUID prompt response without blocking callback delivery.
+    public func sendPlayerUUID(
+        gameID: String,
+        playerSessionID: String,
+        valueUUID: String
+    ) async throws {
+        let callID = try await Task.detached(priority: .userInitiated) {
+            try self.queueRPC { handle, callIDOut, errorOut in
+                withCStringPointers([gameID, playerSessionID, valueUUID]) { pointers in
+                    xmage_session_send_player_uuid(
+                        handle,
+                        pointers[0],
+                        pointers[1],
+                        pointers[2],
+                        callIDOut,
+                        errorOut
+                    )
+                }
+            }
+        }.value
+        try await waitForRPC(callID)
+    }
+
+    private typealias PromptRpcEnqueue = (
+        OpaquePointer,
+        UnsafeMutablePointer<UInt64>,
+        UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>
+    ) -> Int32
+
+    private func queueRPC(_ enqueue: PromptRpcEnqueue) throws -> UInt64 {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let handle else {
+            throw XMageNativeSessionError.rpc("session has already been shut down")
+        }
+
+        var callID: UInt64 = 0
+        var errorPointer: UnsafeMutablePointer<CChar>?
+        let status = enqueue(handle, &callID, &errorPointer)
+        guard status == 0 else {
+            throw XMageNativeSessionError.rpc(
+                takeCString(&errorPointer) ?? "unknown error"
+            )
+        }
+        guard callID != 0 else {
+            throw XMageNativeSessionError.rpc("Rust returned an invalid RPC call ID")
+        }
+        return callID
+    }
+
+    private func pollRPC(_ callID: UInt64) throws -> Int32 {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let handle else {
+            throw XMageNativeSessionError.rpc("session has already been shut down")
+        }
+        var errorPointer: UnsafeMutablePointer<CChar>?
+        let status = xmage_session_poll_rpc(handle, callID, &errorPointer)
+        guard status >= 0 else {
+            throw XMageNativeSessionError.rpc(
+                takeCString(&errorPointer) ?? "unknown error"
+            )
+        }
+        return status
+    }
+
+    private func cancelRPC(_ callID: UInt64) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let handle else { return }
+        var errorPointer: UnsafeMutablePointer<CChar>?
+        let status = xmage_session_cancel_rpc(handle, callID, &errorPointer)
+        guard status == 0 else {
+            throw XMageNativeSessionError.rpc(
+                takeCString(&errorPointer) ?? "unknown error"
+            )
+        }
+    }
+
+    private func waitForRPC(_ callID: UInt64) async throws {
+        do {
+            while true {
+                try Task.checkCancellation()
+                let status = try await Task.detached(priority: .userInitiated) {
+                    try self.pollRPC(callID)
+                }.value
+                if status == 1 {
+                    return
+                }
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+        } catch is CancellationError {
+            _ = try? await Task.detached(priority: .utility) {
+                try self.cancelRPC(callID)
+            }.value
+            throw CancellationError()
+        }
     }
 
     /// Consumes the native handle and attempts removeListener, lease release,
