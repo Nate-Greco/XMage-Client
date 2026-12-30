@@ -113,9 +113,11 @@ configured server. It does not play a game or test gameplay prompts.
 The default live run remains a transport/session acceptance test. It does not
 create a table unless `check_table_join` is explicitly enabled, send chat,
 start an AI game, exercise gameplay prompts, or force Bisocket/primary-connection
-failure. Do not mark live compatibility complete until the relevant optional
-checks have run successfully against the pinned server and the server/JDK build
-details and run URLs are recorded in the release checklist.
+failure. The opt-in create/join path has passed on the pinned beta, but live
+spectator watch, chat/table transitions, gameplay prompts, and forced-failure
+recovery remain unverified. Do not mark full live compatibility complete until
+those remaining scenarios have run successfully against the pinned server and
+the server/JDK build details and run URLs are recorded in the release checklist.
 
 ## Live beta locator compatibility
 
@@ -149,8 +151,17 @@ classified the rejection as non-retryable.
 The server reported build `2026-12-27 17:28`. The live protocol response does
 not expose the server JVM/JDK version. Invalid-password behavior was not tested:
 the public beta supports anonymous login and this run intentionally used an
-empty password. This recorded run is a live transport/session lifecycle pass, not a
-playable-game acceptance. The optional live table create/join mode described
-above was added later and has not yet been run against the beta; lobby table
-creation/join, gameplay prompts, and forced transport-recovery remain
-unverified by this historical run.
+empty password. This historical run was a transport/session lifecycle pass, not
+a playable-game acceptance.
+
+A later opt-in create/join run passed on December 30, 2026:
+[GitHub Actions run #30](https://github.com/Nate-Greco/XMage-Client/actions/runs/52860285421).
+It connected to the same public beta, which identified itself as XMage
+`1.4.64-V1`, created a `Two Player Duel` / `Constructed - Freeform` table,
+joined as the authenticated HUMAN player with the 60-Forest test deck, verified
+the owner's seat from the refreshed table list, left normally, removed the
+empty table, polled for 30 seconds while receiving three callbacks, logged out,
+and passed the strict version-mismatch check. This run did not report a server
+build or JVM/JDK version. It verifies basic lobby/table ownership flow, not a
+complete playable game; spectator watch, chat and other table transitions,
+gameplay prompts, and forced transport-recovery remain unverified.
