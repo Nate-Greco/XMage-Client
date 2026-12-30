@@ -104,8 +104,9 @@ Do not mark the client release-ready until every required item is checked.
 - [x] Add a Deck Builder toolbar entrypoint that opens an in-window lobby
   sheet with the same table browser and create/join/watch actions; the Network
   window remains available as a standalone connection and diagnostics surface.
-- [ ] Add a user-facing diagnostic export for unknown fields/methods and raw
-  callback bytes.
+- [x] Add an explicit versioned JSON diagnostics export containing retained
+  callback method/event metadata, payload JSON and original raw wire bytes as
+  base64; display a notice that chat and raw callback content may be sensitive.
 - [ ] Model prompt identity and legal user responses without implementing game
   rules or guessing server state.
 - [ ] Add server-captured golden fixtures for every callback family and complex

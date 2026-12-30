@@ -157,6 +157,7 @@ jobs:
             XMage/XMageConnectionEndpointSettings.swift \
             XMage/XMageSessionClientState.swift \
             XMage/XMageDeckSubmissionModel.swift \
+            XMage/XMageDiagnosticsExport.swift \
             XMage/XMageConnectionView.swift \
             build/xmage-ffi/Smoke.swift \
             -o build/xmage-ffi/ffi-smoke

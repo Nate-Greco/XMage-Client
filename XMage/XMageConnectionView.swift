@@ -1,6 +1,7 @@
 #if os(macOS)
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Minimal native session window. The deck-builder remains the app's main
 /// experience; this window makes the verified networking bridge reachable
@@ -18,6 +19,7 @@ public struct XMageConnectionView: View {
     @State private var username = ""
     @State private var password = ""
     @State private var restoreSessionID = ""
+    @State private var diagnosticsExportMessage: String?
 
     public init(
         controller: XMageSessionController,
@@ -75,9 +77,25 @@ public struct XMageConnectionView: View {
                 Text("Session events")
                     .font(.headline)
                 Spacer()
+                Button {
+                    exportDiagnostics()
+                } label: {
+                    Label("Export diagnostics", systemImage: "square.and.arrow.up")
+                }
+                .disabled(controller.events.isEmpty)
                 Text("\(controller.events.count)")
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
+            }
+
+            Text("Export includes callback payloads, chat content, and original raw wire bytes.")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            if let diagnosticsExportMessage {
+                Text(diagnosticsExportMessage)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
             }
 
             List(controller.events.reversed(), id: \.messageID) { event in
@@ -213,6 +231,38 @@ public struct XMageConnectionView: View {
             } catch {
                 // The controller publishes the same error for presentation.
             }
+        }
+    }
+
+    private func exportDiagnostics() {
+        let records = controller.events.map { event in
+            XMageDiagnosticEventRecord(
+                messageID: event.messageID,
+                methodName: event.methodName,
+                eventKind: event.eventKind,
+                objectID: event.objectID,
+                payloadJSON: event.payloadJSON,
+                rawWireBytes: event.rawWireBytes
+            )
+        }
+        let archive = XMageDiagnosticsArchive(
+            sessionPhase: controller.clientState.phase.rawValue,
+            events: records
+        )
+
+        do {
+            let data = try archive.encodedJSON()
+            let panel = NSSavePanel()
+            panel.title = "Export XMage diagnostics"
+            panel.nameFieldStringValue = "xmage-diagnostics.json"
+            panel.allowedContentTypes = [.json]
+            panel.canCreateDirectories = true
+
+            guard panel.runModal() == .OK, let url = panel.url else { return }
+            try data.write(to: url, options: .atomic)
+            diagnosticsExportMessage = "Exported \(records.count) events to \(url.lastPathComponent)."
+        } catch {
+            diagnosticsExportMessage = "Could not export diagnostics: \(error.localizedDescription)"
         }
     }
 }
