@@ -194,6 +194,9 @@ pub fn classify_rpc_failure(error: &RpcError) -> RuntimeRpcFailureClass {
         RpcError::AuthenticationRejected | RpcError::VersionMismatch { .. } => {
             RuntimeRpcFailureClass::Terminal
         }
+        RpcError::CallbackRegistrationCleanupFailed { cleanup, .. } => {
+            classify_rpc_failure(cleanup)
+        }
         RpcError::ServerException { .. }
         | RpcError::InvalidServerState
         | RpcError::InvalidBooleanResult { .. }
