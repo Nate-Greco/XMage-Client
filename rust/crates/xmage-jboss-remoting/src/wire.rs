@@ -2196,7 +2196,7 @@ mod tests {
                 deck_type: "Commander".into(),
                 player_types: vec!["HUMAN".into(); 4],
                 skill_level: "CASUAL".into(),
-                match_time_limit: "MIN__60".into(),
+                match_time_limit: "MIN__25".into(),
                 match_buffer_time: "NONE".into(),
                 mulligan_type: "GAME_DEFAULT".into(),
                 rated: false,
@@ -2294,6 +2294,12 @@ mod tests {
             panic!("skillLevel should be an enum");
         };
         assert_eq!(constant.try_to_string().as_deref(), Some("CASUAL"));
+        let ValueNode::Enum { constant, .. } =
+            decoded.graph.node(reference_field("matchTimeLimit")).unwrap()
+        else {
+            panic!("matchTimeLimit should be an enum");
+        };
+        assert_eq!(constant.try_to_string().as_deref(), Some("MIN__25"));
         let ValueNode::Enum { constant, .. } =
             decoded.graph.node(reference_field("attackOption")).unwrap()
         else {
