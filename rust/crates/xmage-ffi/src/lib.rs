@@ -36,6 +36,7 @@ const START_ERROR_NONE: i32 = 0;
 const START_ERROR_RETRYABLE_TRANSPORT: i32 = 1;
 const START_ERROR_NON_RETRYABLE: i32 = 2;
 const MAX_PENDING_RPC_CALLS: usize = 64;
+const STOCK_NEW_TABLE_MATCH_TIME_LIMIT: &str = "MIN__25";
 
 /// C ABI input structure for one session. Required string pointers must refer
 /// to NUL-terminated UTF-8 strings and remain valid for xmage_session_start.
@@ -1589,7 +1590,7 @@ unsafe fn enqueue_create_table_rpc(
         deck_type: deck_type_name,
         player_types: vec!["HUMAN".to_owned(); seats],
         skill_level: "CASUAL".to_owned(),
-        match_time_limit: "NONE".to_owned(),
+        match_time_limit: STOCK_NEW_TABLE_MATCH_TIME_LIMIT.to_owned(),
         match_buffer_time: "NONE".to_owned(),
         mulligan_type: "GAME_DEFAULT".to_owned(),
         rated: false,
