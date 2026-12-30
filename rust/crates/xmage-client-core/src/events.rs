@@ -741,9 +741,9 @@ fn project_cards_view(graph: &ObjectGraph, node: NodeId) -> Option<CardsViewProj
         return None;
     };
     let map_data = class_data.iter().find(|data| {
-        graph.class(data.class).is_some_and(|descriptor| {
-            descriptor.name == "java.util.HashMap"
-        })
+        graph
+            .class(data.class)
+            .is_some_and(|descriptor| descriptor.name == "java.util.HashMap")
     })?;
 
     // HashMap/LinkedHashMap write entries as alternating key/value objects
