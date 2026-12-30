@@ -108,7 +108,9 @@ struct XMageLiveAcceptance {
                             try? await Task.sleep(nanoseconds: 10_000_000)
                         }
                     } catch {
-                        if Task.isCancelled { break }
+                        // nextEvent() is synchronous, so cancellation cannot
+                        // explain a thrown polling error. Preserve it even when
+                        // the table workflow is concurrently stopping this task.
                         return (count, previous, error.localizedDescription)
                     }
                 }
