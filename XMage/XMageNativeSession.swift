@@ -196,7 +196,7 @@ public enum XMageNativeSessionError: Error, LocalizedError {
             return "XMage session start failed: \(message)"
         case .poll(let message): return "XMage session poll failed: \(message)"
         case .shutdown(let message): return "XMage session shutdown failed: \(message)"
-        case .rpc(let message): return "XMage prompt response failed: \(message)"
+        case .rpc(let message): return "XMage RPC failed: \(message)"
         case .rpcRejected(let message): return "XMage rejected the requested operation: \(message)"
         case .invalidEvent: return "The Rust networking core returned an invalid event."
         }
