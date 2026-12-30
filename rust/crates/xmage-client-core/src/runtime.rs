@@ -608,8 +608,10 @@ impl SessionRuntime {
         config: SessionRuntimeConfig,
         lease_established_at: Instant,
     ) -> Result<Self, SessionRuntimeStartError> {
+        // The server creates action-4 callback sockets lazily when it has
+        // a callback to deliver. Listener registration and the action-2 control
+        // channel are sufficient ownership proof when the runtime starts.
         if !connected.callback_transport.listener_registered()
-            || !connected.callback_transport.has_callback_socket()
             || connected.callback_transport.callback_session_id() != lease.callback_session_id()
             || primary_rpc.session_id() != lease.callback_session_id()
         {
