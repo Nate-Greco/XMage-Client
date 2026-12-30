@@ -44,5 +44,6 @@ lipo -create \
   -output "$BUILT_PRODUCTS_DIR/libxmage_ffi.a"
 
 test -s "$BUILT_PRODUCTS_DIR/libxmage_ffi.a"
-lipo -verify_arch arm64 x86_64 "$BUILT_PRODUCTS_DIR/libxmage_ffi.a"
+lipo -verify_arch arm64 "$BUILT_PRODUCTS_DIR/libxmage_ffi.a"
+lipo -verify_arch x86_64 "$BUILT_PRODUCTS_DIR/libxmage_ffi.a"
 echo "Built universal Rust FFI archive: $BUILT_PRODUCTS_DIR/libxmage_ffi.a"
