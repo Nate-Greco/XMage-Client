@@ -592,6 +592,10 @@ pub unsafe extern "C" fn xmage_session_join_table(
 /// Queue MageServer.tableRemove to roll back a newly created table when
 /// the owner's subsequent join fails. Uses the cached main-room UUID.
 /// Poll the returned call ID with xmage_session_poll_rpc.
+///
+/// # Safety
+/// handle must be live and not concurrently destroyed. Both string pointers
+/// must refer to NUL-terminated UTF-8 strings. call_id_out must be writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn xmage_session_remove_table(
     handle: *mut XmageSessionHandle,
