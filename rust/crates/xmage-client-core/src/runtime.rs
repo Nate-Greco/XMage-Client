@@ -1814,7 +1814,9 @@ mod tests {
             ],
             reply: first_reply,
         }).unwrap();
-        first_seen_rx.recv().unwrap();
+        first_seen_rx
+            .recv_timeout(Duration::from_secs(3))
+            .expect("worker did not start the first app RPC");
 
         let (second_reply, second_result) = mpsc::channel();
         app_tx.send(RpcCommand::Call {
@@ -1834,11 +1836,17 @@ mod tests {
         let (barrier_reply, barrier_result) = mpsc::channel();
         app_tx.send(RpcCommand::ApplicationBarrier { reply: barrier_reply }).unwrap();
 
-        let first_response = first_result.recv().unwrap();
+        let first_response = first_result
+            .recv_timeout(Duration::from_secs(3))
+            .expect("first queued app RPC did not complete");
         assert!(first_response.is_ok(), "first queued app RPC failed: {first_response:?}");
-        let second_response = second_result.recv().unwrap();
+        let second_response = second_result
+            .recv_timeout(Duration::from_secs(3))
+            .expect("second queued app RPC did not complete");
         assert!(second_response.is_ok(), "second queued app RPC failed: {second_response:?}");
-        barrier_result.recv().unwrap();
+        barrier_result
+            .recv_timeout(Duration::from_secs(3))
+            .expect("application barrier did not run after queued RPCs");
 
         drop(app_tx);
         drop(_control_tx);
