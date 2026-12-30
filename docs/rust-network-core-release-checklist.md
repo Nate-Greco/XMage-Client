@@ -68,14 +68,21 @@ Do not mark the client release-ready until every required item is checked.
   snapshots, player/card summaries, user-request dialogs, ability pickers,
   multi-amount prompts and game-end summaries. CardsView map order and UUID keys
   are preserved in typed projections.
-- [ ] Complete nested DTO coverage for all lobby/table/player/game/prompts,
-  including target/choice/pile and personal-information payloads.
+- [x] Preserve prompt choice runtime class and node, target UUIDs and
+  runtime classes, and arbitrary prompt option map entries (string keys,
+  value node IDs and concrete class names) without coercing unknown DTOs.
+- [ ] Complete deeper typed DTO coverage for every lobby/table/player/game
+  collection and server-defined choice/pile implementation, plus personal-info
+  payloads. Unknown DTO nodes remain accessible in the retained object graph.
 - [x] Add queued typed prompt-response RPC APIs for Boolean, Integer, String,
   UUID and the schema-pinned ManaType enum, with asynchronous C/Swift call IDs.
 - [ ] Add object-valued sendPlayerAction responses after its Java DTO payload and
   legal response values can be modeled without guessing server state.
-- [ ] Preserve unknown fields, unknown callback methods and original serialized
-  callback bytes in diagnostics.
+- [x] Preserve unknown callback methods and original serialized callback
+  bytes alongside the decoded object graph; typed projections are additive and
+  never replace the retained source payload.
+- [ ] Add a user-facing diagnostic export for unknown fields/methods and raw
+  callback bytes.
 - [ ] Model prompt identity and legal user responses without implementing game
   rules or guessing server state.
 - [ ] Add server-captured golden fixtures for every callback family and complex
