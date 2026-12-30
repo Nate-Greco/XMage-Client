@@ -377,7 +377,7 @@ struct XMageLiveAcceptance {
             try await Task.sleep(nanoseconds: 500_000_000)
         }
         throw AcceptanceFailure(
-            message: "The owner leave RPC succeeded, but table \\(tableID) remained occupied; inspect it manually."
+            message: "The owner leave RPC succeeded, but table \(tableID) remained occupied; inspect it manually."
         )
     }
 
