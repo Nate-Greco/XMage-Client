@@ -319,6 +319,43 @@ final class CardImageKitTests: XCTestCase {
         XCTAssertEqual(downloadCount, 1)
     }
 
+    func testApplicationImageStorageAppliesNetworkPolicyToPreloadRequests() async throws {
+        let root = try temporaryDirectory()
+        let downloader = CountingDownloader(data: try onePixelPNG())
+        let storage = try CardImageStorage(rootURL: root, downloader: downloader)
+        let printing = CardImageIdentity.printingID(
+            cardName: "Policy Test Creature",
+            setCode: "TST",
+            collectorNumber: "2"
+        )
+        let imageURL = URL(string: "https://img.example/policy-test.jpg")!
+
+        await storage.setPolicy(.preset(for: .minimalBandwidth))
+
+        do {
+            _ = try await storage.image(
+                for: printing,
+                imageURL: imageURL,
+                targetWidth: 300,
+                targetHeight: 420,
+                priority: .prefetch
+            )
+            XCTFail("Minimal-bandwidth mode must not download speculative images.")
+        } catch CardImageError.networkUnavailable {
+            // Expected: the repository and shared scheduler both observe policy.
+        }
+
+        _ = try await storage.image(
+            for: printing,
+            imageURL: imageURL,
+            targetWidth: 300,
+            targetHeight: 420,
+            priority: .browserVisible
+        )
+        let downloadCount = await downloader.downloadCount
+        XCTAssertEqual(downloadCount, 1)
+    }
+
     func testChangedImageURLInvalidatesCachedSourceForSamePrinting() async throws {
         let root = try temporaryDirectory()
         let downloader = CountingDownloader(data: try onePixelPNG())
