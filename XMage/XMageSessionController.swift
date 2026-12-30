@@ -184,7 +184,12 @@ public final class XMageSessionController: ObservableObject {
             }
 
             pollTask = Task.detached(priority: .userInitiated) {
-                defer { stream.continuation.finish() }
+                // Every exit path must release the native callback listener and
+                // lease, including the early return after a dropped stream event.
+                defer {
+                    stream.continuation.finish()
+                    try? session.shutdown()
+                }
                 do {
                     while !Task.isCancelled {
                         if let event = try session.nextEvent() {
@@ -213,8 +218,6 @@ public final class XMageSessionController: ObservableObject {
                         stream.continuation.yield(.failure(error.localizedDescription))
                     }
                 }
-
-                try? session.shutdown()
             }
         } catch {
             if generation == connectionGeneration {
