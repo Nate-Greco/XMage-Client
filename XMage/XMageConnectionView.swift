@@ -156,47 +156,31 @@ public struct XMageConnectionView: View {
         .formStyle(.grouped)
     }
 
+    private var endpointSettings: XMageConnectionEndpointSettings? {
+        try? XMageConnectionEndpointSettings(
+            primaryHost: primaryHost,
+            primaryPort: primaryPort,
+            callbackHost: callbackHost,
+            callbackPort: callbackPort
+        )
+    }
+
     private var canConnect: Bool {
-        let host = primaryHost.trimmingCharacters(in: .whitespacesAndNewlines)
-        let primaryPortText = primaryPort.trimmingCharacters(in: .whitespacesAndNewlines)
-        let callbackPortText = callbackPort.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        guard !host.isEmpty,
-              let port = UInt16(primaryPortText),
-              port != 0,
-              !username.isEmpty else {
-            return false
-        }
-
-        // Empty callback overrides intentionally request automatic local
-        // interface/port selection in the Rust FFI.
-        return callbackPortText.isEmpty
-            || UInt16(callbackPortText).map { $0 != 0 } == true
+        endpointSettings != nil && !username.isEmpty
     }
 
     private func connectionOptions() throws -> XMageNativeConnectionOptions {
-        let primaryPortText = primaryPort.trimmingCharacters(in: .whitespacesAndNewlines)
-        let callbackPortText = callbackPort.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let primaryPortValue = UInt16(primaryPortText), primaryPortValue != 0 else {
-            throw XMageNativeSessionError.start("The primary server port must be between 1 and 65535.")
-        }
-
-        let callbackPortValue: UInt16
-        if callbackPortText.isEmpty {
-            callbackPortValue = 0
-        } else if let parsed = UInt16(callbackPortText), parsed != 0 {
-            callbackPortValue = parsed
-        } else {
-            throw XMageNativeSessionError.start(
-                "The callback locator port must be empty or between 1 and 65535."
-            )
-        }
-
+        let endpoints = try XMageConnectionEndpointSettings(
+            primaryHost: primaryHost,
+            primaryPort: primaryPort,
+            callbackHost: callbackHost,
+            callbackPort: callbackPort
+        )
         return XMageNativeConnectionOptions(
-            primaryHost: primaryHost.trimmingCharacters(in: .whitespacesAndNewlines),
-            primaryPort: primaryPortValue,
-            callbackHost: callbackHost.trimmingCharacters(in: .whitespacesAndNewlines),
-            callbackPort: callbackPortValue,
+            primaryHost: endpoints.primaryHost,
+            primaryPort: endpoints.primaryPort,
+            callbackHost: endpoints.callbackHost,
+            callbackPort: endpoints.callbackPort,
             username: username,
             password: password,
             restoreSessionID: restoreSessionID.isEmpty ? nil : restoreSessionID,
