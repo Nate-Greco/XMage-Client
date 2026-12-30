@@ -1785,7 +1785,7 @@ mod tests {
             xmage_java_ser::DecodeLimits::default(),
         )
         .unwrap();
-        let session = MageServerRpcSession::new(connection, "barrier-session");
+        let session = MageServerRpcSession::new(connection, "worker-session");
         let (app_tx, app_rx) = mpsc::sync_channel(RPC_QUEUE_CAPACITY);
         let (_control_tx, control_rx) = mpsc::sync_channel(RPC_CONTROL_QUEUE_CAPACITY);
         let worker = thread::spawn(move || run_rpc_worker(session, control_rx, app_rx));

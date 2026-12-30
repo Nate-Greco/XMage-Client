@@ -253,6 +253,17 @@ pub struct UserLoginRequest<'a> {
     pub user_data: &'a MageUserData,
 }
 
+fn truncate_utf8(value: &mut String, max_bytes: usize) {
+    if value.len() <= max_bytes {
+        return;
+    }
+    let mut boundary = max_bytes;
+    while !value.is_char_boundary(boundary) {
+        boundary -= 1;
+    }
+    value.truncate(boundary);
+}
+
 impl RpcResponse {
     pub fn is_exception(&self) -> bool {
         self.envelope.is_exception
@@ -304,7 +315,7 @@ impl RpcResponse {
             }
 
             if let Some(message) = message.as_mut() {
-                message.truncate(512);
+                truncate_utf8(message, 512);
             }
             let head = match (exception_class, message) {
                 (Some(class), Some(message)) => format!("{class}: {message}"),
@@ -1567,6 +1578,18 @@ mod tests {
 
     fn limits() -> xmage_java_ser::DecodeLimits {
         xmage_java_ser::DecodeLimits::default()
+    }
+
+    #[test]
+    fn exception_message_truncation_never_splits_a_utf8_character() {
+        let mut message = format!("{}é", "a".repeat(511));
+        assert_eq!(message.len(), 513);
+
+        truncate_utf8(&mut message, 512);
+
+        assert_eq!(message, "a".repeat(511));
+        assert!(message.is_char_boundary(message.len()));
+        assert!(message.len() <= 512);
     }
 
     #[test]
