@@ -104,8 +104,10 @@ Do not mark the client release-ready until every required item is checked.
 - [x] Model GAME_GET_AMOUNT prompt identity from callback game UUID, message
   ID and server-provided min/max bounds; submit the validated integer or send
   the stock Boolean-false cancel response from Network and Deck Builder views.
-- [ ] Model GAME_ASK, multi-amount, target, selection, choice and ability prompt
-  responses only after their legal option/value DTOs are fully represented.
+- [x] Model GAME_ASK as the stock Yes/No question prompt and submit Boolean
+  true/false responses using the callback game UUID.
+- [ ] Model multi-amount, target, selection, choice and ability prompt responses
+  only after their legal option/value DTOs are fully represented.
 - [ ] Add server-captured golden fixtures for every callback family and complex
   prompt payload, including compressed and uncompressed variants.
 

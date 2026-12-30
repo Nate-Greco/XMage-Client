@@ -427,6 +427,25 @@ public final class XMageSessionController: ObservableObject {
         clientState.dismissPrompt(messageID: prompt.messageID)
     }
 
+    /// Answer the stock Yes/No GAME_ASK prompt with the corresponding Boolean.
+    public func answerBooleanPrompt(
+        _ prompt: XMageGamePromptSnapshot,
+        value: Bool
+    ) async throws {
+        guard clientState.latestPrompt?.messageID == prompt.messageID,
+              prompt.supportsBooleanResponse,
+              let gameID = prompt.gameID,
+              let playerSessionID else {
+            throw XMageNativeSessionError.rpc("yes/no prompt is no longer active")
+        }
+        try await sendPlayerBoolean(
+            gameID: gameID,
+            playerSessionID: playerSessionID,
+            value: value
+        )
+        clientState.dismissPrompt(messageID: prompt.messageID)
+    }
+
     /// Cancel a numeric prompt using XMage's stock Boolean-false response.
     public func cancelAmountPrompt(_ prompt: XMageGamePromptSnapshot) async throws {
         guard clientState.latestPrompt?.messageID == prompt.messageID,
