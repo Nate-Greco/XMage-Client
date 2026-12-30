@@ -210,9 +210,15 @@ private enum ScryfallPrintingVerifier {
       let end = min(start + 75, references.count)
       let batch = Array(references[start..<end])
 
-      // A temporary collection API failure must not skip the fallback search
-      // for this entire batch. Search can still resolve individual printings.
-      let records = (try? await fetchCollection(batch)) ?? []
+      // If the batch endpoint fails, leave the exact-printing image fallback
+      // to the importer rather than issuing one or two sequential searches for
+      // every card in a large deck.
+      let records: [PrintingRecord]
+      do {
+        records = try await fetchCollection(batch)
+      } catch {
+        continue
+      }
 
       for reference in batch {
         let referencedCards = selectedCards.filter {
@@ -355,54 +361,82 @@ private enum ScryfallPrintingVerifier {
     }
   }
 
-  private static func search(
+  private static func findPrinting(
     cardName: String,
-    setCode: String?
-  ) async throws -> [PrintingRecord] {
-    let setClause = setCode.map { " set:\($0.lowercased())" } ?? ""
-    let queries = [
-      "!" + "\"\(cardName)\"" + setClause,
-      "name:\"\(cardName)\"" + setClause
-    ]
-
-    for query in queries {
-      var components = URLComponents(
-        string: "https://api.scryfall.com/cards/search"
-      )!
-      components.queryItems = [
-        URLQueryItem(name: "q", value: query),
-        URLQueryItem(name: "unique", value: "prints"),
-        URLQueryItem(name: "order", value: "released"),
-        URLQueryItem(name: "dir", value: "desc")
-      ]
-
-      var request = URLRequest(url: components.url!)
-      request.setValue("application/json", forHTTPHeaderField: "Accept")
-      request.setValue("XMage-Client/1.0", forHTTPHeaderField: "User-Agent")
-      request.timeoutInterval = 15
-
-      let (data, response) = try await URLSession.shared.data(for: request)
-      guard let httpResponse = response as? HTTPURLResponse,
-            (200..<300).contains(httpResponse.statusCode) else {
-        throw URLError(.badServerResponse)
-      }
-
-      let records = try JSONDecoder().decode(CardsResponse.self, from: data).data
-      if !records.isEmpty {
-        return records
+    preferredSet: String,
+    preferredCollectorNumber: String
+  ) async -> PrintingRecord? {
+    func matchingRecord(in records: [PrintingRecord]) -> PrintingRecord? {
+      records.first {
+        ScryfallPrintingMatcher.cardNameMatches(
+          cardName,
+          combinedName: $0.name,
+          faceNames: $0.cardFaces?.compactMap(\.name) ?? []
+        )
+          && $0.set.caseInsensitiveCompare(preferredSet) == .orderedSame
+          && ScryfallPrintingMatcher.collectorNumbersMatch(
+            $0.collectorNumber,
+            requested: preferredCollectorNumber
+          )
       }
     }
 
-    return []
+    // Try Scryfall's exact-name query first. A non-empty result is not enough:
+    // it must contain this exact set/collector-number/face combination.
+    if let exactRecords = try? await search(
+      cardName: cardName,
+      setCode: preferredSet,
+      exactName: true
+    ), let exactMatch = matchingRecord(in: exactRecords) {
+      return exactMatch
+    }
+
+    // DFC and Adventure searches can omit the face from exact-name results.
+    // Widen to Scryfall's face-aware name query only when the exact query did
+    // not resolve the requested printing.
+    guard let broaderRecords = try? await search(
+      cardName: cardName,
+      setCode: preferredSet,
+      exactName: false
+    ) else {
+      return nil
+    }
+    return matchingRecord(in: broaderRecords)
   }
 
-  private static func namesMatch(_ lhs: String, _ rhs: String) -> Bool {
-    lhs.trimmingCharacters(in: .whitespacesAndNewlines).compare(
-      rhs.trimmingCharacters(in: .whitespacesAndNewlines),
-      options: [.caseInsensitive, .diacriticInsensitive],
-      locale: Locale(identifier: "en_US_POSIX")
-    ) == .orderedSame
+  private static func search(
+    cardName: String,
+    setCode: String?,
+    exactName: Bool
+  ) async throws -> [PrintingRecord] {
+    let nameQuery = exactName
+      ? "!" + "\"\(cardName)\""
+      : "name:\"\(cardName)\""
+    let setClause = setCode.map { " set:\($0.lowercased())" } ?? ""
+    var components = URLComponents(
+      string: "https://api.scryfall.com/cards/search"
+    )!
+    components.queryItems = [
+      URLQueryItem(name: "q", value: nameQuery + setClause),
+      URLQueryItem(name: "unique", value: "prints"),
+      URLQueryItem(name: "order", value: "released"),
+      URLQueryItem(name: "dir", value: "desc")
+    ]
+
+    var request = URLRequest(url: components.url!)
+    request.setValue("application/json", forHTTPHeaderField: "Accept")
+    request.setValue("XMage-Client/1.0", forHTTPHeaderField: "User-Agent")
+    request.timeoutInterval = 15
+
+    let (data, response) = try await URLSession.shared.data(for: request)
+    guard let httpResponse = response as? HTTPURLResponse,
+          (200..<300).contains(httpResponse.statusCode) else {
+      throw URLError(.badServerResponse)
+    }
+
+    return try JSONDecoder().decode(CardsResponse.self, from: data).data
   }
+
 }
 
 struct Card: Identifiable {
