@@ -210,6 +210,18 @@ int32_t xmage_session_remove_table(
     char **error_out
 );
 
+/* Leave a table after a successful join using the stock
+ * roomLeaveTableOrTournament RPC. This is distinct from tableRemove, which
+ * rolls back a table when the creator's join was rejected.
+ */
+int32_t xmage_session_leave_table(
+    XmageSessionHandle *handle,
+    const char *player_session_id,
+    const char *table_id,
+    uint64_t *call_id_out,
+    char **error_out
+);
+
 /*
  * Queue MageServer.roomWatchTable using the main-room UUID resolved by the
  * latest table-list query. Poll the returned call ID with xmage_session_poll_rpc.

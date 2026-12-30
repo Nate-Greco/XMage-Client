@@ -27,10 +27,8 @@ Optional repository variables:
 - `XMAGE_LIVE_CALLBACK_PORT` (default `0`, meaning select a locally available port).
 
 GitHub only enables `workflow_dispatch` after the workflow file is
-present on the repository's default branch. This workflow is being introduced
-on `feat/rust-network-core`, so the Actions button becomes available after the
-workflow lands on `main`; at dispatch time, select
-`feat/rust-network-core` as the ref to test this implementation.
+present on the repository's default branch. Once it is merged to `main`, select
+the desired feature branch as the ref when dispatching the workflow.
 
 Until then, the same runner can be executed locally on macOS after setting
 `XMAGE_PRIMARY_HOST`, `XMAGE_USERNAME`, and `XMAGE_PASSWORD` (and, when
@@ -80,15 +78,44 @@ password and requires the server's authentication-rejection error. Enable this
 only when authentication is active and the dedicated test account is protected
 from lockout policies.
 
+## Optional live table create/join acceptance
+
+The `check_table_join` dispatch input is opt-in and defaults to false. Enable it
+only when the configured live server is approved for temporary test tables.
+The runner:
+
+1. Reads the live server's advertised game types, deck types and HUMAN player
+   type; it does not hard-code lobby choices.
+2. Resolves the main-room UUID, creates a uniquely named two-player table, and
+   captures the returned server table UUID.
+3. Joins as the authenticated HUMAN player using a 60-card Forest test deck
+   (M21 #277), preserving the exact card name/set/collector identity.
+4. Polls the main-room list until the server projects the authenticated username
+   into a seat on the created table.
+5. After a successful join, leaves with the stock
+   `PlayerActions.leaveTable` / `roomLeaveTableOrTournament` RPC. If
+   `roomJoinTable` explicitly returns false before the player takes a seat,
+   rolls back the newly created table with `tableRemove`.
+
+A boolean-false response from `roomJoinTable` is an explicit rejection and
+triggers rollback. A server exception or transport error is ambiguous; the
+runner reports the table UUID for manual inspection rather than deleting a
+table that may have accepted the player. A seat-verification timeout after a
+successful join response uses the normal leave-table operation because the
+server has already accepted the join.
+
+This verifies table creation, Java `MatchOptions` construction, `roomJoinTable`,
+the `DeckCardLists` graph, seat projection and owner cleanup against the
+configured server. It does not play a game or test gameplay prompts.
+
 ## Scope and limitations
 
-This is a live transport/session acceptance test, not a complete playable-game
-test. It does not create or join a table, send chat, start an AI game, exercise
-game prompts, or force Bisocket/primary-connection failure. Those scenarios
-need additional typed MageServer RPC APIs and server-side test orchestration.
-Do not mark live compatibility complete until the workflow has run successfully
-against the pinned server and the server/JDK build details and run URL are
-recorded in the release checklist.
+The default live run remains a transport/session acceptance test. It does not
+create a table unless `check_table_join` is explicitly enabled, send chat,
+start an AI game, exercise gameplay prompts, or force Bisocket/primary-connection
+failure. Do not mark live compatibility complete until the relevant optional
+checks have run successfully against the pinned server and the server/JDK build
+details and run URLs are recorded in the release checklist.
 
 ## Live beta locator compatibility
 
@@ -122,6 +149,8 @@ classified the rejection as non-retryable.
 The server reported build `2026-12-27 17:28`. The live protocol response does
 not expose the server JVM/JDK version. Invalid-password behavior was not tested:
 the public beta supports anonymous login and this run intentionally used an
-empty password. This acceptance is a live transport/session lifecycle pass,
-not a playable-game acceptance; table, lobby, gameplay prompts, and forced
-transport-recovery scenarios remain out of scope.
+empty password. This recorded run is a live transport/session lifecycle pass, not a
+playable-game acceptance. The optional live table create/join mode described
+above was added later and has not yet been run against the beta; lobby table
+creation/join, gameplay prompts, and forced transport-recovery remain
+unverified by this historical run.

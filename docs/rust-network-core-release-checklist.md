@@ -168,9 +168,13 @@ Do not mark the client release-ready until every required item is checked.
   this version rejection as non-retryable.
 - [ ] Verify invalid credentials against a password-protected test account.
   This was intentionally not enabled against the public anonymous beta.
-- [ ] Verify live lobby/table listing, player create/join, spectator watch,
-  chat and table transitions against XMage 1.4.64-V1. Code and CI coverage do
-  not substitute for a live server acceptance run.
+- [ ] Run the opt-in `check_table_join` live acceptance mode against
+  `beta.xmage.today:17171` with approval for temporary test tables. Verify
+  server-advertised lobby selection, table creation, HUMAN owner join with the
+  known basic-land deck, seat projection, normal `roomLeaveTableOrTournament`
+  leave, and empty-table cleanup fallback; record the run URL and server build.
+- [ ] Verify live spectator watch, chat and other table transitions against
+  XMage 1.4.64-V1. Code and CI coverage do not substitute for live acceptance.
 - [ ] Play a game vs AI and exercise each prompt family, including cancel,
   timeout, multi-choice and variable-amount prompts.
 - [x] Verify callback lease renewal during a 30-second live polling session; no

@@ -437,6 +437,23 @@ public final class XMageNativeSession: @unchecked Sendable {
         }
     }
 
+    /// Leave a table after a successful join using the stock player action.
+    public func leaveTable(tableID: String, playerSessionID: String) async throws {
+        try await sendPromptRPC {
+            try self.queueRPC { handle, callIDOut, errorOut in
+                withCStringPointers([playerSessionID, tableID]) { pointers in
+                    xmage_session_leave_table(
+                        handle,
+                        pointers[0],
+                        pointers[1],
+                        callIDOut,
+                        errorOut
+                    )
+                }
+            }
+        }
+    }
+
     /// Join a table with the current deck-builder's exact printing references.
     public func joinTable(
         tableID: String,
