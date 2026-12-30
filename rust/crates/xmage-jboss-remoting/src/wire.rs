@@ -2574,32 +2574,48 @@ mod tests {
 
     #[test]
     fn explicit_invocation_builder_accepts_enum_argument_signatures() {
-        let mut builder = InvocationBuilder::new();
-        let enum_node = builder
-            .add_enum("mage.constants.ManaType", "GREEN")
-            .unwrap();
-        let method = builder
-            .add_name_based_invocation(
+        let parameters = [
+            RpcArgument::Uuid(0x1234),
+            RpcArgument::Uuid(0x5678),
+            RpcArgument::String("player-session".into()),
+            RpcArgument::Enum {
+                class_name: "mage.constants.ManaType".into(),
+                constant: "GREEN".into(),
+            },
+        ];
+        let signature = vec![
+            "java.util.UUID".to_owned(),
+            "java.util.UUID".to_owned(),
+            "java.lang.String".to_owned(),
+            "mage.constants.ManaType".to_owned(),
+        ];
+        let message = InvocationBuilder::new()
+            .build_mage_server_call(
                 "sendPlayerManaType",
-                &[
-                    RpcArgument::Uuid(0x1234),
-                    RpcArgument::Uuid(0x5678),
-                    RpcArgument::String("player-session".into()),
-                    RpcArgument::Enum {
-                        class_name: "mage.constants.ManaType".into(),
-                        constant: "GREEN".into(),
-                    },
-                ],
+                &parameters,
+                &signature,
+                "transport-session",
+                &[],
             )
             .unwrap();
-        assert!(matches!(
-            builder.graph.node(enum_node),
-            Some(ValueNode::Enum { .. })
-        ));
-        assert!(matches!(
-            builder.graph.node(method),
-            Some(ValueNode::Object { .. })
-        ));
+        let decoded = xmage_java_ser::decode_stream(
+            &message.encode(DecodeLimits::default()).unwrap(),
+            DecodeLimits::default(),
+        )
+        .unwrap();
+        let request = decode_invocation_request(&decoded.graph, decoded.graph.roots()[0]).unwrap();
+        let invocation = decode_name_based_invocation(
+            &decoded.graph,
+            request.argument.expect("sendPlayerManaType argument"),
+        )
+        .unwrap();
+        assert_eq!(invocation.signature, signature);
+        let enum_node = invocation.parameters[3].expect("ManaType argument");
+        let Some(ValueNode::Enum { class, constant }) = decoded.graph.node(enum_node) else {
+            panic!("ManaType must be encoded as a Java enum");
+        };
+        assert_eq!(decoded.graph.class(*class).unwrap().name, "mage.constants.ManaType");
+        assert_eq!(constant.try_to_string().as_deref(), Some("GREEN"));
     }
 
     #[test]
