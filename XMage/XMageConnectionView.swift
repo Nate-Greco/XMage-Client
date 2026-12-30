@@ -215,6 +215,8 @@ public struct XMageConnectionView: View {
             }
         }
     }
+}
+
 private struct XMageSessionOverviewView: View {
     let state: XMageSessionClientState
 
@@ -779,7 +781,5 @@ struct XMageLobbyTablesView: View {
             loadError = error.localizedDescription
         }
     }
-}
-
 }
 #endif
