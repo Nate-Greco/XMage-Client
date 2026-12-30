@@ -12,8 +12,10 @@ gap deadlines, backpressure handling and orderly shutdown are implemented and
 CI-tested. The caller drives SessionRuntime::poll from its event loop; a
 server-requested action-4 connection still uses a bounded synchronous connect
 and ObjectStream handshake. This is not yet a release-ready playable client:
-typed game/prompt/lobby models, app lifecycle/Swift FFI integration and live
-server interoperability remain outstanding. Track release acceptance in
+typed game/prompt/lobby models, app lifecycle integration and live-server
+interoperability remain outstanding. The xmage-ffi C ABI, universal macOS
+static library and Swift session owner wrapper are implemented; their
+arm64/x86_64 build and Swift link/run smoke test pass in CI. Track release acceptance in
 docs/rust-network-core-release-checklist.md.
 
 ## Runtime shape
@@ -29,7 +31,9 @@ SwiftUI
        - serialized priority RPC worker for app and control operations
        - callback queue/backpressure and gap-deadline scheduling
        - primary RPC reconnect with fresh callback-first authentication
-       - remaining: admin auth, Swift lifecycle/FFI wiring and reconnect policy
+       - C ABI session start/event/shutdown surface and Swift handle owner
+       - remaining: admin auth, connection/login UI, Swift lifecycle wiring
+         and app-level reconnect policy
        - game/lobby/table application models
        - optional JSONL diagnostics
        - xmage-protocol (generated DTOs + handwritten callback taxonomy)
@@ -37,8 +41,13 @@ SwiftUI
        - xmage-java-ser (lossless Java serialization graph codec)
   -> XMage 1.4.64-V1 server
 
-The Rust crates are independent of SwiftUI, AppKit and Xcode. The only layer
-that knows Swift's FFI representation is the future xmage-ffi crate.
+The Rust crates remain UI-independent. The xmage-ffi crate is the narrow
+native boundary: it exposes a C ABI for session startup, typed-event polling
+and explicit shutdown, with owned event/error buffers. The Swift
+XMageNativeSession wrapper owns that handle and copies event data into Swift
+values before freeing native memory. The macOS project builds a universal
+arm64/x86_64 static library, and CI compiles and runs a Swift link smoke test.
+The app still needs a connection screen and lifecycle integration.
 
 ## Boundaries and ownership
 
