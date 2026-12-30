@@ -1570,6 +1570,25 @@ mod tests {
     }
 
     #[test]
+    fn decodes_uuid_result_from_mageserver_response() {
+        let expected = 0x1234_5678_9abc_def0_0fed_cba9_8765_4321_u128;
+        let mut builder = InvocationBuilder::new();
+        let uuid = builder.add_uuid(expected).unwrap();
+        let response = builder
+            .build_response(Some("uuid-result-session"), false, Some(uuid), None)
+            .unwrap();
+        let envelope =
+            xmage_jboss_remoting::decode_invocation_response(&response.graph, response.root)
+                .unwrap();
+        let response = RpcResponse {
+            graph: response.graph,
+            envelope,
+        };
+
+        assert_eq!(response.result_uuid(), Some(expected));
+    }
+
+    #[test]
     fn calls_mageserver_over_persistent_remoting_connection() {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let address = listener.local_addr().unwrap();
