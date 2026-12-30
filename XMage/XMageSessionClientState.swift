@@ -261,11 +261,15 @@ public struct XMageSessionClientState: Equatable, Sendable {
             latestPrompt = nil
             phase = .startingGame
         case "table.watch_game":
-            draftSnapshot = nil
-            gameSnapshot = nil
-            gameResult = nil
-            latestPrompt = nil
-            phase = payloadType == "game_snapshot" ? .game : .startingGame
+            if payloadType == "game_snapshot" {
+                phase = .game
+            } else {
+                draftSnapshot = nil
+                gameSnapshot = nil
+                gameResult = nil
+                latestPrompt = nil
+                phase = .startingGame
+            }
         case "table.game_init":
             if payloadType == "game_snapshot" {
                 phase = .game
