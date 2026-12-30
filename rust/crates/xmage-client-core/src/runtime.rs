@@ -1754,7 +1754,10 @@ mod tests {
                 "transport-session",
                 &[],
             );
-            assert!(result.is_ok(), "{mana_type:?} should match the pinned schema");
+            assert!(
+                result.is_ok(),
+                "{mana_type:?} should match the pinned schema"
+            );
         }
         assert_eq!(ManaType::from_java_constant("SNOW"), None);
     }

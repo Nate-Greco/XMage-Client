@@ -19,9 +19,8 @@ use xmage_client_core::{
     AbilityPickerView, CallbackLease, CallbackPollError, CallbackTransportConfig,
     CallbackTransportError, CardViewProjection, ChatMessageView, ClientEvent, ClientEventKind,
     ClientMageVersion, DraftClientMessageView, GameClientMessageView, GameEndView,
-    GameSnapshotView, MageServerConnectionConfig, MageServerRpcSession, MageUserData,
-    ManaType, MultiAmountMessageView, PermanentViewProjection, PlayerView, RpcCallHandle,
-    SessionRuntime,
+    GameSnapshotView, MageServerConnectionConfig, MageServerRpcSession, MageUserData, ManaType,
+    MultiAmountMessageView, PermanentViewProjection, PlayerView, RpcCallHandle, SessionRuntime,
     SessionRuntimeConfig, SessionRuntimeError, TableClientMessageView, TypedCallbackPayload,
     UserLoginRequest, UserRequestMessageView,
 };
@@ -396,17 +395,14 @@ pub unsafe extern "C" fn xmage_session_send_player_mana_type(
     }
     unsafe { *call_id_out = 0 };
     let result = catch_unwind(AssertUnwindSafe(|| unsafe {
-        let first_uuid = parse_uuid_string(&required_string(first_uuid, "first_uuid")?, "first_uuid")?;
-        let second_uuid = parse_uuid_string(&required_string(second_uuid, "second_uuid")?, "second_uuid")?;
+        let first_uuid =
+            parse_uuid_string(&required_string(first_uuid, "first_uuid")?, "first_uuid")?;
+        let second_uuid =
+            parse_uuid_string(&required_string(second_uuid, "second_uuid")?, "second_uuid")?;
         let player_session_id = required_string(player_session_id, "player_session_id")?;
         let mana_type = parse_mana_type(&required_string(mana_type, "mana_type")?)?;
         enqueue_prompt_rpc(handle, |runtime| {
-            runtime.send_player_mana_type(
-                first_uuid,
-                second_uuid,
-                player_session_id,
-                mana_type,
-            )
+            runtime.send_player_mana_type(first_uuid, second_uuid, player_session_id, mana_type)
         })
     }));
     match result {
@@ -419,7 +415,10 @@ pub unsafe extern "C" fn xmage_session_send_player_mana_type(
             -1
         }
         Err(_) => {
-            set_error(error_out, "Rust networking core panicked while queuing ManaType response");
+            set_error(
+                error_out,
+                "Rust networking core panicked while queuing ManaType response",
+            );
             -1
         }
     }
