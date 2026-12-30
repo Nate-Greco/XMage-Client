@@ -24,7 +24,7 @@ To target a private/test server or use explicit credentials, configure:
 Optional repository variables:
 
 - `XMAGE_LIVE_PRIMARY_PORT` (default `17171`).
-- `XMAGE_LIVE_CALLBACK_PORT` (default `17171`, the same port as the primary server locator).
+- `XMAGE_LIVE_CALLBACK_PORT` (default `0`, meaning select a locally available port).
 
 GitHub only enables `workflow_dispatch` after the workflow file is
 present on the repository's default branch. This workflow is being introduced
@@ -98,8 +98,8 @@ host/port with its protocol field unset (the serialized URI is shaped like
 `Client` from the primary Bisocket locator. The native client therefore
 inherits Bisocket only when the secondary protocol field is absent, while
 rejecting any explicitly different protocol. The server-provided secondary
-host and port are still validated and used unchanged. The advertised
-`callbackServerHost`/`callbackServerPort` in `addListener` mirror the
-stock Java client's primary server locator (`beta.xmage.today:17171`); the
-separate secondary Bisocket port is discovered from the server and must not
-be substituted for this callback locator port.
+host and port are still validated and used unchanged. The callback locator mirrors JBoss Remoting's `BisocketClientInvoker.getCallbackLocator`:
+it uses the client's selected local interface address and an available local
+port, with `callback` path and `isCallbackServer=true`. The secondary Bisocket
+port is discovered from the server and used for the client-initiated control
+and callback sockets. It is not the callback locator port.

@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char};
 use std::io::ErrorKind;
-use std::net::{SocketAddr, ToSocketAddrs};
+use std::net::{SocketAddr, TcpListener, ToSocketAddrs, UdpSocket};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
 use std::sync::Mutex;
@@ -630,7 +630,7 @@ unsafe fn start_session(
     let options = unsafe { &*options };
 
     let primary_host = required_string(options.primary_host, "primary_host")?;
-    let callback_host = required_string(options.callback_host, "callback_host")?;
+    let callback_host = optional_string(options.callback_host)?.unwrap_or_default();
     let username = required_string(options.username, "username")?;
     let password = required_string(options.password, "password")?;
     let transport_session_id =
@@ -644,8 +644,8 @@ unsafe fn start_session(
     let restore_session_id = optional_string(options.restore_session_id)?;
     let user_id_str = optional_string(options.user_id_str)?;
 
-    if options.primary_port == 0 || options.callback_port == 0 {
-        return Err("primary_port and callback_port must be non-zero".to_owned());
+    if options.primary_port == 0 {
+        return Err("primary_port must be non-zero".to_owned());
     }
 
     let connect_timeout = if options.connect_timeout_ms == 0 {
@@ -660,6 +660,33 @@ unsafe fn start_session(
     };
 
     let primary_address = resolve_address(&primary_host, options.primary_port)?;
+    // JBoss derives callbackServerHost from the local interface selected by
+    // the route to the primary server and chooses an unused local port.
+    let callback_host = if callback_host.trim().is_empty() {
+        UdpSocket::bind(("0.0.0.0", 0))
+            .and_then(|socket| {
+                socket.connect(primary_address)?;
+                socket.local_addr()
+            })
+            .map_err(|error| format!("could not determine local callback host: {error}"))?
+            .ip()
+            .to_string()
+    } else {
+        callback_host
+    };
+    let callback_port = if options.callback_port == 0 {
+        let listener = TcpListener::bind((callback_host.as_str(), 0))
+            .or_else(|_| TcpListener::bind(("0.0.0.0", 0)))
+            .map_err(|error| format!("could not choose a local callback locator port: {error}"))?;
+        let port = listener
+            .local_addr()
+            .map_err(|error| format!("could not read local callback locator port: {error}"))?
+            .port();
+        drop(listener);
+        port
+    } else {
+        options.callback_port
+    };
     let primary_config =
         MageServerConnectionConfig::new(primary_address).with_timeouts(connect_timeout, io_timeout);
     let connection = RemotingConnection::connect(

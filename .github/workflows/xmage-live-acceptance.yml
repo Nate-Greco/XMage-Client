@@ -55,8 +55,8 @@ jobs:
     env:
       XMAGE_PRIMARY_HOST: ${{ secrets.XMAGE_LIVE_PRIMARY_HOST || 'beta.xmage.today' }}
       XMAGE_PRIMARY_PORT: ${{ vars.XMAGE_LIVE_PRIMARY_PORT || '17171' }}
-      XMAGE_CALLBACK_HOST: ${{ secrets.XMAGE_LIVE_CALLBACK_HOST || secrets.XMAGE_LIVE_PRIMARY_HOST || 'beta.xmage.today' }}
-      XMAGE_CALLBACK_PORT: ${{ vars.XMAGE_LIVE_CALLBACK_PORT || vars.XMAGE_LIVE_PRIMARY_PORT || '17171' }}
+      XMAGE_CALLBACK_HOST: ${{ secrets.XMAGE_LIVE_CALLBACK_HOST || '' }}
+      XMAGE_CALLBACK_PORT: ${{ vars.XMAGE_LIVE_CALLBACK_PORT || '0' }}
       XMAGE_USERNAME: ${{ secrets.XMAGE_LIVE_USERNAME || format('ci{0}', github.run_id) }}
       XMAGE_PASSWORD: ${{ secrets.XMAGE_LIVE_PASSWORD || '' }}
       XMAGE_LIVE_REQUIRE_CALLBACK: ${{ inputs.require_callback }}
@@ -74,9 +74,8 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$XMAGE_PRIMARY_HOST" || { echo "Missing primary server host"; exit 1; }
-          test -n "$XMAGE_CALLBACK_HOST" || { echo "Missing callback locator host"; exit 1; }
           test -n "$XMAGE_USERNAME" || { echo "Missing test username"; exit 1; }
-          echo "Using XMage host $XMAGE_PRIMARY_HOST:$XMAGE_PRIMARY_PORT as $XMAGE_USERNAME (empty password allowed)."
+          echo "Using XMage host $XMAGE_PRIMARY_HOST:$XMAGE_PRIMARY_PORT as $XMAGE_USERNAME; callback locator auto-selects a local interface/port."
 
       - name: Build native XMage library
         run: cargo build --manifest-path rust/Cargo.toml -p xmage-ffi --release

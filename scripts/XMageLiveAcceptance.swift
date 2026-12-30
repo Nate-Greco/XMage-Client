@@ -24,10 +24,9 @@ struct XMageLiveAcceptance {
         let username = try required("XMAGE_USERNAME", in: environment)
         let password = environment["XMAGE_PASSWORD"] ?? ""
         let callbackHost = environment["XMAGE_CALLBACK_HOST"]?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .nilIfEmpty ?? primaryHost
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let primaryPort = try port("XMAGE_PRIMARY_PORT", defaultValue: 17_171, in: environment)
-        let callbackPort = try port("XMAGE_CALLBACK_PORT", defaultValue: primaryPort, in: environment)
+        let callbackPort = try port("XMAGE_CALLBACK_PORT", defaultValue: 0, in: environment)
         let idleSeconds = try seconds("XMAGE_LIVE_IDLE_SECONDS", defaultValue: 12, in: environment)
         let callbackTimeout = try seconds(
             "XMAGE_LIVE_CALLBACK_TIMEOUT_SECONDS",

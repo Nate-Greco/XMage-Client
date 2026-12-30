@@ -424,22 +424,93 @@ impl InvocationBuilder {
         path: &str,
         parameters: &[(String, String)],
     ) -> Result<NodeId, WireError> {
-        let protocol = self.add_string(protocol)?;
-        let host = self.add_string(host)?;
-        let path = self.add_string(path)?;
-        let parameters = self.add_hash_map(parameters)?;
+        // Match JBoss InvokerLocator(protocol, host, port, path, parameters).
+        // JBoss serializes these constructor-populated fields as part of the
+        // locator. Leaving them null produces a structurally valid Java object
+        // that fails when the server calls locator methods during addListener.
+        let parameter_node = self.add_hash_map(parameters)?;
+        let home_host = self.add_string(host)?;
+        let home = self.add_object(
+            "org.jboss.remoting.Home",
+            vec![ClassValues {
+                name: "org.jboss.remoting.Home".into(),
+                fields: HashMap::from([
+                    (
+                        "port".to_owned(),
+                        FieldValue::Primitive(PrimitiveValue::Int(port)),
+                    ),
+                    (
+                        "host".to_owned(),
+                        FieldValue::Reference(Some(home_host)),
+                    ),
+                ]),
+                custom_data: vec![],
+            }],
+        )?;
+        let homes = self.add_array_list(&[home])?;
+        let connect_homes = self.add_array_list(&[home])?;
+
+        let normalized_path = path.trim_start_matches('/');
+        let port_suffix = if port > -1 {
+            format!(":{port}")
+        } else {
+            String::new()
+        };
+        let mut sorted_parameters = parameters.to_vec();
+        sorted_parameters.sort_by(|left, right| left.0.cmp(&right.0));
+        let query_suffix = if sorted_parameters.is_empty() {
+            String::new()
+        } else {
+            let values = sorted_parameters
+                .iter()
+                .map(|(key, value)| {
+                    if value.is_empty() {
+                        key.clone()
+                    } else {
+                        format!("{key}={value}")
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("&");
+            format!("?{values}")
+        };
+        let uri = format!(
+            "{protocol}://{host}{port_suffix}/{normalized_path}{query_suffix}"
+        );
+
+        let protocol_node = self.add_string(protocol)?;
+        let host_node = self.add_string(host)?;
+        let path_node = self.add_string(normalized_path)?;
+        let original_url_node = self.add_string(uri.clone())?;
+        let uri_node = self.add_string(uri)?;
+
         let fields = HashMap::from([
-            ("protocol".to_owned(), FieldValue::Reference(Some(protocol))),
-            ("host".to_owned(), FieldValue::Reference(Some(host))),
+            (
+                "connectHomes".to_owned(),
+                FieldValue::Reference(Some(connect_homes)),
+            ),
+            ("homeInUse".to_owned(), FieldValue::Reference(Some(home))),
+            ("homes".to_owned(), FieldValue::Reference(Some(homes))),
+            ("host".to_owned(), FieldValue::Reference(Some(host_node))),
+            (
+                "originalURL".to_owned(),
+                FieldValue::Reference(Some(original_url_node)),
+            ),
+            (
+                "parameters".to_owned(),
+                FieldValue::Reference(Some(parameter_node)),
+            ),
+            ("path".to_owned(), FieldValue::Reference(Some(path_node))),
+            (
+                "protocol".to_owned(),
+                FieldValue::Reference(Some(protocol_node)),
+            ),
             (
                 "port".to_owned(),
                 FieldValue::Primitive(PrimitiveValue::Int(port)),
             ),
-            ("path".to_owned(), FieldValue::Reference(Some(path))),
-            (
-                "parameters".to_owned(),
-                FieldValue::Reference(Some(parameters)),
-            ),
+            ("query".to_owned(), FieldValue::Reference(None)),
+            ("uri".to_owned(), FieldValue::Reference(Some(uri_node))),
         ]);
         self.add_object(
             INVOKER_LOCATOR,
@@ -447,6 +518,26 @@ impl InvocationBuilder {
                 name: INVOKER_LOCATOR.into(),
                 fields,
                 custom_data: vec![],
+            }],
+        )
+    }
+
+    fn add_array_list(&mut self, elements: &[NodeId]) -> Result<NodeId, WireError> {
+        let size = i32::try_from(elements.len()).unwrap_or(i32::MAX);
+        let mut custom_data = Vec::with_capacity(elements.len() + 1);
+        // java.util.ArrayList.writeObject writes its default fields, then an
+        // explicit size block, then each element reference.
+        custom_data.push(CustomData::Block(size.to_be_bytes().to_vec()));
+        custom_data.extend(elements.iter().copied().map(CustomData::Value));
+        self.add_object(
+            "java.util.ArrayList",
+            vec![ClassValues {
+                name: "java.util.ArrayList".into(),
+                fields: HashMap::from([(
+                    "size".to_owned(),
+                    FieldValue::Primitive(PrimitiveValue::Int(size)),
+                )]),
+                custom_data,
             }],
         )
     }
@@ -1231,16 +1322,16 @@ impl InvocationBuilder {
             "bisocket",
             callback_host,
             i32::from(callback_port),
-            "/callback",
+            "callback",
             &locator_parameters,
         )?;
         let argument = self.add_internal_invocation("addListener", &[])?;
+        // JBoss Client.addListener places only listenerId and the callback
+        // metadata in InvocationRequest.requestPayload. The callback server
+        // locator carries callbackServerHost/Port/Protocol separately.
         let request_metadata = vec![
             ("listenerId".to_owned(), listener_id.to_owned()),
             ("isCallbackServer".to_owned(), "true".to_owned()),
-            ("callbackServerPort".to_owned(), port_string),
-            ("callbackServerProtocol".to_owned(), "bisocket".to_owned()),
-            ("callbackServerHost".to_owned(), callback_host.to_owned()),
         ];
         let request_payload = Some(self.add_hash_map(&request_metadata)?);
         self.finish_invocation_request(

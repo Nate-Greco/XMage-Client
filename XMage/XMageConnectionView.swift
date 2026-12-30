@@ -11,8 +11,8 @@ public struct XMageConnectionView: View {
 
     @State private var primaryHost = "beta.xmage.today"
     @State private var primaryPort = "17171"
-    @State private var callbackHost = "beta.xmage.today"
-    @State private var callbackPort = "17171"
+    @State private var callbackHost = ""
+    @State private var callbackPort = ""
     @State private var username = ""
     @State private var password = ""
     @State private var restoreSessionID = ""
@@ -133,8 +133,8 @@ public struct XMageConnectionView: View {
             Section("Server") {
                 TextField("Primary host", text: $primaryHost)
                 TextField("Primary port", text: $primaryPort)
-                TextField("Callback host (advertised to server)", text: $callbackHost)
-                TextField("Callback locator port (normally server port)", text: $callbackPort)
+                TextField("Callback host override (optional)", text: $callbackHost)
+                TextField("Callback locator port override (optional)", text: $callbackPort)
             }
 
             Section("Account") {
