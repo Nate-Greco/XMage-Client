@@ -168,17 +168,20 @@ Do not mark the client release-ready until every required item is checked.
   this version rejection as non-retryable.
 - [ ] Verify invalid credentials against a password-protected test account.
   This was intentionally not enabled against the public anonymous beta.
-- [ ] Run the opt-in `check_table_join` live acceptance mode against
-  `beta.xmage.today:17171` with approval for temporary test tables. Verify
-  server-advertised lobby selection, table creation, HUMAN owner join with the
-  known basic-land deck, seat projection, normal `roomLeaveTableOrTournament`
-  leave, and empty-table cleanup fallback; record the run URL and server build.
+- [x] Run the opt-in `check_table_join` live acceptance mode against
+  `beta.xmage.today:17171` with a temporary test table. [Run #30](https://github.com/Nate-Greco/XMage-Client/actions/runs/52860285421)
+  passed on December 30, 2026. It selected the advertised `Two Player Duel`
+  / `Constructed - Freeform` pair, created the table, joined as the authenticated
+  HUMAN player with the known 60-Forest deck, verified the owner's seat from the
+  refreshed room list, left with `roomLeaveTableOrTournament`, and cleaned up
+  the empty table. The run identified the server as XMage `1.4.64-V1`; its
+  output did not report a server build or JVM/JDK version.
 - [ ] Verify live spectator watch, chat and other table transitions against
   XMage 1.4.64-V1. Code and CI coverage do not substitute for live acceptance.
 - [ ] Play a game vs AI and exercise each prompt family, including cancel,
   timeout, multi-choice and variable-amount prompts.
-- [x] Verify callback lease renewal during a 30-second live polling session; no
-  callback/lease maintenance error occurred across the renewal window.
+- [x] Verify callback lease renewal during a 30-second live polling session;
+  run #30 completed the window without callback/lease maintenance errors.
 - [ ] Force action-4 callback socket replacement and action-2 control loss.
 - [ ] Force primary RPC loss and verify fresh authentication and session
   recovery.
