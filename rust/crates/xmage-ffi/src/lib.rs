@@ -20,11 +20,11 @@ use xmage_client_core::{
     AbilityPickerView, CallbackLease, CallbackPollError, CallbackTransportConfig,
     CallbackTransportError, CardViewProjection, ChatMessageView, ClientEvent, ClientEventKind,
     ClientMageVersion, DraftClientMessageView, GameClientMessageView, GameEndView,
-    GameSnapshotView, LobbyTableSummary, MageServerConnectionConfig, MageServerRpcSession,
-    MageUserData, ManaType, MultiAmountMessageView, PermanentViewProjection, PlayerView,
-    RpcCallHandle, SessionRuntime, SessionRuntimeConfig, SessionRuntimeError,
-    SessionRuntimeLifecycle, TableClientMessageView, TypedCallbackPayload,
-    UserLoginRequest, UserRequestMessageView, project_lobby_table_list,
+    GameSnapshotView, GameTypeOption, LobbyTableSummary, MageServerConnectionConfig,
+    MageServerRpcSession, MageUserData, ManaType, MultiAmountMessageView,
+    PermanentViewProjection, PlayerView, RpcCallHandle, ServerStateView, SessionRuntime,
+    SessionRuntimeConfig, SessionRuntimeError, SessionRuntimeLifecycle, TableClientMessageView,
+    TypedCallbackPayload, UserLoginRequest, UserRequestMessageView, project_lobby_table_list,
 };
 
 const API_VERSION: u32 = 2;
@@ -82,6 +82,8 @@ struct SessionState {
     pending_table_queries: HashMap<u64, PendingTableQuery>,
     /// Cached for the lifetime of this authenticated session after its first lookup.
     main_room_id: Option<u128>,
+    /// Server-provided lobby choice data captured during login.
+    lobby_options_json: String,
     next_rpc_call_id: u64,
 }
 
@@ -163,6 +165,7 @@ unsafe fn start_session_handle(
     match result {
         Ok(Ok(runtime)) => {
             set_start_error_code(error_code_out, START_ERROR_NONE);
+            let lobby_options_json = lobby_options_json(&runtime.login().server_state);
             Box::into_raw(Box::new(XmageSessionHandle {
                 state: Mutex::new(SessionState {
                     runtime,
@@ -170,6 +173,7 @@ unsafe fn start_session_handle(
                     pending_rpc_calls: HashMap::new(),
                     pending_table_queries: HashMap::new(),
                     main_room_id: None,
+                    lobby_options_json,
                     next_rpc_call_id: 1,
                 }),
             }))
@@ -875,6 +879,34 @@ unsafe fn start_session(
         lease_established_at,
     )
     .map_err(|error| format!("session runtime start failed: {error}"))
+}
+
+fn lobby_options_json(state: &ServerStateView) -> String {
+    let game_types: Vec<Value> = state
+        .game_type_options
+        .as_deref()
+        .unwrap_or_default()
+        .iter()
+        .map(|option: &GameTypeOption| {
+            json!({
+                "name": option.name,
+                "min_players": option.min_players,
+                "max_players": option.max_players,
+                "num_teams": option.num_teams,
+                "players_per_team": option.players_per_team,
+                "use_attack_option": option.use_attack_option,
+                "use_range": option.use_range,
+            })
+        })
+        .collect();
+    json!({
+        "deck_types": state.deck_types,
+        "draft_cubes": state.draft_cubes,
+        "game_types": game_types,
+        "player_types": state.player_type_names,
+        "test_mode": state.test_mode,
+    })
+    .to_string()
 }
 
 fn allocate_pending_call_id(state: &mut SessionState) -> u64 {
