@@ -89,16 +89,22 @@ struct CardPrinting: Identifiable, Hashable, Sendable {
   let isNightCard: Bool
 
   var scryfallImageURL: URL? {
-    let cleanNumber = cardNumber
-      .replacingOccurrences(of: "*", with: "")
+    // XMage uses an ASCII asterisk for Scryfall's star collector-number
+    // suffix. Preserve that identity instead of collapsing it to another
+    // printing with the same numeric prefix.
+    let collectorNumber = cardNumber
+      .replacingOccurrences(of: "*", with: "★")
       .replacingOccurrences(of: "†", with: "")
       .lowercased()
+    guard let encodedNumber = collectorNumber.addingPercentEncoding(
+      withAllowedCharacters: .urlPathAllowed
+    ) else {
+      return nil
+    }
 
     let face = isNightCard ? "&face=back" : ""
-
     return URL(
-      string:
-        "https://scryfall.com/card/\(setCode.lowercased())/\(cleanNumber)?format=image&version=normal\(face)"
+      string: "https://scryfall.com/card/\(setCode.lowercased())/\(encodedNumber)?format=image&version=normal\(face)"
     )
   }
 }
@@ -138,9 +144,11 @@ private enum ScryfallPrintingVerifier {
   }
 
   private struct CardFace: Decodable {
+    let name: String?
     let imageURIs: ImageURIs?
 
     enum CodingKeys: String, CodingKey {
+      case name
       case imageURIs = "image_uris"
     }
   }
@@ -160,10 +168,6 @@ private enum ScryfallPrintingVerifier {
       case rarity
       case imageURIs = "image_uris"
       case cardFaces = "card_faces"
-    }
-
-    var referenceKey: String {
-      "\(set.lowercased())|\(collectorNumber.lowercased())"
     }
 
     var normalImageURL: URL? {
@@ -206,14 +210,9 @@ private enum ScryfallPrintingVerifier {
       let end = min(start + 75, references.count)
       let batch = Array(references[start..<end])
 
-      guard let records = try? await fetchCollection(batch) else {
-        continue
-      }
-
-      let actualByReference = Dictionary(
-        records.map { ($0.referenceKey, $0) },
-        uniquingKeysWith: { first, _ in first }
-      )
+      // A temporary collection API failure must not skip the fallback search
+      // for this entire batch. Search can still resolve individual printings.
+      let records = (try? await fetchCollection(batch)) ?? []
 
       for reference in batch {
         let referencedCards = selectedCards.filter {
@@ -225,9 +224,12 @@ private enum ScryfallPrintingVerifier {
           continue
         }
 
-        let actual = actualByReference[reference.key]
-
         for selectedCard in referencedCards {
+          let actual = records.first {
+            $0.set.caseInsensitiveCompare(reference.setCode) == .orderedSame
+              && collectorNumbersMatch($0.collectorNumber, reference.cardNumber)
+              && cardNameMatches(selectedCard.card.name, record: $0)
+          }
           let resolvedRecord: PrintingRecord
 
           if let actual, namesMatch(selectedCard.card.name, actual.name) {
@@ -327,12 +329,13 @@ private enum ScryfallPrintingVerifier {
       return nil
     }
 
-    // A name match is insufficient. Only accept the exact set and collector
-    // number requested by the deck, otherwise show a placeholder.
+    // Match the requested face, not only Scryfall's combined DFC/Adventure
+    // name. A number without the front-face suffix is accepted only when the
+    // selected front-face name identifies that exact printing.
     return inSet.first {
-      namesMatch($0.name, cardName)
+      cardNameMatches(cardName, record: $0)
         && $0.set.caseInsensitiveCompare(preferredSet) == .orderedSame
-        && $0.collectorNumber.caseInsensitiveCompare(preferredCollectorNumber) == .orderedSame
+        && collectorNumbersMatch($0.collectorNumber, preferredCollectorNumber)
     }
   }
 
@@ -340,34 +343,88 @@ private enum ScryfallPrintingVerifier {
     cardName: String,
     setCode: String?
   ) async throws -> [PrintingRecord] {
-
-    var query = "!" + "\"\(cardName)\""
-    if let setCode {
-      query += " set:\(setCode.lowercased())"
-    }
-
-    var components = URLComponents(
-      string: "https://api.scryfall.com/cards/search"
-    )!
-    components.queryItems = [
-      URLQueryItem(name: "q", value: query),
-      URLQueryItem(name: "unique", value: "prints"),
-      URLQueryItem(name: "order", value: "released"),
-      URLQueryItem(name: "dir", value: "desc")
+    let setClause = setCode.map { " set:\($0.lowercased())" } ?? ""
+    let queries = [
+      "!" + "\"\(cardName)\"" + setClause,
+      "name:\"\(cardName)\"" + setClause
     ]
 
-    var request = URLRequest(url: components.url!)
-    request.setValue("application/json", forHTTPHeaderField: "Accept")
-    request.setValue("XMage-Client/1.0", forHTTPHeaderField: "User-Agent")
-    request.timeoutInterval = 15
+    for query in queries {
+      var components = URLComponents(
+        string: "https://api.scryfall.com/cards/search"
+      )!
+      components.queryItems = [
+        URLQueryItem(name: "q", value: query),
+        URLQueryItem(name: "unique", value: "prints"),
+        URLQueryItem(name: "order", value: "released"),
+        URLQueryItem(name: "dir", value: "desc")
+      ]
 
-    let (data, response) = try await URLSession.shared.data(for: request)
-    guard let httpResponse = response as? HTTPURLResponse,
-          (200..<300).contains(httpResponse.statusCode) else {
-      throw URLError(.badServerResponse)
+      var request = URLRequest(url: components.url!)
+      request.setValue("application/json", forHTTPHeaderField: "Accept")
+      request.setValue("XMage-Client/1.0", forHTTPHeaderField: "User-Agent")
+      request.timeoutInterval = 15
+
+      let (data, response) = try await URLSession.shared.data(for: request)
+      guard let httpResponse = response as? HTTPURLResponse,
+            (200..<300).contains(httpResponse.statusCode) else {
+        throw URLError(.badServerResponse)
+      }
+
+      let records = try JSONDecoder().decode(CardsResponse.self, from: data).data
+      if !records.isEmpty {
+        return records
+      }
     }
 
-    return try JSONDecoder().decode(CardsResponse.self, from: data).data
+    return []
+  }
+
+  private static func cardNameMatches(
+    _ cardName: String,
+    record: PrintingRecord
+  ) -> Bool {
+    if namesMatch(cardName, record.name) {
+      return true
+    }
+
+    if let faces = record.cardFaces,
+       faces.contains(where: { face in
+         guard let faceName = face.name else { return false }
+         return namesMatch(cardName, faceName)
+       }) {
+      return true
+    }
+
+    // Some Scryfall layouts expose the combined name but omit face objects
+    // in simplified API responses.
+    return record.name
+      .components(separatedBy: "//")
+      .contains { namesMatch(cardName, $0) }
+  }
+
+  private static func collectorNumbersMatch(
+    _ lhs: String,
+    _ rhs: String
+  ) -> Bool {
+    func normalized(_ value: String) -> String {
+      let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        .replacingOccurrences(of: "*", with: "★")
+        .lowercased()
+      let digits = trimmed.prefix(while: { $0.isNumber })
+      guard !digits.isEmpty else { return trimmed }
+      let suffix = trimmed.dropFirst(digits.count)
+      let significantDigits = String(digits.drop(while: { $0 == "0" }))
+      return (significantDigits.isEmpty ? "0" : significantDigits) + suffix
+    }
+
+    let left = normalized(lhs)
+    let right = normalized(rhs)
+    if left == right { return true }
+
+    // XMage's legacy database sometimes omits the "a" suffix for the front
+    // face of a double-faced printing (e.g. 298a or 300a). Do not match "b".
+    return left == right + "a"
   }
 
   private static func namesMatch(_ lhs: String, _ rhs: String) -> Bool {
