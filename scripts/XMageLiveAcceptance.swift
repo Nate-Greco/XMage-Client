@@ -368,7 +368,7 @@ struct XMageLiveAcceptance {
                 let remaining = try await session.listTables()
                 guard !remaining.contains(where: { $0.tableId == tableID }) else {
                     throw AcceptanceFailure(
-                        message: "The owner left successfully, but the empty test table remains in the lobby; remove table \\(tableID) manually."
+                        message: "The owner left successfully, but the empty test table remains in the lobby; remove table \(tableID) manually."
                     )
                 }
                 print("XMAGE_LIVE_TABLE_CLEANUP_OK=true")
