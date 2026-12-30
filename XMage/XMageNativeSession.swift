@@ -298,6 +298,23 @@ public final class XMageNativeSession: @unchecked Sendable {
         return try decoder.decode([XMageLobbyTable].self, from: Data(payload.utf8))
     }
 
+    /// Ask the server to watch a table in the resolved main room.
+    public func watchTable(tableID: String, playerSessionID: String) async throws {
+        try await sendPromptRPC {
+            try self.queueRPC { handle, callIDOut, errorOut in
+                withCStringPointers([playerSessionID, tableID]) { pointers in
+                    xmage_session_watch_table(
+                        handle,
+                        pointers[0],
+                        pointers[1],
+                        callIDOut,
+                        errorOut
+                    )
+                }
+            }
+        }
+    }
+
     private func queueTableList() throws -> UInt64 {
         lock.lock()
         defer { lock.unlock() }
