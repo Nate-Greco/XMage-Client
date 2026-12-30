@@ -199,6 +199,17 @@ int32_t xmage_session_join_table(
     char **error_out
 );
 
+/* Queue MageServer.tableRemove after a failed owner join to roll back
+ * the table created moments earlier. Poll with xmage_session_poll_rpc.
+ */
+int32_t xmage_session_remove_table(
+    XmageSessionHandle *handle,
+    const char *player_session_id,
+    const char *table_id,
+    uint64_t *call_id_out,
+    char **error_out
+);
+
 /*
  * Queue MageServer.roomWatchTable using the main-room UUID resolved by the
  * latest table-list query. Poll the returned call ID with xmage_session_poll_rpc.
