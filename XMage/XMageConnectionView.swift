@@ -7,7 +7,7 @@ import SwiftUI
 /// without embedding server credentials in source or defaults.
 @MainActor
 public struct XMageConnectionView: View {
-    @StateObject private var controller = XMageSessionController()
+    @ObservedObject private var controller: XMageSessionController
 
     @State private var primaryHost = "beta.xmage.today"
     @State private var primaryPort = "17171"
@@ -17,7 +17,9 @@ public struct XMageConnectionView: View {
     @State private var password = ""
     @State private var restoreSessionID = ""
 
-    public init() {}
+    public init(controller: XMageSessionController) {
+        self._controller = ObservedObject(wrappedValue: controller)
+    }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 16) {
