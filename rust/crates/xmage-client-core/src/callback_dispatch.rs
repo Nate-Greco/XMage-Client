@@ -274,12 +274,13 @@ impl CallbackDispatcher {
         }
 
         if will_retain
-            && !releases_gap
-            && incoming_bytes
-                > self
-                    .limits
-                    .max_queued_wire_bytes
-                    .saturating_sub(self.queued_wire_bytes)
+            && (incoming_bytes > self.limits.max_queued_wire_bytes
+                || (!releases_gap
+                    && incoming_bytes
+                        > self
+                            .limits
+                            .max_queued_wire_bytes
+                            .saturating_sub(self.queued_wire_bytes)))
         {
             return Err(CallbackDispatchError {
                 kind: CallbackDispatchErrorKind::WireByteBudgetExceeded {
@@ -506,6 +507,26 @@ mod tests {
         assert_eq!(dispatcher.pop_ready().unwrap().envelope.message_id(), 1);
         dispatcher.offer(*error.callback).unwrap();
         assert_eq!(dispatcher.pop_ready().unwrap().envelope.message_id(), 2);
+    }
+
+    #[test]
+    fn missing_gap_callback_cannot_exceed_the_absolute_wire_byte_budget() {
+        let mut dispatcher = CallbackDispatcher::new(1, limits(1, 8));
+        dispatcher.offer(callback(2, b"later")).unwrap();
+
+        let error = dispatcher.offer(callback(1, b"oversized!")).unwrap_err();
+        assert_eq!(
+            error.kind,
+            CallbackDispatchErrorKind::WireByteBudgetExceeded {
+                limit: 8,
+                retained: 5,
+                incoming: 10,
+            }
+        );
+        assert_eq!(error.callback.envelope.message_id(), 1);
+        assert_eq!(dispatcher.expected_message_id(), 1);
+        assert_eq!(dispatcher.pending_len(), 1);
+        assert_eq!(dispatcher.queued_wire_bytes(), 5);
     }
 
     #[test]
