@@ -164,6 +164,90 @@ public final class XMageSessionController: ObservableObject {
         isConnected = false
     }
 
+    /// Send a typed Boolean prompt response through the serialized Rust RPC worker.
+    public func sendPlayerBoolean(
+        gameID: String,
+        playerSessionID: String,
+        value: Bool
+    ) async throws {
+        guard isConnected, let nativeSession else {
+            throw XMageNativeSessionError.rpc("not connected")
+        }
+        do {
+            try await nativeSession.sendPlayerBoolean(
+                gameID: gameID,
+                playerSessionID: playerSessionID,
+                value: value
+            )
+        } catch {
+            lastError = error.localizedDescription
+            throw error
+        }
+    }
+
+    /// Send a typed Integer prompt response through the serialized Rust RPC worker.
+    public func sendPlayerInteger(
+        gameID: String,
+        playerSessionID: String,
+        value: Int32
+    ) async throws {
+        guard isConnected, let nativeSession else {
+            throw XMageNativeSessionError.rpc("not connected")
+        }
+        do {
+            try await nativeSession.sendPlayerInteger(
+                gameID: gameID,
+                playerSessionID: playerSessionID,
+                value: value
+            )
+        } catch {
+            lastError = error.localizedDescription
+            throw error
+        }
+    }
+
+    /// Send a typed String prompt response through the serialized Rust RPC worker.
+    public func sendPlayerString(
+        gameID: String,
+        playerSessionID: String,
+        value: String
+    ) async throws {
+        guard isConnected, let nativeSession else {
+            throw XMageNativeSessionError.rpc("not connected")
+        }
+        do {
+            try await nativeSession.sendPlayerString(
+                gameID: gameID,
+                playerSessionID: playerSessionID,
+                value: value
+            )
+        } catch {
+            lastError = error.localizedDescription
+            throw error
+        }
+    }
+
+    /// Send a typed UUID prompt response through the serialized Rust RPC worker.
+    public func sendPlayerUUID(
+        gameID: String,
+        playerSessionID: String,
+        valueUUID: String
+    ) async throws {
+        guard isConnected, let nativeSession else {
+            throw XMageNativeSessionError.rpc("not connected")
+        }
+        do {
+            try await nativeSession.sendPlayerUUID(
+                gameID: gameID,
+                playerSessionID: playerSessionID,
+                valueUUID: valueUUID
+            )
+        } catch {
+            lastError = error.localizedDescription
+            throw error
+        }
+    }
+
     deinit {
         pollTask?.cancel()
         eventTask?.cancel()

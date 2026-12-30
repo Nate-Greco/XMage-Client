@@ -26,6 +26,7 @@ use xmage_client_core::{
 };
 
 const API_VERSION: u32 = 1;
+const MAX_PENDING_RPC_CALLS: usize = 64;
 
 /// C ABI input structure for one session. Required string pointers must refer
 /// to NUL-terminated UTF-8 strings and remain valid for xmage_session_start.
@@ -678,6 +679,11 @@ unsafe fn enqueue_prompt_rpc(
         .state
         .lock()
         .map_err(|_| "session handle is poisoned".to_owned())?;
+    if state.pending_rpc_calls.len() >= MAX_PENDING_RPC_CALLS {
+        return Err(format!(
+            "too many outstanding prompt responses (limit {MAX_PENDING_RPC_CALLS})"
+        ));
+    }
     let call = enqueue(&state.runtime).map_err(|error| error.to_string())?;
 
     let mut call_id = state.next_rpc_call_id.max(1);
