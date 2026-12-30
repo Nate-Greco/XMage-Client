@@ -30,6 +30,7 @@
         "compile-sources",
         "frameworks",
         {
+          "always-out-of-date": true,
           "kind": "script",
           "name": "Build Rust XMage Networking Static Library",
           "shell": "/bin/sh",
