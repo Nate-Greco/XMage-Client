@@ -203,12 +203,50 @@ pub struct DraftView {
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct SimpleCardViewProjection {
+    pub game_object: Option<bool>,
+    pub is_choosable: Option<bool>,
+    pub is_selected: Option<bool>,
+    pub uses_various_art: Option<bool>,
+    pub card_number: Option<String>,
+    pub expansion_set_code: Option<String>,
+    pub id: Option<NodeId>,
+    pub id_uuid: Option<String>,
+    pub playable_stats: Option<NodeId>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct SimpleCardMapEntryView {
+    pub key_node: Option<NodeId>,
+    pub key_uuid: Option<String>,
+    pub card_node: Option<NodeId>,
+    pub card: Option<SimpleCardViewProjection>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct SimpleCardsViewProjection {
+    pub entries: Vec<SimpleCardMapEntryView>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct DraftPickSuggestView {
+    pub rank: Option<i32>,
+    pub card_id: Option<NodeId>,
+    pub card_id_uuid: Option<String>,
+    pub info: Option<String>,
+    pub source: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct DraftPickView {
     pub picking: Option<bool>,
     pub timeout: Option<i32>,
     pub booster: Option<NodeId>,
+    pub booster_typed: Option<SimpleCardsViewProjection>,
     pub pick_suggests: Option<NodeId>,
+    pub pick_suggests_typed: Option<Vec<Option<DraftPickSuggestView>>>,
     pub picks: Option<NodeId>,
+    pub picks_typed: Option<SimpleCardsViewProjection>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -329,6 +367,7 @@ pub struct ExileView {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct LookedAtView {
     pub cards: Option<NodeId>,
+    pub cards_typed: Option<SimpleCardsViewProjection>,
     pub name: Option<String>,
 }
 
@@ -787,17 +826,84 @@ fn project_draft_view(graph: &ObjectGraph, node: NodeId) -> Option<DraftView> {
     })
 }
 
+fn project_simple_card_view(
+    graph: &ObjectGraph,
+    node: NodeId,
+) -> Option<SimpleCardViewProjection> {
+    const CLASS: &str = "mage.view.SimpleCardView";
+    if class_name(graph, node).as_deref() != Some(CLASS) {
+        return None;
+    }
+    let id = reference_field(graph, node, CLASS, "id");
+    Some(SimpleCardViewProjection {
+        game_object: bool_field(graph, node, CLASS, "gameObject"),
+        is_choosable: bool_field(graph, node, CLASS, "isChoosable"),
+        is_selected: bool_field(graph, node, CLASS, "isSelected"),
+        uses_various_art: bool_field(graph, node, CLASS, "usesVariousArt"),
+        card_number: string_field(graph, node, CLASS, "cardNumber"),
+        expansion_set_code: string_field(graph, node, CLASS, "expansionSetCode"),
+        id,
+        id_uuid: id.and_then(|id| uuid_string_node(graph, id)),
+        playable_stats: reference_field(graph, node, CLASS, "playableStats"),
+    })
+}
+
+fn project_simple_cards_view(
+    graph: &ObjectGraph,
+    node: NodeId,
+) -> Option<SimpleCardsViewProjection> {
+    const CLASS: &str = "mage.view.SimpleCardsView";
+    if !has_class_data(graph, node, CLASS) {
+        return None;
+    }
+    let entries = map_entry_nodes(graph, node)?
+        .into_iter()
+        .map(|(key_node, card_node)| SimpleCardMapEntryView {
+            key_uuid: key_node.and_then(|key| uuid_string_node(graph, key)),
+            key_node,
+            card: card_node.and_then(|card| project_simple_card_view(graph, card)),
+            card_node,
+        })
+        .collect();
+    Some(SimpleCardsViewProjection { entries })
+}
+
+fn project_draft_pick_suggest(
+    graph: &ObjectGraph,
+    node: NodeId,
+) -> Option<DraftPickSuggestView> {
+    const CLASS: &str = "mage.game.draft.DraftPickSuggest";
+    if class_name(graph, node).as_deref() != Some(CLASS) {
+        return None;
+    }
+    let card_id = reference_field(graph, node, CLASS, "cardId");
+    Some(DraftPickSuggestView {
+        rank: int_field(graph, node, CLASS, "rank"),
+        card_id,
+        card_id_uuid: card_id.and_then(|id| uuid_string_node(graph, id)),
+        info: string_field(graph, node, CLASS, "info"),
+        source: string_field(graph, node, CLASS, "source"),
+    })
+}
+
 fn project_draft_pick_view(graph: &ObjectGraph, node: NodeId) -> Option<DraftPickView> {
     const CLASS: &str = "mage.view.DraftPickView";
     if class_name(graph, node).as_deref() != Some(CLASS) {
         return None;
     }
+    let booster = reference_field(graph, node, CLASS, "booster");
+    let pick_suggests = reference_field(graph, node, CLASS, "pickSuggests");
+    let picks = reference_field(graph, node, CLASS, "picks");
     Some(DraftPickView {
         picking: bool_field(graph, node, CLASS, "picking"),
         timeout: int_field(graph, node, CLASS, "timeout"),
-        booster: reference_field(graph, node, CLASS, "booster"),
-        pick_suggests: reference_field(graph, node, CLASS, "pickSuggests"),
-        picks: reference_field(graph, node, CLASS, "picks"),
+        booster,
+        booster_typed: booster.and_then(|items| project_simple_cards_view(graph, items)),
+        pick_suggests,
+        pick_suggests_typed: pick_suggests
+            .and_then(|items| project_collection(graph, items, project_draft_pick_suggest)),
+        picks,
+        picks_typed: picks.and_then(|items| project_simple_cards_view(graph, items)),
     })
 }
 
@@ -1239,8 +1345,10 @@ fn project_looked_at_view(graph: &ObjectGraph, node: NodeId) -> Option<LookedAtV
     if class_name(graph, node).as_deref() != Some(CLASS) {
         return None;
     }
+    let cards = reference_field(graph, node, CLASS, "cards");
     Some(LookedAtView {
-        cards: reference_field(graph, node, CLASS, "cards"),
+        cards,
+        cards_typed: cards.and_then(|cards| project_simple_cards_view(graph, cards)),
         name: string_field(graph, node, CLASS, "name"),
     })
 }
@@ -2428,6 +2536,214 @@ mod tests {
         let card = cards.entries[0].card.as_ref().unwrap();
         assert_eq!(card.card_number.as_deref(), Some("010"));
         assert_eq!(card.name.as_deref(), Some("Sample Card"));
+    }
+
+    #[test]
+    fn projects_simple_card_maps_and_draft_pick_suggestions() {
+        let mut builder = GraphBuilder::new();
+        let card_number = add_string(&mut builder, "013");
+        let set_code = add_string(&mut builder, "M21");
+        let suggestion_info = add_string(&mut builder, "Best pick");
+        let suggestion_source = add_string(&mut builder, "ranker");
+
+        let uuid_class = builder
+            .add_class(descriptor(
+                "java.util.UUID",
+                &[
+                    ClassField { name: "mostSigBits".into(), type_code: b'J', signature: None },
+                    ClassField { name: "leastSigBits".into(), type_code: b'J', signature: None },
+                ],
+            ))
+            .unwrap();
+        let card_id = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                card_id,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: uuid_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Long(0x1234_5678_9abc_def0)),
+                            FieldValue::Primitive(PrimitiveValue::Long(0x0fed_cba9_8765_4321)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let simple_card_class = builder
+            .add_class(descriptor(
+                "mage.view.SimpleCardView",
+                &[
+                    ClassField { name: "gameObject".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "isChoosable".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "isSelected".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "usesVariousArt".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "cardNumber".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "expansionSetCode".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "id".into(), type_code: b'L', signature: Some("Ljava/util/UUID;".into()) },
+                    ClassField { name: "playableStats".into(), type_code: b'L', signature: Some("Lmage/players/PlayableObjectStats;".into()) },
+                ],
+            ))
+            .unwrap();
+        let simple_card = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                simple_card,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: simple_card_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                            FieldValue::Reference(Some(card_number)),
+                            FieldValue::Reference(Some(set_code)),
+                            FieldValue::Reference(Some(card_id)),
+                            FieldValue::Reference(None),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let mut hash_map_descriptor = descriptor("java.util.HashMap", &[]);
+        hash_map_descriptor.flags = 0x03;
+        let hash_map_class = builder.add_class(hash_map_descriptor).unwrap();
+        let mut linked_map_descriptor = descriptor("java.util.LinkedHashMap", &[]);
+        linked_map_descriptor.flags = 0x02;
+        linked_map_descriptor.superclass = Some(hash_map_class);
+        let linked_map_class = builder.add_class(linked_map_descriptor).unwrap();
+        let mut simple_cards_descriptor = descriptor("mage.view.SimpleCardsView", &[]);
+        simple_cards_descriptor.superclass = Some(linked_map_class);
+        let simple_cards_class = builder.add_class(simple_cards_descriptor).unwrap();
+        let simple_cards = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                simple_cards,
+                ValueNode::Object {
+                    class_data: vec![
+                        ClassData {
+                            class: hash_map_class,
+                            fields: vec![],
+                            custom_data: vec![
+                                CustomData::Block(vec![0, 0, 0, 1]),
+                                CustomData::Value(card_id),
+                                CustomData::Value(simple_card),
+                            ],
+                        },
+                        ClassData {
+                            class: linked_map_class,
+                            fields: vec![],
+                            custom_data: vec![],
+                        },
+                        ClassData {
+                            class: simple_cards_class,
+                            fields: vec![],
+                            custom_data: vec![],
+                        },
+                    ],
+                },
+            )
+            .unwrap();
+
+        let suggest_class = builder
+            .add_class(descriptor(
+                "mage.game.draft.DraftPickSuggest",
+                &[
+                    ClassField { name: "rank".into(), type_code: b'I', signature: None },
+                    ClassField { name: "cardId".into(), type_code: b'L', signature: Some("Ljava/util/UUID;".into()) },
+                    ClassField { name: "info".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "source".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                ],
+            ))
+            .unwrap();
+        let suggest = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                suggest,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: suggest_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Int(1)),
+                            FieldValue::Reference(Some(card_id)),
+                            FieldValue::Reference(Some(suggestion_info)),
+                            FieldValue::Reference(Some(suggestion_source)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+        let list_class = builder
+            .add_class(descriptor("java.util.ArrayList", &[]))
+            .unwrap();
+        let suggestions = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                suggestions,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: list_class,
+                        fields: vec![],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 1]),
+                            CustomData::Value(suggest),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let pick_class = builder
+            .add_class(descriptor(
+                "mage.view.DraftPickView",
+                &[
+                    ClassField { name: "picking".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "timeout".into(), type_code: b'I', signature: None },
+                    ClassField { name: "booster".into(), type_code: b'L', signature: Some("Lmage/view/SimpleCardsView;".into()) },
+                    ClassField { name: "pickSuggests".into(), type_code: b'L', signature: Some("Ljava/util/List;".into()) },
+                    ClassField { name: "picks".into(), type_code: b'L', signature: Some("Lmage/view/SimpleCardsView;".into()) },
+                ],
+            ))
+            .unwrap();
+        let pick = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                pick,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: pick_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Primitive(PrimitiveValue::Int(15)),
+                            FieldValue::Reference(Some(simple_cards)),
+                            FieldValue::Reference(Some(suggestions)),
+                            FieldValue::Reference(Some(simple_cards)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let graph = builder.finish().unwrap();
+        let view = project_draft_pick_view(&graph, pick).unwrap();
+        assert_eq!(view.picking, Some(true));
+        let booster = view.booster_typed.as_ref().unwrap();
+        assert_eq!(booster.entries[0].key_uuid.as_deref(), Some("12345678-9abc-def0-0fed-cba987654321"));
+        let projected_card = booster.entries[0].card.as_ref().unwrap();
+        assert_eq!(projected_card.card_number.as_deref(), Some("013"));
+        assert_eq!(projected_card.expansion_set_code.as_deref(), Some("M21"));
+        let suggestion = view.pick_suggests_typed.as_ref().unwrap()[0].as_ref().unwrap();
+        assert_eq!(suggestion.rank, Some(1));
+        assert_eq!(suggestion.info.as_deref(), Some("Best pick"));
+        assert_eq!(suggestion.source.as_deref(), Some("ranker"));
+        assert_eq!(suggestion.card_id_uuid.as_deref(), Some("12345678-9abc-def0-0fed-cba987654321"));
     }
 
     #[test]

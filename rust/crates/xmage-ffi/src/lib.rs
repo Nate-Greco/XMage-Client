@@ -574,6 +574,41 @@ fn table_json(view: &TableClientMessageView) -> Value {
     })
 }
 
+fn simple_card_json(view: &xmage_client_core::SimpleCardViewProjection) -> Value {
+    json!({
+        "game_object": view.game_object,
+        "is_choosable": view.is_choosable,
+        "is_selected": view.is_selected,
+        "uses_various_art": view.uses_various_art,
+        "card_number": view.card_number,
+        "expansion_set_code": view.expansion_set_code,
+        "id_node": node_id(view.id),
+        "id": view.id_uuid,
+        "playable_stats_node": node_id(view.playable_stats),
+    })
+}
+
+fn simple_cards_json(view: &xmage_client_core::SimpleCardsViewProjection) -> Value {
+    json!({
+        "entries": view.entries.iter().map(|entry| json!({
+            "key_node": node_id(entry.key_node),
+            "key_uuid": entry.key_uuid,
+            "card_node": node_id(entry.card_node),
+            "card": entry.card.as_ref().map(simple_card_json),
+        })).collect::<Vec<_>>(),
+    })
+}
+
+fn draft_pick_suggest_json(view: &xmage_client_core::DraftPickSuggestView) -> Value {
+    json!({
+        "rank": view.rank,
+        "card_id_node": node_id(view.card_id),
+        "card_id": view.card_id_uuid,
+        "info": view.info,
+        "source": view.source,
+    })
+}
+
 fn draft_json(view: &DraftClientMessageView) -> Value {
     json!({
         "type": "draft_message",
@@ -591,8 +626,11 @@ fn draft_json(view: &DraftClientMessageView) -> Value {
             "picking": pick.picking,
             "timeout": pick.timeout,
             "booster_node": node_id(pick.booster),
+            "booster": pick.booster_typed.as_ref().map(simple_cards_json),
             "pick_suggests_node": node_id(pick.pick_suggests),
+            "pick_suggests": pick.pick_suggests_typed.as_ref().map(|items| items.iter().map(|item| item.as_ref().map(draft_pick_suggest_json)).collect::<Vec<_>>()),
             "picks_node": node_id(pick.picks),
+            "picks": pick.picks_typed.as_ref().map(simple_cards_json),
         }))
     })
 }
@@ -677,6 +715,7 @@ fn looked_at_view_json(view: &xmage_client_core::LookedAtView) -> Value {
     json!({
         "name": view.name,
         "cards_node": node_id(view.cards),
+        "cards": view.cards_typed.as_ref().map(simple_cards_json),
     })
 }
 
