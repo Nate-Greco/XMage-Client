@@ -82,17 +82,60 @@ struct XMageLiveAcceptance {
         }
 
         print("XMAGE_LIVE_LOGIN_OK=true")
+        var callbacks = 0
+        var previousMessageID: Int32?
         if checkTableJoin {
-            try await verifyTableCreateAndJoin(
-                using: session,
-                options: options,
-                runID: environment["GITHUB_RUN_ID"] ?? "local"
-            )
+            // Keep the runtime's callback/control polling alive while the
+            // asynchronous table-create and join RPCs are waiting for replies.
+            let eventPump = Task.detached(priority: .userInitiated) {
+                () -> (count: Int, lastMessageID: Int32?, failure: String?) in
+                var count = 0
+                var previous: Int32?
+                while !Task.isCancelled {
+                    do {
+                        if let event = try session.nextEvent() {
+                            guard !event.methodName.isEmpty,
+                                  !event.eventKind.isEmpty,
+                                  !event.rawWireBytes.isEmpty else {
+                                return (count, previous, "Received an incomplete callback during table acceptance.")
+                            }
+                            if let previous, event.messageID <= previous {
+                                return (count, previous, "Callback message IDs were not strictly increasing during table acceptance.")
+                            }
+                            previous = event.messageID
+                            count += 1
+                        } else {
+                            Thread.sleep(forTimeInterval: 0.01)
+                        }
+                    } catch {
+                        if Task.isCancelled { break }
+                        return (count, previous, error.localizedDescription)
+                    }
+                }
+                return (count, previous, nil)
+            }
+            do {
+                try await verifyTableCreateAndJoin(
+                    using: session,
+                    options: options,
+                    runID: environment["GITHUB_RUN_ID"] ?? "local"
+                )
+            } catch {
+                eventPump.cancel()
+                _ = await eventPump.value
+                throw error
+            }
+            eventPump.cancel()
+            let pumpResult = await eventPump.value
+            if let failure = pumpResult.failure {
+                throw AcceptanceFailure(message: "Callback polling failed during live table acceptance: \\(failure)")
+            }
+            callbacks += pumpResult.count
+            previousMessageID = pumpResult.lastMessageID
+            print("XMAGE_LIVE_TABLE_POLL_CALLBACKS=\\(pumpResult.count)")
         }
         let pollSeconds = requireCallback ? max(idleSeconds, callbackTimeout) : idleSeconds
         let deadline = ProcessInfo.processInfo.systemUptime + Double(pollSeconds)
-        var callbacks = 0
-        var previousMessageID: Int32?
 
         while ProcessInfo.processInfo.systemUptime < deadline {
             if let event = try session.nextEvent() {
@@ -177,7 +220,7 @@ struct XMageLiveAcceptance {
         // Resolve and cache the real main-room UUID before issuing create/join RPCs.
         _ = try await session.listTables()
         let suffix = String(runID.filter { $0.isNumber || $0.isLetter }.suffix(18))
-        let tableName = "CI Join (suffix)"
+        let tableName = "CI Join " + suffix
         let deckName = "XMage Live Acceptance"
         let deck = [
             XMageDeckCardEntry(
