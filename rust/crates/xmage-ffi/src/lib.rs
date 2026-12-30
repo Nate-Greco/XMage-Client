@@ -827,14 +827,12 @@ fn attempt_callback_recovery(runtime: &mut SessionRuntime) -> Result<bool, Strin
         xmage_client_core::CallbackRecoveryEvent::ReconnectRequired { error } => Err(format!(
             "callback recovery requires a fresh authenticated session: {error}"
         )),
-        xmage_client_core::CallbackRecoveryEvent::TerminalFailure { error } => {
-            Err(format!("callback recovery stopped on a terminal failure: {error}"))
-        }
-        xmage_client_core::CallbackRecoveryEvent::RetriesExhausted { attempts, error } => {
-            Err(format!(
-                "callback recovery exhausted {attempts} retries: {error}"
-            ))
-        }
+        xmage_client_core::CallbackRecoveryEvent::TerminalFailure { error } => Err(format!(
+            "callback recovery stopped on a terminal failure: {error}"
+        )),
+        xmage_client_core::CallbackRecoveryEvent::RetriesExhausted { attempts, error } => Err(
+            format!("callback recovery exhausted {attempts} retries: {error}"),
+        ),
     }
 }
 
@@ -881,7 +879,9 @@ unsafe fn next_event(handle: *mut XmageSessionHandle) -> Result<Option<XmageOwne
             ))) => {
                 state.retry_callback = Some(*error.callback);
             }
-            Err(error) if state.runtime.lifecycle() == SessionRuntimeLifecycle::CallbackNeedsRecovery => {
+            Err(error)
+                if state.runtime.lifecycle() == SessionRuntimeLifecycle::CallbackNeedsRecovery =>
+            {
                 // The initial failure has transitioned the runtime into recovery.
                 // Attempt immediately once; subsequent attempts are backoff-driven.
                 let _ = attempt_callback_recovery(&mut state.runtime)?;

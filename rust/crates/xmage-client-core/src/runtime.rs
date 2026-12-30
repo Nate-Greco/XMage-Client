@@ -133,8 +133,7 @@ impl SessionRuntimeConfig {
         max_retries: u32,
     ) -> Self {
         self.callback_recovery_retry_initial = initial.max(Duration::from_millis(1));
-        self.callback_recovery_retry_max = maximum
-            .max(self.callback_recovery_retry_initial);
+        self.callback_recovery_retry_max = maximum.max(self.callback_recovery_retry_initial);
         self.max_callback_recovery_retries = max_retries;
         self
     }
@@ -154,7 +153,10 @@ impl SessionRuntimeConfig {
         self.callback_recovery_retry_initial
             .max(Duration::from_millis(1))
             .saturating_mul(multiplier)
-            .min(self.callback_recovery_retry_max.max(Duration::from_millis(1)))
+            .min(
+                self.callback_recovery_retry_max
+                    .max(Duration::from_millis(1)),
+            )
     }
 }
 
@@ -218,9 +220,7 @@ pub enum SessionRuntimeLifecycle {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CallbackRecoveryEvent {
     /// Recovery is waiting for its scheduled retry deadline.
-    NotDue {
-        retry_at: Instant,
-    },
+    NotDue { retry_at: Instant },
     /// The control channel and listener registration were re-established.
     Recovered,
     /// A transient failure was classified and a retry was scheduled.
@@ -230,18 +230,11 @@ pub enum CallbackRecoveryEvent {
         error: String,
     },
     /// The primary RPC connection or authenticated session must be rebuilt.
-    ReconnectRequired {
-        error: String,
-    },
+    ReconnectRequired { error: String },
     /// The failure is not safe to retry on the current session.
-    TerminalFailure {
-        error: String,
-    },
+    TerminalFailure { error: String },
     /// All configured callback-channel retries have been consumed.
-    RetriesExhausted {
-        attempts: u32,
-        error: String,
-    },
+    RetriesExhausted { attempts: u32, error: String },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -290,10 +283,7 @@ pub enum SessionRuntimeError {
     InvalidLifecycle(SessionRuntimeLifecycle),
     CallbackTransport(CallbackTransportError),
     CallbackSocketRecovery(BisocketError),
-    CallbackRecoveryPending {
-        retry_at: Instant,
-        message: String,
-    },
+    CallbackRecoveryPending { retry_at: Instant, message: String },
     CallbackRecoveryStopped(String),
     Reorder(ReorderError),
     Rpc(RpcError),
@@ -1593,9 +1583,7 @@ fn classify_callback_recovery_failure(
         SessionRuntimeError::CallbackSocketRecovery(BisocketError::Connection(
             xmage_jboss_remoting::ConnectionError::Closed,
         )) => CallbackRecoveryFailureClass::Transient,
-        SessionRuntimeError::CallbackSocketRecovery(_) => {
-            CallbackRecoveryFailureClass::Terminal
-        }
+        SessionRuntimeError::CallbackSocketRecovery(_) => CallbackRecoveryFailureClass::Terminal,
         SessionRuntimeError::Rpc(error) => match classify_rpc_failure(error) {
             RuntimeRpcFailureClass::Transient => CallbackRecoveryFailureClass::Transient,
             RuntimeRpcFailureClass::ReconnectRequired => {
@@ -1604,12 +1592,8 @@ fn classify_callback_recovery_failure(
             RuntimeRpcFailureClass::Terminal => CallbackRecoveryFailureClass::Terminal,
         },
         SessionRuntimeError::RpcQueueFull => CallbackRecoveryFailureClass::Transient,
-        SessionRuntimeError::RpcWorkerStopped => {
-            CallbackRecoveryFailureClass::ReconnectRequired
-        }
-        SessionRuntimeError::CallbackTransport(error)
-            if callback_error_needs_recovery(error) =>
-        {
+        SessionRuntimeError::RpcWorkerStopped => CallbackRecoveryFailureClass::ReconnectRequired,
+        SessionRuntimeError::CallbackTransport(error) if callback_error_needs_recovery(error) => {
             CallbackRecoveryFailureClass::Transient
         }
         _ => CallbackRecoveryFailureClass::Terminal,
@@ -2058,12 +2042,11 @@ mod tests {
 
     #[test]
     fn callback_recovery_failures_are_classified_without_replaying_primary_rpc() {
-        let transient_socket = SessionRuntimeError::CallbackSocketRecovery(
-            BisocketError::Io(io::Error::new(
+        let transient_socket =
+            SessionRuntimeError::CallbackSocketRecovery(BisocketError::Io(io::Error::new(
                 io::ErrorKind::ConnectionRefused,
                 "temporary secondary listener refusal",
-            )),
-        );
+            )));
         assert_eq!(
             classify_callback_recovery_failure(
                 &transient_socket,
@@ -2072,12 +2055,11 @@ mod tests {
             CallbackRecoveryFailureClass::Transient
         );
 
-        let primary_timeout = SessionRuntimeError::Rpc(RpcError::Connection(
-            ConnectionError::Io(io::Error::new(
+        let primary_timeout =
+            SessionRuntimeError::Rpc(RpcError::Connection(ConnectionError::Io(io::Error::new(
                 io::ErrorKind::TimedOut,
                 "primary response outcome is ambiguous",
-            )),
-        ));
+            ))));
         assert_eq!(
             classify_callback_recovery_failure(
                 &primary_timeout,
@@ -2086,9 +2068,8 @@ mod tests {
             CallbackRecoveryFailureClass::ReconnectRequired
         );
 
-        let invalid_control = SessionRuntimeError::CallbackSocketRecovery(
-            BisocketError::UnexpectedCommand(99),
-        );
+        let invalid_control =
+            SessionRuntimeError::CallbackSocketRecovery(BisocketError::UnexpectedCommand(99));
         assert_eq!(
             classify_callback_recovery_failure(
                 &invalid_control,
