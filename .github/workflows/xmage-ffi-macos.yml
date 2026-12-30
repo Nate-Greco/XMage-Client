@@ -60,8 +60,10 @@ jobs:
           swiftc \
             -I rust/crates/xmage-ffi/include \
             -L build/xmage-ffi -lxmage_ffi \
+            -framework SwiftUI \
             XMage/XMageNativeSession.swift \
             XMage/XMageSessionController.swift \
+            XMage/XMageConnectionView.swift \
             build/xmage-ffi/Smoke.swift \
             -o build/xmage-ffi/ffi-smoke
           build/xmage-ffi/ffi-smoke
