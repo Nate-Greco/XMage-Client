@@ -72,6 +72,9 @@ pub struct GapResult<T> {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ReorderError {
+    /// XMage callback message IDs are positive; zero or negative values signal
+    /// malformed data or a callback session that has lost synchronization.
+    InvalidMessageId { received: i32 },
     /// A far-future ID is likely a corrupt frame or a session-counter mismatch.
     GapTooLarge { expected: i64, received: i32 },
     /// Buffer is full. The caller must apply backpressure or reconnect; it must
@@ -153,6 +156,15 @@ impl<T> CallbackReorderBuffer<T> {
         callback: T,
         retained_bytes: usize,
     ) -> Result<OfferResult<T>, OfferError<T>> {
+        if message_id <= 0 {
+            return Err(OfferError {
+                kind: ReorderError::InvalidMessageId {
+                    received: message_id,
+                },
+                callback,
+            });
+        }
+
         let received = i64::from(message_id);
 
         if received < self.next_expected {
@@ -294,6 +306,24 @@ mod tests {
                 max_pending_bytes: 1024,
             },
         )
+    }
+
+    #[test]
+    fn rejects_nonpositive_message_ids_instead_of_treating_them_as_stale() {
+        let mut order = buffer();
+        for message_id in [0, -1, i32::MIN] {
+            assert_eq!(
+                order.offer(message_id, message_id),
+                Err(OfferError {
+                    kind: ReorderError::InvalidMessageId {
+                        received: message_id,
+                    },
+                    callback: message_id,
+                })
+            );
+        }
+        assert_eq!(order.expected_message_id(), 1);
+        assert!(order.is_empty());
     }
 
     #[test]

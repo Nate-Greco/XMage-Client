@@ -79,7 +79,9 @@ impl CallbackDispatchErrorKind {
                 pending,
                 incoming,
             }) => *pending > 0 && *incoming <= *limit,
-            Self::Reorder(ReorderError::GapTooLarge { .. }) => false,
+            Self::Reorder(
+                ReorderError::InvalidMessageId { .. } | ReorderError::GapTooLarge { .. }
+            ) => false,
         }
     }
 }
@@ -426,6 +428,10 @@ mod tests {
         assert!(!CallbackDispatchErrorKind::Reorder(ReorderError::GapTooLarge {
             expected: 1,
             received: 10_000,
+        })
+        .is_recoverable_backpressure());
+        assert!(!CallbackDispatchErrorKind::Reorder(ReorderError::InvalidMessageId {
+            received: 0,
         })
         .is_recoverable_backpressure());
     }
