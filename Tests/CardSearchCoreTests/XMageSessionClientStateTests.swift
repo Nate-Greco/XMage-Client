@@ -28,8 +28,8 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertEqual(state.gameSnapshot?.turn, 4)
         XCTAssertEqual(state.gameSnapshot?.phase, "PRECOMBAT_MAIN")
         XCTAssertEqual(state.gameSnapshot?.activePlayerName, "Alice")
-        XCTAssertEqual(state.gameSnapshot?.playerViews?.compactMap(\.name), ["Alice", "Bob"])
-        XCTAssertEqual(state.gameSnapshot?.playerViews?.compactMap(\.life), [20, 17])
+        XCTAssertEqual(state.gameSnapshot?.playerViews?.compactMap { $0?.name }, ["Alice", "Bob"])
+        XCTAssertEqual(state.gameSnapshot?.playerViews?.compactMap { $0?.life }, [20, 17])
         XCTAssertEqual(state.recentEvents.count, 1)
     }
 
