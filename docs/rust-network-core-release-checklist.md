@@ -95,8 +95,9 @@ Do not mark the client release-ready until every required item is checked.
 - [x] Follow stock XMage owner flow: create the table, then join the creator's
   human seat with the same password and deck; report partial success if the
   table is created but the owner-seat join fails.
-- [ ] Integrate table browsing and create/join into the deck-builder's primary
-  navigation rather than keeping it only in the dedicated Network window.
+- [x] Add a Deck Builder toolbar entrypoint that opens an in-window lobby
+  sheet with the same table browser and create/join/watch actions; the Network
+  window remains available as a standalone connection and diagnostics surface.
 - [ ] Add a user-facing diagnostic export for unknown fields/methods and raw
   callback bytes.
 - [ ] Model prompt identity and legal user responses without implementing game

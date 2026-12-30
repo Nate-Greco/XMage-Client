@@ -2149,6 +2149,7 @@ struct DeckBuilderWindowHost: View {
     let sessionController: XMageSessionController
     let deckSubmission: XMageDeckSubmissionModel
     @Environment(\.openWindow) private var openWindow
+    @State private var showingLobby = false
 
     private var deckSubmissionSignature: String {
         var rows = [model.deckName]
@@ -2221,11 +2222,40 @@ struct DeckBuilderWindowHost: View {
             updateDeckSubmission()
         }
         .toolbar {
+            ToolbarItem(placement: .automatic) {
+                Button {
+                    showingLobby = true
+                } label: {
+                    Label("XMage Lobby", systemImage: "person.3")
+                }
+                .help("Browse, create, join, or watch XMage tables")
+            }
             ToolbarItem(placement: .primaryAction) {
                 XMageConnectionStatusButton(status: sessionController.status) {
                     openWindow(id: "xmage-network")
                 }
             }
+        }
+        .sheet(isPresented: $showingLobby) {
+            NavigationStack {
+                ScrollView {
+                    XMageLobbyTablesView(
+                        controller: sessionController,
+                        status: sessionController.status,
+                        deckSubmission: deckSubmission
+                    )
+                    .padding()
+                }
+                .navigationTitle("XMage Lobby")
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") {
+                            showingLobby = false
+                        }
+                    }
+                }
+            }
+            .frame(minWidth: 560, minHeight: 620)
         }
     }
 }
