@@ -43,6 +43,10 @@ pub enum RpcError {
         operation: &'static str,
         response: Box<RpcResponse>,
     },
+    CallbackRegistrationIncomplete {
+        operation: &'static str,
+        failure: Box<RpcError>,
+    },
     CallbackRegistrationCleanupFailed {
         operation: &'static str,
         failure: Box<RpcError>,
@@ -84,6 +88,10 @@ impl fmt::Display for RpcError {
                 }
                 Ok(())
             }
+            Self::CallbackRegistrationIncomplete { operation, failure } => write!(
+                formatter,
+                "XMage {operation} failed after addListener succeeded; the server may still have the callback listener registered: {failure}"
+            ),
             Self::CallbackRegistrationCleanupFailed {
                 operation,
                 failure,
@@ -1515,10 +1523,15 @@ impl MageServerRpcSession {
         // A transport error here leaves the primary request/response stream
         // ambiguous; do not issue another RPC that could consume a late response
         // as though it belonged to removeListener.
-        let stream_open_response = self.exchange(
-            open_stream,
-            ExpectedSessionId::Explicit(callback_session_id),
-        )?;
+        let stream_open_response = self
+            .exchange(
+                open_stream,
+                ExpectedSessionId::Explicit(callback_session_id),
+            )
+            .map_err(|failure| RpcError::CallbackRegistrationIncomplete {
+                operation: "open callback stream",
+                failure: Box::new(failure),
+            })?;
         if stream_open_response.is_exception() {
             let failure = RpcError::ServerException {
                 operation: "open callback stream",
@@ -3852,6 +3865,70 @@ mod tests {
             .unwrap();
         assert!(!removed.is_exception());
 
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn reports_uncertain_listener_state_when_callback_stream_open_loses_transport() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut connection =
+                RemotingConnection::handshake(stream, Duration::from_secs(2), limits()).unwrap();
+
+            let add_listener = connection.receive_record().unwrap();
+            let RemotingRecord::Message { payload, decoded, .. } = add_listener else {
+                panic!("expected addListener request");
+            };
+            let request =
+                xmage_jboss_remoting::decode_invocation_request(&decoded.graph, payload).unwrap();
+            assert_eq!(request.session_id.as_deref(), Some("callback-session"));
+            InvocationBuilder::new()
+                .build_response(Some("callback-session"), false, None, None)
+                .unwrap()
+                .send(&mut connection)
+                .unwrap();
+
+            let open_stream = connection.receive_record().unwrap();
+            let RemotingRecord::Message { payload, decoded, .. } = open_stream else {
+                panic!("expected callback stream-open request");
+            };
+            let request =
+                xmage_jboss_remoting::decode_invocation_request(&decoded.graph, payload).unwrap();
+            assert_eq!(request.session_id.as_deref(), Some("callback-session"));
+            assert!(request.argument.is_none());
+
+            // The listener is already registered. Lose the stream-open response
+            // transport before returning an acknowledgement.
+            connection.shutdown();
+        });
+
+        let connection = RemotingConnection::connect(
+            address,
+            Duration::from_secs(2),
+            Duration::from_secs(2),
+            limits(),
+        )
+        .unwrap();
+        let mut session = MageServerRpcSession::new(connection, "transport-session");
+        let error = session
+            .register_callback_listener(
+                "listener-incomplete",
+                "127.0.0.1",
+                45678,
+                "callback-session",
+            )
+            .unwrap_err();
+
+        assert!(matches!(
+            error,
+            RpcError::CallbackRegistrationIncomplete {
+                operation: "open callback stream",
+                failure,
+            } if matches!(*failure, RpcError::Connection(ConnectionError::Closed))
+        ));
         server.join().unwrap();
     }
 

@@ -197,6 +197,9 @@ pub fn classify_rpc_failure(error: &RpcError) -> RuntimeRpcFailureClass {
         RpcError::CallbackRegistrationCleanupFailed { cleanup, .. } => {
             classify_rpc_failure(cleanup)
         }
+        RpcError::CallbackRegistrationIncomplete { failure, .. } => {
+            classify_rpc_failure(failure)
+        }
         RpcError::ServerException { .. }
         | RpcError::InvalidServerState
         | RpcError::InvalidBooleanResult { .. }
@@ -1700,7 +1703,10 @@ fn classify_callback_recovery_failure(
 fn callback_registration_may_be_active(error: &SessionRuntimeError) -> bool {
     matches!(
         error,
-        SessionRuntimeError::Rpc(RpcError::CallbackRegistrationCleanupFailed { .. })
+        SessionRuntimeError::Rpc(
+            RpcError::CallbackRegistrationCleanupFailed { .. }
+                | RpcError::CallbackRegistrationIncomplete { .. }
+        )
     )
 }
 
@@ -2087,6 +2093,18 @@ mod tests {
             cleanup: Box::new(RpcError::InvalidServerState),
         });
         assert!(callback_registration_may_be_active(&error));
+        let incomplete = SessionRuntimeError::Rpc(RpcError::CallbackRegistrationIncomplete {
+            operation: "open callback stream",
+            failure: Box::new(RpcError::Connection(ConnectionError::Closed)),
+        });
+        assert!(callback_registration_may_be_active(&incomplete));
+        assert_eq!(
+            classify_rpc_failure(match &incomplete {
+                SessionRuntimeError::Rpc(error) => error,
+                _ => unreachable!(),
+            }),
+            RuntimeRpcFailureClass::ReconnectRequired
+        );
         assert!(!callback_registration_may_be_active(
             &SessionRuntimeError::Rpc(RpcError::InvalidServerState)
         ));
