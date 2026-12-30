@@ -487,10 +487,12 @@ pub struct PlayerView {
     pub name: Option<String>,
     pub player_id: Option<NodeId>,
     pub attachments: Option<NodeId>,
+    pub attachments_uuids: Option<Vec<Option<String>>>,
     pub battlefield: Option<NodeId>,
     pub command_list: Option<NodeId>,
     pub counters: Option<NodeId>,
     pub designation_names: Option<NodeId>,
+    pub designation_names_typed: Option<Vec<Option<String>>>,
     pub exile: Option<NodeId>,
     pub graveyard: Option<NodeId>,
     pub helper_cards: Option<NodeId>,
@@ -1388,10 +1390,14 @@ fn project_player_view(graph: &ObjectGraph, node: NodeId) -> Option<PlayerView> 
         name: string_field(graph, node, CLASS, "name"),
         player_id: reference_field(graph, node, CLASS, "playerId"),
         attachments: reference_field(graph, node, CLASS, "attachments"),
+        attachments_uuids: reference_field(graph, node, CLASS, "attachments")
+            .and_then(|items| project_uuid_collection(graph, items)),
         battlefield: reference_field(graph, node, CLASS, "battlefield"),
         command_list: reference_field(graph, node, CLASS, "commandList"),
         counters: reference_field(graph, node, CLASS, "counters"),
         designation_names: reference_field(graph, node, CLASS, "designationNames"),
+        designation_names_typed: reference_field(graph, node, CLASS, "designationNames")
+            .and_then(|items| project_string_list(graph, items)),
         exile: reference_field(graph, node, CLASS, "exile"),
         graveyard: reference_field(graph, node, CLASS, "graveyard"),
         helper_cards: reference_field(graph, node, CLASS, "helperCards"),
@@ -3361,6 +3367,121 @@ mod tests {
         assert_eq!(
             abilities[0].as_ref().unwrap().id_uuid.as_deref(),
             Some("12345678-9abc-def0-0fed-cba987654321")
+        );
+    }
+
+    #[test]
+    fn projects_player_attachment_uuids_and_designation_names() {
+        let mut builder = GraphBuilder::new();
+        let uuid_class = builder
+            .add_class(descriptor(
+                "java.util.UUID",
+                &[
+                    ClassField { name: "mostSigBits".into(), type_code: b'J', signature: None },
+                    ClassField { name: "leastSigBits".into(), type_code: b'J', signature: None },
+                ],
+            ))
+            .unwrap();
+        let attachment = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                attachment,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: uuid_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Long(0x1234_5678_9abc_def0)),
+                            FieldValue::Primitive(PrimitiveValue::Long(0x0fed_cba9_8765_4321)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let list_class = builder
+            .add_class(descriptor("java.util.ArrayList", &[]))
+            .unwrap();
+        let attachments = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                attachments,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: list_class,
+                        fields: vec![],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 1]),
+                            CustomData::Value(attachment),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let designation = add_string(&mut builder, "Monarch");
+        let designations = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                designations,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: list_class,
+                        fields: vec![],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 1]),
+                            CustomData::Value(designation),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let player_class = builder
+            .add_class(descriptor(
+                "mage.view.PlayerView",
+                &[
+                    ClassField {
+                        name: "attachments".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/util/List;".into()),
+                    },
+                    ClassField {
+                        name: "designationNames".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/util/List;".into()),
+                    },
+                ],
+            ))
+            .unwrap();
+        let player = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                player,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: player_class,
+                        fields: vec![
+                            FieldValue::Reference(Some(attachments)),
+                            FieldValue::Reference(Some(designations)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let graph = builder.finish().unwrap();
+        let view = project_player_view(&graph, player).unwrap();
+        assert_eq!(view.attachments, Some(attachments));
+        assert_eq!(
+            view.attachments_uuids,
+            Some(vec![Some("12345678-9abc-def0-0fed-cba987654321".to_owned())])
+        );
+        assert_eq!(view.designation_names, Some(designations));
+        assert_eq!(
+            view.designation_names_typed,
+            Some(vec![Some("Monarch".to_owned())])
         );
     }
 
