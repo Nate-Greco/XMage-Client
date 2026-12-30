@@ -11,7 +11,7 @@ struct MyApp: App {
         }
 #if os(macOS)
         Window("XMage Network", id: "xmage-network") {
-            XMageConnectionView(controller: sessionController)
+            XMageConnectionView(controller: sessionController, deckModel: model)
         }
 #endif
 
