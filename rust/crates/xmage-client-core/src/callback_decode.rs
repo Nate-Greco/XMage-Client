@@ -736,8 +736,13 @@ mod tests {
     #[test]
     fn callback_request_decoder_rejects_stale_and_missing_session_ids() {
         for (actual_session, expected_session) in [
-            (Some("old-session"), "active-session"),
-            (None, "active-session"),
+            (Some("old-session"), "active-session+listener-session"),
+            (Some("active-session"), "active-session+listener-session"),
+            (
+                Some("active-session+other-listener"),
+                "active-session+listener-session",
+            ),
+            (None, "active-session+listener-session"),
         ] {
             let mut builder = GraphBuilder::new();
             let classes = classes(&mut builder);
@@ -772,7 +777,7 @@ mod tests {
     }
 
     #[test]
-    fn callback_request_decoder_accepts_the_registered_session_id() {
+    fn callback_request_decoder_accepts_jboss_listener_scoped_session_id() {
         let mut builder = GraphBuilder::new();
         let classes = classes(&mut builder);
         let payload = add_string(&mut builder, "callback payload");
@@ -781,7 +786,7 @@ mod tests {
             classes,
             Some(payload),
             92,
-            Some("active-session"),
+            Some("active-session+listener-session"),
             None,
         );
         let graph = builder.finish().unwrap();
@@ -791,11 +796,14 @@ mod tests {
             root,
             Bytes::from_static(b"raw-callback"),
             DecodeLimits::default(),
-            Some("active-session"),
+            Some("active-session+listener-session"),
         )
         .unwrap();
 
-        assert_eq!(session_id.as_deref(), Some("active-session"));
+        assert_eq!(
+            session_id.as_deref(),
+            Some("active-session+listener-session")
+        );
         assert_eq!(callback.envelope.message_id(), 92);
     }
 
