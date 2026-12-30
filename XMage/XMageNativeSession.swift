@@ -216,6 +216,7 @@ public enum XMageNativeSessionError: Error, LocalizedError {
 /// action-4 socket handshake. Always call shutdown on logout when possible.
 public final class XMageNativeSession: @unchecked Sendable {
     private let lock = NSLock()
+    private let operationGate = XMageSessionOperationGate()
     private var handle: OpaquePointer?
 
     public static var apiVersion: UInt32 {
@@ -281,6 +282,16 @@ public final class XMageNativeSession: @unchecked Sendable {
     }
 
     /// Returns nil when no callback is ready. Invoke off the main UI thread.
+    private func beginAsyncOperation() throws {
+        guard operationGate.enter() else {
+            throw XMageNativeSessionError.rpc("session is shutting down")
+        }
+    }
+
+    private func endAsyncOperation() {
+        operationGate.leave()
+    }
+
     public func nextEvent() throws -> XMageNativeEvent? {
         lock.lock()
         defer { lock.unlock() }
@@ -360,6 +371,8 @@ public final class XMageNativeSession: @unchecked Sendable {
     /// Fetch the user's main-room table list through the serialized Rust RPC
     /// worker. Callback polling continues independently while the RPC is pending.
     public func listTables() async throws -> [XMageLobbyTable] {
+        try beginAsyncOperation()
+        defer { endAsyncOperation() }
         try Task.checkCancellation()
         let callID = try queueTableList()
         let payload = try await waitForTableList(callID)
@@ -397,6 +410,8 @@ public final class XMageNativeSession: @unchecked Sendable {
         password: String?,
         playerSessionID: String
     ) async throws -> String {
+        try beginAsyncOperation()
+        defer { endAsyncOperation() }
         try Task.checkCancellation()
         let callID = try queueRPC { handle, callIDOut, errorOut in
             withCStringPointers([
@@ -772,6 +787,8 @@ public final class XMageNativeSession: @unchecked Sendable {
     private func sendPromptRPC(
         _ enqueue: @escaping @Sendable () throws -> UInt64
     ) async throws {
+        try beginAsyncOperation()
+        defer { endAsyncOperation() }
         try Task.checkCancellation()
         let callID = try enqueue()
         try await waitForRPC(callID)
@@ -848,6 +865,7 @@ public final class XMageNativeSession: @unchecked Sendable {
     /// Consumes the native handle and attempts removeListener, lease release,
     /// callback socket shutdown, and primary RPC close.
     public func shutdown() throws {
+        operationGate.closeAndWait()
         lock.lock()
         defer { lock.unlock() }
         guard let handle else { return }

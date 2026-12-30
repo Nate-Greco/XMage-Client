@@ -1,5 +1,40 @@
 import Foundation
 
+final class XMageSessionOperationGate: @unchecked Sendable {
+    private let condition = NSCondition()
+    private var activeOperations = 0
+    private var closed = false
+
+    func enter() -> Bool {
+        condition.lock()
+        defer { condition.unlock() }
+        guard !closed else { return false }
+        activeOperations += 1
+        return true
+    }
+
+    func leave() {
+        condition.lock()
+        defer { condition.unlock() }
+        guard activeOperations > 0 else { return }
+        activeOperations -= 1
+        if activeOperations == 0 {
+            condition.broadcast()
+        }
+    }
+
+    /// Prevent new operations and wait for accepted ones to consume their
+    /// responses before the native FFI handle can be destroyed.
+    func closeAndWait() {
+        condition.lock()
+        closed = true
+        while activeOperations > 0 {
+            condition.wait()
+        }
+        condition.unlock()
+    }
+}
+
 enum XMageAsyncRPCPolicy {
     static func isLosslessStreamYield<Element>(
         _ result: AsyncStream<Element>.Continuation.YieldResult

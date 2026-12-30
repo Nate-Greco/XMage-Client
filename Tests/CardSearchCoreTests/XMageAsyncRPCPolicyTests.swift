@@ -10,6 +10,31 @@ final class XMageAsyncRPCPolicyTests: XCTestCase {
         }
     }
 
+    func testShutdownGateWaitsForInFlightSubmittedOperations() {
+        let gate = XMageSessionOperationGate()
+        XCTAssertTrue(gate.enter())
+
+        let shutdownStarted = DispatchSemaphore(value: 0)
+        let shutdownFinished = DispatchSemaphore(value: 0)
+        let shutdownThread = Thread {
+            shutdownStarted.signal()
+            gate.closeAndWait()
+            shutdownFinished.signal()
+        }
+        shutdownThread.start()
+        shutdownStarted.wait()
+
+        XCTAssertEqual(
+            shutdownFinished.wait(timeout: .now() + 0.05),
+            .timedOut,
+            "shutdown must not consume the session while a submitted RPC is still being polled"
+        )
+
+        gate.leave()
+        XCTAssertEqual(shutdownFinished.wait(timeout: .now() + 1), .success)
+        XCTAssertFalse(gate.enter(), "new operations must be rejected after shutdown starts")
+    }
+
     func testCallbackStreamOverflowIsDetectedInsteadOfSilentlyAccepted() {
         let stream = AsyncStream<Int>.makeStream(
             bufferingPolicy: .bufferingNewest(1)
