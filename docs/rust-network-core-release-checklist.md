@@ -21,11 +21,14 @@ Do not mark the client release-ready until every required item is checked.
 - [x] Nonblocking single-owner poll_once API for the action-2 control and
   action-4 callback channels; callback socket creation uses bounded synchronous
   connect/handshake timeouts.
-- [x] Loopback coverage for startup, callback socket replacement, nonblocking
-  dual-channel polling, partial callback records, recovery and primary reconnect.
+- [x] Loopback coverage for startup, server-requested action-4 callback socket
+  replacement while preserving a pending out-of-order dispatcher queue,
+  nonblocking dual-channel polling, partial callback records, action-2 recovery
+  and primary reconnect.
 - [x] SessionRuntime with a serialized primary-RPC worker, separate bounded
-  app/control queues, lease renewal scheduling, callback gap deadlines,
-  callback backpressure retry, recovery, and orderly shutdown.
+  app/control queues, lease renewal scheduling during normal polling and
+  callback-recovery backoff, earliest lease/recovery deadlines, callback gap
+  deadlines, callback backpressure retry, recovery, and orderly shutdown.
 - [x] Priority worker test proving queued runtime control work is serviced ahead
   of queued application RPCs after the current in-flight request completes.
 - [x] CI validation for schema extraction, JDK fixtures, formatting, Clippy and
@@ -46,6 +49,10 @@ Do not mark the client release-ready until every required item is checked.
   require reconnect rather than unsafe replay.
 - [x] Anchor the first renewal deadline to the initial lease-bootstrap time and
   later deadlines to the actual successful renewal-completion time.
+- [x] Continue negotiated callback-lease renewal while callback transport
+  recovery is in backoff; service overdue renewals over the primary RPC worker
+  and wake on the earlier lease/recovery deadline. The deterministic regression
+  test passed in [Rust core run](https://github.com/Nate-Greco/XMage-Client/actions/runs/52864685009).
 - [x] Add deterministic gap-deadline tests and loopback worker-priority tests.
 - [x] Wire cancellation and orderly shutdown into Swift login, logout,
   explicit disconnect, connection-window close, system sleep and process
@@ -146,7 +153,7 @@ Do not mark the client release-ready until every required item is checked.
   error propagation and orderly shutdown. These validate the real
   `XMageSessionController` lifecycle without claiming live JBoss transport
   coverage; live server interoperability remains separately gated.
-  [macOS XCTest run #318](https://github.com/Nate-Greco/XMage-Client/actions/runs/52863229788)
+  [macOS Build and Tests](https://github.com/Nate-Greco/XMage-Client/actions/runs/52864685046)
   passed all 115 CardSearchCore tests, including all six controller integration
   cases.
 

@@ -7,9 +7,10 @@ established-session MageServer RPC client, callback-first stock user startup,
 coordinated action-2/addListener/action-4 callback bootstrap and recovery,
 primary RPC reconnection primitives, bounded ordered callback dispatch,
 nonblocking single-owner polling of both callback channels, and a
-SessionRuntime with a serialized priority RPC worker, lease renewal scheduling,
-gap deadlines, backpressure handling and orderly shutdown are implemented and
-CI-tested. The caller drives SessionRuntime::poll from its event loop; a
+SessionRuntime with a serialized priority RPC worker, negotiated lease renewal
+during normal polling and callback-recovery backoff, earliest lease/recovery
+deadlines, gap deadlines, backpressure handling and orderly shutdown are
+implemented and CI-tested. The caller drives SessionRuntime::poll from its event loop; a
 server-requested action-4 connection still uses a bounded synchronous connect
 and ObjectStream handshake. This is not yet a release-ready playable client:
 complete nested game/prompt/lobby DTO coverage, prompt-response types beyond stock Boolean yes/no and bounded integer amount prompts, remaining object-valued prompt-response RPCs,
@@ -26,7 +27,8 @@ SwiftUI
        - coordinated Bisocket listener/control/callback bootstrap and recovery
        - lossless callback decode and ordered bounded dispatch
        - nonblocking single-owner poll of action-2 and action-4 channels
-       - negotiated lease state, renewal retries and monotonic deadlines
+       - negotiated lease state, renewal retries and monotonic deadlines, including
+  renewal servicing during callback-recovery backoff
        - serialized priority RPC worker for app and control operations
        - callback queue/backpressure and gap-deadline scheduling
        - primary RPC reconnect with fresh callback-first authentication
@@ -51,8 +53,10 @@ events on the main actor, and requests orderly shutdown on disconnect.
 Connection status and navigation to the Network window are available from both
 the home screen and deck-builder toolbar. The macOS project builds a universal
 arm64/x86_64 static library, and CI compiles/links both Swift wrappers and runs
-an ABI smoke test. App-level lobby/game navigation and Swift integration tests
-remain outstanding.
+an ABI smoke test. Controller-level Swift integration tests now cover callback
+publication/state reduction, startup retry policy, error propagation, shutdown
+and sleep/wake lifecycle. Live JBoss transport fault injection and the remaining
+playable-game experience are still outstanding.
 
 ## Boundaries and ownership
 
