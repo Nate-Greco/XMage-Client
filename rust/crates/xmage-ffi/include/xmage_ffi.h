@@ -171,6 +171,23 @@ int32_t xmage_session_create_table(
     char **error_out
 );
 
+/* Queue roomJoinTable with a validated DeckCardLists JSON payload.
+ * JSON shape: {"cards":[{"amount":1,"card_name":"...","set_code":"...","card_number":"..."}],
+ *              "sideboard":[...]}.
+ * player name is the authenticated XMage username; empty password is valid.
+ */
+int32_t xmage_session_join_table(
+    XmageSessionHandle *handle,
+    const char *player_session_id,
+    const char *table_id,
+    const char *player_name,
+    const char *deck_name,
+    const char *deck_json,
+    const char *password,
+    uint64_t *call_id_out,
+    char **error_out
+);
+
 /*
  * Queue MageServer.roomWatchTable using the main-room UUID resolved by the
  * latest table-list query. Poll the returned call ID with xmage_session_poll_rpc.
