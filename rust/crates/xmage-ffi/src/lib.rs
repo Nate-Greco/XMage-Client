@@ -867,10 +867,16 @@ unsafe fn next_event(handle: *mut XmageSessionHandle) -> Result<Option<XmageOwne
     }
 
     if dispatch_backpressure {
-        state
-            .runtime
-            .poll_maintenance()
-            .map_err(|error| format!("session maintenance failed: {error}"))?;
+        match state.runtime.poll_maintenance() {
+            Ok(_) => {}
+            Err(_) if state.runtime.lifecycle() == SessionRuntimeLifecycle::CallbackNeedsRecovery => {
+                // Maintenance-only polling can lose the action-2 channel too.
+                // Keep the recovery state machine active instead of terminating
+                // the event task while it drains a retained callback.
+                let _ = attempt_callback_recovery(&mut state.runtime)?;
+            }
+            Err(error) => return Err(format!("session maintenance failed: {error}")),
+        }
     } else {
         match state.runtime.poll() {
             Ok(_) => {}
