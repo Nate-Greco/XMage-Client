@@ -13,7 +13,7 @@ private struct XMageDeckSubmissionPayload: Encodable {
 /// Owns one Rust session handle. Call nextEvent from a background task; the
 /// underlying transport is polled synchronously and may perform a bounded
 /// action-4 socket handshake. Always call shutdown on logout when possible.
-public final class XMageNativeSession: @unchecked Sendable {
+public final class XMageNativeSession: XMageSessionDriving, @unchecked Sendable {
     private let lock = NSLock()
     private let operationGate = XMageSessionOperationGate()
     private var handle: OpaquePointer?
