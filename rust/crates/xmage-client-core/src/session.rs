@@ -69,8 +69,12 @@ impl fmt::Display for RpcError {
             Self::InvalidBooleanResult { operation } => {
                 write!(formatter, "XMage {operation} returned a non-Boolean result")
             }
-            Self::ServerException { operation, .. } => {
-                write!(formatter, "XMage {operation} returned a server exception")
+            Self::ServerException { operation, response } => {
+                write!(formatter, "XMage {operation} returned a server exception")?;
+                if let Some(summary) = response.exception_summary() {
+                    write!(formatter, ": {summary}")?;
+                }
+                Ok(())
             }
             Self::VersionMismatch { expected, actual } => write!(
                 formatter,
@@ -249,6 +253,46 @@ pub struct UserLoginRequest<'a> {
 impl RpcResponse {
     pub fn is_exception(&self) -> bool {
         self.envelope.is_exception
+    }
+
+    /// Best-effort, bounded summary of a remote Java exception. This keeps
+    /// useful server diagnostics while avoiding a dump of the entire object
+    /// graph or arbitrary serialized callback/user data.
+    pub fn exception_summary(&self) -> Option<String> {
+        let root = self.result().or(self.payload())?;
+        let ValueNode::Object { class_data } = self.graph.node(root)? else {
+            return match self.graph.node(root)? {
+                ValueNode::String(value) => value.try_to_string(),
+                _ => None,
+            };
+        };
+
+        let mut exception_class = None;
+        let mut message = None;
+        for data in class_data {
+            let Some(descriptor) = self.graph.class(data.class) else {
+                continue;
+            };
+            exception_class = Some(descriptor.name.as_str());
+            for (field, value) in descriptor.fields.iter().zip(&data.fields) {
+                if !matches!(field.name.as_str(), "detailMessage" | "message") {
+                    continue;
+                }
+                let FieldValue::Reference(Some(message_node)) = value else {
+                    continue;
+                };
+                if let Some(ValueNode::String(value)) = self.graph.node(*message_node) {
+                    message = value.try_to_string();
+                }
+            }
+        }
+
+        match (exception_class, message) {
+            (Some(class), Some(message)) => Some(format!("{class}: {message}")),
+            (Some(class), None) => Some(class.to_owned()),
+            (None, Some(message)) => Some(message),
+            (None, None) => None,
+        }
     }
 
     pub fn result(&self) -> Option<xmage_java_ser::NodeId> {
