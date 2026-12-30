@@ -65,7 +65,7 @@ public final class XMageSessionController: ObservableObject {
     private let maximumRetainedEventBytes = 8 * 1024 * 1024
     private var retainedEventBytes = 0
 
-    private var nativeSession: XMageNativeSession?
+    private var nativeSession: (any XMageSessionDriving)?
     private var playerSessionID: String?
     private var playerName: String?
     private var pollTask: Task<Void, Never>?
@@ -74,9 +74,11 @@ public final class XMageSessionController: ObservableObject {
     private var connectionGeneration: UInt64 = 0
     private var reconnectGeneration: UInt64 = 0
     private var disconnectedForSleep = false
+    private let sessionFactory: XMageSessionFactory
 
-    public init() {
+    public init(sessionFactory: @escaping XMageSessionFactory) {
         self.status = XMageSessionStatus()
+        self.sessionFactory = sessionFactory
     }
 
     private static func retainedCost(of event: XMageNativeEvent) -> Int {
@@ -115,8 +117,9 @@ public final class XMageSessionController: ObservableObject {
         clientState = XMageSessionClientState()
 
         do {
+            let factory = sessionFactory
             let session = try await Task.detached(priority: .userInitiated) {
-                try XMageNativeSession(options: options)
+                try factory(options)
             }.value
 
             // Native startup is synchronous and cannot be interrupted while
@@ -578,7 +581,7 @@ public final class XMageSessionController: ObservableObject {
     }
 
     private func sendPrompt(
-        _ operation: (XMageNativeSession) async throws -> Void
+        _ operation: (any XMageSessionDriving) async throws -> Void
     ) async throws {
         guard isConnected, let nativeSession else {
             throw XMageNativeSessionError.rpc("not connected")
