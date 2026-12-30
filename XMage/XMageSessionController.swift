@@ -106,6 +106,7 @@ public final class XMageSessionController: ObservableObject {
         status.lastError = nil
         latestEvent = nil
         events = []
+        retainedEventBytes = 0
 
         do {
             let session = try await Task.detached(priority: .userInitiated) {
