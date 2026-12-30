@@ -1060,17 +1060,23 @@ impl SessionRuntime {
     /// Earliest timer deadline the app should include in its event loop.
     /// Returns None while the lease RPC is in flight or the runtime is inactive.
     pub fn next_deadline(&self) -> Option<Instant> {
-        if self.lifecycle == SessionRuntimeLifecycle::CallbackNeedsRecovery {
-            return self.callback_recovery_retry_at;
-        }
-        if self.lifecycle != SessionRuntimeLifecycle::Active {
-            return None;
-        }
         let lease_deadline = if self.renewal_in_flight.is_none() {
             Some(self.lease_schedule.deadline())
         } else {
             None
         };
+
+        if self.lifecycle == SessionRuntimeLifecycle::CallbackNeedsRecovery {
+            return match (lease_deadline, self.callback_recovery_retry_at) {
+                (Some(lease), Some(recovery)) => Some(lease.min(recovery)),
+                (Some(deadline), None) | (None, Some(deadline)) => Some(deadline),
+                (None, None) => None,
+            };
+        }
+        if self.lifecycle != SessionRuntimeLifecycle::Active {
+            return None;
+        }
+
         match (lease_deadline, self.gap_deadline) {
             (Some(lease), Some(gap)) => Some(lease.min(gap)),
             (Some(deadline), None) | (None, Some(deadline)) => Some(deadline),
@@ -1086,9 +1092,45 @@ impl SessionRuntime {
         &mut self,
         now: Instant,
     ) -> Result<CallbackRecoveryEvent, SessionRuntimeError> {
+        let unix_timestamp_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis();
+        self.recover_callback_transport_at_with_time(now, unix_timestamp_ms)
+    }
+
+    /// Deterministic-clock variant that also services the primary callback
+    /// lease while the action-2/action-4 callback channel is being recovered.
+    pub fn recover_callback_transport_at_with_time(
+        &mut self,
+        now: Instant,
+        unix_timestamp_ms: u128,
+    ) -> Result<CallbackRecoveryEvent, SessionRuntimeError> {
         if self.lifecycle != SessionRuntimeLifecycle::CallbackNeedsRecovery {
             return Err(SessionRuntimeError::InvalidLifecycle(self.lifecycle));
         }
+
+        // The callback transport may be unavailable for several seconds, but
+        // its lease is maintained independently over the primary RPC channel.
+        // Complete an outstanding renewal first, then enqueue one if its
+        // negotiated deadline elapsed during the recovery backoff.
+        if let Some(event) = self.complete_renewal_if_ready(now)? {
+            match event {
+                LeaseRenewalEvent::ReconnectRequired { error } => {
+                    return Ok(CallbackRecoveryEvent::ReconnectRequired { error });
+                }
+                LeaseRenewalEvent::TerminalFailure { error } => {
+                    return Ok(CallbackRecoveryEvent::TerminalFailure { error });
+                }
+                LeaseRenewalEvent::RetriesExhausted { attempts, error } => {
+                    return Ok(CallbackRecoveryEvent::RetriesExhausted { attempts, error });
+                }
+                LeaseRenewalEvent::Started
+                | LeaseRenewalEvent::Succeeded
+                | LeaseRenewalEvent::RetryScheduled { .. } => {}
+            }
+        }
+        self.schedule_renewal(now, unix_timestamp_ms)?;
 
         let retry_at = self.callback_recovery_retry_at.unwrap_or(now);
         if now < retry_at {
@@ -2271,6 +2313,85 @@ mod tests {
             custom.callback_recovery_retry_delay(3),
             Duration::from_millis(300)
         );
+    }
+
+    #[test]
+    fn callback_recovery_renews_due_lease_during_backoff() {
+        let now = Instant::now();
+        let retry_at = now + Duration::from_secs(2);
+        let lease = CallbackLease::new("lease-session", "lease-pinger", "callback-session", 5_000);
+        let lease_established_at = now - Duration::from_secs(6);
+        let (application_tx, _application_rx) = mpsc::sync_channel(RPC_QUEUE_CAPACITY);
+        let (control_tx, control_rx) = mpsc::sync_channel(RPC_CONTROL_QUEUE_CAPACITY);
+        let (observed_tx, observed_rx) = mpsc::channel();
+
+        let worker = thread::spawn(move || {
+            let command = control_rx
+                .recv_timeout(Duration::from_secs(2))
+                .expect("recovery did not schedule the overdue lease renewal");
+            let RpcCommand::RenewLease {
+                lease,
+                timestamp_ms,
+                reply,
+            } = command
+            else {
+                panic!("expected a lease-renewal command during callback recovery");
+            };
+            observed_tx
+                .send((lease.lease_session_id().to_owned(), timestamp_ms))
+                .unwrap();
+            reply.send(Ok(Instant::now())).unwrap();
+        });
+
+        let mut runtime = SessionRuntime {
+            connected: None,
+            lease: lease.clone(),
+            lease_schedule: CallbackLeaseSchedule::new(&lease, lease_established_at),
+            config: SessionRuntimeConfig::default(),
+            lifecycle: SessionRuntimeLifecycle::CallbackNeedsRecovery,
+            rpc_commands: application_tx,
+            rpc_control_commands: control_tx,
+            rpc_worker: None,
+            renewal_in_flight: None,
+            renewal_attempts: 0,
+            callback_recovery_attempts: 1,
+            callback_recovery_retry_at: Some(retry_at),
+            gap_deadline_expected: None,
+            gap_deadline: None,
+        };
+
+        assert_eq!(
+            runtime.next_deadline(),
+            Some(runtime.lease_schedule.deadline()),
+            "lease renewal must wake the caller before the later callback retry"
+        );
+        assert!(runtime.next_deadline().unwrap() < retry_at);
+
+        assert_eq!(
+            runtime
+                .recover_callback_transport_at_with_time(now, 123_456)
+                .unwrap(),
+            CallbackRecoveryEvent::NotDue { retry_at }
+        );
+        assert_eq!(
+            observed_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+            ("lease-session".to_owned(), 123_456)
+        );
+        worker.join().unwrap();
+
+        let completion_check = Instant::now() + Duration::from_millis(1);
+        assert_eq!(
+            runtime
+                .recover_callback_transport_at_with_time(completion_check, 123_457)
+                .unwrap(),
+            CallbackRecoveryEvent::NotDue { retry_at }
+        );
+        assert!(runtime.renewal_in_flight.is_none());
+        assert!(
+            runtime.lease_schedule.deadline() > completion_check,
+            "successful renewal must reset the negotiated lease deadline"
+        );
+        assert_eq!(runtime.next_deadline(), Some(retry_at));
     }
 
     #[test]
