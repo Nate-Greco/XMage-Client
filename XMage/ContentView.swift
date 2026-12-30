@@ -1437,6 +1437,7 @@ private enum AppCardImageStorage {
     // Keep preloading bounded so large decks do not create hundreds of
     // simultaneous tasks or compete with images currently on screen.
     for start in stride(from: 0, to: requests.count, by: 4) {
+      guard !Task.isCancelled else { return }
       let end = min(start + 4, requests.count)
       let batch = Array(requests[start..<end])
       await withTaskGroup(of: Void.self) { group in
@@ -2922,6 +2923,7 @@ struct DeckBuilderView: View {
   @State private var showingCardSearch = false
   @State private var showingImporter = false
   @State private var showingExporter = false
+  @State private var artworkPreloadTask: Task<Void, Never>?
 
   @State private var fileError: String?
   @State private var importErrorReport: String?
@@ -4958,8 +4960,9 @@ struct DeckBuilderView: View {
     }
 
     selectedCards = importedCards
+    artworkPreloadTask?.cancel()
     let cardsToPreload = importedCards
-    Task {
+    artworkPreloadTask = Task {
       await AppCardImageStorage.preload(for: cardsToPreload)
     }
     isAddingToSideboard = false
