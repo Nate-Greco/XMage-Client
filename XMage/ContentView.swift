@@ -1405,6 +1405,7 @@ private enum AppCardImageStorage {
   }
 
   static func preload(for cards: [SelectedCard]) async {
+    var seen = Set<String>()
     let requests: [(PrintingID, URL)] = cards.compactMap { selectedCard in
       let printing = CardPrinting(
         setCode: selectedCard.selectedSet,
@@ -1421,14 +1422,16 @@ private enum AppCardImageStorage {
       ) ?? printing.scryfallImageURL else {
         return nil
       }
-      return (
-        CardImageIdentity.printingID(
-          cardName: selectedCard.card.name,
-          setCode: selectedCard.selectedSet,
-          collectorNumber: selectedCard.selectedCardNumber
-        ),
-        url
+      let printingID = CardImageIdentity.printingID(
+        cardName: selectedCard.card.name,
+        setCode: selectedCard.selectedSet,
+        collectorNumber: selectedCard.selectedCardNumber
       )
+      let identity = "\(printingID.rawValue)|\(url.absoluteString)"
+      guard seen.insert(identity).inserted else {
+        return nil
+      }
+      return (printingID, url)
     }
 
     // Keep preloading bounded so large decks do not create hundreds of
@@ -1629,7 +1632,7 @@ private struct RemoteCardArtwork: View {
       }
     }
     .frame(width: width, height: height)
-    .task(id: "\(printingID.rawValue)|\(url.absoluteString)") {
+    .task(id: "\(printingID.rawValue)|\(url.absoluteString)|\(targetWidth)x\(targetHeight)") {
       image = nil
       didLoad = false
       let loadedImage = await AppCardImageStorage.image(
