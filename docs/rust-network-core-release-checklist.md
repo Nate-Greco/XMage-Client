@@ -50,16 +50,15 @@ Do not mark the client release-ready until every required item is checked.
 - [x] Wire cancellation and orderly shutdown into Swift login, logout,
   explicit disconnect, connection-window close, system sleep and process
   termination; surface the need to reconnect after wake.
-- [ ] Decide and implement the app-background policy (continue polling versus
-  suspend and require a fresh connection).
 - [x] Add a bounded Swift primary-connect retry primitive that requests fresh
   connection options on every attempt and lets the app classify retryable errors.
 - [x] Add bounded callback-channel reconnect backoff in the Rust runtime;
   C event polling retries transient callback failures on the existing poll owner,
   while primary-RPC ambiguity requires fresh authentication and terminal protocol
   failures stop recovery.
-- [ ] Wire the app's primary-connect retry primitive using an explicit
-  transient-error policy.
+- [x] Expose a typed C ABI startup failure code and wire the dedicated XMage
+  connection form to bounded retries only for transient initial transport
+  failures; authentication, configuration and protocol failures are not retried.
 
 ### Typed application events
 
@@ -94,8 +93,13 @@ Do not mark the client release-ready until every required item is checked.
   and request orderly shutdown on disconnect.
 - [x] Verify both Swift wrappers compile/link against the universal Rust
   static library in the macOS CI smoke workflow.
-- [ ] Add the user-facing login/connection form and integrate the controller
-  with app navigation, logout, cancellation, app backgrounding and termination.
+- [x] Provide a user-facing login/connection form in the dedicated XMage
+  Network window, wired to native connect/disconnect, retry cancellation,
+  window-close cleanup, system sleep and process termination.
+- [ ] Integrate connection status and navigation into the deck-builder's main
+  application flow.
+- [ ] Decide and implement the app-background policy (continue polling versus
+  suspend and require a fresh connection).
 - [ ] Add app-level Swift integration tests for real callback delivery,
   reconnection, error propagation and shutdown.
 

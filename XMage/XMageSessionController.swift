@@ -168,6 +168,11 @@ public final class XMageSessionController: ObservableObject {
         let generation = reconnectGeneration
         var delay = policy.initialDelayMilliseconds
         var lastError: Error?
+        defer {
+            if generation == reconnectGeneration {
+                isConnecting = false
+            }
+        }
 
         for attempt in 1...policy.maxAttempts {
             try Task.checkCancellation()
@@ -189,8 +194,12 @@ public final class XMageSessionController: ObservableObject {
                 }
                 lastError = error
                 guard attempt < policy.maxAttempts, shouldRetry(error) else {
+                    isConnecting = false
+                    isConnected = false
+                    lastError = error.localizedDescription
                     throw error
                 }
+                isConnecting = true
             }
 
             try await Task.sleep(nanoseconds: delay * 1_000_000)

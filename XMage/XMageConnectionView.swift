@@ -155,20 +155,22 @@ public struct XMageConnectionView: View {
     }
 
     private var canConnect: Bool {
-        UInt16(primaryPort) != nil &&
-        UInt16(callbackPort) != nil &&
+        UInt16(primaryPort).map { $0 != 0 } == true &&
+        UInt16(callbackPort).map { $0 != 0 } == true &&
         !primaryHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
         !callbackHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
         !username.isEmpty &&
         !password.isEmpty
     }
 
-    private func connect() {
+    private func connectionOptions() throws -> XMageNativeConnectionOptions {
         guard let primaryPortValue = UInt16(primaryPort),
-              let callbackPortValue = UInt16(callbackPort) else {
-            return
+              let callbackPortValue = UInt16(callbackPort),
+              primaryPortValue != 0,
+              callbackPortValue != 0 else {
+            throw XMageNativeSessionError.start("Both server ports must be between 1 and 65535.")
         }
-        let options = XMageNativeConnectionOptions(
+        return XMageNativeConnectionOptions(
             primaryHost: primaryHost.trimmingCharacters(in: .whitespacesAndNewlines),
             primaryPort: primaryPortValue,
             callbackHost: callbackHost.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -182,9 +184,15 @@ public struct XMageConnectionView: View {
             clientBuildTime: "",
             clientReleaseInfo: "V1"
         )
+    }
+
+    private func connect() {
         Task {
             do {
-                try await controller.connect(options: options)
+                try await controller.connectWithRetry(
+                    optionsProvider: { try connectionOptions() },
+                    shouldRetry: XMageNativeSessionError.isRetryableStartupError
+                )
             } catch {
                 // The controller publishes the same error for presentation.
             }

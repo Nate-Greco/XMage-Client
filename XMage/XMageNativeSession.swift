@@ -94,8 +94,14 @@ public struct XMageNativeEvent: Sendable {
     public let rawWireBytes: Data
 }
 
+public enum XMageNativeStartFailureKind: Int32, Sendable {
+    case retryableTransport = 1
+    case nonRetryable = 2
+}
+
 public enum XMageNativeSessionError: Error, LocalizedError {
     case start(String)
+    case classifiedStart(String, XMageNativeStartFailureKind)
     case poll(String)
     case shutdown(String)
     case rpc(String)
@@ -103,12 +109,21 @@ public enum XMageNativeSessionError: Error, LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .start(let message): return "XMage session start failed: \(message)"
+        case .start(let message), .classifiedStart(let message, _):
+            return "XMage session start failed: \(message)"
         case .poll(let message): return "XMage session poll failed: \(message)"
         case .shutdown(let message): return "XMage session shutdown failed: \(message)"
         case .rpc(let message): return "XMage prompt response failed: \(message)"
         case .invalidEvent: return "The Rust networking core returned an invalid event."
         }
+    }
+
+    public static func isRetryableStartupError(_ error: Error) -> Bool {
+        guard let sessionError = error as? XMageNativeSessionError,
+              case .classifiedStart(_, .retryableTransport) = sessionError else {
+            return false
+        }
+        return true
     }
 }
 
@@ -125,6 +140,7 @@ public final class XMageNativeSession: @unchecked Sendable {
 
     public init(options: XMageNativeConnectionOptions) throws {
         var startError: UnsafeMutablePointer<CChar>?
+        var startErrorCode: Int32 = 0
         let strings: [String?] = [
             options.primaryHost,
             options.callbackHost,
@@ -165,11 +181,17 @@ public final class XMageNativeSession: @unchecked Sendable {
                 io_timeout_ms: options.ioTimeoutMilliseconds,
                 callback_gap_timeout_ms: options.callbackGapTimeoutMilliseconds
             )
-            return xmage_session_start(&cOptions, &startError)
+            return xmage_session_start_with_error_code(
+                &cOptions,
+                &startError,
+                &startErrorCode
+            )
         }
 
         guard let created else {
-            throw XMageNativeSessionError.start(takeCString(&startError) ?? "unknown error")
+            let message = takeCString(&startError) ?? "unknown error"
+            let failureKind = XMageNativeStartFailureKind(rawValue: startErrorCode) ?? .nonRetryable
+            throw XMageNativeSessionError.classifiedStart(message, failureKind)
         }
         handle = created
     }
