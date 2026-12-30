@@ -15,15 +15,16 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
-use xmage_client_core::jboss_remoting::{ConnectionError, RemotingConnection};
+use xmage_client_core::jboss_remoting::{ConnectionError, RemotingConnection, RpcArgument};
 use xmage_client_core::{
     AbilityPickerView, CallbackLease, CallbackPollError, CallbackTransportConfig,
     CallbackTransportError, CardViewProjection, ChatMessageView, ClientEvent, ClientEventKind,
     ClientMageVersion, DraftClientMessageView, GameClientMessageView, GameEndView,
-    GameSnapshotView, MageServerConnectionConfig, MageServerRpcSession, MageUserData, ManaType,
-    MultiAmountMessageView, PermanentViewProjection, PlayerView, RpcCallHandle, SessionRuntime,
-    SessionRuntimeConfig, SessionRuntimeError, SessionRuntimeLifecycle, TableClientMessageView,
-    TypedCallbackPayload, UserLoginRequest, UserRequestMessageView,
+    GameSnapshotView, LobbyTableSummary, MageServerConnectionConfig, MageServerRpcSession,
+    MageUserData, ManaType, MultiAmountMessageView, PermanentViewProjection, PlayerView,
+    RpcCallHandle, RpcError, RpcResponse, SessionRuntime, SessionRuntimeConfig,
+    SessionRuntimeError, SessionRuntimeLifecycle, TableClientMessageView, TypedCallbackPayload,
+    UserLoginRequest, UserRequestMessageView, project_lobby_table_list,
 };
 
 const API_VERSION: u32 = 2;
@@ -77,7 +78,20 @@ struct SessionState {
     retry_callback: Option<xmage_client_core::DecodedClientCallback>,
     /// Queued prompt responses are completed separately from callback polling.
     pending_rpc_calls: HashMap<u64, RpcCallHandle>,
+    /// A lobby query may first need to resolve the user's main room ID.
+    pending_table_queries: HashMap<u64, PendingTableQuery>,
+    /// Cached for the lifetime of this authenticated session after its first lookup.
+    main_room_id: Option<u128>,
     next_rpc_call_id: u64,
+}
+
+struct PendingTableQuery {
+    stage: PendingTableQueryStage,
+}
+
+enum PendingTableQueryStage {
+    MainRoomId(RpcCallHandle),
+    Tables(RpcCallHandle),
 }
 
 /// Owned event returned by xmage_session_next_event. Release with
@@ -154,6 +168,8 @@ unsafe fn start_session_handle(
                     runtime,
                     retry_callback: None,
                     pending_rpc_calls: HashMap::new(),
+                    pending_table_queries: HashMap::new(),
+                    main_room_id: None,
                     next_rpc_call_id: 1,
                 }),
             }))
