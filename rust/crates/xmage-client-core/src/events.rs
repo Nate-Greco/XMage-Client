@@ -293,6 +293,8 @@ pub struct CardMapEntryView {
     /// Map key is normally a java.util.UUID. The original graph node is kept
     /// even when its Java shape is not recognized by this projection.
     pub key_node: Option<NodeId>,
+    /// Canonical UUID text when the retained Java key has the expected shape.
+    pub key_uuid: Option<String>,
     pub card_node: Option<NodeId>,
     pub card: Option<CardViewProjection>,
 }
@@ -761,6 +763,7 @@ fn project_cards_view(graph: &ObjectGraph, node: NodeId) -> Option<CardsViewProj
             None => key = Some(value),
             Some(key_node) => {
                 entries.push(CardMapEntryView {
+                    key_uuid: key_node.and_then(|key| uuid_string_node(graph, key)),
                     key_node,
                     card_node: value,
                     card: value.and_then(|card| project_card_view(graph, card)),
@@ -1255,6 +1258,24 @@ fn long_field(
         FieldValue::Primitive(PrimitiveValue::Long(value)) => Some(*value),
         _ => None,
     }
+}
+
+fn uuid_string_node(graph: &ObjectGraph, node: NodeId) -> Option<String> {
+    const UUID_CLASS: &str = "java.util.UUID";
+    if class_name(graph, node).as_deref() != Some(UUID_CLASS) {
+        return None;
+    }
+    let most_significant = long_field(graph, node, UUID_CLASS, "mostSigBits")?;
+    let least_significant = long_field(graph, node, UUID_CLASS, "leastSigBits")?;
+    let hex = format!("{most_significant:016x}{least_significant:016x}");
+    Some(format!(
+        "{}-{}-{}-{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32],
+    ))
 }
 
 fn double_field(

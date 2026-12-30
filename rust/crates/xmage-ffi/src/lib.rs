@@ -19,6 +19,7 @@ use xmage_client_core::{
     CallbackTransportError, CardViewProjection, ChatMessageView, ClientEvent, ClientMageVersion,
     DraftClientMessageView, GameClientMessageView, GameEndView, GameSnapshotView,
     MageServerConnectionConfig, MageServerRpcSession, MageUserData, MultiAmountMessageView,
+    ClientEventKind,
     PermanentViewProjection, PlayerView, SessionRuntime, SessionRuntimeConfig, SessionRuntimeError,
     TableClientMessageView, TypedCallbackPayload, UserLoginRequest, UserRequestMessageView,
 };
@@ -427,12 +428,78 @@ unsafe fn next_event(handle: *mut XmageSessionHandle) -> Result<Option<XmageOwne
     Ok(state.runtime.pop_ready_event().map(owned_event))
 }
 
+fn event_kind_name(kind: ClientEventKind) -> &'static str {
+    match kind {
+        ClientEventKind::Message(kind) => match kind {
+            xmage_client_core::MessageEventKind::Chat => "message.chat",
+            xmage_client_core::MessageEventKind::UserMessage => "message.user_message",
+            xmage_client_core::MessageEventKind::ServerMessage => "message.server_message",
+            xmage_client_core::MessageEventKind::PersonalGameInformation => {
+                "message.personal_game_information"
+            }
+            xmage_client_core::MessageEventKind::GameError => "message.game_error",
+            xmage_client_core::MessageEventKind::ViewLimitedDeck => "message.view_limited_deck",
+            xmage_client_core::MessageEventKind::ViewSideboard => "message.view_sideboard",
+        },
+        ClientEventKind::TableChange(kind) => match kind {
+            xmage_client_core::TableChangeEventKind::JoinedTable => "table.joined",
+            xmage_client_core::TableChangeEventKind::StartTournament => "table.start_tournament",
+            xmage_client_core::TableChangeEventKind::TournamentInit => "table.tournament_init",
+            xmage_client_core::TableChangeEventKind::TournamentOver => "table.tournament_over",
+            xmage_client_core::TableChangeEventKind::StartDraft => "table.start_draft",
+            xmage_client_core::TableChangeEventKind::Sideboard => "table.sideboard",
+            xmage_client_core::TableChangeEventKind::Construct => "table.construct",
+            xmage_client_core::TableChangeEventKind::DraftOver => "table.draft_over",
+            xmage_client_core::TableChangeEventKind::DraftInit => "table.draft_init",
+            xmage_client_core::TableChangeEventKind::DraftPick => "table.draft_pick",
+            xmage_client_core::TableChangeEventKind::ShowTournament => "table.show_tournament",
+            xmage_client_core::TableChangeEventKind::WatchGame => "table.watch_game",
+            xmage_client_core::TableChangeEventKind::StartGame => "table.start_game",
+            xmage_client_core::TableChangeEventKind::GameInit => "table.game_init",
+            xmage_client_core::TableChangeEventKind::GameOver => "table.game_over",
+            xmage_client_core::TableChangeEventKind::EndGameInfo => "table.end_game_info",
+            xmage_client_core::TableChangeEventKind::ReplayGame => "table.replay_game",
+            xmage_client_core::TableChangeEventKind::ReplayInit => "table.replay_init",
+            xmage_client_core::TableChangeEventKind::ReplayDone => "table.replay_done",
+        },
+        ClientEventKind::Update(kind) => match kind {
+            xmage_client_core::UpdateEventKind::Tournament => "update.tournament",
+            xmage_client_core::UpdateEventKind::Draft => "update.draft",
+            xmage_client_core::UpdateEventKind::GameSnapshot => "update.game_snapshot",
+            xmage_client_core::UpdateEventKind::GameSnapshotWithInform => {
+                "update.game_snapshot_with_inform"
+            }
+            xmage_client_core::UpdateEventKind::ReplaySnapshot => "update.replay_snapshot",
+        },
+        ClientEventKind::Prompt(kind) => match kind {
+            xmage_client_core::PromptEventKind::UserRequest => "prompt.user_request",
+            xmage_client_core::PromptEventKind::Target => "prompt.target",
+            xmage_client_core::PromptEventKind::ChooseAbility => "prompt.choose_ability",
+            xmage_client_core::PromptEventKind::ChoosePile => "prompt.choose_pile",
+            xmage_client_core::PromptEventKind::ChooseChoice => "prompt.choose_choice",
+            xmage_client_core::PromptEventKind::Ask => "prompt.ask",
+            xmage_client_core::PromptEventKind::Select => "prompt.select",
+            xmage_client_core::PromptEventKind::PlayMana => "prompt.play_mana",
+            xmage_client_core::PromptEventKind::PlayXMana => "prompt.play_x_mana",
+            xmage_client_core::PromptEventKind::GetAmount => "prompt.get_amount",
+            xmage_client_core::PromptEventKind::GetMultiAmount => "prompt.get_multi_amount",
+        },
+        ClientEventKind::ClientLocal(kind) => match kind {
+            xmage_client_core::ClientLocalEventKind::RedrawGameGui => {
+                "client_local.redraw_game_gui"
+            }
+        },
+        ClientEventKind::KnownUnprojected(_) => "known_unprojected",
+        ClientEventKind::Unknown => "unknown",
+    }
+}
+
 fn owned_event(event: ClientEvent) -> XmageOwnedEvent {
     let envelope = event.envelope();
     let payload = payload_json(event.payload());
     let payload_json = CString::new(payload.to_string()).unwrap_or_default();
     let method_name = CString::new(envelope.method_name()).unwrap_or_default();
-    let event_kind = CString::new(format!("{:?}", event.kind())).unwrap_or_default();
+    let event_kind = CString::new(event_kind_name(event.kind())).unwrap_or_default();
     let object_id = envelope
         .object_id()
         .map(|uuid| CString::new(uuid.to_string()).unwrap_or_default())
