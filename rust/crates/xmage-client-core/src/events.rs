@@ -2383,11 +2383,31 @@ mod tests {
             .add_class(descriptor(
                 "mage.players.net.UserData",
                 &[
-                    ClassField { name: "askMoveToGraveOrder".into(), type_code: b'Z', signature: None },
-                    ClassField { name: "autoTargetLevel".into(), type_code: b'I', signature: None },
-                    ClassField { name: "avatarId".into(), type_code: b'I', signature: None },
-                    ClassField { name: "confirmEmptyManaPool".into(), type_code: b'Z', signature: None },
-                    ClassField { name: "flagName".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField {
+                        name: "askMoveToGraveOrder".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "autoTargetLevel".into(),
+                        type_code: b'I',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "avatarId".into(),
+                        type_code: b'I',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "confirmEmptyManaPool".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "flagName".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
                 ],
             ))
             .unwrap();
@@ -2415,12 +2435,36 @@ mod tests {
             .add_class(descriptor(
                 "mage.view.ManaPoolView",
                 &[
-                    ClassField { name: "black".into(), type_code: b'I', signature: None },
-                    ClassField { name: "blue".into(), type_code: b'I', signature: None },
-                    ClassField { name: "colorless".into(), type_code: b'I', signature: None },
-                    ClassField { name: "green".into(), type_code: b'I', signature: None },
-                    ClassField { name: "red".into(), type_code: b'I', signature: None },
-                    ClassField { name: "white".into(), type_code: b'I', signature: None },
+                    ClassField {
+                        name: "black".into(),
+                        type_code: b'I',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "blue".into(),
+                        type_code: b'I',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "colorless".into(),
+                        type_code: b'I',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "green".into(),
+                        type_code: b'I',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "red".into(),
+                        type_code: b'I',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "white".into(),
+                        type_code: b'I',
+                        signature: None,
+                    },
                 ],
             ))
             .unwrap();
@@ -2450,8 +2494,16 @@ mod tests {
             .add_class(descriptor(
                 "mage.view.CounterView",
                 &[
-                    ClassField { name: "count".into(), type_code: b'I', signature: None },
-                    ClassField { name: "name".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField {
+                        name: "count".into(),
+                        type_code: b'I',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "name".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
                 ],
             ))
             .unwrap();
@@ -2495,9 +2547,21 @@ mod tests {
             .add_class(descriptor(
                 "mage.view.PlayerView",
                 &[
-                    ClassField { name: "counters".into(), type_code: b'L', signature: Some("Ljava/util/List;".into()) },
-                    ClassField { name: "manaPool".into(), type_code: b'L', signature: Some("Lmage/view/ManaPoolView;".into()) },
-                    ClassField { name: "userData".into(), type_code: b'L', signature: Some("Lmage/players/net/UserData;".into()) },
+                    ClassField {
+                        name: "counters".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/util/List;".into()),
+                    },
+                    ClassField {
+                        name: "manaPool".into(),
+                        type_code: b'L',
+                        signature: Some("Lmage/view/ManaPoolView;".into()),
+                    },
+                    ClassField {
+                        name: "userData".into(),
+                        type_code: b'L',
+                        signature: Some("Lmage/players/net/UserData;".into()),
+                    },
                 ],
             ))
             .unwrap();
