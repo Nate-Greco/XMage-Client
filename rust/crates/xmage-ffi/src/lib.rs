@@ -15,16 +15,19 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
-use xmage_client_core::jboss_remoting::{ConnectionError, RemotingConnection, RpcArgument};
+use xmage_client_core::jboss_remoting::{
+    ConnectionError, InvocationBuilder, RemotingConnection, RpcArgument,
+};
 use xmage_client_core::{
     AbilityPickerView, CallbackLease, CallbackPollError, CallbackTransportConfig,
     CallbackTransportError, CardViewProjection, ChatMessageView, ClientEvent, ClientEventKind,
-    ClientMageVersion, DraftClientMessageView, GameClientMessageView, GameEndView,
+    ClientMageVersion, DeckCardEntry, DraftClientMessageView, GameClientMessageView, GameEndView,
     GameSnapshotView, GameTypeOption, LobbyTableSummary, MageServerConnectionConfig,
-    MageServerRpcSession, MageUserData, ManaType, MultiAmountMessageView,
-    PermanentViewProjection, PlayerView, RpcCallHandle, ServerStateView, SessionRuntime,
-    SessionRuntimeConfig, SessionRuntimeError, SessionRuntimeLifecycle, TableClientMessageView,
-    TypedCallbackPayload, UserLoginRequest, UserRequestMessageView, project_lobby_table_list,
+    MageServerRpcSession, MageUserData, ManaType, MatchOptionsConfig,
+    MultiAmountMessageView, PermanentViewProjection, PlayerView, RpcCallHandle, ServerStateView,
+    SessionRuntime, SessionRuntimeConfig, SessionRuntimeError, SessionRuntimeLifecycle,
+    TableClientMessageView, TypedCallbackPayload, UserLoginRequest, UserRequestMessageView,
+    project_lobby_table_list,
 };
 
 const API_VERSION: u32 = 2;
@@ -83,6 +86,7 @@ struct SessionState {
     /// Cached for the lifetime of this authenticated session after its first lookup.
     main_room_id: Option<u128>,
     /// Server-provided lobby choice data captured during login.
+    lobby_options: ServerLobbyOptions,
     lobby_options_json: String,
     next_rpc_call_id: u64,
 }
@@ -165,7 +169,8 @@ unsafe fn start_session_handle(
     match result {
         Ok(Ok(runtime)) => {
             set_start_error_code(error_code_out, START_ERROR_NONE);
-            let lobby_options_json = lobby_options_json(&runtime.login().server_state);
+            let lobby_options = ServerLobbyOptions::from(&runtime.login().server_state);
+            let lobby_options_json = lobby_options_json(&lobby_options);
             Box::into_raw(Box::new(XmageSessionHandle {
                 state: Mutex::new(SessionState {
                     runtime,
@@ -173,6 +178,7 @@ unsafe fn start_session_handle(
                     pending_rpc_calls: HashMap::new(),
                     pending_table_queries: HashMap::new(),
                     main_room_id: None,
+                    lobby_options,
                     lobby_options_json,
                     next_rpc_call_id: 1,
                 }),
@@ -929,13 +935,32 @@ unsafe fn start_session(
     .map_err(|error| format!("session runtime start failed: {error}"))
 }
 
-fn lobby_options_json(state: &ServerStateView) -> String {
+#[derive(Clone, Default)]
+struct ServerLobbyOptions {
+    deck_types: Vec<String>,
+    draft_cubes: Vec<String>,
+    game_type_options: Vec<GameTypeOption>,
+    player_type_names: Vec<String>,
+    test_mode: bool,
+}
+
+impl From<&ServerStateView> for ServerLobbyOptions {
+    fn from(state: &ServerStateView) -> Self {
+        Self {
+            deck_types: state.deck_types.clone(),
+            draft_cubes: state.draft_cubes.clone(),
+            game_type_options: state.game_type_options.clone().unwrap_or_default(),
+            player_type_names: state.player_type_names.clone().unwrap_or_default(),
+            test_mode: state.test_mode,
+        }
+    }
+}
+
+fn lobby_options_json(state: &ServerLobbyOptions) -> String {
     let game_types: Vec<Value> = state
         .game_type_options
-        .as_deref()
-        .unwrap_or_default()
         .iter()
-        .map(|option: &GameTypeOption| {
+        .map(|option| {
             json!({
                 "name": option.name,
                 "min_players": option.min_players,
