@@ -565,10 +565,11 @@ impl InvocationBuilder {
         )
     }
 
-    fn add_hash_set(&mut self, elements: &[NodeId]) -> Result<NodeId, WireError> {
+    fn add_linked_hash_set(&mut self, elements: &[NodeId]) -> Result<NodeId, WireError> {
         let size = i32::try_from(elements.len()).unwrap_or(i32::MAX);
-        // HashSet.writeObject writes capacity, load factor and size before
-        // element objects; the empty default is capacity 16 at load factor .75.
+        // Match the stock client's LinkedHashSet<->HashSet serialization
+        // hierarchy. HashSet.writeObject stores capacity, load factor and size
+        // in its superclass class data.
         let mut block = Vec::with_capacity(12);
         block.extend_from_slice(&16_i32.to_be_bytes());
         block.extend_from_slice(&0.75_f32.to_bits().to_be_bytes());
@@ -576,12 +577,19 @@ impl InvocationBuilder {
         let mut custom_data = vec![CustomData::Block(block)];
         custom_data.extend(elements.iter().copied().map(CustomData::Value));
         self.add_object(
-            "java.util.HashSet",
-            vec![ClassValues {
-                name: "java.util.HashSet".into(),
-                fields: HashMap::new(),
-                custom_data,
-            }],
+            "java.util.LinkedHashSet",
+            vec![
+                ClassValues {
+                    name: "java.util.HashSet".into(),
+                    fields: HashMap::new(),
+                    custom_data,
+                },
+                ClassValues {
+                    name: "java.util.LinkedHashSet".into(),
+                    fields: HashMap::new(),
+                    custom_data: vec![],
+                },
+            ],
         )
     }
 
@@ -636,7 +644,7 @@ impl InvocationBuilder {
         }
         let player_types = self.add_array_list(&player_types)?;
 
-        let banned_users = self.add_hash_set(&[])?;
+        let banned_users = self.add_linked_hash_set(&[])?;
         let global_emblem_cards = self.add_array_list(&[])?;
         let per_player_emblem_cards = self.add_array_list(&[])?;
         let skill_level = self.add_enum("mage.constants.SkillLevel", &options.skill_level)?;
@@ -2267,10 +2275,11 @@ mod tests {
             };
             class_data
                 .iter()
+                .rev()
                 .find_map(|data| decoded.graph.class(data.class).map(|class| class.name.clone()))
                 .unwrap()
         };
-        assert_eq!(collection_class(reference_field("bannedUsers")), "java.util.HashSet");
+        assert_eq!(collection_class(reference_field("bannedUsers")), "java.util.LinkedHashSet");
         assert_eq!(
             collection_class(reference_field("globalEmblemCards")),
             "java.util.ArrayList"
