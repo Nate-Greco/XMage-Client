@@ -1310,6 +1310,25 @@ unsafe fn enqueue_watch_table_rpc(
     Ok(call_id)
 }
 
+const MAX_DECK_CARDS: i32 = 2_000;
+
+fn validate_total_deck_size(
+    cards: &[DeckCardEntry],
+    sideboard: &[DeckCardEntry],
+) -> Result<(), String> {
+    let total_cards = cards
+        .iter()
+        .chain(sideboard.iter())
+        .try_fold(0_i32, |total, card| total.checked_add(card.amount))
+        .ok_or_else(|| "deck card count overflowed".to_owned())?;
+    if total_cards > MAX_DECK_CARDS {
+        return Err(format!(
+            "deck submission exceeds XMage's {MAX_DECK_CARDS}-card server limit"
+        ));
+    }
+    Ok(())
+}
+
 #[derive(serde::Deserialize)]
 struct DeckSubmissionPayload {
     name: String,
@@ -1394,14 +1413,7 @@ unsafe fn enqueue_join_table_rpc(
         .into_iter()
         .map(DeckCardEntry::try_from)
         .collect::<Result<_, _>>()?;
-    let total_cards = cards
-        .iter()
-        .chain(sideboard.iter())
-        .try_fold(0_i32, |total, card| total.checked_add(card.amount))
-        .ok_or_else(|| "deck card count overflowed".to_owned())?;
-    if total_cards > 2_000 {
-        return Err("deck submission exceeds XMage's 2,000-card server limit".to_owned());
-    }
+    validate_total_deck_size(&cards, &sideboard)?;
 
     let handle = unsafe { &*handle };
     let mut state = handle
@@ -2510,6 +2522,19 @@ mod tests {
         assert!(parse_uuid_string("12345678-9abc-def0-0fed-cba98765432z", "uuid").is_err());
         assert!(parse_uuid_string("1234", "uuid").is_err());
         assert!(parse_uuid_string("12345678_9abc_def0_0fed_cba987654321", "uuid").is_err());
+    }
+
+    #[test]
+    fn deck_submission_size_matches_server_limit_and_rejects_overflow() {
+        let card = |amount| DeckCardEntry {
+            amount,
+            card_name: "Forest".into(),
+            set_code: "M21".into(),
+            card_number: "277".into(),
+        };
+        assert!(validate_total_deck_size(&[card(MAX_DECK_CARDS)], &[]).is_ok());
+        assert!(validate_total_deck_size(&[card(MAX_DECK_CARDS)], &[card(1)]).is_err());
+        assert!(validate_total_deck_size(&[card(i32::MAX), card(i32::MAX)], &[]).is_err());
     }
 
     #[test]
