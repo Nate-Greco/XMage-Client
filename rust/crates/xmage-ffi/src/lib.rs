@@ -1970,7 +1970,16 @@ unsafe fn next_event(handle: *mut XmageSessionHandle) -> Result<Option<XmageOwne
     }
 
     if dispatch_backpressure {
-        match state.runtime.poll_maintenance_preserving_callback_gap() {
+        let retained_message_id = state
+            .retry_callback
+            .as_ref()
+            .expect("dispatch backpressure must retain its rejected callback")
+            .envelope
+            .message_id();
+        match state
+            .runtime
+            .poll_maintenance_with_retained_callback(retained_message_id)
+        {
             Ok(_) => {}
             Err(_)
                 if state.runtime.lifecycle() == SessionRuntimeLifecycle::CallbackNeedsRecovery =>
