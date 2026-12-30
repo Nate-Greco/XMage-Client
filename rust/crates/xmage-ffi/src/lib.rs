@@ -1380,7 +1380,7 @@ unsafe fn enqueue_join_table_rpc(
     if payload.cards.is_empty() {
         return Err("the main deck must contain at least one card".to_owned());
     }
-    if payload.cards.len() + payload.sideboard.len() > 400 {
+    if payload.cards.len() + payload.sideboard.len() > 2_000 {
         return Err("deck submission contains too many distinct card entries".to_owned());
     }
 
@@ -1399,8 +1399,8 @@ unsafe fn enqueue_join_table_rpc(
         .chain(sideboard.iter())
         .try_fold(0_i32, |total, card| total.checked_add(card.amount))
         .ok_or_else(|| "deck card count overflowed".to_owned())?;
-    if total_cards > 500 {
-        return Err("deck submission exceeds the 500-card safety limit".to_owned());
+    if total_cards > 2_000 {
+        return Err("deck submission exceeds XMage's 2,000-card server limit".to_owned());
     }
 
     let handle = unsafe { &*handle };
