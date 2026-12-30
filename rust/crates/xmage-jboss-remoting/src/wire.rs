@@ -649,7 +649,7 @@ impl InvocationBuilder {
         let mulligan_type =
             self.add_enum("mage.game.mulligan.MulliganType", &options.mulligan_type)?;
         let attack_option = if options.use_attack_option {
-            Some(self.add_enum("mage.constants.MultiplayerAttackOption", "MULTIPLE")?)
+            Some(self.add_enum("mage.constants.MultiplayerAttackOption", "LEFT")?)
         } else {
             None
         };
@@ -670,9 +670,9 @@ impl InvocationBuilder {
             ("minimumRating".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(0))),
             ("multiPlayer".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(options.multi_player))),
             ("planeChase".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(false))),
-            ("quitRatio".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(0))),
+            ("quitRatio".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(100))),
             ("rated".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(options.rated))),
-            ("rollbackTurnsAllowed".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(false))),
+            ("rollbackTurnsAllowed".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(true))),
             ("spectatorsAllowed".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(options.spectators_allowed))),
             ("winsNeeded".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(options.wins_needed.max(1)))),
             ("attackOption".to_owned(), FieldValue::Reference(attack_option)),
@@ -2299,7 +2299,7 @@ mod tests {
         else {
             panic!("attackOption should be an enum");
         };
-        assert_eq!(constant.try_to_string().as_deref(), Some("MULTIPLE"));
+        assert_eq!(constant.try_to_string().as_deref(), Some("LEFT"));
         let ValueNode::Enum { constant, .. } =
             decoded.graph.node(reference_field("range")).unwrap()
         else {
