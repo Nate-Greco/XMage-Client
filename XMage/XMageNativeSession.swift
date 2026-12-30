@@ -94,6 +94,26 @@ public struct XMageNativeEvent: Sendable {
     public let rawWireBytes: Data
 }
 
+public struct XMageServerGameType: Decodable, Equatable, Sendable, Identifiable {
+    public let name: String
+    public let minPlayers: Int
+    public let maxPlayers: Int
+    public let numTeams: Int
+    public let playersPerTeam: Int
+    public let useAttackOption: Bool
+    public let useRange: Bool
+
+    public var id: String { name }
+}
+
+public struct XMageServerLobbyOptions: Decodable, Equatable, Sendable {
+    public let deckTypes: [String]
+    public let draftCubes: [String]
+    public let gameTypes: [XMageServerGameType]
+    public let playerTypes: [String]
+    public let testMode: Bool
+}
+
 public struct XMageLobbySeat: Decodable, Equatable, Sendable, Identifiable {
     public let playerId: String?
     public let playerName: String?
@@ -284,6 +304,34 @@ public final class XMageNativeSession: @unchecked Sendable {
             payloadJSON: String(cString: payload),
             rawWireBytes: rawBytes
         )
+    }
+
+    /// Read the choices returned by ServerState during successful login.
+    public func lobbyOptions() throws -> XMageServerLobbyOptions {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let handle else {
+            throw XMageNativeSessionError.rpc("session has already been shut down")
+        }
+        var jsonPointer: UnsafeMutablePointer<CChar>?
+        var errorPointer: UnsafeMutablePointer<CChar>?
+        let status = xmage_session_get_lobby_options(
+            handle,
+            &jsonPointer,
+            &errorPointer
+        )
+        guard status == 0 else {
+            throw XMageNativeSessionError.rpc(
+                takeCString(&errorPointer) ?? "could not read server lobby options"
+            )
+        }
+        guard let json = takeCString(&jsonPointer),
+              let data = json.data(using: .utf8) else {
+            throw XMageNativeSessionError.invalidEvent
+        }
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try decoder.decode(XMageServerLobbyOptions.self, from: data)
     }
 
     /// Fetch the user's main-room table list through the serialized Rust RPC
