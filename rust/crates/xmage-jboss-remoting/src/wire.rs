@@ -2363,6 +2363,60 @@ mod tests {
         .unwrap();
         assert_eq!(invocation.method_name, "roomJoinTable");
         assert_eq!(invocation.parameters.len(), 8);
+        assert_eq!(
+            invocation.signature,
+            [
+                "java.lang.String",
+                "java.util.UUID",
+                "java.util.UUID",
+                "java.lang.String",
+                "mage.players.PlayerType",
+                "int",
+                "mage.cards.decks.DeckCardLists",
+                "java.lang.String",
+            ]
+        );
+        let ValueNode::String(player_name) =
+            decoded.graph.node(invocation.parameters[3].expect("player name parameter")).unwrap()
+        else {
+            panic!("player name should serialize as a Java String");
+        };
+        assert_eq!(player_name.try_to_string().as_deref(), Some("XMage Client"));
+        let ValueNode::Enum { class, constant } =
+            decoded.graph.node(invocation.parameters[4].expect("player type parameter")).unwrap()
+        else {
+            panic!("player type should serialize as a Java enum");
+        };
+        assert_eq!(
+            decoded.graph.class(*class).unwrap().name,
+            "mage.players.PlayerType"
+        );
+        assert_eq!(constant.try_to_string().as_deref(), Some("HUMAN"));
+        let ValueNode::Object { class_data: integer_data } =
+            decoded.graph.node(invocation.parameters[5].expect("skill parameter")).unwrap()
+        else {
+            panic!("skill parameter should be boxed as java.lang.Integer");
+        };
+        let integer_class = integer_data
+            .iter()
+            .find(|data| decoded.graph.class(data.class).unwrap().name == "java.lang.Integer")
+            .unwrap();
+        let integer_descriptor = decoded.graph.class(integer_class.class).unwrap();
+        let value_index = integer_descriptor
+            .fields
+            .iter()
+            .position(|field| field.name == "value")
+            .unwrap();
+        assert!(matches!(
+            integer_class.fields[value_index],
+            FieldValue::Primitive(PrimitiveValue::Int(1))
+        ));
+        let ValueNode::String(password) =
+            decoded.graph.node(invocation.parameters[7].expect("password parameter")).unwrap()
+        else {
+            panic!("password should serialize as a Java String");
+        };
+        assert_eq!(password.try_to_string().as_deref(), Some(""));
 
         let deck_node = invocation.parameters[6].expect("DeckCardLists parameter");
         let ValueNode::Object { class_data } = decoded.graph.node(deck_node).unwrap() else {
