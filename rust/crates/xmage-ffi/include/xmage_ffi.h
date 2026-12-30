@@ -134,6 +134,40 @@ int32_t xmage_session_send_player_mana_type(
     char **error_out
 );
 
+/*
+ * Queue a read-only main-room table query. Rust first resolves the main room
+ * UUID through serverGetMainRoomId, then calls roomGetAllTables on the
+ * serialized RPC worker.
+ */
+int32_t xmage_session_queue_table_list(
+    XmageSessionHandle *handle,
+    uint64_t *call_id_out,
+    char **error_out
+);
+
+/*
+ * Queue MageServer.roomWatchTable using the main-room UUID resolved by the
+ * latest table-list query. Poll the returned call ID with xmage_session_poll_rpc.
+ */
+int32_t xmage_session_watch_table(
+    XmageSessionHandle *handle,
+    const char *player_session_id,
+    const char *table_id,
+    uint64_t *call_id_out,
+    char **error_out
+);
+
+/*
+ * Poll a queued table-list query. 0 = pending, 1 = json_out contains an
+ * allocated UTF-8 JSON array, -1 = failed. Release json_out via xmage_string_free.
+ */
+int32_t xmage_session_poll_table_list(
+    XmageSessionHandle *handle,
+    uint64_t call_id,
+    char **json_out,
+    char **error_out
+);
+
 /* 0 = pending, 1 = completed successfully, -1 = failed. */
 int32_t xmage_session_poll_rpc(
     XmageSessionHandle *handle,

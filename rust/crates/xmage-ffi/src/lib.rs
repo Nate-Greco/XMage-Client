@@ -15,15 +15,16 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
-use xmage_client_core::jboss_remoting::{ConnectionError, RemotingConnection};
+use xmage_client_core::jboss_remoting::{ConnectionError, RemotingConnection, RpcArgument};
 use xmage_client_core::{
     AbilityPickerView, CallbackLease, CallbackPollError, CallbackTransportConfig,
     CallbackTransportError, CardViewProjection, ChatMessageView, ClientEvent, ClientEventKind,
     ClientMageVersion, DraftClientMessageView, GameClientMessageView, GameEndView,
-    GameSnapshotView, MageServerConnectionConfig, MageServerRpcSession, MageUserData, ManaType,
-    MultiAmountMessageView, PermanentViewProjection, PlayerView, RpcCallHandle, SessionRuntime,
-    SessionRuntimeConfig, SessionRuntimeError, SessionRuntimeLifecycle, TableClientMessageView,
-    TypedCallbackPayload, UserLoginRequest, UserRequestMessageView,
+    GameSnapshotView, LobbyTableSummary, MageServerConnectionConfig, MageServerRpcSession,
+    MageUserData, ManaType, MultiAmountMessageView, PermanentViewProjection, PlayerView,
+    RpcCallHandle, SessionRuntime, SessionRuntimeConfig, SessionRuntimeError,
+    SessionRuntimeLifecycle, TableClientMessageView, TypedCallbackPayload,
+    UserLoginRequest, UserRequestMessageView, project_lobby_table_list,
 };
 
 const API_VERSION: u32 = 2;
@@ -77,7 +78,20 @@ struct SessionState {
     retry_callback: Option<xmage_client_core::DecodedClientCallback>,
     /// Queued prompt responses are completed separately from callback polling.
     pending_rpc_calls: HashMap<u64, RpcCallHandle>,
+    /// A lobby query may first need to resolve the user's main room ID.
+    pending_table_queries: HashMap<u64, PendingTableQuery>,
+    /// Cached for the lifetime of this authenticated session after its first lookup.
+    main_room_id: Option<u128>,
     next_rpc_call_id: u64,
+}
+
+struct PendingTableQuery {
+    stage: PendingTableQueryStage,
+}
+
+enum PendingTableQueryStage {
+    MainRoomId(RpcCallHandle),
+    Tables(RpcCallHandle),
 }
 
 /// Owned event returned by xmage_session_next_event. Release with
@@ -154,6 +168,8 @@ unsafe fn start_session_handle(
                     runtime,
                     retry_callback: None,
                     pending_rpc_calls: HashMap::new(),
+                    pending_table_queries: HashMap::new(),
+                    main_room_id: None,
                     next_rpc_call_id: 1,
                 }),
             }))
@@ -424,6 +440,50 @@ pub unsafe extern "C" fn xmage_session_send_player_mana_type(
     )
 }
 
+/// Queue a read-only query for the user's main-room tables. The query
+/// asynchronously resolves serverGetMainRoomId before roomGetAllTables.
+///
+/// Returns 0 and writes call_id_out when queued, or -1 on error.
+///
+/// # Safety
+/// handle must be live and not concurrently destroyed. call_id_out must be
+/// writable; error_out must be null or point to writable char-pointer storage.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_queue_table_list(
+    handle: *mut XmageSessionHandle,
+    call_id_out: *mut u64,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    queue_prompt_rpc_ffi(
+        call_id_out,
+        error_out,
+        "Rust networking core panicked while queuing the lobby table list",
+        || unsafe { enqueue_table_list_rpc(handle) },
+    )
+}
+
+/// Queue MageServer.roomWatchTable using the cached main-room UUID.
+/// Poll the returned call ID with xmage_session_poll_rpc.
+///
+/// # Safety
+/// handle must be live and not concurrently destroyed. String pointers must be
+/// valid NUL-terminated UTF-8 strings. call_id_out must be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_watch_table(
+    handle: *mut XmageSessionHandle,
+    player_session_id: *const c_char,
+    table_id: *const c_char,
+    call_id_out: *mut u64,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    queue_prompt_rpc_ffi(
+        call_id_out,
+        error_out,
+        "Rust networking core panicked while queuing roomWatchTable",
+        || unsafe { enqueue_watch_table_rpc(handle, player_session_id, table_id) },
+    )
+}
+
 /// Poll a queued RPC. Returns 0 while pending, 1 on success, or -1 on failure.
 ///
 /// # Safety
@@ -456,6 +516,53 @@ pub unsafe extern "C" fn xmage_session_poll_rpc(
     }
 }
 
+/// Poll an asynchronous room table-list query. Returns 0 while pending,
+/// 1 when json_out contains an allocated UTF-8 JSON array, or -1 on error.
+/// Release the returned JSON with xmage_string_free.
+///
+/// # Safety
+/// handle must be live and not concurrently destroyed. json_out must be writable;
+/// error_out must be null or point to writable char-pointer storage.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_poll_table_list(
+    handle: *mut XmageSessionHandle,
+    call_id: u64,
+    json_out: *mut *mut c_char,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    clear_error(error_out);
+    if json_out.is_null() {
+        set_error(error_out, "json_out must not be null");
+        return -1;
+    }
+    unsafe { *json_out = ptr::null_mut() };
+
+    let result = catch_unwind(AssertUnwindSafe(|| unsafe {
+        poll_table_list_rpc(handle, call_id)
+    }));
+    match result {
+        Ok(Ok(None)) => 0,
+        Ok(Ok(Some(json))) => match CString::new(json) {
+            Ok(value) => {
+                unsafe { *json_out = value.into_raw() };
+                1
+            }
+            Err(_) => {
+                set_error(error_out, "XMage table list JSON unexpectedly contained a NUL byte");
+                -1
+            }
+        },
+        Ok(Err(error)) => {
+            set_error(error_out, error);
+            -1
+        }
+        Err(_) => {
+            set_error(error_out, "Rust networking core panicked while polling the lobby table list");
+            -1
+        }
+    }
+}
+
 /// Remove a queued RPC result after caller cancellation. This does not replay
 /// or cancel bytes already sent to XMage; it only releases local pending state.
 ///
@@ -479,7 +586,9 @@ pub unsafe extern "C" fn xmage_session_cancel_rpc(
             .state
             .lock()
             .map_err(|_| "session handle is poisoned".to_owned())?;
-        if state.pending_rpc_calls.remove(&call_id).is_some() {
+        let prompt_removed = state.pending_rpc_calls.remove(&call_id).is_some();
+        let table_query_removed = state.pending_table_queries.remove(&call_id).is_some();
+        if prompt_removed || table_query_removed {
             Ok(())
         } else {
             Err(format!("unknown or already completed RPC call {call_id}"))
@@ -768,6 +877,17 @@ unsafe fn start_session(
     .map_err(|error| format!("session runtime start failed: {error}"))
 }
 
+fn allocate_pending_call_id(state: &mut SessionState) -> u64 {
+    let mut call_id = state.next_rpc_call_id.max(1);
+    while state.pending_rpc_calls.contains_key(&call_id)
+        || state.pending_table_queries.contains_key(&call_id)
+    {
+        call_id = call_id.wrapping_add(1).max(1);
+    }
+    state.next_rpc_call_id = call_id.wrapping_add(1).max(1);
+    call_id
+}
+
 unsafe fn enqueue_prompt_rpc(
     handle: *mut XmageSessionHandle,
     enqueue: impl FnOnce(&SessionRuntime) -> Result<RpcCallHandle, SessionRuntimeError>,
@@ -780,19 +900,57 @@ unsafe fn enqueue_prompt_rpc(
         .state
         .lock()
         .map_err(|_| "session handle is poisoned".to_owned())?;
-    if state.pending_rpc_calls.len() >= MAX_PENDING_RPC_CALLS {
+    if state.pending_rpc_calls.len() + state.pending_table_queries.len() >= MAX_PENDING_RPC_CALLS {
         return Err(format!(
-            "too many outstanding prompt responses (limit {MAX_PENDING_RPC_CALLS})"
+            "too many outstanding session RPCs (limit {MAX_PENDING_RPC_CALLS})"
         ));
     }
     let call = enqueue(&state.runtime).map_err(|error| error.to_string())?;
-
-    let mut call_id = state.next_rpc_call_id.max(1);
-    while state.pending_rpc_calls.contains_key(&call_id) {
-        call_id = call_id.wrapping_add(1).max(1);
-    }
-    state.next_rpc_call_id = call_id.wrapping_add(1).max(1);
+    let call_id = allocate_pending_call_id(&mut state);
     state.pending_rpc_calls.insert(call_id, call);
+    Ok(call_id)
+}
+
+unsafe fn enqueue_table_list_rpc(
+    handle: *mut XmageSessionHandle,
+) -> Result<u64, String> {
+    if handle.is_null() {
+        return Err("session handle must not be null".to_owned());
+    }
+    let handle = unsafe { &*handle };
+    let mut state = handle
+        .state
+        .lock()
+        .map_err(|_| "session handle is poisoned".to_owned())?;
+    if state.pending_rpc_calls.len() + state.pending_table_queries.len() >= MAX_PENDING_RPC_CALLS {
+        return Err(format!(
+            "too many outstanding session RPCs (limit {MAX_PENDING_RPC_CALLS})"
+        ));
+    }
+
+    let (stage, operation) = if let Some(room_id) = state.main_room_id {
+        (
+            "roomGetAllTables",
+            state
+                .runtime
+                .call("roomGetAllTables", vec![RpcArgument::Uuid(room_id)]),
+        )
+    } else {
+        ("serverGetMainRoomId", state.runtime.call("serverGetMainRoomId", vec![]))
+    };
+    let call = operation.map_err(|error| format!("could not queue {stage}: {error}"))?;
+    let pending_stage = if stage == "serverGetMainRoomId" {
+        PendingTableQueryStage::MainRoomId(call)
+    } else {
+        PendingTableQueryStage::Tables(call)
+    };
+    let call_id = allocate_pending_call_id(&mut state);
+    state.pending_table_queries.insert(
+        call_id,
+        PendingTableQuery {
+            stage: pending_stage,
+        },
+    );
     Ok(call_id)
 }
 
@@ -823,6 +981,8 @@ unsafe fn poll_prompt_rpc(
             state.pending_rpc_calls.remove(&call_id);
             if response.is_exception() {
                 Err("XMage rejected the prompt response with a server exception".to_owned())
+            } else if response.result_boolean() == Some(false) {
+                Err("XMage did not accept the requested table watch operation".to_owned())
             } else {
                 Ok(Some(()))
             }
@@ -835,6 +995,183 @@ unsafe fn poll_prompt_rpc(
         Err(error) => {
             state.pending_rpc_calls.remove(&call_id);
             Err(error.to_string())
+        }
+    }
+}
+
+unsafe fn enqueue_watch_table_rpc(
+    handle: *mut XmageSessionHandle,
+    player_session_id: *const c_char,
+    table_id: *const c_char,
+) -> Result<u64, String> {
+    if handle.is_null() {
+        return Err("session handle must not be null".to_owned());
+    }
+    let player_session_id = required_string(player_session_id, "player_session_id")?;
+    let table_id = parse_uuid_string(&required_string(table_id, "table_id")?, "table_id")?;
+    let handle = unsafe { &*handle };
+    let mut state = handle
+        .state
+        .lock()
+        .map_err(|_| "session handle is poisoned".to_owned())?;
+    if state.pending_rpc_calls.len() + state.pending_table_queries.len() >= MAX_PENDING_RPC_CALLS {
+        return Err(format!(
+            "too many outstanding session RPCs (limit {MAX_PENDING_RPC_CALLS})"
+        ));
+    }
+    let room_id = state
+        .main_room_id
+        .ok_or_else(|| "load the main-room table list before watching a table".to_owned())?;
+    let call = state
+        .runtime
+        .call(
+            "roomWatchTable",
+            vec![
+                RpcArgument::String(player_session_id),
+                RpcArgument::Uuid(room_id),
+                RpcArgument::Uuid(table_id),
+            ],
+        )
+        .map_err(|error| format!("could not queue XMage roomWatchTable: {error}"))?;
+    let call_id = allocate_pending_call_id(&mut state);
+    state.pending_rpc_calls.insert(call_id, call);
+    Ok(call_id)
+}
+
+fn lobby_tables_json(tables: &[LobbyTableSummary]) -> Result<String, String> {
+    let values = tables
+        .iter()
+        .map(|table| {
+            let seats: Vec<Value> = table
+                .seats
+                .iter()
+                .map(|seat| match seat {
+                    None => Value::Null,
+                    Some(seat) => json!({
+                        "player_id": seat.player_id,
+                        "player_name": seat.player_name,
+                        "player_type": seat.player_type,
+                        "flag_name": seat.flag_name,
+                        "general_rating": seat.general_rating,
+                        "limited_rating": seat.limited_rating,
+                        "constructed_rating": seat.constructed_rating,
+                    }),
+                })
+                .collect();
+            json!({
+                "table_id": table.table_id,
+                "table_name": table.table_name,
+                "table_state": table.table_state,
+                "table_state_text": table.table_state_text,
+                "game_type": table.game_type,
+                "deck_type": table.deck_type,
+                "controller_name": table.controller_name,
+                "additional_info_short": table.additional_info_short,
+                "seats_info": table.seats_info,
+                "skill_level": table.skill_level,
+                "is_tournament": table.is_tournament,
+                "limited": table.limited,
+                "passworded": table.passworded,
+                "rated": table.rated,
+                "spectators_allowed": table.spectators_allowed,
+                "seats": seats,
+            })
+        })
+        .collect::<Vec<_>>();
+    serde_json::to_string(&values)
+        .map_err(|error| format!("could not encode XMage table list: {error}"))
+}
+
+unsafe fn poll_table_list_rpc(
+    handle: *mut XmageSessionHandle,
+    call_id: u64,
+) -> Result<Option<String>, String> {
+    if handle.is_null() {
+        return Err("session handle must not be null".to_owned());
+    }
+    let handle = unsafe { &*handle };
+    let mut state = handle
+        .state
+        .lock()
+        .map_err(|_| "session handle is poisoned".to_owned())?;
+
+    let is_main_room_lookup = match state.pending_table_queries.get(&call_id) {
+        Some(pending) => matches!(&pending.stage, PendingTableQueryStage::MainRoomId(_)),
+        None => return Err(format!("unknown or already completed table query {call_id}")),
+    };
+    let completion = {
+        let pending = state
+            .pending_table_queries
+            .get_mut(&call_id)
+            .expect("pending table query checked above");
+        match &mut pending.stage {
+            PendingTableQueryStage::MainRoomId(call)
+            | PendingTableQueryStage::Tables(call) => call.try_complete(),
+        }
+    };
+
+    match completion {
+        Ok(None) => Ok(None),
+        Err(error) => {
+            state.pending_table_queries.remove(&call_id);
+            Err(error.to_string())
+        }
+        Ok(Some(Err(error))) => {
+            state.pending_table_queries.remove(&call_id);
+            state.runtime.report_rpc_failure(&error);
+            Err(error.to_string())
+        }
+        Ok(Some(Ok(response))) => {
+            if response.is_exception() {
+                let operation = if is_main_room_lookup {
+                    "serverGetMainRoomId"
+                } else {
+                    "roomGetAllTables"
+                };
+                let summary = response
+                    .exception_summary()
+                    .unwrap_or_else(|| "server returned an unspecified exception".to_owned());
+                state.pending_table_queries.remove(&call_id);
+                return Err(format!("XMage {operation} failed: {summary}"));
+            }
+
+            if is_main_room_lookup {
+                let Some(room_id) = response.result_uuid() else {
+                    state.pending_table_queries.remove(&call_id);
+                    return Err(
+                        "XMage serverGetMainRoomId returned no java.util.UUID result".to_owned(),
+                    );
+                };
+                let tables_call = match state.runtime.call(
+                    "roomGetAllTables",
+                    vec![RpcArgument::Uuid(room_id)],
+                ) {
+                    Ok(call) => call,
+                    Err(error) => {
+                        state.pending_table_queries.remove(&call_id);
+                        return Err(format!("could not queue XMage roomGetAllTables: {error}"));
+                    }
+                };
+                state.main_room_id = Some(room_id);
+                if let Some(pending) = state.pending_table_queries.get_mut(&call_id) {
+                    pending.stage = PendingTableQueryStage::Tables(tables_call);
+                }
+                return Ok(None);
+            }
+
+            let Some(result_node) = response.result() else {
+                state.pending_table_queries.remove(&call_id);
+                return Err("XMage roomGetAllTables returned no result".to_owned());
+            };
+            let Some(tables) = project_lobby_table_list(&response.graph, result_node) else {
+                state.pending_table_queries.remove(&call_id);
+                return Err(
+                    "XMage roomGetAllTables returned an unsupported table-list graph".to_owned(),
+                );
+            };
+            let json = lobby_tables_json(&tables)?;
+            state.pending_table_queries.remove(&call_id);
+            Ok(Some(json))
         }
     }
 }

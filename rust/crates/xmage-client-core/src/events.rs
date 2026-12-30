@@ -185,6 +185,37 @@ pub struct TableClientMessageView {
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct LobbySeatSummary {
+    pub player_id: Option<String>,
+    pub player_name: Option<String>,
+    pub player_type: Option<String>,
+    pub flag_name: Option<String>,
+    pub general_rating: Option<i32>,
+    pub limited_rating: Option<i32>,
+    pub constructed_rating: Option<i32>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct LobbyTableSummary {
+    pub table_id: Option<String>,
+    pub table_name: Option<String>,
+    pub table_state: Option<String>,
+    pub table_state_text: Option<String>,
+    pub game_type: Option<String>,
+    pub deck_type: Option<String>,
+    pub controller_name: Option<String>,
+    pub additional_info_short: Option<String>,
+    pub seats_info: Option<String>,
+    pub skill_level: Option<String>,
+    pub is_tournament: Option<bool>,
+    pub limited: Option<bool>,
+    pub passworded: Option<bool>,
+    pub rated: Option<bool>,
+    pub spectators_allowed: Option<bool>,
+    pub seats: Vec<Option<LobbySeatSummary>>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct DraftClientMessageView {
     pub draft_pick_view: Option<NodeId>,
     pub draft_view: Option<NodeId>,
@@ -1761,6 +1792,78 @@ fn project_string_list(graph: &ObjectGraph, node: NodeId) -> Option<Vec<Option<S
         .map(|item| match item {
             None => Some(None),
             Some(node) => string_node(graph, node).map(Some),
+        })
+        .collect()
+}
+
+/// Project the result node returned by MageServer.roomGetAllTables into a
+/// small, schema-pinned lobby summary. Unknown table/seat nodes remain in the
+/// original RpcResponse graph; this view is only a convenient UI projection.
+pub fn project_lobby_table_list(
+    graph: &ObjectGraph,
+    node: NodeId,
+) -> Option<Vec<LobbyTableSummary>> {
+    collection_nodes(graph, node)?
+        .map(|item| match item {
+            None => Some(None),
+            Some(table_node) => project_lobby_table(graph, table_node).map(Some),
+        })
+        .collect::<Option<Vec<_>>>()
+        .map(|tables| tables.into_iter().flatten().collect())
+}
+
+fn project_lobby_table(graph: &ObjectGraph, node: NodeId) -> Option<LobbyTableSummary> {
+    const CLASS: &str = "mage.view.TableView";
+    if !is_class(graph, node, CLASS) {
+        return None;
+    }
+    let seats = reference_field(graph, node, CLASS, "seats")
+        .and_then(|seats| project_lobby_seats(graph, seats))
+        .unwrap_or_default();
+    let table_id = reference_field(graph, node, CLASS, "tableId");
+    Some(LobbyTableSummary {
+        table_id: table_id.and_then(|id| uuid_string_node(graph, id)),
+        table_name: string_field(graph, node, CLASS, "tableName"),
+        table_state: enum_field(graph, node, CLASS, "tableState"),
+        table_state_text: string_field(graph, node, CLASS, "tableStateText"),
+        game_type: string_field(graph, node, CLASS, "gameType"),
+        deck_type: string_field(graph, node, CLASS, "deckType"),
+        controller_name: string_field(graph, node, CLASS, "controllerName"),
+        additional_info_short: string_field(graph, node, CLASS, "additionalInfoShort"),
+        seats_info: string_field(graph, node, CLASS, "seatsInfo"),
+        skill_level: enum_field(graph, node, CLASS, "skillLevel"),
+        is_tournament: bool_field(graph, node, CLASS, "isTournament"),
+        limited: bool_field(graph, node, CLASS, "limited"),
+        passworded: bool_field(graph, node, CLASS, "passworded"),
+        rated: bool_field(graph, node, CLASS, "rated"),
+        spectators_allowed: bool_field(graph, node, CLASS, "spectatorsAllowed"),
+        seats,
+    })
+}
+
+fn project_lobby_seats(
+    graph: &ObjectGraph,
+    node: NodeId,
+) -> Option<Vec<Option<LobbySeatSummary>>> {
+    collection_nodes(graph, node)?
+        .map(|item| match item {
+            None => Some(None),
+            Some(seat_node) => {
+                const CLASS: &str = "mage.view.SeatView";
+                if !is_class(graph, seat_node, CLASS) {
+                    return Some(None);
+                }
+                let player_id = reference_field(graph, seat_node, CLASS, "playerId");
+                Some(Some(LobbySeatSummary {
+                    player_id: player_id.and_then(|id| uuid_string_node(graph, id)),
+                    player_name: string_field(graph, seat_node, CLASS, "playerName"),
+                    player_type: enum_field(graph, seat_node, CLASS, "playerType"),
+                    flag_name: string_field(graph, seat_node, CLASS, "flagName"),
+                    general_rating: int_field(graph, seat_node, CLASS, "generalRating"),
+                    limited_rating: int_field(graph, seat_node, CLASS, "limitedRating"),
+                    constructed_rating: int_field(graph, seat_node, CLASS, "constructedRating"),
+                }))
+            }
         })
         .collect()
 }
@@ -4702,6 +4805,244 @@ mod tests {
             entries[0].value_class_name.as_deref(),
             Some("mage.choices.ServerChoice")
         );
+    }
+
+    #[test]
+    fn projects_pinned_lobby_table_and_seat_fields_from_room_table_list() {
+        let mut builder = GraphBuilder::new();
+
+        let uuid_class = builder
+            .add_class(descriptor(
+                "java.util.UUID",
+                &[
+                    ClassField {
+                        name: "mostSigBits".into(),
+                        type_code: b'J',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "leastSigBits".into(),
+                        type_code: b'J',
+                        signature: None,
+                    },
+                ],
+            ))
+            .unwrap();
+        let table_id = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                table_id,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: uuid_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Long(0x1234_5678_9abc_def0)),
+                            FieldValue::Primitive(PrimitiveValue::Long(0x0fed_cba9_8765_4321)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+        let player_id = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                player_id,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: uuid_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Long(0xaaaa_aaaa_bbbb_cccc_u64 as i64)),
+                            FieldValue::Primitive(PrimitiveValue::Long(0xdddd_eeee_ffff_0001_u64 as i64)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let table_name = add_string(&mut builder, "Friday Commander");
+        let table_state = add_string(&mut builder, "WAITING");
+        let table_state_text = add_string(&mut builder, "Waiting for players");
+        let game_type = add_string(&mut builder, "Commander");
+        let deck_type = add_string(&mut builder, "Commander");
+        let controller_name = add_string(&mut builder, "Alice");
+        let seats_info = add_string(&mut builder, "1/4");
+        let player_name = add_string(&mut builder, "Alice");
+        let player_type = add_string(&mut builder, "HUMAN");
+        let flag_name = add_string(&mut builder, "CA");
+
+        let seat_class = builder
+            .add_class(descriptor(
+                "mage.view.SeatView",
+                &[
+                    ClassField {
+                        name: "constructedRating".into(),
+                        type_code: b'I',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "generalRating".into(),
+                        type_code: b'I',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "limitedRating".into(),
+                        type_code: b'I',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "flagName".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
+                    ClassField {
+                        name: "playerId".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/util/UUID;".into()),
+                    },
+                    ClassField {
+                        name: "playerName".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
+                    ClassField {
+                        name: "playerType".into(),
+                        type_code: b'L',
+                        signature: Some("Lmage/players/PlayerType;".into()),
+                    },
+                ],
+            ))
+            .unwrap();
+        let seat = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                seat,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: seat_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Int(1700)),
+                            FieldValue::Primitive(PrimitiveValue::Int(1650)),
+                            FieldValue::Primitive(PrimitiveValue::Int(1550)),
+                            FieldValue::Reference(Some(flag_name)),
+                            FieldValue::Reference(Some(player_id)),
+                            FieldValue::Reference(Some(player_name)),
+                            FieldValue::Reference(Some(player_type)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let list_class = builder
+            .add_class(descriptor("java.util.ArrayList", &[]))
+            .unwrap();
+        let seats = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                seats,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: list_class,
+                        fields: vec![],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 1]),
+                            CustomData::Value(seat),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let table_class = builder
+            .add_class(descriptor(
+                "mage.view.TableView",
+                &[
+                    ClassField { name: "isTournament".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "limited".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "passworded".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "rated".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "spectatorsAllowed".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "controllerName".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "deckType".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "gameType".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "seats".into(), type_code: b'L', signature: Some("Ljava/util/List;".into()) },
+                    ClassField { name: "seatsInfo".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "tableId".into(), type_code: b'L', signature: Some("Ljava/util/UUID;".into()) },
+                    ClassField { name: "tableName".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "tableState".into(), type_code: b'L', signature: Some("Lmage/constants/TableState;".into()) },
+                    ClassField { name: "tableStateText".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                ],
+            ))
+            .unwrap();
+        let table = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                table,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: table_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Reference(Some(controller_name)),
+                            FieldValue::Reference(Some(deck_type)),
+                            FieldValue::Reference(Some(game_type)),
+                            FieldValue::Reference(Some(seats)),
+                            FieldValue::Reference(Some(seats_info)),
+                            FieldValue::Reference(Some(table_id)),
+                            FieldValue::Reference(Some(table_name)),
+                            FieldValue::Reference(Some(table_state)),
+                            FieldValue::Reference(Some(table_state_text)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let tables = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                tables,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: list_class,
+                        fields: vec![],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 1]),
+                            CustomData::Value(table),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let graph = builder.finish().unwrap();
+        let projected = project_lobby_table_list(&graph, tables).unwrap();
+        assert_eq!(projected.len(), 1);
+        let table = &projected[0];
+        assert_eq!(table.table_id.as_deref(), Some("12345678-9abc-def0-0fed-cba987654321"));
+        assert_eq!(table.table_name.as_deref(), Some("Friday Commander"));
+        assert_eq!(table.table_state.as_deref(), Some("WAITING"));
+        assert_eq!(table.table_state_text.as_deref(), Some("Waiting for players"));
+        assert_eq!(table.game_type.as_deref(), Some("Commander"));
+        assert_eq!(table.controller_name.as_deref(), Some("Alice"));
+        assert_eq!(table.rated, Some(true));
+        assert_eq!(table.passworded, Some(false));
+        assert_eq!(table.spectators_allowed, Some(true));
+        assert_eq!(table.seats.len(), 1);
+        let seat = table.seats[0].as_ref().unwrap();
+        assert_eq!(seat.player_id.as_deref(), Some("aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001"));
+        assert_eq!(seat.player_name.as_deref(), Some("Alice"));
+        assert_eq!(seat.player_type.as_deref(), Some("HUMAN"));
+        assert_eq!(seat.general_rating, Some(1650));
+        assert_eq!(seat.flag_name.as_deref(), Some("CA"));
     }
 
     #[test]

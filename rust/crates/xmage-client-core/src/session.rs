@@ -350,6 +350,36 @@ impl RpcResponse {
         boxed_java_boolean(&self.graph, node)
     }
 
+    /// Decode a java.util.UUID result from its two serialized 64-bit fields.
+    pub fn result_uuid(&self) -> Option<u128> {
+        let node = self.result()?;
+        let ValueNode::Object { class_data } = self.graph.node(node)? else {
+            return None;
+        };
+        let data = class_data.iter().find(|data| {
+            self.graph
+                .class(data.class)
+                .is_some_and(|descriptor| descriptor.name == "java.util.UUID")
+        })?;
+        let descriptor = self.graph.class(data.class)?;
+        let mut most_significant = None;
+        let mut least_significant = None;
+        for (field, value) in descriptor.fields.iter().zip(&data.fields) {
+            let FieldValue::Primitive(PrimitiveValue::Long(value)) = value else {
+                continue;
+            };
+            match field.name.as_str() {
+                "mostSigBits" => most_significant = Some(*value as u64),
+                "leastSigBits" => least_significant = Some(*value as u64),
+                _ => {}
+            }
+        }
+        Some(
+            (u128::from(most_significant?) << 64)
+                | u128::from(least_significant?),
+        )
+    }
+
     /// Decode the scalar ServerState view while retaining this response's
     /// complete graph for richer metadata such as GameTypeView lists.
     pub fn server_state(&self) -> Option<ServerStateView> {
@@ -1537,6 +1567,25 @@ mod tests {
 
     fn limits() -> xmage_java_ser::DecodeLimits {
         xmage_java_ser::DecodeLimits::default()
+    }
+
+    #[test]
+    fn decodes_uuid_result_from_mageserver_response() {
+        let expected = 0x1234_5678_9abc_def0_0fed_cba9_8765_4321_u128;
+        let mut builder = InvocationBuilder::new();
+        let uuid = builder.add_uuid(expected).unwrap();
+        let response = builder
+            .build_response(Some("uuid-result-session"), false, Some(uuid), None)
+            .unwrap();
+        let envelope =
+            xmage_jboss_remoting::decode_invocation_response(&response.graph, response.root)
+                .unwrap();
+        let response = RpcResponse {
+            graph: response.graph,
+            envelope,
+        };
+
+        assert_eq!(response.result_uuid(), Some(expected));
     }
 
     #[test]
