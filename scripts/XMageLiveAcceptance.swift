@@ -203,7 +203,7 @@ struct XMageLiveAcceptance {
                 message: "The live server does not advertise a non-variant two-player game compatible with Constructed - Freeform; refusing to send an invalid table request."
             )
         }
-        let gameType = lobby.gameTypes.first { $0.name == selection.gameType.name }!
+        let gameType = selection.gameType
         let deckType = selection.deckType
 
         // Resolve and cache the real main-room UUID before issuing create/join RPCs.
