@@ -262,40 +262,74 @@ impl RpcResponse {
     /// useful server diagnostics while avoiding a dump of the entire object
     /// graph or arbitrary serialized callback/user data.
     pub fn exception_summary(&self) -> Option<String> {
-        let root = self.result().or(self.payload())?;
-        let ValueNode::Object { class_data } = self.graph.node(root)? else {
-            return match self.graph.node(root)? {
-                ValueNode::String(value) => value.try_to_string(),
-                _ => None,
+        fn visit(
+            graph: &ObjectGraph,
+            node: NodeId,
+            visited: &mut std::collections::HashSet<NodeId>,
+            depth: usize,
+        ) -> Option<String> {
+            if depth >= 5 || !visited.insert(node) {
+                return None;
+            }
+            let ValueNode::Object { class_data } = graph.node(node)? else {
+                return match graph.node(node)? {
+                    ValueNode::String(value) => value.try_to_string(),
+                    _ => None,
+                };
             };
-        };
 
-        let mut exception_class = None;
-        let mut message = None;
-        for data in class_data {
-            let Some(descriptor) = self.graph.class(data.class) else {
-                continue;
-            };
-            exception_class = Some(descriptor.name.as_str());
-            for (field, value) in descriptor.fields.iter().zip(&data.fields) {
-                if !matches!(field.name.as_str(), "detailMessage" | "message") {
-                    continue;
-                }
-                let FieldValue::Reference(Some(message_node)) = value else {
+            let mut exception_class = None;
+            let mut message = None;
+            let mut nested = Vec::new();
+            for data in class_data {
+                let Some(descriptor) = graph.class(data.class) else {
                     continue;
                 };
-                if let Some(ValueNode::String(value)) = self.graph.node(*message_node) {
-                    message = value.try_to_string();
+                exception_class = Some(descriptor.name.clone());
+                for (field, value) in descriptor.fields.iter().zip(&data.fields) {
+                    let FieldValue::Reference(Some(reference)) = value else {
+                        continue;
+                    };
+                    match field.name.as_str() {
+                        "detailMessage" | "message" => {
+                            if let Some(ValueNode::String(value)) = graph.node(*reference) {
+                                message = value.try_to_string();
+                            }
+                        }
+                        // InvocationTargetException uses target; Throwable uses cause.
+                        "target" | "cause" => nested.push(*reference),
+                        _ => {}
+                    }
                 }
+            }
+
+            if let Some(message) = message.as_mut() {
+                message.truncate(512);
+            }
+            let head = match (exception_class, message) {
+                (Some(class), Some(message)) => format!("{class}: {message}"),
+                (Some(class), None) => class,
+                (None, Some(message)) => message,
+                (None, None) => String::new(),
+            };
+            let cause = nested
+                .into_iter()
+                .find_map(|reference| visit(graph, reference, visited, depth + 1));
+            match (head.is_empty(), cause) {
+                (false, Some(cause)) => Some(format!("{head} -> {cause}")),
+                (false, None) => Some(head),
+                (true, Some(cause)) => Some(cause),
+                (true, None) => None,
             }
         }
 
-        match (exception_class, message) {
-            (Some(class), Some(message)) => Some(format!("{class}: {message}")),
-            (Some(class), None) => Some(class.to_owned()),
-            (None, Some(message)) => Some(message),
-            (None, None) => None,
-        }
+        let root = self.result().or(self.payload())?;
+        visit(
+            &self.graph,
+            root,
+            &mut std::collections::HashSet::new(),
+            0,
+        )
     }
 
     pub fn result(&self) -> Option<xmage_java_ser::NodeId> {
@@ -3114,7 +3148,7 @@ mod tests {
             "callback-session",
         )
         .with_timeouts(Duration::from_secs(2), Duration::from_secs(2));
-        let connected = session
+        let mut connected = session
             .login_user_with_callback_transport(
                 config,
                 UserLoginRequest {
