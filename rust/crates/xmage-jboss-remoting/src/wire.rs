@@ -2201,6 +2201,48 @@ mod tests {
     }
 
     #[test]
+    fn match_options_bytes_match_the_stock_jdk_fixture_when_available() {
+        let Ok(fixture_path) = std::env::var("XMAGE_MATCH_OPTIONS_FIXTURE") else {
+            return;
+        };
+        let expected = std::fs::read(&fixture_path)
+            .unwrap_or_else(|error| panic!("could not read {fixture_path}: {error}"));
+
+        let mut builder = InvocationBuilder::new();
+        let options = builder
+            .add_match_options(&MatchOptionsConfig {
+                name: "CI MatchOptions Fixture".into(),
+                password: Some(String::new()),
+                game_type: "Two Player Duel".into(),
+                deck_type: "Constructed - Freeform".into(),
+                player_types: vec!["HUMAN".into(); 2],
+                skill_level: "CASUAL".into(),
+                match_time_limit: "MIN__25".into(),
+                match_buffer_time: "NONE".into(),
+                mulligan_type: "GAME_DEFAULT".into(),
+                rated: false,
+                spectators_allowed: true,
+                limited: false,
+                multi_player: false,
+                wins_needed: 2,
+            })
+            .unwrap();
+        builder.graph.add_root(options).unwrap();
+        let graph = builder.graph.finish().unwrap();
+        let actual = encode_stream(
+            &graph,
+            &[StreamItem::Object(options)],
+            DecodeLimits::default(),
+        )
+        .unwrap();
+
+        assert_eq!(
+            actual, expected,
+            "Rust MatchOptions serialization differs from the stock XMage/JDK object stream"
+        );
+    }
+
+    #[test]
     fn builds_match_options_with_pinned_enums_and_collection_types() {
         let mut builder = InvocationBuilder::new();
         let options = builder
