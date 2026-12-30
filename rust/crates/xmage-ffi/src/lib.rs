@@ -589,6 +589,25 @@ pub unsafe extern "C" fn xmage_session_join_table(
     )
 }
 
+/// Queue MageServer.tableRemove to roll back a newly created table when
+/// the owner's subsequent join fails. Uses the cached main-room UUID.
+/// Poll the returned call ID with xmage_session_poll_rpc.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_remove_table(
+    handle: *mut XmageSessionHandle,
+    player_session_id: *const c_char,
+    table_id: *const c_char,
+    call_id_out: *mut u64,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    queue_prompt_rpc_ffi(
+        call_id_out,
+        error_out,
+        "Rust networking core panicked while queuing tableRemove",
+        || unsafe { enqueue_remove_table_rpc(handle, player_session_id, table_id) },
+    )
+}
+
 /// Queue MageServer.roomWatchTable using the cached main-room UUID.
 /// Poll the returned call ID with xmage_session_poll_rpc.
 ///
@@ -1305,6 +1324,46 @@ unsafe fn enqueue_watch_table_rpc(
             ],
         )
         .map_err(|error| format!("could not queue XMage roomWatchTable: {error}"))?;
+    let call_id = allocate_pending_call_id(&mut state);
+    state.pending_rpc_calls.insert(call_id, call);
+    Ok(call_id)
+}
+
+unsafe fn enqueue_remove_table_rpc(
+    handle: *mut XmageSessionHandle,
+    player_session_id: *const c_char,
+    table_id: *const c_char,
+) -> Result<u64, String> {
+    if handle.is_null() {
+        return Err("session handle must not be null".to_owned());
+    }
+    let player_session_id = required_string(player_session_id, "player_session_id")?;
+    let table_id = parse_uuid_string(&required_string(table_id, "table_id")?, "table_id")?;
+
+    let handle = unsafe { &*handle };
+    let mut state = handle
+        .state
+        .lock()
+        .map_err(|_| "session handle is poisoned".to_owned())?;
+    if state.pending_rpc_calls.len() + state.pending_table_queries.len() >= MAX_PENDING_RPC_CALLS {
+        return Err(format!(
+            "too many outstanding session RPCs (limit {MAX_PENDING_RPC_CALLS})"
+        ));
+    }
+    let room_id = state
+        .main_room_id
+        .ok_or_else(|| "load the main-room table list before removing a table".to_owned())?;
+    let call = state
+        .runtime
+        .call(
+            "tableRemove",
+            vec![
+                RpcArgument::String(player_session_id),
+                RpcArgument::Uuid(room_id),
+                RpcArgument::Uuid(table_id),
+            ],
+        )
+        .map_err(|error| format!("could not queue XMage tableRemove: {error}"))?;
     let call_id = allocate_pending_call_id(&mut state);
     state.pending_rpc_calls.insert(call_id, call);
     Ok(call_id)
@@ -2466,6 +2525,19 @@ unsafe fn free_c_string(value: *mut c_char) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn table_remove_method_is_available_in_the_pinned_server_catalog() {
+        let method = xmage_protocol::generated::MAGE_SERVER_METHODS
+            .iter()
+            .find(|method| method.name == "tableRemove")
+            .expect("pinned MageServer schema should include tableRemove");
+        let parameter_types: Vec<_> = method.params.iter().map(|param| param.java_type).collect();
+        assert_eq!(
+            parameter_types,
+            ["java.lang.String", "java.util.UUID", "java.util.UUID"]
+        );
+    }
 
     #[test]
     fn table_creation_defaults_to_stock_minimum_player_count() {
