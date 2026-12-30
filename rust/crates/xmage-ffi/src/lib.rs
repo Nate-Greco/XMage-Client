@@ -755,7 +755,7 @@ unsafe fn start_session(
         secondary_address,
         listener_id,
         callback_host,
-        options.callback_port,
+        callback_port,
         player_session_id.clone(),
     )
     .with_timeouts(connect_timeout, io_timeout);
