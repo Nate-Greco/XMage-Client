@@ -328,11 +328,13 @@ struct XMageLiveAcceptance {
         tableID: String,
         playerSessionID: String
     ) async throws {
-        try await session.removeTable(
+        // A player that successfully joined must use PlayerActions.leaveTable;
+        // tableRemove is reserved for an owner whose join was rejected.
+        try await session.leaveTable(
             tableID: tableID,
             playerSessionID: playerSessionID
         )
-        print("XMAGE_LIVE_TABLE_CLEANUP_OK=true")
+        print("XMAGE_LIVE_TABLE_LEAVE_OK=true")
     }
 
     private static func verifyVersionMismatch(
