@@ -303,6 +303,19 @@ public final class XMageSessionController: ObservableObject {
         status.isConnected = false
     }
 
+    /// Read the current main-room table list without blocking callback delivery.
+    public func listTables() async throws -> [XMageLobbyTable] {
+        guard status.isConnected, let nativeSession else {
+            throw XMageNativeSessionError.rpc("not connected")
+        }
+        do {
+            return try await nativeSession.listTables()
+        } catch {
+            status.lastError = error.localizedDescription
+            throw error
+        }
+    }
+
     public func sendPlayerBoolean(
         gameID: String,
         playerSessionID: String,
