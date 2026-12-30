@@ -2064,7 +2064,40 @@ mod tests {
             )
             .unwrap();
 
-        let key = add_string(&mut builder, "uuid-like-key");
+        let uuid_class = builder
+            .add_class(descriptor(
+                "java.util.UUID",
+                &[
+                    ClassField {
+                        name: "mostSigBits".into(),
+                        type_code: b'J',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "leastSigBits".into(),
+                        type_code: b'J',
+                        signature: None,
+                    },
+                ],
+            ))
+            .unwrap();
+        let key = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                key,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: uuid_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Long(0x1234_5678_9abc_def0)),
+                            FieldValue::Primitive(PrimitiveValue::Long(0x0fed_cba9_8765_4321)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
         let mut hash_map = descriptor("java.util.HashMap", &[]);
         hash_map.flags = 0x03;
         let hash_map_class = builder.add_class(hash_map).unwrap();
@@ -2110,6 +2143,10 @@ mod tests {
         let cards = project_cards_view(&graph, cards_node).unwrap();
         assert_eq!(cards.entries.len(), 1);
         assert_eq!(cards.entries[0].key_node, Some(key));
+        assert_eq!(
+            cards.entries[0].key_uuid.as_deref(),
+            Some("12345678-9abc-def0-0fed-cba987654321")
+        );
         assert_eq!(cards.entries[0].card_node, Some(card_node));
         let card = cards.entries[0].card.as_ref().unwrap();
         assert_eq!(card.card_number.as_deref(), Some("010"));
