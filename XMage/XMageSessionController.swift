@@ -7,6 +7,28 @@ public enum XMageSessionStreamEvent: Sendable {
     case failure(String)
 }
 
+/// Bounded policy for re-establishing a fresh XMage session after a transient
+/// startup or transport failure. Credentials are obtained by the caller per
+/// attempt and are never retained by the controller.
+public struct XMageReconnectPolicy: Sendable {
+    public let maxAttempts: Int
+    public let initialDelayMilliseconds: UInt64
+    public let maximumDelayMilliseconds: UInt64
+
+    public init(
+        maxAttempts: Int = 3,
+        initialDelayMilliseconds: UInt64 = 500,
+        maximumDelayMilliseconds: UInt64 = 8_000
+    ) {
+        self.maxAttempts = min(max(maxAttempts, 1), 6)
+        self.initialDelayMilliseconds = min(initialDelayMilliseconds, 30_000)
+        self.maximumDelayMilliseconds = min(
+            max(maximumDelayMilliseconds, initialDelayMilliseconds),
+            60_000
+        )
+    }
+}
+
 /// App-facing asynchronous owner for one native XMage session.
 ///
 /// All native socket polling runs on a detached task. UI state is published on
@@ -25,6 +47,7 @@ public final class XMageSessionController: ObservableObject {
     private var eventTask: Task<Void, Never>?
     private var streamContinuation: AsyncStream<XMageSessionStreamEvent>.Continuation?
     private var connectionGeneration: UInt64 = 0
+    private var reconnectGeneration: UInt64 = 0
     private var disconnectedForSleep = false
 
     public init() {}
@@ -33,6 +56,11 @@ public final class XMageSessionController: ObservableObject {
     /// This method suspends while networking starts; call it from a Task, not
     /// synchronously in a SwiftUI view body.
     public func connect(options: XMageNativeConnectionOptions) async throws {
+        reconnectGeneration &+= 1
+        try await connectInternal(options: options)
+    }
+
+    private func connectInternal(options: XMageNativeConnectionOptions) async throws {
         // Invalidate any older connect attempt before the first suspension.
         // A second connect therefore wins even when both are waiting for the
         // previous session's poll task to shut down.
@@ -124,11 +152,66 @@ public final class XMageSessionController: ObservableObject {
         }
     }
 
+    /// Retry session startup with bounded exponential backoff.
+    ///
+    /// The options provider is invoked on every attempt so an app can fetch
+    /// fresh credentials or rotated session metadata. The caller classifies
+    /// transient errors; authentication and protocol failures should return
+    /// false. A normal disconnect, a newer connect, or task cancellation
+    /// invalidates the retry loop.
+    public func connectWithRetry(
+        policy: XMageReconnectPolicy = XMageReconnectPolicy(),
+        optionsProvider: @escaping @MainActor () async throws -> XMageNativeConnectionOptions,
+        shouldRetry: @escaping @MainActor (Error) -> Bool
+    ) async throws {
+        reconnectGeneration &+= 1
+        let generation = reconnectGeneration
+        var delay = policy.initialDelayMilliseconds
+        var lastError: Error?
+
+        for attempt in 1...policy.maxAttempts {
+            try Task.checkCancellation()
+            guard generation == reconnectGeneration else {
+                throw CancellationError()
+            }
+
+            do {
+                let options = try await optionsProvider()
+                try Task.checkCancellation()
+                guard generation == reconnectGeneration else {
+                    throw CancellationError()
+                }
+                try await connectInternal(options: options)
+                return
+            } catch {
+                if error is CancellationError {
+                    throw error
+                }
+                lastError = error
+                guard attempt < policy.maxAttempts, shouldRetry(error) else {
+                    throw error
+                }
+            }
+
+            try await Task.sleep(nanoseconds: delay * 1_000_000)
+            guard generation == reconnectGeneration else {
+                throw CancellationError()
+            }
+            delay = min(delay > policy.maximumDelayMilliseconds / 2
+                ? policy.maximumDelayMilliseconds
+                : delay * 2, policy.maximumDelayMilliseconds)
+        }
+
+        throw lastError ?? XMageNativeSessionError.start("connection attempts exhausted")
+    }
+
     /// Stops polling and asks Rust to remove the listener, close callback
     /// sockets, release the callback lease and close the primary RPC socket.
     public func disconnect() async {
-        // Invalidate a connect still waiting for synchronous native startup.
+        // Invalidate both a connect still waiting for native startup and any
+        // retry loop waiting for fresh options or a backoff delay.
         connectionGeneration &+= 1
+        reconnectGeneration &+= 1
         await stopCurrentSession()
     }
 
