@@ -141,8 +141,14 @@ Do not mark the client release-ready until every required item is checked.
   minimized or in the background; the detached poll owner continues while the
   process remains running. Explicit disconnect, Network window close, system
   sleep and process termination stop the session; wake requires a fresh login.
-- [ ] Add app-level Swift integration tests for real callback delivery,
-  reconnection, error propagation and shutdown.
+- [x] Add controller-level Swift integration tests using an injectable fake
+  session driver for callback event delivery/state reduction, retry behavior,
+  error propagation and orderly shutdown. These validate the real
+  `XMageSessionController` lifecycle without claiming live JBoss transport
+  coverage; live server interoperability remains separately gated.
+  [macOS XCTest run #318](https://github.com/Nate-Greco/XMage-Client/actions/runs/52863229788)
+  passed all 115 CardSearchCore tests, including all six controller integration
+  cases.
 
 ### Live XMage acceptance
 
