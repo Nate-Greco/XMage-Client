@@ -103,8 +103,9 @@ Do not mark the client release-ready until every required item is checked.
 - [x] Provide a user-facing login/connection form in the dedicated XMage
   Network window, wired to native connect/disconnect, retry cancellation,
   window-close cleanup, system sleep and process termination.
-- [ ] Integrate connection status and navigation into the deck-builder's main
-  application flow.
+- [x] Integrate shared XMage connection status and navigation into the home
+  screen and deck-builder toolbar; one app-owned session controller is shared
+  with the dedicated Network window.
 - [x] Keep callback polling while the macOS app is merely inactive,
   minimized or in the background; the detached poll owner continues while the
   process remains running. Explicit disconnect, Network window close, system

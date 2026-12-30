@@ -29,18 +29,39 @@ public struct XMageReconnectPolicy: Sendable {
     }
 }
 
+/// Low-churn session state observed by navigation and toolbar views.
+///
+/// Callback delivery updates the event controller, not this object, so an
+/// incoming callback does not invalidate the deck-builder just to refresh a
+/// connection badge.
+@MainActor
+public final class XMageSessionStatus: ObservableObject {
+    @Published public fileprivate(set) var isConnecting = false
+    @Published public fileprivate(set) var isConnected = false
+    @Published public fileprivate(set) var lastError: String?
+}
+ 
 /// App-facing asynchronous owner for one native XMage session.
 ///
-/// All native socket polling runs on a detached task. UI state is published on
-/// the main actor. The controller does not retain credentials after connect;
-/// XMageNativeSession copies the configuration into Rust during startup.
+/// All native socket polling runs on a detached task. Event state is published
+/// on the main actor, separately from the low-churn connection status. The
+/// controller does not retain credentials after connect; XMageNativeSession
+/// copies the configuration into Rust during startup.
 @MainActor
 public final class XMageSessionController: ObservableObject {
-    @Published public private(set) var isConnecting = false
-    @Published public private(set) var isConnected = false
+    public let status: XMageSessionStatus
+
+    // Preserve read-only convenience access for existing app integrations.
+    public var isConnecting: Bool { status.isConnecting }
+    public var isConnected: Bool { status.isConnected }
+    public var lastError: String? { status.lastError }
+
     @Published public private(set) var latestEvent: XMageNativeEvent?
     @Published public private(set) var events: [XMageNativeEvent] = []
-    @Published public private(set) var lastError: String?
+
+    private let maximumRetainedEventCount = 250
+    private let maximumRetainedEventBytes = 8 * 1024 * 1024
+    private var retainedEventBytes = 0
 
     private var nativeSession: XMageNativeSession?
     private var pollTask: Task<Void, Never>?
@@ -50,7 +71,17 @@ public final class XMageSessionController: ObservableObject {
     private var reconnectGeneration: UInt64 = 0
     private var disconnectedForSleep = false
 
-    public init() {}
+    public init() {
+        self.status = XMageSessionStatus()
+    }
+
+    private static func retainedCost(of event: XMageNativeEvent) -> Int {
+        event.rawWireBytes.count
+            + event.payloadJSON.utf8.count
+            + event.methodName.utf8.count
+            + event.eventKind.utf8.count
+            + (event.objectID?.utf8.count ?? 0)
+    }
 
     /// Starts callback-first user login and the Rust session runtime.
     /// This method suspends while networking starts; call it from a Task, not
@@ -72,10 +103,11 @@ public final class XMageSessionController: ObservableObject {
         }
 
         disconnectedForSleep = false
-        isConnecting = true
-        lastError = nil
+        status.isConnecting = true
+        status.lastError = nil
         latestEvent = nil
         events = []
+        retainedEventBytes = 0
 
         do {
             let session = try await Task.detached(priority: .userInitiated) {
@@ -95,8 +127,8 @@ public final class XMageSessionController: ObservableObject {
             )
             nativeSession = session
             streamContinuation = stream.continuation
-            isConnecting = false
-            isConnected = true
+            status.isConnecting = false
+            status.isConnected = true
 
             eventTask = Task { @MainActor [weak self] in
                 for await event in stream.stream {
@@ -105,12 +137,16 @@ public final class XMageSessionController: ObservableObject {
                     case .callback(let callback):
                         self.latestEvent = callback
                         self.events.append(callback)
-                        if self.events.count > 250 {
-                            self.events.removeFirst(self.events.count - 250)
+                        self.retainedEventBytes += Self.retainedCost(of: callback)
+                        while self.events.count > self.maximumRetainedEventCount
+                            || self.retainedEventBytes > self.maximumRetainedEventBytes {
+                            guard !self.events.isEmpty else { break }
+                            let removed = self.events.removeFirst()
+                            self.retainedEventBytes -= Self.retainedCost(of: removed)
                         }
                     case .failure(let message):
-                        self.lastError = message
-                        self.isConnected = false
+                        self.status.lastError = message
+                        self.status.isConnected = false
                     }
                 }
             }
@@ -142,10 +178,10 @@ public final class XMageSessionController: ObservableObject {
             }
         } catch {
             if generation == connectionGeneration {
-                isConnecting = false
-                isConnected = false
+                status.isConnecting = false
+                status.isConnected = false
                 if !(error is CancellationError) {
-                    lastError = error.localizedDescription
+                    status.lastError = error.localizedDescription
                 }
             }
             throw error
@@ -170,7 +206,7 @@ public final class XMageSessionController: ObservableObject {
         var lastStartupError: Error?
         defer {
             if generation == reconnectGeneration {
-                isConnecting = false
+                status.isConnecting = false
             }
         }
 
@@ -194,12 +230,12 @@ public final class XMageSessionController: ObservableObject {
                 }
                 lastStartupError = error
                 guard attempt < policy.maxAttempts, shouldRetry(error) else {
-                    isConnecting = false
-                    isConnected = false
-                    lastError = error.localizedDescription
+                    status.isConnecting = false
+                    status.isConnected = false
+                    status.lastError = error.localizedDescription
                     throw error
                 }
-                isConnecting = true
+                status.isConnecting = true
             }
 
             try await Task.sleep(nanoseconds: delay * 1_000_000)
@@ -230,7 +266,7 @@ public final class XMageSessionController: ObservableObject {
         guard isConnecting || isConnected else { return }
         disconnectedForSleep = true
         await disconnect()
-        lastError = "XMage disconnected before system sleep. Reconnect after wake."
+        status.lastError = "XMage disconnected before system sleep. Reconnect after wake."
     }
 
     /// Surface that a fresh login is required after wake; no stale session is
@@ -238,7 +274,7 @@ public final class XMageSessionController: ObservableObject {
     public func handleSystemWake() {
         guard disconnectedForSleep else { return }
         disconnectedForSleep = false
-        lastError = "Mac woke from sleep. Reconnect to resume XMage."
+        status.lastError = "Mac woke from sleep. Reconnect to resume XMage."
     }
 
     private func stopCurrentSession() async {
@@ -252,8 +288,8 @@ public final class XMageSessionController: ObservableObject {
         streamContinuation?.finish()
         streamContinuation = nil
         nativeSession = nil
-        isConnecting = false
-        isConnected = false
+        status.isConnecting = false
+        status.isConnected = false
     }
 
     public func sendPlayerBoolean(
@@ -337,7 +373,7 @@ public final class XMageSessionController: ObservableObject {
         do {
             try await operation(nativeSession)
         } catch {
-            lastError = error.localizedDescription
+            status.lastError = error.localizedDescription
             throw error
         }
     }

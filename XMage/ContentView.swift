@@ -2033,6 +2033,7 @@ final class DeckAppModel: ObservableObject {
 
 struct ContentView: View {
     @ObservedObject var model: DeckAppModel
+    let sessionController: XMageSessionController
 
     @Environment(\.openWindow) private var openWindow
 
@@ -2044,9 +2045,17 @@ struct ContentView: View {
 
     var body: some View {
         VStack(spacing: 24) {
-            Text("My Deck")
-                .font(.largeTitle)
-                .fontWeight(.bold)
+            HStack(alignment: .center) {
+                Text("My Deck")
+                    .font(.largeTitle)
+                    .fontWeight(.bold)
+
+                Spacer()
+
+                XMageConnectionStatusButton(status: sessionController.status) {
+                    openWindow(id: "xmage-network")
+                }
+            }
 
             if model.isLoadingCards {
                 ProgressView("Loading XMage card database...")
@@ -2137,6 +2146,8 @@ private struct DeckCardDisplayItem: Identifiable {
 
 struct DeckBuilderWindowHost: View {
     @ObservedObject var model: DeckAppModel
+    let sessionController: XMageSessionController
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         DeckBuilderView(
@@ -2157,6 +2168,43 @@ struct DeckBuilderWindowHost: View {
             lookupCard: { name in try await model.card(named: name) }
         )
         .background(InitialWindowSizer())
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                XMageConnectionStatusButton(status: sessionController.status) {
+                    openWindow(id: "xmage-network")
+                }
+            }
+        }
+    }
+}
+
+private struct XMageConnectionStatusButton: View {
+    @ObservedObject var status: XMageSessionStatus
+    let action: () -> Void
+
+    private var title: String {
+        if status.isConnected {
+            return "XMage Connected"
+        }
+        return status.isConnecting ? "Connecting..." : "Connect to XMage"
+    }
+
+    private var symbol: String {
+        if status.isConnected {
+            return "checkmark.circle.fill"
+        }
+        return status.isConnecting ? "arrow.triangle.2.circlepath" : "network"
+    }
+
+    var body: some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol)
+                .foregroundStyle(status.isConnected ? Color.green : Color.primary)
+        }
+        .buttonStyle(.bordered)
+        .help(status.lastError ?? (status.isConnected
+            ? "XMage session is connected"
+            : "Open the XMage connection window"))
     }
 }
 
@@ -4899,5 +4947,5 @@ struct DeckBuilderView: View {
 // MARK: - Preview
 
 #Preview {
-  ContentView(model: DeckAppModel())
+  ContentView(model: DeckAppModel(), sessionController: XMageSessionController())
 }

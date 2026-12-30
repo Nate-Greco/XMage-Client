@@ -13,7 +13,7 @@ CI-tested. The caller drives SessionRuntime::poll from its event loop; a
 server-requested action-4 connection still uses a bounded synchronous connect
 and ObjectStream handshake. This is not yet a release-ready playable client:
 complete nested game/prompt/lobby DTO coverage, remaining prompt-response RPCs,
-and integration of session status/navigation into the deck-builder remain outstanding. The dedicated SwiftUI Network window, session controller and macOS lifecycle cleanup are implemented. The xmage-ffi C ABI, universal macOS static library and Swift session owner wrapper are implemented; their arm64/x86_64 build and Swift link/run smoke test pass in CI. Live beta transport/session acceptance passed on December 30, 2026, including real callback delivery and lease renewal; lobby/table/gameplay acceptance and forced-failure recovery remain outstanding. Track release acceptance in
+and integration of the live lobby/game state into the deck-builder remain outstanding. The dedicated SwiftUI Network window, shared session controller, low-churn connection-status model, and macOS lifecycle cleanup are implemented. The Swift UI retains at most 250 diagnostic events and caps their estimated payload history at 8 MiB; the latest event is kept separately for immediate inspection. The xmage-ffi C ABI, universal macOS static library and Swift session owner wrapper are implemented; their arm64/x86_64 build and Swift link/run smoke test pass in CI. Live beta transport/session acceptance passed on December 30, 2026, including real callback delivery and lease renewal; lobby/table/gameplay acceptance and forced-failure recovery remain outstanding. Track release acceptance in
 docs/rust-network-core-release-checklist.md.
 
 ## Runtime shape
@@ -30,7 +30,7 @@ SwiftUI
        - callback queue/backpressure and gap-deadline scheduling
        - primary RPC reconnect with fresh callback-first authentication
        - C ABI session start/event/shutdown surface and Swift handle owner
-       - remaining: admin auth, connection/login UI, Swift lifecycle wiring
+       - remaining: admin auth, deck-builder lobby/game navigation,
          and app-level reconnect policy
        - game/lobby/table application models
        - optional JSONL diagnostics
@@ -43,12 +43,15 @@ The Rust crates remain UI-independent. The xmage-ffi crate is the narrow
 native boundary: it exposes a C ABI for session startup, typed-event polling
 and explicit shutdown, with owned event/error buffers. The Swift
 XMageNativeSession wrapper owns that handle and copies event data into Swift
-values before freeing native memory. XMageSessionController runs polling on a
-detached task, publishes typed callback events on the main actor, and requests
-orderly shutdown on disconnect. The macOS project builds a universal
+values before freeing native memory. A single app-owned XMageSessionController
+is shared across the home screen, deck-builder window, and dedicated XMage
+Network window. It runs polling on a detached task, publishes typed callback
+events on the main actor, and requests orderly shutdown on disconnect.
+Connection status and navigation to the Network window are available from both
+the home screen and deck-builder toolbar. The macOS project builds a universal
 arm64/x86_64 static library, and CI compiles/links both Swift wrappers and runs
-an ABI smoke test. The app still needs a connection form and navigation/lifecycle
-integration.
+an ABI smoke test. App-level lobby/game navigation and Swift integration tests
+remain outstanding.
 
 ## Boundaries and ownership
 
