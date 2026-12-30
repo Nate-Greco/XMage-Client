@@ -196,7 +196,7 @@ fn connect_control(
     }))
 }
 
-fn promote_address(addresses: &mut Vec<SocketAddr>, selected: SocketAddr) {
+fn promote_address(addresses: &mut [SocketAddr], selected: SocketAddr) {
     if let Some(index) = addresses.iter().position(|address| *address == selected) {
         addresses.swap(0, index);
     }
