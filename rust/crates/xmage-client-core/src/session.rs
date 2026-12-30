@@ -3976,13 +3976,13 @@ mod tests {
                 ],
             )
             .unwrap_err();
-        assert_eq!(
+        assert!(matches!(
             error,
             RpcError::SessionIdMismatch {
-                expected: "expected-session".to_owned(),
+                expected,
                 actual: None,
-            }
-        );
+            } if expected == "expected-session"
+        ));
         server.join().unwrap();
     }
 
