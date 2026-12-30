@@ -2341,7 +2341,7 @@ mod tests {
                         class_name: "mage.players.PlayerType".into(),
                         constant: "HUMAN".into(),
                     },
-                    RpcArgument::Integer(0),
+                    RpcArgument::Integer(1),
                     RpcArgument::Existing(deck),
                     RpcArgument::String("Commander Test".into()),
                 ],
