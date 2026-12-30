@@ -124,6 +124,67 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertEqual(state.latestPrompt?.maximum, 7)
     }
 
+    func testAmountPromptRetainsGameUUIDAndCallbackIdentityForIntegerResponse() {
+        var state = XMageSessionClientState()
+        state.consume(event(
+            id: 61,
+            method: "GAME_GET_AMOUNT",
+            kind: "prompt.get_amount",
+            objectID: "12345678-1234-5678-9abc-def012345678",
+            payload: """
+            {
+              "type": "game_message",
+              "message": "Choose an amount",
+              "min": 2,
+              "max": 9
+            }
+            """
+        ))
+
+        XCTAssertEqual(state.latestPrompt?.messageID, 61)
+        XCTAssertEqual(state.latestPrompt?.gameID, "12345678-1234-5678-9abc-def012345678")
+        XCTAssertEqual(state.latestPrompt?.minimum, 2)
+        XCTAssertEqual(state.latestPrompt?.maximum, 9)
+        XCTAssertTrue(state.latestPrompt?.supportsAmountResponse == true)
+    }
+
+    func testAmountPromptWithoutGameUUIDOrValidBoundsCannotSubmit() {
+        var state = XMageSessionClientState()
+        state.consume(event(
+            id: 62,
+            method: "GAME_GET_AMOUNT",
+            kind: "prompt.get_amount",
+            payload: """
+            {
+              "type": "game_message",
+              "message": "Choose an amount",
+              "min": 9,
+              "max": 2
+            }
+            """
+        ))
+
+        XCTAssertNil(state.latestPrompt?.gameID)
+        XCTAssertFalse(state.latestPrompt?.supportsAmountResponse ?? true)
+    }
+
+    func testDismissPromptOnlyClearsTheMatchingCallback() {
+        var state = XMageSessionClientState()
+        state.consume(event(
+            id: 71,
+            method: "GAME_GET_AMOUNT",
+            kind: "prompt.get_amount",
+            objectID: "12345678-1234-5678-9abc-def012345678",
+            payload: #"{"type":"game_message","min":0,"max":5}"#
+        ))
+
+        state.dismissPrompt(messageID: 70)
+        XCTAssertEqual(state.latestPrompt?.messageID, 71)
+
+        state.dismissPrompt(messageID: 71)
+        XCTAssertNil(state.latestPrompt)
+    }
+
     func testUserRequestPromptCapturesTitleMessageAndButtons() {
         var state = XMageSessionClientState()
         state.consume(event(
