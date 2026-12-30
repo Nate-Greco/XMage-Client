@@ -12,8 +12,8 @@ gap deadlines, backpressure handling and orderly shutdown are implemented and
 CI-tested. The caller drives SessionRuntime::poll from its event loop; a
 server-requested action-4 connection still uses a bounded synchronous connect
 and ObjectStream handshake. This is not yet a release-ready playable client:
-typed game/prompt/lobby models, app lifecycle integration and live-server
-interoperability remain outstanding. The xmage-ffi C ABI, universal macOS
+complete nested game/prompt/lobby DTO coverage, prompt-response RPCs, app
+lifecycle integration and live-server interoperability remain outstanding. The xmage-ffi C ABI, universal macOS
 static library and Swift session owner wrapper are implemented; their
 arm64/x86_64 build and Swift link/run smoke test pass in CI. Track release acceptance in
 docs/rust-network-core-release-checklist.md.
