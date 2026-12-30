@@ -1014,6 +1014,7 @@ fn simple_card_json(view: &xmage_client_core::SimpleCardViewProjection) -> Value
         "id_node": node_id(view.id),
         "id": view.id_uuid,
         "playable_stats_node": node_id(view.playable_stats),
+        "playable_stats": view.playable_stats_typed.as_ref().map(playable_object_stats_json),
     })
 }
 
@@ -1077,6 +1078,8 @@ fn game_snapshot_json(view: &GameSnapshotView) -> Value {
         "turn": view.turn,
         "active_player_id_node": node_id(view.active_player_id),
         "active_player_name": view.active_player_name,
+        "can_play_objects_node": node_id(view.can_play_objects),
+        "can_play_objects": view.can_play_objects_typed.as_ref().map(playable_objects_json),
         "phase": view.phase,
         "priority_player_name": view.priority_player_name,
         "step": view.step,
@@ -1145,6 +1148,34 @@ fn looked_at_view_json(view: &xmage_client_core::LookedAtView) -> Value {
         "name": view.name,
         "cards_node": node_id(view.cards),
         "cards": view.cards_typed.as_ref().map(simple_cards_json),
+    })
+}
+
+fn playable_object_record_json(view: &xmage_client_core::PlayableObjectRecordView) -> Value {
+    json!({
+        "id_node": node_id(view.id),
+        "id": view.id_uuid,
+        "value": view.value,
+    })
+}
+
+fn playable_object_stats_json(view: &xmage_client_core::PlayableObjectStatsProjection) -> Value {
+    json!({
+        "basic_cast_abilities": view.basic_cast_abilities.as_ref().map(|items| items.iter().map(|item| item.as_ref().map(playable_object_record_json)).collect::<Vec<_>>()),
+        "basic_mana_abilities": view.basic_mana_abilities.as_ref().map(|items| items.iter().map(|item| item.as_ref().map(playable_object_record_json)).collect::<Vec<_>>()),
+        "basic_play_abilities": view.basic_play_abilities.as_ref().map(|items| items.iter().map(|item| item.as_ref().map(playable_object_record_json)).collect::<Vec<_>>()),
+        "other": view.other.as_ref().map(|items| items.iter().map(|item| item.as_ref().map(playable_object_record_json)).collect::<Vec<_>>()),
+    })
+}
+
+fn playable_objects_json(view: &xmage_client_core::PlayableObjectsProjection) -> Value {
+    json!({
+        "entries": view.entries.iter().map(|entry| json!({
+            "key_node": node_id(entry.key_node),
+            "key_uuid": entry.key_uuid,
+            "stats_node": node_id(entry.stats_node),
+            "stats": entry.stats.as_ref().map(playable_object_stats_json),
+        })).collect::<Vec<_>>(),
     })
 }
 
@@ -1254,6 +1285,8 @@ fn card_json(view: &CardViewProjection) -> Value {
         "card_number": view.card_number,
         "expansion_set_code": view.expansion_set_code,
         "id_node": node_id(view.id),
+        "playable_stats_node": node_id(view.playable_stats),
+        "playable_stats": view.playable_stats_typed.as_ref().map(playable_object_stats_json),
         "rules": view.rules,
         "card_types": view.card_types,
         "super_types": view.super_types,

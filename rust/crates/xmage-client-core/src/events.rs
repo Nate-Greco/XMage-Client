@@ -213,6 +213,7 @@ pub struct SimpleCardViewProjection {
     pub id: Option<NodeId>,
     pub id_uuid: Option<String>,
     pub playable_stats: Option<NodeId>,
+    pub playable_stats_typed: Option<PlayableObjectStatsProjection>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -260,6 +261,7 @@ pub struct CardViewProjection {
     pub expansion_set_code: Option<String>,
     pub id: Option<NodeId>,
     pub playable_stats: Option<NodeId>,
+    pub playable_stats_typed: Option<PlayableObjectStatsProjection>,
     pub can_attack: Option<bool>,
     pub can_block: Option<bool>,
     pub controlled_by_owner: Option<bool>,
@@ -369,6 +371,34 @@ pub struct LookedAtView {
     pub cards: Option<NodeId>,
     pub cards_typed: Option<SimpleCardsViewProjection>,
     pub name: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct PlayableObjectRecordView {
+    pub id: Option<NodeId>,
+    pub id_uuid: Option<String>,
+    pub value: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct PlayableObjectStatsProjection {
+    pub basic_cast_abilities: Option<Vec<Option<PlayableObjectRecordView>>>,
+    pub basic_mana_abilities: Option<Vec<Option<PlayableObjectRecordView>>>,
+    pub basic_play_abilities: Option<Vec<Option<PlayableObjectRecordView>>>,
+    pub other: Option<Vec<Option<PlayableObjectRecordView>>>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct PlayableObjectMapEntryView {
+    pub key_node: Option<NodeId>,
+    pub key_uuid: Option<String>,
+    pub stats_node: Option<NodeId>,
+    pub stats: Option<PlayableObjectStatsProjection>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct PlayableObjectsProjection {
+    pub entries: Vec<PlayableObjectMapEntryView>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -500,6 +530,7 @@ pub struct GameSnapshotView {
     pub active_player_id: Option<NodeId>,
     pub active_player_name: Option<String>,
     pub can_play_objects: Option<NodeId>,
+    pub can_play_objects_typed: Option<PlayableObjectsProjection>,
     pub combat: Option<NodeId>,
     pub combat_groups: Option<Vec<Option<CombatGroupView>>>,
     pub companion: Option<NodeId>,
@@ -874,6 +905,8 @@ fn project_simple_card_view(graph: &ObjectGraph, node: NodeId) -> Option<SimpleC
         id,
         id_uuid: id.and_then(|id| uuid_string_node(graph, id)),
         playable_stats: reference_field(graph, node, CLASS, "playableStats"),
+        playable_stats_typed: reference_field(graph, node, CLASS, "playableStats")
+            .and_then(|stats| project_playable_object_stats(graph, stats)),
     })
 }
 
@@ -1076,6 +1109,8 @@ fn project_card_view(graph: &ObjectGraph, node: NodeId) -> Option<CardViewProjec
         expansion_set_code: string_field(graph, node, SIMPLE, "expansionSetCode"),
         id: reference_field(graph, node, SIMPLE, "id"),
         playable_stats: reference_field(graph, node, SIMPLE, "playableStats"),
+        playable_stats_typed: reference_field(graph, node, SIMPLE, "playableStats")
+            .and_then(|stats| project_playable_object_stats(graph, stats)),
         can_attack: bool_field(graph, node, CARD, "canAttack"),
         can_block: bool_field(graph, node, CARD, "canBlock"),
         controlled_by_owner: bool_field(graph, node, CARD, "controlledByOwner"),
@@ -1144,6 +1179,63 @@ fn enum_node(graph: &ObjectGraph, node: NodeId) -> Option<String> {
         ValueNode::Enum { constant, .. } | ValueNode::String(constant) => constant.try_to_string(),
         _ => None,
     }
+}
+
+fn project_playable_object_record(
+    graph: &ObjectGraph,
+    node: NodeId,
+) -> Option<PlayableObjectRecordView> {
+    const CLASS: &str = "mage.players.PlayableObjectRecord";
+    if class_name(graph, node).as_deref() != Some(CLASS) {
+        return None;
+    }
+    let id = reference_field(graph, node, CLASS, "id");
+    Some(PlayableObjectRecordView {
+        id,
+        id_uuid: id.and_then(|value| uuid_string_node(graph, value)),
+        value: string_field(graph, node, CLASS, "value"),
+    })
+}
+
+fn project_playable_object_stats(
+    graph: &ObjectGraph,
+    node: NodeId,
+) -> Option<PlayableObjectStatsProjection> {
+    const CLASS: &str = "mage.players.PlayableObjectStats";
+    if class_name(graph, node).as_deref() != Some(CLASS) {
+        return None;
+    }
+    Some(PlayableObjectStatsProjection {
+        basic_cast_abilities: reference_field(graph, node, CLASS, "basicCastAbilities")
+            .and_then(|items| project_collection(graph, items, project_playable_object_record)),
+        basic_mana_abilities: reference_field(graph, node, CLASS, "basicManaAbilities")
+            .and_then(|items| project_collection(graph, items, project_playable_object_record)),
+        basic_play_abilities: reference_field(graph, node, CLASS, "basicPlayAbilities")
+            .and_then(|items| project_collection(graph, items, project_playable_object_record)),
+        other: reference_field(graph, node, CLASS, "other")
+            .and_then(|items| project_collection(graph, items, project_playable_object_record)),
+    })
+}
+
+fn project_playable_objects_list(
+    graph: &ObjectGraph,
+    node: NodeId,
+) -> Option<PlayableObjectsProjection> {
+    const CLASS: &str = "mage.players.PlayableObjectsList";
+    if class_name(graph, node).as_deref() != Some(CLASS) {
+        return None;
+    }
+    let objects = reference_field(graph, node, CLASS, "objects")?;
+    let entries = map_entry_nodes(graph, objects)?
+        .into_iter()
+        .map(|(key_node, stats_node)| PlayableObjectMapEntryView {
+            key_uuid: key_node.and_then(|key| uuid_string_node(graph, key)),
+            key_node,
+            stats: stats_node.and_then(|stats| project_playable_object_stats(graph, stats)),
+            stats_node,
+        })
+        .collect();
+    Some(PlayableObjectsProjection { entries })
 }
 
 fn project_counter_view(graph: &ObjectGraph, node: NodeId) -> Option<CounterView> {
@@ -1468,6 +1560,8 @@ fn project_game_snapshot(graph: &ObjectGraph, node: NodeId) -> Option<GameSnapsh
         active_player_id: reference_field(graph, node, CLASS, "activePlayerId"),
         active_player_name: string_field(graph, node, CLASS, "activePlayerName"),
         can_play_objects: reference_field(graph, node, CLASS, "canPlayObjects"),
+        can_play_objects_typed: reference_field(graph, node, CLASS, "canPlayObjects")
+            .and_then(|objects| project_playable_objects_list(graph, objects)),
         combat: reference_field(graph, node, CLASS, "combat"),
         combat_groups: reference_field(graph, node, CLASS, "combat")
             .and_then(|items| project_collection(graph, items, project_combat_group)),
@@ -3036,6 +3130,200 @@ mod tests {
             Some("12345678-9abc-def0-0fed-cba987654321")
         );
         assert_eq!(choice.label.as_deref(), Some("Flying"));
+    }
+
+    #[test]
+    fn projects_game_can_play_objects_with_typed_ability_records() {
+        let mut builder = GraphBuilder::new();
+        let uuid_class = builder
+            .add_class(descriptor(
+                "java.util.UUID",
+                &[
+                    ClassField { name: "mostSigBits".into(), type_code: b'J', signature: None },
+                    ClassField { name: "leastSigBits".into(), type_code: b'J', signature: None },
+                ],
+            ))
+            .unwrap();
+        let card_id = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                card_id,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: uuid_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Long(0x1234_5678_9abc_def0)),
+                            FieldValue::Primitive(PrimitiveValue::Long(0x0fed_cba9_8765_4321)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let ability_value = add_string(&mut builder, "Cast");
+        let record_class = builder
+            .add_class(descriptor(
+                "mage.players.PlayableObjectRecord",
+                &[
+                    ClassField { name: "id".into(), type_code: b'L', signature: Some("Ljava/util/UUID;".into()) },
+                    ClassField { name: "value".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                ],
+            ))
+            .unwrap();
+        let record = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                record,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: record_class,
+                        fields: vec![
+                            FieldValue::Reference(Some(card_id)),
+                            FieldValue::Reference(Some(ability_value)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let list_class = builder
+            .add_class(descriptor("java.util.ArrayList", &[]))
+            .unwrap();
+        let cast_abilities = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                cast_abilities,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: list_class,
+                        fields: vec![],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 1]),
+                            CustomData::Value(record),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let stats_class = builder
+            .add_class(descriptor(
+                "mage.players.PlayableObjectStats",
+                &[
+                    ClassField { name: "basicCastAbilities".into(), type_code: b'L', signature: Some("Ljava/util/List;".into()) },
+                    ClassField { name: "basicManaAbilities".into(), type_code: b'L', signature: Some("Ljava/util/List;".into()) },
+                    ClassField { name: "basicPlayAbilities".into(), type_code: b'L', signature: Some("Ljava/util/List;".into()) },
+                    ClassField { name: "other".into(), type_code: b'L', signature: Some("Ljava/util/List;".into()) },
+                ],
+            ))
+            .unwrap();
+        let stats = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                stats,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: stats_class,
+                        fields: vec![
+                            FieldValue::Reference(Some(cast_abilities)),
+                            FieldValue::Reference(None),
+                            FieldValue::Reference(None),
+                            FieldValue::Reference(None),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let mut map_descriptor = descriptor("java.util.HashMap", &[]);
+        map_descriptor.flags = 0x03;
+        let map_class = builder.add_class(map_descriptor).unwrap();
+        let map = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                map,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: map_class,
+                        fields: vec![],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 1]),
+                            CustomData::Value(card_id),
+                            CustomData::Value(stats),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let objects_class = builder
+            .add_class(descriptor(
+                "mage.players.PlayableObjectsList",
+                &[ClassField {
+                    name: "objects".into(),
+                    type_code: b'L',
+                    signature: Some("Ljava/util/Map;".into()),
+                }],
+            ))
+            .unwrap();
+        let objects = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                objects,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: objects_class,
+                        fields: vec![FieldValue::Reference(Some(map))],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let game_class = builder
+            .add_class(descriptor(
+                "mage.view.GameView",
+                &[ClassField {
+                    name: "canPlayObjects".into(),
+                    type_code: b'L',
+                    signature: Some("Lmage/players/PlayableObjectsList;".into()),
+                }],
+            ))
+            .unwrap();
+        let game = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                game,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: game_class,
+                        fields: vec![FieldValue::Reference(Some(objects))],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let graph = builder.finish().unwrap();
+        let snapshot = project_game_snapshot(&graph, game).unwrap();
+        assert_eq!(snapshot.can_play_objects, Some(objects));
+        let entry = &snapshot.can_play_objects_typed.as_ref().unwrap().entries[0];
+        assert_eq!(
+            entry.key_uuid.as_deref(),
+            Some("12345678-9abc-def0-0fed-cba987654321")
+        );
+        let abilities = entry.stats.as_ref().unwrap().basic_cast_abilities.as_ref().unwrap();
+        assert_eq!(
+            abilities[0].as_ref().unwrap().value.as_deref(),
+            Some("Cast")
+        );
+        assert_eq!(
+            abilities[0].as_ref().unwrap().id_uuid.as_deref(),
+            Some("12345678-9abc-def0-0fed-cba987654321")
+        );
     }
 
     #[test]
