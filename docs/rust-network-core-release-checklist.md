@@ -71,10 +71,12 @@ Do not mark the client release-ready until every required item is checked.
 - [x] Add the macOS universal arm64/x86_64 build and link phase to the project.
 - [x] Add the Swift XMageNativeSession handle owner and deterministic event/error
   buffer release.
-- [x] Verify Rust static-library builds and compile/link/run the Swift wrapper
-  in the macOS CI smoke workflow.
-- [ ] Add the user-facing login/connection flow and wire login/logout,
-  cancellation, app backgrounding and process termination to runtime shutdown.
+- [x] Add XMageSessionController to poll off the main actor, publish typed events
+  and request orderly shutdown on disconnect.
+- [x] Verify both Swift wrappers compile/link against the universal Rust
+  static library in the macOS CI smoke workflow.
+- [ ] Add the user-facing login/connection form and integrate the controller
+  with app navigation, logout, cancellation, app backgrounding and termination.
 - [ ] Add app-level Swift integration tests for real callback delivery,
   reconnection, error propagation and shutdown.
 
