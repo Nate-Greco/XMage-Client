@@ -1247,11 +1247,11 @@ unsafe fn poll_created_table_rpc(
         Ok(Some(Err(error))) => {
             state.pending_rpc_calls.remove(&call_id);
             state.runtime.report_rpc_failure(&error);
-            Err(error.to_string())
+            Err(format!("roomCreateTable RPC failed: {error}"))
         }
         Err(error) => {
             state.pending_rpc_calls.remove(&call_id);
-            Err(error.to_string())
+            Err(format!("roomCreateTable RPC polling failed: {error}"))
         }
         Ok(Some(Ok(response))) => {
             state.pending_rpc_calls.remove(&call_id);
