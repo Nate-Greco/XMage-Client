@@ -100,6 +100,11 @@ public struct XMageConnectionView: View {
         .padding(20)
         .frame(minWidth: 660, minHeight: 620)
         .navigationTitle("XMage Connection")
+        .onDisappear {
+            // Closing the dedicated connection window is equivalent to an
+            // explicit disconnect; do not leave the listener or lease running.
+            Task { await controller.disconnect() }
+        }
         .onReceive(
             NSWorkspace.shared.notificationCenter.publisher(
                 for: NSWorkspace.willSleepNotification
