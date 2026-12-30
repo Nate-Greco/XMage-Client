@@ -362,6 +362,12 @@ private struct XMageLobbyTablesView: View {
     @State private var loadError: String?
     @State private var watchingTableID: String?
     @State private var watchStatusMessage: String?
+    @State private var tableNameDraft = "New XMage table"
+    @State private var tablePasswordDraft = ""
+    @State private var selectedGameType = ""
+    @State private var selectedDeckType = ""
+    @State private var isCreatingTable = false
+    @State private var createStatusMessage: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -380,6 +386,10 @@ private struct XMageLobbyTablesView: View {
                     }
                 }
                 .disabled(!status.isConnected || isLoading)
+            }
+
+            if status.isConnected {
+                createTableForm
             }
 
             if !status.isConnected {
@@ -487,11 +497,122 @@ private struct XMageLobbyTablesView: View {
         .background(Color.secondary.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
         .task(id: status.isConnected) {
             if status.isConnected {
+                configureCreateDefaults()
                 await refresh()
             } else {
                 tables = []
                 loadError = nil
+                createStatusMessage = nil
             }
+        }
+        .onChange(of: status.lobbyOptions) { _, _ in
+            configureCreateDefaults()
+        }
+    }
+
+    @ViewBuilder
+    private var createTableForm: some View {
+        if let options = status.lobbyOptions,
+           !options.gameTypes.isEmpty,
+           !options.deckTypes.isEmpty,
+           options.playerTypes.contains("HUMAN") {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Create a table")
+                    .font(.subheadline.weight(.semibold))
+                TextField("Table name", text: $tableNameDraft)
+                    .textFieldStyle(.roundedBorder)
+                HStack(spacing: 10) {
+                    Picker("Game", selection: $selectedGameType) {
+                        ForEach(options.gameTypes) { option in
+                            Text(option.name).tag(option.name)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(maxWidth: .infinity)
+                    Picker("Deck", selection: $selectedDeckType) {
+                        ForEach(options.deckTypes, id: \.self) { deckType in
+                            Text(deckType).tag(deckType)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(maxWidth: .infinity)
+                }
+                SecureField("Password (optional)", text: $tablePasswordDraft)
+                    .textFieldStyle(.roundedBorder)
+                HStack {
+                    if let createStatusMessage {
+                        Text(createStatusMessage)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+                    Spacer()
+                    Button {
+                        Task { await createTable() }
+                    } label: {
+                        if isCreatingTable {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Label("Create table", systemImage: "plus")
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(
+                        isCreatingTable
+                            || tableNameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            || selectedGameType.isEmpty
+                            || selectedDeckType.isEmpty
+                    )
+                }
+            }
+            .padding(12)
+            .background(Color.secondary.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
+        } else {
+            Text("This server has not advertised the lobby choices required to create a table.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(8)
+        }
+    }
+
+    @MainActor
+    private func configureCreateDefaults() {
+        guard let options = status.lobbyOptions else { return }
+        if !options.gameTypes.contains(where: { $0.name == selectedGameType }) {
+            selectedGameType = options.gameTypes.first(where: {
+                $0.name.localizedCaseInsensitiveContains("constructed")
+            })?.name ?? options.gameTypes.first?.name ?? ""
+        }
+        if !options.deckTypes.contains(selectedDeckType) {
+            selectedDeckType = options.deckTypes.first(where: {
+                $0.localizedCaseInsensitiveCompare("standard") == .orderedSame
+            }) ?? options.deckTypes.first ?? ""
+        }
+    }
+
+    @MainActor
+    private func createTable() async {
+        guard status.isConnected,
+              !isCreatingTable,
+              !tableNameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return
+        }
+        isCreatingTable = true
+        createStatusMessage = nil
+        defer { isCreatingTable = false }
+        do {
+            try await controller.createTable(
+                tableName: tableNameDraft,
+                gameType: selectedGameType,
+                deckType: selectedDeckType,
+                password: tablePasswordDraft.isEmpty ? nil : tablePasswordDraft
+            )
+            createStatusMessage = "Table created. Refreshing the main-room list."
+            await refresh()
+        } catch {
+            createStatusMessage = error.localizedDescription
         }
     }
 

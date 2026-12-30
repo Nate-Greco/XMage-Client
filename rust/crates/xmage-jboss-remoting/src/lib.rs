@@ -30,8 +30,9 @@ pub use frame::{
     decode_next_remoting_record, decode_remoting_stream, message_prefix,
 };
 pub use wire::{
-    InternalInvocationView, InvocationBuilder, InvocationRequestView, InvocationResponseView,
-    InvokerLocatorView, MageUserData, NameBasedInvocationView, RemotingMessage, RpcArgument,
+    DeckCardEntry, InternalInvocationView, InvocationBuilder, InvocationRequestView,
+    InvocationResponseView, InvokerLocatorView, MageUserData, MatchOptionsConfig,
+    NameBasedInvocationView, RemotingMessage, RpcArgument,
     SkipPriorityStepsSettings, UserSkipPriorityStepsSettings, WireError,
     decode_internal_invocation, decode_invocation_request, decode_invocation_response,
     decode_invoker_locator, decode_name_based_invocation,

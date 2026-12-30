@@ -94,6 +94,26 @@ public struct XMageNativeEvent: Sendable {
     public let rawWireBytes: Data
 }
 
+public struct XMageServerGameType: Decodable, Equatable, Sendable, Identifiable {
+    public let name: String
+    public let minPlayers: Int
+    public let maxPlayers: Int
+    public let numTeams: Int
+    public let playersPerTeam: Int
+    public let useAttackOption: Bool
+    public let useRange: Bool
+
+    public var id: String { name }
+}
+
+public struct XMageServerLobbyOptions: Decodable, Equatable, Sendable {
+    public let deckTypes: [String]
+    public let draftCubes: [String]
+    public let gameTypes: [XMageServerGameType]
+    public let playerTypes: [String]
+    public let testMode: Bool
+}
+
 public struct XMageLobbySeat: Decodable, Equatable, Sendable, Identifiable {
     public let playerId: String?
     public let playerName: String?
@@ -286,6 +306,34 @@ public final class XMageNativeSession: @unchecked Sendable {
         )
     }
 
+    /// Read the choices returned by ServerState during successful login.
+    public func lobbyOptions() throws -> XMageServerLobbyOptions {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let handle else {
+            throw XMageNativeSessionError.rpc("session has already been shut down")
+        }
+        var jsonPointer: UnsafeMutablePointer<CChar>?
+        var errorPointer: UnsafeMutablePointer<CChar>?
+        let status = xmage_session_get_lobby_options(
+            handle,
+            &jsonPointer,
+            &errorPointer
+        )
+        guard status == 0 else {
+            throw XMageNativeSessionError.rpc(
+                takeCString(&errorPointer) ?? "could not read server lobby options"
+            )
+        }
+        guard let json = takeCString(&jsonPointer),
+              let data = json.data(using: .utf8) else {
+            throw XMageNativeSessionError.invalidEvent
+        }
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try decoder.decode(XMageServerLobbyOptions.self, from: data)
+    }
+
     /// Fetch the user's main-room table list through the serialized Rust RPC
     /// worker. Callback polling continues independently while the RPC is pending.
     public func listTables() async throws -> [XMageLobbyTable] {
@@ -307,6 +355,39 @@ public final class XMageNativeSession: @unchecked Sendable {
                         handle,
                         pointers[0],
                         pointers[1],
+                        callIDOut,
+                        errorOut
+                    )
+                }
+            }
+        }
+    }
+
+    /// Create a main-room table using a MatchOptions object built from
+    /// the choices supplied by this authenticated XMage server.
+    public func createTable(
+        tableName: String,
+        gameType: String,
+        deckType: String,
+        password: String?,
+        playerSessionID: String
+    ) async throws {
+        try await sendPromptRPC {
+            try self.queueRPC { handle, callIDOut, errorOut in
+                withCStringPointers([
+                    playerSessionID,
+                    tableName,
+                    gameType,
+                    deckType,
+                    password ?? ""
+                ]) { pointers in
+                    xmage_session_create_table(
+                        handle,
+                        pointers[0],
+                        pointers[1],
+                        pointers[2],
+                        pointers[3],
+                        pointers[4],
                         callIDOut,
                         errorOut
                     )

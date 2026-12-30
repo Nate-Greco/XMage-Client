@@ -135,12 +135,38 @@ int32_t xmage_session_send_player_mana_type(
 );
 
 /*
+ * Return the authenticated server's game/deck/player lobby choices as an
+ * allocated UTF-8 JSON object. Release json_out with xmage_string_free.
+ */
+int32_t xmage_session_get_lobby_options(
+    XmageSessionHandle *handle,
+    char **json_out,
+    char **error_out
+);
+
+/*
  * Queue a read-only main-room table query. Rust first resolves the main room
  * UUID through serverGetMainRoomId, then calls roomGetAllTables on the
  * serialized RPC worker.
  */
 int32_t xmage_session_queue_table_list(
     XmageSessionHandle *handle,
+    uint64_t *call_id_out,
+    char **error_out
+);
+
+/*
+ * Queue MageServer.roomCreateTable using the server's cached main-room UUID
+ * and a schema-built MatchOptions object. Poll the call with xmage_session_poll_rpc.
+ * password may be NULL or an empty string for an unprotected table.
+ */
+int32_t xmage_session_create_table(
+    XmageSessionHandle *handle,
+    const char *player_session_id,
+    const char *table_name,
+    const char *game_type,
+    const char *deck_type,
+    const char *password,
     uint64_t *call_id_out,
     char **error_out
 );

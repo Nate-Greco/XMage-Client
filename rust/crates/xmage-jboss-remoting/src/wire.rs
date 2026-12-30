@@ -218,6 +218,36 @@ impl Default for MageUserData {
     }
 }
 
+/// Values required to serialize a schema-pinned MatchOptions object.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MatchOptionsConfig {
+    pub name: String,
+    pub password: Option<String>,
+    pub game_type: String,
+    pub deck_type: String,
+    pub player_types: Vec<String>,
+    pub skill_level: String,
+    pub match_time_limit: String,
+    pub match_buffer_time: String,
+    pub mulligan_type: String,
+    pub rated: bool,
+    pub spectators_allowed: bool,
+    pub limited: bool,
+    pub multi_player: bool,
+    pub wins_needed: i32,
+    pub use_attack_option: bool,
+    pub use_range: bool,
+}
+
+/// One schema-backed entry in Mage's DeckCardLists DTO.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DeckCardEntry {
+    pub amount: i32,
+    pub card_name: String,
+    pub set_code: String,
+    pub card_number: String,
+}
+
 /// An argument to a MageServer Java method. Primitive parameters are boxed in
 /// the Object[] carried by NameBasedInvocation.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -533,6 +563,178 @@ impl InvocationBuilder {
                     FieldValue::Primitive(PrimitiveValue::Int(size)),
                 )]),
                 custom_data,
+            }],
+        )
+    }
+
+    fn add_hash_set(&mut self, elements: &[NodeId]) -> Result<NodeId, WireError> {
+        let size = i32::try_from(elements.len()).unwrap_or(i32::MAX);
+        // HashSet.writeObject writes capacity, load factor and size before
+        // element objects; the empty default is capacity 16 at load factor .75.
+        let mut block = Vec::with_capacity(12);
+        block.extend_from_slice(&16_i32.to_be_bytes());
+        block.extend_from_slice(&0.75_f32.to_bits().to_be_bytes());
+        block.extend_from_slice(&size.to_be_bytes());
+        let mut custom_data = vec![CustomData::Block(block)];
+        custom_data.extend(elements.iter().copied().map(CustomData::Value));
+        self.add_object(
+            "java.util.HashSet",
+            vec![ClassValues {
+                name: "java.util.HashSet".into(),
+                fields: HashMap::new(),
+                custom_data,
+            }],
+        )
+    }
+
+    fn add_deck_card_info(&mut self, card: &DeckCardEntry) -> Result<NodeId, WireError> {
+        let card_name = self.add_string(card.card_name.clone())?;
+        let set_code = self.add_string(card.set_code.clone())?;
+        let card_number = self.add_string(card.card_number.clone())?;
+        self.add_object(
+            "mage.cards.decks.DeckCardInfo",
+            vec![ClassValues {
+                name: "mage.cards.decks.DeckCardInfo".into(),
+                fields: HashMap::from([
+                    (
+                        "amount".to_owned(),
+                        FieldValue::Primitive(PrimitiveValue::Int(card.amount)),
+                    ),
+                    (
+                        "cardName".to_owned(),
+                        FieldValue::Reference(Some(card_name)),
+                    ),
+                    (
+                        "setCode".to_owned(),
+                        FieldValue::Reference(Some(set_code)),
+                    ),
+                    (
+                        "cardNumber".to_owned(),
+                        FieldValue::Reference(Some(card_number)),
+                    ),
+                ]),
+                custom_data: vec![],
+            }],
+        )
+    }
+
+    /// Build the exact MageServer MatchOptions object from server-validated
+    /// choices. Unsupported enum values fail at serialization time.
+    pub fn add_match_options(
+        &mut self,
+        options: &MatchOptionsConfig,
+    ) -> Result<NodeId, WireError> {
+        let name = self.add_string(options.name.clone())?;
+        let password = match &options.password {
+            Some(value) if !value.is_empty() => Some(self.add_string(value.clone())?),
+            _ => None,
+        };
+        let game_type = self.add_string(options.game_type.clone())?;
+        let deck_type = self.add_string(options.deck_type.clone())?;
+
+        let mut player_types = Vec::with_capacity(options.player_types.len());
+        for player_type in &options.player_types {
+            player_types.push(self.add_enum("mage.players.PlayerType", player_type)?);
+        }
+        let player_types = self.add_array_list(&player_types)?;
+
+        let banned_users = self.add_hash_set(&[])?;
+        let global_emblem_cards = self.add_array_list(&[])?;
+        let per_player_emblem_cards = self.add_array_list(&[])?;
+        let skill_level = self.add_enum("mage.constants.SkillLevel", &options.skill_level)?;
+        let match_time_limit =
+            self.add_enum("mage.constants.MatchTimeLimit", &options.match_time_limit)?;
+        let match_buffer_time =
+            self.add_enum("mage.constants.MatchBufferTime", &options.match_buffer_time)?;
+        let mulligan_type =
+            self.add_enum("mage.game.mulligan.MulliganType", &options.mulligan_type)?;
+        let attack_option = if options.use_attack_option {
+            Some(self.add_enum("mage.constants.MultiplayerAttackOption", "MULTIPLE")?)
+        } else {
+            None
+        };
+        let range = if options.use_range {
+            Some(self.add_enum("mage.constants.RangeOfInfluence", "ALL")?)
+        } else {
+            None
+        };
+
+        let fields = HashMap::from([
+            ("customStartHandSize".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(7))),
+            ("customStartHandSizeEnabled".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(false))),
+            ("customStartLife".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(20))),
+            ("customStartLifeEnabled".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(false))),
+            ("edhPowerLevel".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(0))),
+            ("freeMulligans".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(0))),
+            ("limited".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(options.limited))),
+            ("minimumRating".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(0))),
+            ("multiPlayer".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(options.multi_player))),
+            ("planeChase".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(false))),
+            ("quitRatio".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(0))),
+            ("rated".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(options.rated))),
+            ("rollbackTurnsAllowed".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(false))),
+            ("spectatorsAllowed".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(options.spectators_allowed))),
+            ("winsNeeded".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(options.wins_needed.max(1)))),
+            ("attackOption".to_owned(), FieldValue::Reference(attack_option)),
+            ("bannedUsers".to_owned(), FieldValue::Reference(Some(banned_users))),
+            ("deckType".to_owned(), FieldValue::Reference(Some(deck_type))),
+            ("gameType".to_owned(), FieldValue::Reference(Some(game_type))),
+            ("globalEmblemCards".to_owned(), FieldValue::Reference(Some(global_emblem_cards))),
+            ("matchBufferTime".to_owned(), FieldValue::Reference(Some(match_buffer_time))),
+            ("matchTimeLimit".to_owned(), FieldValue::Reference(Some(match_time_limit))),
+            ("mulliganType".to_owned(), FieldValue::Reference(Some(mulligan_type))),
+            ("name".to_owned(), FieldValue::Reference(Some(name))),
+            ("password".to_owned(), FieldValue::Reference(password)),
+            ("perPlayerEmblemCards".to_owned(), FieldValue::Reference(Some(per_player_emblem_cards))),
+            ("playerTypes".to_owned(), FieldValue::Reference(Some(player_types))),
+            ("range".to_owned(), FieldValue::Reference(range)),
+            ("skillLevel".to_owned(), FieldValue::Reference(Some(skill_level))),
+        ]);
+        self.add_object(
+            "mage.game.match.MatchOptions",
+            vec![ClassValues {
+                name: "mage.game.match.MatchOptions".into(),
+                fields,
+                custom_data: vec![],
+            }],
+        )
+    }
+
+    /// Build a DeckCardLists value from selected main-deck and sideboard cards.
+    /// The unavailable DeckCardLayout helper remains null, matching the server's
+    /// optional object field; card records and their container types are exact.
+    pub fn add_deck_card_lists(
+        &mut self,
+        name: &str,
+        author: &str,
+        cards: &[DeckCardEntry],
+        sideboard: &[DeckCardEntry],
+    ) -> Result<NodeId, WireError> {
+        let name = self.add_string(name)?;
+        let author = self.add_string(author)?;
+        let mut card_nodes = Vec::with_capacity(cards.len());
+        for card in cards {
+            card_nodes.push(self.add_deck_card_info(card)?);
+        }
+        let mut sideboard_nodes = Vec::with_capacity(sideboard.len());
+        for card in sideboard {
+            sideboard_nodes.push(self.add_deck_card_info(card)?);
+        }
+        let cards = self.add_array_list(&card_nodes)?;
+        let sideboard = self.add_array_list(&sideboard_nodes)?;
+        self.add_object(
+            "mage.cards.decks.DeckCardLists",
+            vec![ClassValues {
+                name: "mage.cards.decks.DeckCardLists".into(),
+                fields: HashMap::from([
+                    ("author".to_owned(), FieldValue::Reference(Some(author))),
+                    ("cardLayout".to_owned(), FieldValue::Reference(None)),
+                    ("cards".to_owned(), FieldValue::Reference(Some(cards))),
+                    ("name".to_owned(), FieldValue::Reference(Some(name))),
+                    ("sideboard".to_owned(), FieldValue::Reference(Some(sideboard))),
+                    ("sideboardLayout".to_owned(), FieldValue::Reference(None)),
+                ]),
+                custom_data: vec![],
             }],
         )
     }
@@ -1981,6 +2183,229 @@ mod tests {
             entries.push((key.try_to_string().unwrap(), *value_node));
         }
         entries
+    }
+
+    #[test]
+    fn builds_match_options_with_pinned_enums_and_collection_types() {
+        let mut builder = InvocationBuilder::new();
+        let options = builder
+            .add_match_options(&MatchOptionsConfig {
+                name: "Friday Commander".into(),
+                password: None,
+                game_type: "Commander".into(),
+                deck_type: "Commander".into(),
+                player_types: vec!["HUMAN".into(); 4],
+                skill_level: "CASUAL".into(),
+                match_time_limit: "MIN__60".into(),
+                match_buffer_time: "NONE".into(),
+                mulligan_type: "GAME_DEFAULT".into(),
+                rated: false,
+                spectators_allowed: true,
+                limited: false,
+                multi_player: true,
+                wins_needed: 1,
+                use_attack_option: true,
+                use_range: true,
+            })
+            .unwrap();
+        let message = builder
+            .build_mage_server_call_from_catalog(
+                "roomCreateTable",
+                &[
+                    RpcArgument::String("player-session".into()),
+                    RpcArgument::Uuid(0x1234),
+                    RpcArgument::Existing(options),
+                ],
+                "transport-session",
+                &[],
+            )
+            .unwrap();
+        let decoded = xmage_java_ser::decode_stream(
+            &message.encode(DecodeLimits::default()).unwrap(),
+            DecodeLimits::default(),
+        )
+        .unwrap();
+        let request = decode_invocation_request(&decoded.graph, decoded.graph.roots()[0]).unwrap();
+        let invocation = decode_name_based_invocation(
+            &decoded.graph,
+            request.argument.expect("roomCreateTable argument"),
+        )
+        .unwrap();
+        assert_eq!(invocation.method_name, "roomCreateTable");
+        assert_eq!(invocation.parameters.len(), 3);
+
+        let options_node = invocation.parameters[2].expect("MatchOptions parameter");
+        let ValueNode::Object { class_data } = decoded.graph.node(options_node).unwrap() else {
+            panic!("MatchOptions should be a Java object");
+        };
+        let options_data = class_data
+            .iter()
+            .find(|data| {
+                decoded.graph.class(data.class).unwrap().name
+                    == "mage.game.match.MatchOptions"
+            })
+            .unwrap();
+        let descriptor = decoded.graph.class(options_data.class).unwrap();
+        let field_index = |name: &str| -> usize {
+            descriptor.fields.iter().position(|field| field.name == name).unwrap()
+        };
+        assert!(matches!(
+            options_data.fields[field_index("multiPlayer")],
+            FieldValue::Primitive(PrimitiveValue::Boolean(true))
+        ));
+        assert!(matches!(
+            options_data.fields[field_index("spectatorsAllowed")],
+            FieldValue::Primitive(PrimitiveValue::Boolean(true))
+        ));
+        assert!(matches!(
+            &options_data.fields[field_index("name")],
+            FieldValue::Reference(Some(_))
+        ));
+
+        let reference_field = |name: &str| -> NodeId {
+            match &options_data.fields[field_index(name)] {
+                FieldValue::Reference(Some(node)) => *node,
+                value => panic!("expected {name} reference, got {value:?}"),
+            }
+        };
+        let collection_class = |node: NodeId| -> String {
+            let ValueNode::Object { class_data } = decoded.graph.node(node).unwrap() else {
+                panic!("expected collection object");
+            };
+            class_data
+                .iter()
+                .find_map(|data| decoded.graph.class(data.class).map(|class| class.name.clone()))
+                .unwrap()
+        };
+        assert_eq!(collection_class(reference_field("bannedUsers")), "java.util.HashSet");
+        assert_eq!(
+            collection_class(reference_field("globalEmblemCards")),
+            "java.util.ArrayList"
+        );
+        assert_eq!(
+            collection_class(reference_field("perPlayerEmblemCards")),
+            "java.util.ArrayList"
+        );
+        assert_eq!(collection_class(reference_field("playerTypes")), "java.util.ArrayList");
+
+        let ValueNode::Enum { constant, .. } =
+            decoded.graph.node(reference_field("skillLevel")).unwrap()
+        else {
+            panic!("skillLevel should be an enum");
+        };
+        assert_eq!(constant.try_to_string().as_deref(), Some("CASUAL"));
+        let ValueNode::Enum { constant, .. } =
+            decoded.graph.node(reference_field("attackOption")).unwrap()
+        else {
+            panic!("attackOption should be an enum");
+        };
+        assert_eq!(constant.try_to_string().as_deref(), Some("MULTIPLE"));
+        let ValueNode::Enum { constant, .. } =
+            decoded.graph.node(reference_field("range")).unwrap()
+        else {
+            panic!("range should be an enum");
+        };
+        assert_eq!(constant.try_to_string().as_deref(), Some("ALL"));
+    }
+
+    #[test]
+    fn builds_deck_card_lists_with_schema_backed_deck_card_info() {
+        let mut builder = InvocationBuilder::new();
+        let deck = builder
+            .add_deck_card_lists(
+                "Commander Test",
+                "XMage Client",
+                &[DeckCardEntry {
+                    amount: 1,
+                    card_name: "Sol Ring".into(),
+                    set_code: "CMM".into(),
+                    card_number: "392".into(),
+                }],
+                &[DeckCardEntry {
+                    amount: 1,
+                    card_name: "Swords to Plowshares".into(),
+                    set_code: "CMM".into(),
+                    card_number: "62".into(),
+                }],
+            )
+            .unwrap();
+        let message = builder
+            .build_mage_server_call_from_catalog(
+                "roomJoinTable",
+                &[
+                    RpcArgument::String("player-session".into()),
+                    RpcArgument::Uuid(0x1234),
+                    RpcArgument::Uuid(0x5678),
+                    RpcArgument::String(String::new()),
+                    RpcArgument::Enum {
+                        class_name: "mage.players.PlayerType".into(),
+                        constant: "HUMAN".into(),
+                    },
+                    RpcArgument::Integer(0),
+                    RpcArgument::Existing(deck),
+                    RpcArgument::String("Commander Test".into()),
+                ],
+                "transport-session",
+                &[],
+            )
+            .unwrap();
+        let decoded = xmage_java_ser::decode_stream(
+            &message.encode(DecodeLimits::default()).unwrap(),
+            DecodeLimits::default(),
+        )
+        .unwrap();
+        let request = decode_invocation_request(&decoded.graph, decoded.graph.roots()[0]).unwrap();
+        let invocation = decode_name_based_invocation(
+            &decoded.graph,
+            request.argument.expect("roomJoinTable argument"),
+        )
+        .unwrap();
+        assert_eq!(invocation.method_name, "roomJoinTable");
+        assert_eq!(invocation.parameters.len(), 8);
+
+        let deck_node = invocation.parameters[6].expect("DeckCardLists parameter");
+        let ValueNode::Object { class_data } = decoded.graph.node(deck_node).unwrap() else {
+            panic!("DeckCardLists should be a Java object");
+        };
+        assert!(class_data.iter().any(|data| {
+            decoded.graph.class(data.class).unwrap().name == "mage.cards.decks.DeckCardLists"
+        }));
+        let deck_class = class_data
+            .iter()
+            .find(|data| {
+                decoded.graph.class(data.class).unwrap().name == "mage.cards.decks.DeckCardLists"
+            })
+            .unwrap();
+        let deck_descriptor = decoded.graph.class(deck_class.class).unwrap();
+        let cards_index = deck_descriptor
+            .fields
+            .iter()
+            .position(|field| field.name == "cards")
+            .unwrap();
+        let FieldValue::Reference(Some(cards_node)) = &deck_class.fields[cards_index] else {
+            panic!("DeckCardLists.cards should reference an ArrayList");
+        };
+        let ValueNode::Object { class_data: list_data } =
+            decoded.graph.node(*cards_node).unwrap()
+        else {
+            panic!("DeckCardLists.cards should be an ArrayList object");
+        };
+        let list_class = list_data
+            .iter()
+            .find(|data| {
+                decoded.graph.class(data.class).unwrap().name == "java.util.ArrayList"
+            })
+            .unwrap();
+        let CustomData::Value(card_node) = list_class.custom_data[1] else {
+            panic!("ArrayList should contain one DeckCardInfo node");
+        };
+        let ValueNode::Object { class_data: card_data } = decoded.graph.node(card_node).unwrap()
+        else {
+            panic!("DeckCardInfo should be a Java object");
+        };
+        assert!(card_data.iter().any(|data| {
+            decoded.graph.class(data.class).unwrap().name == "mage.cards.decks.DeckCardInfo"
+        }));
     }
 
     #[test]

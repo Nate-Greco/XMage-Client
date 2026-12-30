@@ -39,6 +39,7 @@ public final class XMageSessionStatus: ObservableObject {
     @Published public fileprivate(set) var isConnecting = false
     @Published public fileprivate(set) var isConnected = false
     @Published public fileprivate(set) var lastError: String?
+    @Published public fileprivate(set) var lobbyOptions: XMageServerLobbyOptions?
 }
  
 /// App-facing asynchronous owner for one native XMage session.
@@ -130,6 +131,9 @@ public final class XMageSessionController: ObservableObject {
             )
             nativeSession = session
             playerSessionID = options.playerSessionID
+            status.lobbyOptions = try? await Task.detached(priority: .utility) {
+                try session.lobbyOptions()
+            }.value
             streamContinuation = stream.continuation
             status.isConnecting = false
             status.isConnected = true
@@ -302,6 +306,7 @@ public final class XMageSessionController: ObservableObject {
         streamContinuation = nil
         nativeSession = nil
         playerSessionID = nil
+        status.lobbyOptions = nil
         status.isConnecting = false
         status.isConnected = false
     }
@@ -330,6 +335,32 @@ public final class XMageSessionController: ObservableObject {
         do {
             try await nativeSession.watchTable(
                 tableID: tableID,
+                playerSessionID: playerSessionID
+            )
+        } catch {
+            status.lastError = error.localizedDescription
+            throw error
+        }
+    }
+
+    /// Create a table in the authenticated user's main room.
+    public func createTable(
+        tableName: String,
+        gameType: String,
+        deckType: String,
+        password: String?
+    ) async throws {
+        guard status.isConnected,
+              let nativeSession,
+              let playerSessionID else {
+            throw XMageNativeSessionError.rpc("not connected")
+        }
+        do {
+            try await nativeSession.createTable(
+                tableName: tableName,
+                gameType: gameType,
+                deckType: deckType,
+                password: password,
                 playerSessionID: playerSessionID
             )
         } catch {
