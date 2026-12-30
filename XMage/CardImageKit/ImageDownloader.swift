@@ -122,8 +122,10 @@ public actor DownloadScheduler {
     public var queuedCount: Int { waiters.count }
 
     private func acquire(priority: ImagePriority) async -> Bool {
-        if case .offline = mode { return false }
-        if activeDownloads < maximumConcurrentDownloads && isAllowed(priority) {
+        // A disallowed priority must fail immediately. Queue only requests that
+        // are permitted by the current mode/policy but are waiting for capacity.
+        guard isAllowed(priority) else { return false }
+        if activeDownloads < maximumConcurrentDownloads {
             activeDownloads += 1
             return true
         }
