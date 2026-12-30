@@ -93,8 +93,9 @@ Do not mark the client release-ready until every required item is checked.
   server room/table UUIDs, optional password, and DeckCardLists built from the
   active deck-builder's exact selected set/collector-number printings.
 - [x] Follow stock XMage owner flow: create the table, then join the creator's
-  human seat with the same password and deck; report partial success if the
-  table is created but the owner-seat join fails.
+  human seat with the same password and deck. If the owner join fails, queue the
+  schema-pinned `tableRemove(sessionId, roomId, tableId)` cleanup RPC and report
+  cleanup failure separately rather than leaving an empty table silently.
 - [ ] Integrate table browsing and create/join into the deck-builder's primary
   navigation rather than keeping it only in the dedicated Network window.
 - [ ] Add a user-facing diagnostic export for unknown fields/methods and raw
