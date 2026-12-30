@@ -106,11 +106,22 @@ and callback sockets. It is not the callback locator port.
 
 ## Beta verification note
 
-A real anonymous login against `beta.xmage.today:17171` has reached and passed
-`connectUser`, `getServerState` version validation and `connectSetUserData`.
-The observed server-side `NullPointerException` was traced to a null restore
-session ID and fixed by sending the stock client's empty-string default. The
-runtime was then updated to allow lazy action-4 callback socket creation.
-The full acceptance path (sustained event polling, callback receipt and
-orderly logout) is **not yet recorded as passed**; the latest macOS/live jobs
-failed before executing any steps, so they provide no result on that code.
+The complete live acceptance runner passed against `beta.xmage.today:17171`
+on December 30, 2026:
+[GitHub Actions run 52683029485](https://github.com/Nate-Greco/XMage-Client/actions/runs/52683029485).
+
+The run used a unique anonymous CI identity and the pinned client
+`1.4.64-V1`. It completed callback-first startup and login, polled for 30
+seconds across the callback lease-renewal window, received one real
+`CHATMESSAGE` callback (message ID 1, retained wire bytes), performed orderly
+shutdown twice, and passed the idempotent-shutdown check. It then attempted
+client `1.4.63-V1`; the server rejected it with
+`MageVersionException: Wrong client version`, and the client correctly
+classified the rejection as non-retryable.
+
+The server reported build `2026-12-27 17:28`. The live protocol response does
+not expose the server JVM/JDK version. Invalid-password behavior was not tested:
+the public beta supports anonymous login and this run intentionally used an
+empty password. This acceptance is a live transport/session lifecycle pass,
+not a playable-game acceptance; table, lobby, gameplay prompts, and forced
+transport-recovery scenarios remain out of scope.
