@@ -717,7 +717,13 @@ private struct XMageLobbyTablesView: View {
                 )
                 createStatusMessage = "Table created and joined. Waiting for lobby/game callbacks."
             } catch {
-                createStatusMessage = "Table created, but the owner could not join: \(error.localizedDescription)"
+                let joinError = error.localizedDescription
+                do {
+                    try await controller.removeTable(tableID: tableID)
+                    createStatusMessage = "Owner join failed; the newly created table was removed: \(joinError)"
+                } catch {
+                    createStatusMessage = "Table created, but owner join failed (\(joinError)) and cleanup failed (\(error.localizedDescription))."
+                }
             }
             await refresh()
         } catch {
