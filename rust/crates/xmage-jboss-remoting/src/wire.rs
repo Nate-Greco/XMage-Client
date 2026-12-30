@@ -2293,19 +2293,19 @@ mod tests {
         else {
             panic!("skillLevel should be an enum");
         };
-        assert_eq!(constant.as_str(), "CASUAL");
+        assert_eq!(constant.try_to_string().as_deref(), Some("CASUAL"));
         let ValueNode::Enum { constant, .. } =
             decoded.graph.node(reference_field("attackOption")).unwrap()
         else {
             panic!("attackOption should be an enum");
         };
-        assert_eq!(constant.as_str(), "MULTIPLE");
+        assert_eq!(constant.try_to_string().as_deref(), Some("MULTIPLE"));
         let ValueNode::Enum { constant, .. } =
             decoded.graph.node(reference_field("range")).unwrap()
         else {
             panic!("range should be an enum");
         };
-        assert_eq!(constant.as_str(), "ALL");
+        assert_eq!(constant.try_to_string().as_deref(), Some("ALL"));
     }
 
     #[test]
