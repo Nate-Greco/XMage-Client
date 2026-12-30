@@ -2011,16 +2011,22 @@ fn event_kind_name(kind: ClientEventKind) -> &'static str {
     }
 }
 
+fn optional_c_string(value: Option<String>) -> *mut c_char {
+    match value {
+        Some(value) => CString::new(value)
+            .map(CString::into_raw)
+            .unwrap_or(ptr::null_mut()),
+        None => ptr::null_mut(),
+    }
+}
+
 fn owned_event(event: ClientEvent) -> XmageOwnedEvent {
     let envelope = event.envelope();
     let payload = payload_json(event.payload());
     let payload_json = CString::new(payload.to_string()).unwrap_or_default();
     let method_name = CString::new(envelope.method_name()).unwrap_or_default();
     let event_kind = CString::new(event_kind_name(event.kind())).unwrap_or_default();
-    let object_id = envelope
-        .object_id()
-        .map(|uuid| CString::new(uuid.to_string()).unwrap_or_default())
-        .unwrap_or_default();
+    let object_id = envelope.object_id().map(|uuid| uuid.to_string());
     let raw_wire = envelope
         .raw_serialized_callback()
         .to_vec()
@@ -2032,7 +2038,7 @@ fn owned_event(event: ClientEvent) -> XmageOwnedEvent {
         message_id: event.message_id(),
         method_name: method_name.into_raw(),
         event_kind: event_kind.into_raw(),
-        object_id: object_id.into_raw(),
+        object_id: optional_c_string(object_id),
         payload_json: payload_json.into_raw(),
         raw_wire_bytes,
         raw_wire_length,
@@ -2596,6 +2602,16 @@ unsafe fn free_c_string(value: *mut c_char) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn optional_callback_object_id_uses_a_null_pointer_when_absent() {
+        assert!(optional_c_string(None).is_null());
+
+        let value = optional_c_string(Some("object-id".to_owned()));
+        assert!(!value.is_null());
+        assert_eq!(unsafe { CStr::from_ptr(value) }.to_str().unwrap(), "object-id");
+        unsafe { free_c_string(value) };
+    }
 
     #[test]
     fn leave_table_matches_the_pinned_server_method_signature() {

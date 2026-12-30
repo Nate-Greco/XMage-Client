@@ -268,7 +268,11 @@ pub enum RpcArgument {
 impl RpcArgument {
     fn matches_java_type(&self, java_type: &str) -> bool {
         match self {
-            Self::Null | Self::Existing(_) => true,
+            Self::Null => !matches!(
+                java_type,
+                "boolean" | "byte" | "char" | "short" | "int" | "long" | "float" | "double"
+            ),
+            Self::Existing(_) => false,
             Self::String(_) => java_type == "java.lang.String",
             Self::Boolean(_) => matches!(java_type, "boolean" | "java.lang.Boolean"),
             Self::Integer(_) => matches!(java_type, "int" | "java.lang.Integer"),
@@ -387,6 +391,26 @@ impl InvocationBuilder {
             graph: GraphBuilder::new(),
             class_ids: HashMap::new(),
             enum_ids: HashMap::new(),
+        }
+    }
+
+    fn argument_matches_java_type(&self, argument: &RpcArgument, java_type: &str) -> bool {
+        match argument {
+            RpcArgument::Existing(node) => match self.graph.node_value(*node) {
+                Some(ValueNode::String(_)) => java_type == "java.lang.String",
+                Some(ValueNode::Enum { class, .. })
+                | Some(ValueNode::Array { class, .. })
+                | Some(ValueNode::Class(class)) => self
+                    .graph
+                    .class_descriptor(*class)
+                    .is_some_and(|descriptor| descriptor.name == java_type),
+                Some(ValueNode::Object { class_data }) => class_data
+                    .last()
+                    .and_then(|data| self.graph.class_descriptor(data.class))
+                    .is_some_and(|descriptor| descriptor.name == java_type),
+                None => false,
+            },
+            _ => argument.matches_java_type(java_type),
         }
     }
 
@@ -1086,28 +1110,15 @@ impl InvocationBuilder {
         argument: &RpcArgument,
         index: usize,
     ) -> Result<Option<NodeId>, WireError> {
-        if matches!(argument, RpcArgument::Null) {
-            return Ok(None);
-        }
-
-        let valid = matches!(
-            (signature, argument),
-            ("java.lang.String", RpcArgument::String(_))
-                | ("boolean" | "java.lang.Boolean", RpcArgument::Boolean(_))
-                | ("int" | "java.lang.Integer", RpcArgument::Integer(_))
-                | ("long" | "java.lang.Long", RpcArgument::Long(_))
-                | ("java.util.UUID", RpcArgument::Uuid(_))
-                | (_, RpcArgument::Existing(_))
-        ) || matches!(
-            argument,
-            RpcArgument::Enum { class_name, .. } if signature == class_name
-        );
-        if !valid {
+        if !self.argument_matches_java_type(argument, signature) {
             return Err(WireError::ArgumentTypeMismatch {
                 index,
                 expected: signature.to_owned(),
                 actual: argument.kind(),
             });
+        }
+        if matches!(argument, RpcArgument::Null) {
+            return Ok(None);
         }
 
         match argument {
@@ -1406,7 +1417,7 @@ impl InvocationBuilder {
             if parameters
                 .iter()
                 .zip(method.params)
-                .all(|(argument, parameter)| argument.matches_java_type(parameter.java_type))
+                .all(|(argument, parameter)| self.argument_matches_java_type(argument, parameter.java_type))
             {
                 selected = Some(method);
                 selected_count += 1;
@@ -1427,7 +1438,9 @@ impl InvocationBuilder {
             let method = first_same_arity.expect("same-arity method was recorded");
             if let Some((index, (argument, parameter))) =
                 parameters.iter().zip(method.params).enumerate().find(
-                    |(_, (argument, parameter))| !argument.matches_java_type(parameter.java_type),
+                    |(_, (argument, parameter))| {
+                        !self.argument_matches_java_type(argument, parameter.java_type)
+                    },
                 )
             {
                 return Err(WireError::ArgumentTypeMismatch {
@@ -2212,6 +2225,23 @@ mod tests {
             entries.push((key.try_to_string().unwrap(), *value_node));
         }
         entries
+    }
+
+    #[test]
+    fn rpc_arguments_reject_null_primitives_and_wrong_existing_node_classes() {
+        let mut builder = InvocationBuilder::new();
+        assert!(!builder.argument_matches_java_type(&RpcArgument::Null, "boolean"));
+        assert!(!builder.argument_matches_java_type(&RpcArgument::Null, "int"));
+        assert!(builder.argument_matches_java_type(&RpcArgument::Null, "java.lang.String"));
+
+        let string = builder.add_string("already built").unwrap();
+        let existing = RpcArgument::Existing(string);
+        assert!(builder.argument_matches_java_type(&existing, "java.lang.String"));
+        assert!(!builder.argument_matches_java_type(&existing, "java.util.UUID"));
+        assert!(!builder.argument_matches_java_type(
+            &RpcArgument::Existing(NodeId(u32::MAX)),
+            "java.lang.String"
+        ));
     }
 
     #[test]

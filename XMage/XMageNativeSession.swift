@@ -360,9 +360,8 @@ public final class XMageNativeSession: @unchecked Sendable {
     /// Fetch the user's main-room table list through the serialized Rust RPC
     /// worker. Callback polling continues independently while the RPC is pending.
     public func listTables() async throws -> [XMageLobbyTable] {
-        let callID = try await Task.detached(priority: .userInitiated) {
-            try self.queueTableList()
-        }.value
+        try Task.checkCancellation()
+        let callID = try queueTableList()
         let payload = try await waitForTableList(callID)
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
@@ -388,6 +387,9 @@ public final class XMageNativeSession: @unchecked Sendable {
 
     /// Create a main-room table and return the table UUID from the server's
     /// TableView response so the owner can immediately take the human seat.
+    /// Once queued, creation cannot be retracted over JBoss Remoting. Always
+    /// consume the server's response and return its UUID so cancellation cannot
+    /// leave an untracked table behind.
     public func createTable(
         tableName: String,
         gameType: String,
@@ -395,28 +397,27 @@ public final class XMageNativeSession: @unchecked Sendable {
         password: String?,
         playerSessionID: String
     ) async throws -> String {
-        let callID = try await Task.detached(priority: .userInitiated) {
-            try self.queueRPC { handle, callIDOut, errorOut in
-                withCStringPointers([
-                    playerSessionID,
-                    tableName,
-                    gameType,
-                    deckType,
-                    password ?? ""
-                ]) { pointers in
-                    xmage_session_create_table(
-                        handle,
-                        pointers[0],
-                        pointers[1],
-                        pointers[2],
-                        pointers[3],
-                        pointers[4],
-                        callIDOut,
-                        errorOut
-                    )
-                }
+        try Task.checkCancellation()
+        let callID = try queueRPC { handle, callIDOut, errorOut in
+            withCStringPointers([
+                playerSessionID,
+                tableName,
+                gameType,
+                deckType,
+                password ?? ""
+            ]) { pointers in
+                xmage_session_create_table(
+                    handle,
+                    pointers[0],
+                    pointers[1],
+                    pointers[2],
+                    pointers[3],
+                    pointers[4],
+                    callIDOut,
+                    errorOut
+                )
             }
-        }.value
+        }
         return try await waitForCreatedTable(callID)
     }
 
@@ -553,25 +554,13 @@ public final class XMageNativeSession: @unchecked Sendable {
     private func waitForCreatedTable(_ callID: UInt64) async throws -> String {
         let pollingTask = Task.detached(priority: .userInitiated) {
             while true {
-                try Task.checkCancellation()
                 if let tableID = try self.pollCreatedTable(callID) {
                     return tableID
                 }
                 try await Task.sleep(nanoseconds: 10_000_000)
             }
         }
-        do {
-            return try await withTaskCancellationHandler {
-                try await pollingTask.value
-            } onCancel: {
-                pollingTask.cancel()
-            }
-        } catch is CancellationError {
-            _ = try? await Task.detached(priority: .utility) {
-                try self.cancelRPC(callID)
-            }.value
-            throw CancellationError()
-        }
+        return try await XMageAsyncRPCPolicy.awaitCompletion(of: pollingTask)
     }
 
     private func pollTableList(_ callID: UInt64) throws -> String? {
@@ -746,13 +735,13 @@ public final class XMageNativeSession: @unchecked Sendable {
         UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>
     ) -> Int32
 
+    /// Honor cancellation before submission. Once queued, consume the RPC's
+    /// definitive response instead of abandoning a possibly completed side effect.
     private func sendPromptRPC(
         _ enqueue: @escaping @Sendable () throws -> UInt64
     ) async throws {
-        let callID = try await Task.detached(
-            priority: .userInitiated,
-            operation: enqueue
-        ).value
+        try Task.checkCancellation()
+        let callID = try enqueue()
         try await waitForRPC(callID)
     }
 
@@ -815,26 +804,13 @@ public final class XMageNativeSession: @unchecked Sendable {
     private func waitForRPC(_ callID: UInt64) async throws {
         let pollingTask = Task.detached(priority: .userInitiated) {
             while true {
-                try Task.checkCancellation()
                 if try self.pollRPC(callID) == 1 {
                     return
                 }
                 try await Task.sleep(nanoseconds: 10_000_000)
             }
         }
-
-        do {
-            try await withTaskCancellationHandler {
-                try await pollingTask.value
-            } onCancel: {
-                pollingTask.cancel()
-            }
-        } catch is CancellationError {
-            _ = try? await Task.detached(priority: .utility) {
-                try self.cancelRPC(callID)
-            }.value
-            throw CancellationError()
-        }
+        try await XMageAsyncRPCPolicy.awaitCompletion(of: pollingTask)
     }
 
     /// Consumes the native handle and attempts removeListener, lease release,
