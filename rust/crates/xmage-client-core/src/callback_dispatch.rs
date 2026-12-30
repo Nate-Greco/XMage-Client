@@ -66,6 +66,23 @@ pub enum CallbackDispatchErrorKind {
     Reorder(ReorderError),
 }
 
+impl CallbackDispatchErrorKind {
+    /// Whether the retained callback can be retried safely. Reorder errors are
+    /// recoverable only when an existing timed gap can make room for it.
+    pub fn is_recoverable_backpressure(&self) -> bool {
+        match self {
+            Self::QueueFull { .. } | Self::WireByteBudgetExceeded { .. } => true,
+            Self::Reorder(ReorderError::BufferFull { capacity }) => *capacity > 0,
+            Self::Reorder(ReorderError::ByteBudgetExceeded {
+                limit,
+                pending,
+                incoming,
+            }) => *pending > 0 && *incoming <= *limit,
+            Self::Reorder(ReorderError::GapTooLarge { .. }) => false,
+        }
+    }
+}
+
 /// A rejected callback is returned intact so the session can apply backpressure,
 /// close the stream, or reconnect without losing the message.
 #[derive(Debug)]
@@ -364,6 +381,44 @@ mod tests {
                 max_pending_bytes: max_bytes,
             },
         }
+    }
+
+    #[test]
+    fn retryability_distinguishes_drainable_pressure_from_unrecoverable_reorder_errors() {
+        assert!(CallbackDispatchErrorKind::QueueFull { limit: 1 }
+            .is_recoverable_backpressure());
+        assert!(CallbackDispatchErrorKind::WireByteBudgetExceeded {
+            limit: 100,
+            retained: 90,
+            incoming: 20,
+        }
+        .is_recoverable_backpressure());
+
+        assert!(CallbackDispatchErrorKind::Reorder(ReorderError::BufferFull {
+            capacity: 8,
+        })
+        .is_recoverable_backpressure());
+        assert!(!CallbackDispatchErrorKind::Reorder(ReorderError::BufferFull {
+            capacity: 0,
+        })
+        .is_recoverable_backpressure());
+        assert!(CallbackDispatchErrorKind::Reorder(ReorderError::ByteBudgetExceeded {
+            limit: 100,
+            pending: 90,
+            incoming: 10,
+        })
+        .is_recoverable_backpressure());
+        assert!(!CallbackDispatchErrorKind::Reorder(ReorderError::ByteBudgetExceeded {
+            limit: 100,
+            pending: 0,
+            incoming: 101,
+        })
+        .is_recoverable_backpressure());
+        assert!(!CallbackDispatchErrorKind::Reorder(ReorderError::GapTooLarge {
+            expected: 1,
+            received: 10_000,
+        })
+        .is_recoverable_backpressure());
     }
 
     #[test]

@@ -1913,9 +1913,16 @@ unsafe fn next_event(handle: *mut XmageSessionHandle) -> Result<Option<XmageOwne
     if let Some(callback) = state.retry_callback.take() {
         match state.runtime.retry_callback(callback) {
             Ok(_) => {}
-            Err(error) => {
+            Err(error) if error.kind.is_recoverable_backpressure() => {
                 state.retry_callback = Some(*error.callback);
                 dispatch_backpressure = true;
+            }
+            Err(error) => {
+                let message = format!(
+                    "callback cannot be restored within the configured ordering limits; a fresh XMage session is required: {error}"
+                );
+                state.runtime.mark_failed();
+                return Err(message);
             }
         }
     }
@@ -1938,8 +1945,17 @@ unsafe fn next_event(handle: *mut XmageSessionHandle) -> Result<Option<XmageOwne
             Ok(_) => {}
             Err(SessionRuntimeError::CallbackTransport(CallbackTransportError::CallbackPoll(
                 CallbackPollError::Dispatch(error),
-            ))) => {
+            ))) if error.kind.is_recoverable_backpressure() => {
                 state.retry_callback = Some(*error.callback);
+            }
+            Err(SessionRuntimeError::CallbackTransport(CallbackTransportError::CallbackPoll(
+                CallbackPollError::Dispatch(error),
+            ))) => {
+                let message = format!(
+                    "callback cannot be dispatched within the configured ordering limits; a fresh XMage session is required: {error}"
+                );
+                state.runtime.mark_failed();
+                return Err(message);
             }
             Err(_)
                 if state.runtime.lifecycle() == SessionRuntimeLifecycle::CallbackNeedsRecovery =>

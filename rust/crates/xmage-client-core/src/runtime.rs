@@ -656,6 +656,16 @@ impl SessionRuntime {
         self.lifecycle
     }
 
+    /// Stop normal callback polling after an unrecoverable dispatch failure.
+    /// The application must rebuild the authenticated session; continuing would
+    /// silently move past a callback that could not be placed in message order.
+    pub fn mark_failed(&mut self) {
+        self.lifecycle = SessionRuntimeLifecycle::Failed;
+        self.callback_recovery_retry_at = None;
+        self.gap_deadline_expected = None;
+        self.gap_deadline = None;
+    }
+
     pub fn lease(&self) -> &CallbackLease {
         &self.lease
     }
@@ -1632,10 +1642,12 @@ fn classify_callback_recovery_failure(
 }
 
 fn callback_error_is_backpressure(error: &CallbackTransportError) -> bool {
-    matches!(
-        error,
-        CallbackTransportError::CallbackPoll(CallbackPollError::Dispatch(_))
-    )
+    match error {
+        CallbackTransportError::CallbackPoll(CallbackPollError::Dispatch(error)) => {
+            error.kind.is_recoverable_backpressure()
+        }
+        _ => false,
+    }
 }
 
 fn callback_error_needs_recovery(error: &CallbackTransportError) -> bool {
@@ -2006,6 +2018,18 @@ mod tests {
 
         assert!(callback_error_is_backpressure(&error));
         assert!(!callback_error_needs_recovery(&error));
+
+        let unrecoverable = CallbackTransportError::CallbackPoll(CallbackPollError::Dispatch(
+            CallbackDispatchError {
+                kind: CallbackDispatchErrorKind::Reorder(ReorderError::GapTooLarge {
+                    expected: 2,
+                    received: 10_000,
+                }),
+                callback: Box::new(test_callback(10_000)),
+            },
+        ));
+        assert!(!callback_error_is_backpressure(&unrecoverable));
+        assert!(!callback_error_needs_recovery(&unrecoverable));
     }
 
     #[test]
