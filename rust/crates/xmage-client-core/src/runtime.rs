@@ -1652,7 +1652,10 @@ mod tests {
                 "transport-session",
                 &[],
             );
-            assert!(result.is_ok(), "{method} arguments should match schema: {result:?}");
+            assert!(
+                result.is_ok(),
+                "{method} arguments should match schema: {result:?}"
+            );
         }
     }
 
