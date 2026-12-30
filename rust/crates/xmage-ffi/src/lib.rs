@@ -1515,8 +1515,8 @@ unsafe fn enqueue_create_table_rpc(
         .ok_or_else(|| format!("game type '{game_type_name}' was not advertised by this server"))?;
     let use_attack_option = game_type.use_attack_option;
     let use_range = game_type.use_range;
-    let limited = deck_type_name.starts_with("Limited")
-        || deck_type_name.starts_with("Variant Magic - Freeform Unlimited Commander");
+    // Match stock NewTableDialog: table creation starts with limited=false.
+    // The deck-type label is not a reliable substitute for this MatchOptions flag.
 
     let seats = default_table_player_count(game_type);
     let options = MatchOptionsConfig {
@@ -1531,7 +1531,7 @@ unsafe fn enqueue_create_table_rpc(
         mulligan_type: "GAME_DEFAULT".to_owned(),
         rated: false,
         spectators_allowed: true,
-        limited,
+        limited: false,
         multi_player: false,
         wins_needed: 2,
         use_attack_option,
