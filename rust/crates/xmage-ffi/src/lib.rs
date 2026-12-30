@@ -1946,6 +1946,14 @@ unsafe fn next_event(handle: *mut XmageSessionHandle) -> Result<Option<XmageOwne
     let mut dispatch_backpressure = false;
     if let Some(callback) = state.retry_callback.take() {
         match state.runtime.retry_callback(callback) {
+            Ok(result)
+                if result.disposition
+                    == xmage_client_core::CallbackDispatchDisposition::Stale =>
+            {
+                let message = "a callback retained for retry became stale before dispatch; the XMage callback sequence is incomplete and requires a fresh session".to_owned();
+                state.runtime.mark_failed();
+                return Err(message);
+            }
             Ok(_) => {}
             Err(error) if error.kind.is_recoverable_backpressure() => {
                 state.retry_callback = Some(*error.callback);
@@ -1962,7 +1970,7 @@ unsafe fn next_event(handle: *mut XmageSessionHandle) -> Result<Option<XmageOwne
     }
 
     if dispatch_backpressure {
-        match state.runtime.poll_maintenance() {
+        match state.runtime.poll_maintenance_preserving_callback_gap() {
             Ok(_) => {}
             Err(_)
                 if state.runtime.lifecycle() == SessionRuntimeLifecycle::CallbackNeedsRecovery =>

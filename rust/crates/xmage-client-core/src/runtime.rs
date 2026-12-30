@@ -962,9 +962,7 @@ impl SessionRuntime {
     }
 
     /// Poll only the action-2 control channel and advance lease/gap timers.
-    /// Use this while the application is holding a callback returned intact by
-    /// dispatch backpressure: it keeps PING/CREATE_CALLBACK_SOCKET and lease
-    /// maintenance alive without reading another action-4 callback.
+    /// Use when no decoded callback is being held outside the dispatcher.
     pub fn poll_maintenance(&mut self) -> Result<SessionRuntimePoll, SessionRuntimeError> {
         let now = Instant::now();
         let unix_ms = SystemTime::now()
@@ -974,11 +972,35 @@ impl SessionRuntime {
         self.poll_maintenance_at(now, unix_ms)
     }
 
+    /// Poll PING/CREATE_CALLBACK_SOCKET and lease maintenance while preserving
+    /// the callback gap deadline. Use while the application holds a callback
+    /// outside the dispatcher after backpressure; that retained callback may be
+    /// the missing ID and must not be skipped by the gap timer.
+    pub fn poll_maintenance_preserving_callback_gap(
+        &mut self,
+    ) -> Result<SessionRuntimePoll, SessionRuntimeError> {
+        let now = Instant::now();
+        let unix_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis();
+        self.poll_maintenance_at_with_gap_policy(now, unix_ms, false)
+    }
+
     /// Deterministic-clock variant of poll_maintenance.
     pub fn poll_maintenance_at(
         &mut self,
         now: Instant,
         unix_timestamp_ms: u128,
+    ) -> Result<SessionRuntimePoll, SessionRuntimeError> {
+        self.poll_maintenance_at_with_gap_policy(now, unix_timestamp_ms, true)
+    }
+
+    fn poll_maintenance_at_with_gap_policy(
+        &mut self,
+        now: Instant,
+        unix_timestamp_ms: u128,
+        advance_gap_deadline: bool,
     ) -> Result<SessionRuntimePoll, SessionRuntimeError> {
         self.ensure_active()?;
         let mut result = SessionRuntimePoll {
@@ -1010,7 +1032,9 @@ impl SessionRuntime {
             }
         }
 
-        result.skipped_gap = self.advance_gap_deadline(now)?;
+        if advance_gap_deadline {
+            result.skipped_gap = self.advance_gap_deadline(now)?;
+        }
         if result.lease_renewal.is_none() {
             result.lease_renewal = self.schedule_renewal(now, unix_timestamp_ms)?;
         }
