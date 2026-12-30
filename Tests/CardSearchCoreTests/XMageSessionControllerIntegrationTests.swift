@@ -72,7 +72,7 @@ final class XMageSessionControllerIntegrationTests: XCTestCase {
             ),
             optionsProvider: {
                 optionsRequests += 1
-                return makeConnectionOptions(username: "test-\(optionsRequests)")
+                return self.makeConnectionOptions(username: "test-\(optionsRequests)")
             },
             shouldRetry: XMageNativeSessionError.isRetryableStartupError
         )
@@ -105,7 +105,7 @@ final class XMageSessionControllerIntegrationTests: XCTestCase {
                 ),
                 optionsProvider: {
                     optionsRequests += 1
-                    return makeConnectionOptions()
+                    return self.makeConnectionOptions()
                 },
                 shouldRetry: XMageNativeSessionError.isRetryableStartupError
             )
