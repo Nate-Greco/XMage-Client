@@ -350,6 +350,36 @@ impl RpcResponse {
         boxed_java_boolean(&self.graph, node)
     }
 
+    /// Decode a java.util.UUID result from its two serialized 64-bit fields.
+    pub fn result_uuid(&self) -> Option<u128> {
+        let node = self.result()?;
+        let ValueNode::Object { class_data } = self.graph.node(node)? else {
+            return None;
+        };
+        let data = class_data.iter().find(|data| {
+            self.graph
+                .class(data.class)
+                .is_some_and(|descriptor| descriptor.name == "java.util.UUID")
+        })?;
+        let descriptor = self.graph.class(data.class)?;
+        let mut most_significant = None;
+        let mut least_significant = None;
+        for (field, value) in descriptor.fields.iter().zip(&data.fields) {
+            let FieldValue::Primitive(PrimitiveValue::Long(value)) = value else {
+                continue;
+            };
+            match field.name.as_str() {
+                "mostSigBits" => most_significant = Some(*value as u64),
+                "leastSigBits" => least_significant = Some(*value as u64),
+                _ => {}
+            }
+        }
+        Some(
+            (u128::from(most_significant?) << 64)
+                | u128::from(least_significant?),
+        )
+    }
+
     /// Decode the scalar ServerState view while retaining this response's
     /// complete graph for richer metadata such as GameTypeView lists.
     pub fn server_state(&self) -> Option<ServerStateView> {
