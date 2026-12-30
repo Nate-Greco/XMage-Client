@@ -403,6 +403,25 @@ public final class XMageSessionController: ObservableObject {
         }
     }
 
+    /// Remove a just-created table if the owner's first human-seat join was
+    /// explicitly rejected by the server.
+    public func removeTable(tableID: String) async throws {
+        guard status.isConnected,
+              let nativeSession,
+              let playerSessionID else {
+            throw XMageNativeSessionError.rpc("not connected; cannot roll back the newly created table")
+        }
+        do {
+            try await nativeSession.removeTable(
+                tableID: tableID,
+                playerSessionID: playerSessionID
+            )
+        } catch {
+            status.lastError = error.localizedDescription
+            throw error
+        }
+    }
+
     /// Submit the integer value for a schema-validated GAME_GET_AMOUNT prompt.
     public func submitAmountPrompt(
         _ prompt: XMageGamePromptSnapshot,

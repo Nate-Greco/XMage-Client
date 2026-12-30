@@ -92,9 +92,17 @@ Do not mark the client release-ready until every required item is checked.
 - [x] Join tables with the authenticated HUMAN player, stock skill value 1,
   server room/table UUIDs, optional password, and DeckCardLists built from the
   active deck-builder's exact selected set/collector-number printings.
+- [x] Match stock NewTableDialog creation defaults: player count starts at 2
+  clamped to the game type's advertised bounds, attack option defaults to
+  MULTIPLE, and the priority clock defaults to MIN__25 (1,500 seconds).
+  MatchOptions.limited follows the selected deck type: Limited decks and
+  Freeform Unlimited Commander are limited; other deck types are not.
 - [x] Follow stock XMage owner flow: create the table, then join the creator's
-  human seat with the same password and deck; report partial success if the
-  table is created but the owner-seat join fails.
+  human seat with the same password and deck. If the server explicitly returns
+  false for the owner join, queue the schema-pinned
+  `tableRemove(sessionId, roomId, tableId)` cleanup RPC and report cleanup
+  failure separately. Do not remove the table after an ambiguous transport
+  failure or server exception, since the join may already have succeeded.
 - [x] Add a Deck Builder toolbar entrypoint that opens an in-window lobby
   sheet with the same table browser and create/join/watch actions; the Network
   window remains available as a standalone connection and diagnostics surface.
