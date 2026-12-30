@@ -235,8 +235,6 @@ pub struct MatchOptionsConfig {
     pub limited: bool,
     pub multi_player: bool,
     pub wins_needed: i32,
-    pub use_attack_option: bool,
-    pub use_range: bool,
 }
 
 /// One schema-backed entry in Mage's DeckCardLists DTO.
@@ -2201,10 +2199,6 @@ mod tests {
                 limited: false,
                 multi_player: true,
                 wins_needed: 1,
-                // The stock dialog still serializes these selected defaults
-                // even when this game type disables the corresponding controls.
-                use_attack_option: false,
-                use_range: false,
             })
             .unwrap();
         let message = builder
