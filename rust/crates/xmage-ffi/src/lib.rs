@@ -440,6 +440,28 @@ pub unsafe extern "C" fn xmage_session_send_player_mana_type(
     )
 }
 
+/// Queue a read-only query for the user's main-room tables. The query
+/// asynchronously resolves serverGetMainRoomId before roomGetAllTables.
+///
+/// Returns 0 and writes call_id_out when queued, or -1 on error.
+///
+/// # Safety
+/// handle must be live and not concurrently destroyed. call_id_out must be
+/// writable; error_out must be null or point to writable char-pointer storage.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_queue_table_list(
+    handle: *mut XmageSessionHandle,
+    call_id_out: *mut u64,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    queue_prompt_rpc_ffi(
+        call_id_out,
+        error_out,
+        "Rust networking core panicked while queuing the lobby table list",
+        || unsafe { enqueue_table_list_rpc(handle) },
+    )
+}
+
 /// Poll a queued RPC. Returns 0 while pending, 1 on success, or -1 on failure.
 ///
 /// # Safety
@@ -472,6 +494,53 @@ pub unsafe extern "C" fn xmage_session_poll_rpc(
     }
 }
 
+/// Poll an asynchronous room table-list query. Returns 0 while pending,
+/// 1 when json_out contains an allocated UTF-8 JSON array, or -1 on error.
+/// Release the returned JSON with xmage_string_free.
+///
+/// # Safety
+/// handle must be live and not concurrently destroyed. json_out must be writable;
+/// error_out must be null or point to writable char-pointer storage.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_poll_table_list(
+    handle: *mut XmageSessionHandle,
+    call_id: u64,
+    json_out: *mut *mut c_char,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    clear_error(error_out);
+    if json_out.is_null() {
+        set_error(error_out, "json_out must not be null");
+        return -1;
+    }
+    unsafe { *json_out = ptr::null_mut() };
+
+    let result = catch_unwind(AssertUnwindSafe(|| unsafe {
+        poll_table_list_rpc(handle, call_id)
+    }));
+    match result {
+        Ok(Ok(None)) => 0,
+        Ok(Ok(Some(json))) => match CString::new(json) {
+            Ok(value) => {
+                unsafe { *json_out = value.into_raw() };
+                1
+            }
+            Err(_) => {
+                set_error(error_out, "XMage table list JSON unexpectedly contained a NUL byte");
+                -1
+            }
+        },
+        Ok(Err(error)) => {
+            set_error(error_out, error);
+            -1
+        }
+        Err(_) => {
+            set_error(error_out, "Rust networking core panicked while polling the lobby table list");
+            -1
+        }
+    }
+}
+
 /// Remove a queued RPC result after caller cancellation. This does not replay
 /// or cancel bytes already sent to XMage; it only releases local pending state.
 ///
@@ -495,7 +564,9 @@ pub unsafe extern "C" fn xmage_session_cancel_rpc(
             .state
             .lock()
             .map_err(|_| "session handle is poisoned".to_owned())?;
-        if state.pending_rpc_calls.remove(&call_id).is_some() {
+        let prompt_removed = state.pending_rpc_calls.remove(&call_id).is_some();
+        let table_query_removed = state.pending_table_queries.remove(&call_id).is_some();
+        if prompt_removed || table_query_removed {
             Ok(())
         } else {
             Err(format!("unknown or already completed RPC call {call_id}"))
