@@ -2527,16 +2527,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn table_remove_method_is_available_in_the_pinned_server_catalog() {
-        let method = xmage_protocol::generated::MAGE_SERVER_METHODS
-            .iter()
-            .find(|method| method.name == "tableRemove")
-            .expect("pinned MageServer schema should include tableRemove");
-        let parameter_types: Vec<_> = method.params.iter().map(|param| param.java_type).collect();
-        assert_eq!(
-            parameter_types,
-            ["java.lang.String", "java.util.UUID", "java.util.UUID"]
-        );
+    fn table_remove_matches_the_pinned_server_method_signature() {
+        let message = InvocationBuilder::new()
+            .build_mage_server_call_from_catalog(
+                "tableRemove",
+                &[
+                    RpcArgument::String("player-session".into()),
+                    RpcArgument::Uuid(0x1234),
+                    RpcArgument::Uuid(0x5678),
+                ],
+                "transport-session",
+                &[],
+            );
+        assert!(message.is_ok(), "pinned tableRemove signature should accept session and two UUIDs");
     }
 
     #[test]
