@@ -9,4 +9,16 @@ enum XMageAsyncRPCPolicy {
     ) async throws -> Value {
         try await task.value
     }
+
+    /// Wait for a submitted creation request. If its caller was cancelled while
+    /// waiting, run the supplied compensating action before reporting cancellation.
+    static func awaitCompletion<Value: Sendable>(
+        of task: Task<Value, Error>,
+        cleanupIfCancelled: @escaping @Sendable (Value) async throws -> Void
+    ) async throws -> Value {
+        let value = try await task.value
+        guard Task.isCancelled else { return value }
+        try await cleanupIfCancelled(value)
+        throw CancellationError()
+    }
 }

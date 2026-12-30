@@ -418,7 +418,7 @@ public final class XMageNativeSession: @unchecked Sendable {
                 )
             }
         }
-        return try await waitForCreatedTable(callID)
+        return try await waitForCreatedTable(callID, playerSessionID: playerSessionID)
     }
 
     /// Remove a newly created table if the creator cannot join its human seat.
@@ -551,7 +551,10 @@ public final class XMageNativeSession: @unchecked Sendable {
         return tableID
     }
 
-    private func waitForCreatedTable(_ callID: UInt64) async throws -> String {
+    private func waitForCreatedTable(
+        _ callID: UInt64,
+        playerSessionID: String
+    ) async throws -> String {
         let pollingTask = Task.detached(priority: .userInitiated) {
             while true {
                 if let tableID = try self.pollCreatedTable(callID) {
@@ -560,7 +563,36 @@ public final class XMageNativeSession: @unchecked Sendable {
                 try await Task.sleep(nanoseconds: 10_000_000)
             }
         }
-        return try await XMageAsyncRPCPolicy.awaitCompletion(of: pollingTask)
+        return try await XMageAsyncRPCPolicy.awaitCompletion(
+            of: pollingTask,
+            cleanupIfCancelled: { tableID in
+                try await self.removeCreatedTableAfterCancellation(
+                    tableID: tableID,
+                    playerSessionID: playerSessionID
+                )
+            }
+        )
+    }
+
+    /// Compensate for a createTable that completed after its caller cancelled.
+    /// This bypasses the normal pre-submit cancellation check because this
+    /// cleanup is itself required to avoid leaving an untracked empty table.
+    private func removeCreatedTableAfterCancellation(
+        tableID: String,
+        playerSessionID: String
+    ) async throws {
+        let callID = try queueRPC { handle, callIDOut, errorOut in
+            withCStringPointers([playerSessionID, tableID]) { pointers in
+                xmage_session_remove_table(
+                    handle,
+                    pointers[0],
+                    pointers[1],
+                    callIDOut,
+                    errorOut
+                )
+            }
+        }
+        try await waitForRPC(callID)
     }
 
     private func pollTableList(_ callID: UInt64) throws -> String? {
