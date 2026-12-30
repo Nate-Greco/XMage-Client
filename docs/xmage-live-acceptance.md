@@ -103,3 +103,14 @@ it uses the client's selected local interface address and an available local
 port, with `callback` path and `isCallbackServer=true`. The secondary Bisocket
 port is discovered from the server and used for the client-initiated control
 and callback sockets. It is not the callback locator port.
+
+## Beta verification note
+
+A real anonymous login against `beta.xmage.today:17171` has reached and passed
+`connectUser`, `getServerState` version validation and `connectSetUserData`.
+The observed server-side `NullPointerException` was traced to a null restore
+session ID and fixed by sending the stock client's empty-string default. The
+runtime was then updated to allow lazy action-4 callback socket creation.
+The full acceptance path (sustained event polling, callback receipt and
+orderly logout) is **not yet recorded as passed**; the latest macOS/live jobs
+failed before executing any steps, so they provide no result on that code.

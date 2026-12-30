@@ -114,6 +114,11 @@ Do not mark the client release-ready until every required item is checked.
 
 ### Live XMage acceptance
 
+- [x] Reach the public beta at `beta.xmage.today:17171` and complete
+  anonymous `connectUser`, strict server-state version validation and
+  `connectSetUserData` once. Full sustained polling and orderly logout still
+  require a successful complete live acceptance run.
+
 - [x] Add a manual macOS acceptance workflow and native Swift runner for callback-first login, sustained callback/lease polling, idempotent logout and strict version-mismatch rejection. The workflow is infrastructure only; live compatibility remains unchecked until a successful run against the pinned server is recorded.
 
 - [ ] Run against the pinned stock XMage 1.4.64-V1 server and record server/JDK

@@ -1,12 +1,6 @@
 name: XMage live acceptance
 
 on:
-  push:
-    branches: [feat/rust-network-core]
-    paths:
-      - ".github/workflows/xmage-live-acceptance.yml"
-      - "scripts/XMageLiveAcceptance.swift"
-      - "rust/**"
   workflow_dispatch:
     inputs:
       require_callback:
