@@ -1375,6 +1375,11 @@ unsafe fn enqueue_remove_table_rpc(
     Ok(call_id)
 }
 
+fn is_limited_deck_type(deck_type: &str) -> bool {
+    deck_type.starts_with("Limited")
+        || deck_type.starts_with("Variant Magic - Freeform Unlimited Commander")
+}
+
 fn default_table_player_count(game_type: &GameTypeOption) -> usize {
     // Stock NewTableDialog restores its saved player count (default 2), then
     // clamps it to the server-advertised limits for the selected game type.
@@ -1579,8 +1584,8 @@ unsafe fn enqueue_create_table_rpc(
         .ok_or_else(|| format!("game type '{game_type_name}' was not advertised by this server"))?;
     let use_attack_option = game_type.use_attack_option;
     let use_range = game_type.use_range;
-    // Stock NewTableDialog initializes MatchOptions with limited=false.
-
+    // Stock NewTableDialog derives this flag from the chosen deck type.
+    let limited = is_limited_deck_type(&deck_type_name);
     let seats = default_table_player_count(game_type);
     let options = MatchOptionsConfig {
         name: table_name,
@@ -1594,7 +1599,7 @@ unsafe fn enqueue_create_table_rpc(
         mulligan_type: "GAME_DEFAULT".to_owned(),
         rated: false,
         spectators_allowed: true,
-        limited: false,
+        limited,
         multi_player: false,
         wins_needed: 2,
         use_attack_option,
@@ -2560,6 +2565,17 @@ mod tests {
         assert_eq!(default_table_player_count(&game_type(2, 10)), 2);
         assert_eq!(default_table_player_count(&game_type(4, 10)), 4);
         assert_eq!(default_table_player_count(&game_type(1, 1)), 1);
+    }
+
+    #[test]
+    fn limited_match_option_matches_stock_deck_type_rule() {
+        assert!(is_limited_deck_type("Limited"));
+        assert!(is_limited_deck_type("Limited - Draft"));
+        assert!(is_limited_deck_type(
+            "Variant Magic - Freeform Unlimited Commander"
+        ));
+        assert!(!is_limited_deck_type("Standard"));
+        assert!(!is_limited_deck_type("Variant Magic - Commander"));
     }
 
     #[test]
