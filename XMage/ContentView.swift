@@ -2033,7 +2033,7 @@ final class DeckAppModel: ObservableObject {
 
 struct ContentView: View {
     @ObservedObject var model: DeckAppModel
-    @ObservedObject var sessionController: XMageSessionController
+    let sessionController: XMageSessionController
 
     @Environment(\.openWindow) private var openWindow
 
@@ -2052,7 +2052,7 @@ struct ContentView: View {
 
                 Spacer()
 
-                XMageConnectionStatusButton(controller: sessionController) {
+                XMageConnectionStatusButton(status: sessionController.status) {
                     openWindow(id: "xmage-network")
                 }
             }
@@ -2146,7 +2146,7 @@ private struct DeckCardDisplayItem: Identifiable {
 
 struct DeckBuilderWindowHost: View {
     @ObservedObject var model: DeckAppModel
-    @ObservedObject var sessionController: XMageSessionController
+    let sessionController: XMageSessionController
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
@@ -2170,7 +2170,7 @@ struct DeckBuilderWindowHost: View {
         .background(InitialWindowSizer())
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                XMageConnectionStatusButton(controller: sessionController) {
+                XMageConnectionStatusButton(status: sessionController.status) {
                     openWindow(id: "xmage-network")
                 }
             }
@@ -2179,30 +2179,30 @@ struct DeckBuilderWindowHost: View {
 }
 
 private struct XMageConnectionStatusButton: View {
-    @ObservedObject var controller: XMageSessionController
+    @ObservedObject var status: XMageSessionStatus
     let action: () -> Void
 
     private var title: String {
-        if controller.isConnected {
+        if status.isConnected {
             return "XMage Connected"
         }
-        return controller.isConnecting ? "Connecting..." : "Connect to XMage"
+        return status.isConnecting ? "Connecting..." : "Connect to XMage"
     }
 
     private var symbol: String {
-        if controller.isConnected {
+        if status.isConnected {
             return "checkmark.circle.fill"
         }
-        return controller.isConnecting ? "arrow.triangle.2.circlepath" : "network"
+        return status.isConnecting ? "arrow.triangle.2.circlepath" : "network"
     }
 
     var body: some View {
         Button(action: action) {
             Label(title, systemImage: symbol)
-                .foregroundStyle(controller.isConnected ? Color.green : Color.primary)
+                .foregroundStyle(status.isConnected ? Color.green : Color.primary)
         }
         .buttonStyle(.bordered)
-        .help(controller.lastError ?? (controller.isConnected
+        .help(status.lastError ?? (status.isConnected
             ? "XMage session is connected"
             : "Open the XMage connection window"))
     }
