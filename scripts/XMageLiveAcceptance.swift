@@ -195,26 +195,39 @@ struct XMageLiveAcceptance {
         let compatibleGames = lobby.gameTypes.filter {
             $0.minPlayers <= 2 && $0.maxPlayers >= 2
         }
-        let gameType = compatibleGames.first(where: {
-            $0.name.localizedCaseInsensitiveContains("standard")
-        }) ?? compatibleGames.first(where: {
-            $0.maxPlayers == 2
-        }) ?? compatibleGames.first
-        guard let gameType else {
-            throw AcceptanceFailure(message: "The live server did not advertise a game type that supports two players.")
-        }
-
         let nonLimitedDeckTypes = lobby.deckTypes.filter {
             !$0.hasPrefix("Limited")
                 && !$0.hasPrefix("Variant Magic - Freeform Unlimited Commander")
         }
-        let deckType = nonLimitedDeckTypes.first(where: {
-            $0.localizedCaseInsensitiveContains("freeform")
-        }) ?? nonLimitedDeckTypes.first(where: {
+        let standardDeckType = nonLimitedDeckTypes.first(where: {
             $0.localizedCaseInsensitiveCompare("standard") == .orderedSame
-        }) ?? nonLimitedDeckTypes.first ?? lobby.deckTypes.first
-        guard let deckType, !deckType.isEmpty else {
-            throw AcceptanceFailure(message: "The live server did not advertise a non-limited deck type.")
+        })
+        let freeformDeckType = nonLimitedDeckTypes.first(where: {
+            $0.localizedCaseInsensitiveContains("freeform")
+        })
+
+        // Prefer a coherent Constructed/Standard or Freeform/Freeform pair.
+        let standardGameType = compatibleGames.first(where: {
+            let name = $0.name.lowercased()
+            return name.contains("standard") || name.contains("constructed")
+        })
+        let freeformGameType = compatibleGames.first(where: {
+            $0.name.localizedCaseInsensitiveContains("freeform")
+        })
+        let selection: (XMageServerGameType, String)?
+        if let standardGameType, let standardDeckType {
+            selection = (standardGameType, standardDeckType)
+        } else if let freeformGameType, let freeformDeckType {
+            selection = (freeformGameType, freeformDeckType)
+        } else if let fallbackGame = compatibleGames.first(where: { $0.maxPlayers == 2 })
+                    ?? compatibleGames.first,
+                  let fallbackDeck = standardDeckType ?? freeformDeckType ?? nonLimitedDeckTypes.first {
+            selection = (fallbackGame, fallbackDeck)
+        } else {
+            selection = nil
+        }
+        guard let (gameType, deckType) = selection else {
+            throw AcceptanceFailure(message: "The live server did not advertise a compatible two-player game/deck-type pair.")
         }
 
         // Resolve and cache the real main-room UUID before issuing create/join RPCs.
@@ -328,13 +341,44 @@ struct XMageLiveAcceptance {
         tableID: String,
         playerSessionID: String
     ) async throws {
-        // A player that successfully joined must use PlayerActions.leaveTable;
-        // tableRemove is reserved for an owner whose join was rejected.
+        // A player that successfully joined must first use the stock
+        // PlayerActions.leaveTable operation.
         try await session.leaveTable(
             tableID: tableID,
             playerSessionID: playerSessionID
         )
         print("XMAGE_LIVE_TABLE_LEAVE_OK=true")
+
+        let deadline = ProcessInfo.processInfo.systemUptime + 12
+        while ProcessInfo.processInfo.systemUptime < deadline {
+            let tables = try await session.listTables()
+            guard let table = tables.first(where: { $0.tableId == tableID }) else {
+                print("XMAGE_LIVE_TABLE_CLEANUP_OK=true")
+                return
+            }
+            if table.occupiedSeats.isEmpty {
+                // Some server configurations retain an empty room after the
+                // owner leaves. Only then use tableRemove as an empty-table
+                // cleanup fallback; never remove a table with occupied seats.
+                try await session.removeTable(
+                    tableID: tableID,
+                    playerSessionID: playerSessionID
+                )
+                print("XMAGE_LIVE_TABLE_REMOVE_FALLBACK=true")
+                let remaining = try await session.listTables()
+                guard !remaining.contains(where: { $0.tableId == tableID }) else {
+                    throw AcceptanceFailure(
+                        message: "The owner left successfully, but the empty test table remains in the lobby; remove table \\(tableID) manually."
+                    )
+                }
+                print("XMAGE_LIVE_TABLE_CLEANUP_OK=true")
+                return
+            }
+            try await Task.sleep(nanoseconds: 500_000_000)
+        }
+        throw AcceptanceFailure(
+            message: "The owner leave RPC succeeded, but table \\(tableID) remained occupied; inspect it manually."
+        )
     }
 
     private static func verifyVersionMismatch(
