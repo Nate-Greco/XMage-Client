@@ -21,9 +21,8 @@ use xmage_client_core::{
     ClientMageVersion, DraftClientMessageView, GameClientMessageView, GameEndView,
     GameSnapshotView, MageServerConnectionConfig, MageServerRpcSession, MageUserData, ManaType,
     MultiAmountMessageView, PermanentViewProjection, PlayerView, RpcCallHandle, SessionRuntime,
-    SessionRuntimeConfig, SessionRuntimeError, SessionRuntimeLifecycle,
-    TableClientMessageView, TypedCallbackPayload,
-    UserLoginRequest, UserRequestMessageView,
+    SessionRuntimeConfig, SessionRuntimeError, SessionRuntimeLifecycle, TableClientMessageView,
+    TypedCallbackPayload, UserLoginRequest, UserRequestMessageView,
 };
 
 const API_VERSION: u32 = 1;
