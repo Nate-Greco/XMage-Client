@@ -182,3 +182,15 @@ server did not process the response.
 Arbitrary object-valued actions such as `sendPlayerAction` are not yet exposed. They
 require schema-verified Java DTO construction and legal-response modeling; callers
 should not substitute guessed maps, strings, or serialized Java objects.
+
+## Bounded session reconnect
+
+The macOS session controller provides `connectWithRetry(policy:optionsProvider:shouldRetry:)`
+for bounded session-start retries. The options provider is called for each attempt, so
+applications can obtain fresh credentials or rotated session IDs without the controller
+retaining them. The caller supplies the retry classifier; invalid credentials and
+protocol-version failures should remain terminal.
+
+A disconnect, newer connection attempt, system sleep, or task cancellation invalidates
+the retry loop. This is not callback-channel recovery and does not replay prompt RPCs
+whose delivery outcome is ambiguous.

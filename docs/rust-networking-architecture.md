@@ -325,3 +325,15 @@ RPC that has already reached the transport.
 
 Object-valued `sendPlayerAction` responses remain outside the public API until their
 Java object payloads and legal value sets are represented by schema-backed DTOs.
+
+## Session-start retry policy
+
+`XMageSessionController.connectWithRetry` is a bounded app-level primitive for
+creating a new session. It invokes the caller's options provider on every attempt,
+uses capped exponential delays, and delegates transient-error classification to
+the application. The controller does not persist credentials. Disconnect, sleep,
+a newer connect, and task cancellation invalidate the retry operation.
+
+This policy is intentionally separate from callback-channel recovery inside the
+Rust runtime. It also does not replay an RPC after an ambiguous transport failure:
+the server may already have processed that request.
