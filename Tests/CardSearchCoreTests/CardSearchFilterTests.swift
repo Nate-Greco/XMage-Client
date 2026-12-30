@@ -57,7 +57,7 @@ final class CardSearchFilterTests: XCTestCase {
                 setCode: "PMEI",
                 cardNumber: "2026-7"
             )?.absoluteString,
-            "https://scryfall.com/card/pmei/2026-7/hulking-raptor?format=image&version=normal"
+            "https://cards.scryfall.io/normal/front/f/2/f2e5c81f-1c82-4378-bfd0-db35796f7390.jpg"
         )
         XCTAssertNil(CardPrintingVisibility.imageURL(
             cardName: "Hulking Raptor",
@@ -80,7 +80,7 @@ final class CardSearchFilterTests: XCTestCase {
 
         XCTAssertEqual(
             preferred?.absoluteString,
-            "https://scryfall.com/card/pmei/2026-7/hulking-raptor?format=image&version=normal"
+            "https://cards.scryfall.io/normal/front/f/2/f2e5c81f-1c82-4378-bfd0-db35796f7390.jpg"
         )
     }
 
