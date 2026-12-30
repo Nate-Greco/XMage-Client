@@ -43,6 +43,10 @@ pub enum WireError {
         expected: String,
         actual: &'static str,
     },
+    InvalidEnumConstant {
+        class: String,
+        constant: String,
+    },
     WrongRootType {
         expected: String,
         actual: String,
@@ -86,6 +90,9 @@ impl fmt::Display for WireError {
                 actual,
             } => {
                 write!(f, "argument {index} expected {expected}, got {actual}")
+            }
+            Self::InvalidEnumConstant { class, constant } => {
+                write!(f, "{constant} is not a constant of Java enum {class}")
             }
             Self::WrongRootType { expected, actual } => {
                 write!(f, "expected {expected}, got {actual}")
@@ -221,6 +228,11 @@ pub enum RpcArgument {
     Integer(i32),
     Long(i64),
     Uuid(u128),
+    /// A schema-validated Java enum constant, such as mage.constants.ManaType.BLUE.
+    Enum {
+        class_name: String,
+        constant: String,
+    },
     /// A Java object node already created by the same InvocationBuilder.
     Existing(NodeId),
 }
@@ -234,6 +246,7 @@ impl RpcArgument {
             Self::Integer(_) => matches!(java_type, "int" | "java.lang.Integer"),
             Self::Long(_) => matches!(java_type, "long" | "java.lang.Long"),
             Self::Uuid(_) => java_type == "java.util.UUID",
+            Self::Enum { class_name, .. } => java_type == class_name,
         }
     }
 
@@ -245,6 +258,7 @@ impl RpcArgument {
             Self::Integer(_) => "Integer",
             Self::Long(_) => "Long",
             Self::Uuid(_) => "UUID",
+            Self::Enum { .. } => "Java enum",
             Self::Existing(_) => "existing object",
         }
     }
@@ -703,6 +717,35 @@ impl InvocationBuilder {
         )
     }
 
+    /// Add a Java enum constant after validating both the enum class and
+    /// constant against the pinned XMage schema.
+    pub fn add_enum(
+        &mut self,
+        class_name: &str,
+        constant: &str,
+    ) -> Result<NodeId, WireError> {
+        let schema = xmage_protocol::generated::JAVA_CLASSES
+            .iter()
+            .find(|class| class.name == class_name)
+            .ok_or_else(|| WireError::UnknownClass(class_name.to_owned()))?;
+        if !schema.is_enum || !schema.enum_constants.contains(&constant) {
+            return Err(WireError::InvalidEnumConstant {
+                class: class_name.to_owned(),
+                constant: constant.to_owned(),
+            });
+        }
+        let class = self.ensure_class(class_name)?;
+        let node = self.graph.reserve_node()?;
+        self.graph.define_node(
+            node,
+            ValueNode::Enum {
+                class,
+                constant: JavaString::from(constant.to_owned()),
+            },
+        )?;
+        Ok(node)
+    }
+
     pub fn add_uuid(&mut self, value: u128) -> Result<NodeId, WireError> {
         let fields = HashMap::from([
             (
@@ -742,6 +785,9 @@ impl InvocationBuilder {
                 | ("long" | "java.lang.Long", RpcArgument::Long(_))
                 | ("java.util.UUID", RpcArgument::Uuid(_))
                 | (_, RpcArgument::Existing(_))
+        ) || matches!(
+            argument,
+            RpcArgument::Enum { class_name, .. } if signature == class_name
         );
         if !valid {
             return Err(WireError::ArgumentTypeMismatch {
@@ -758,6 +804,9 @@ impl InvocationBuilder {
             RpcArgument::Integer(value) => self.add_integer(*value).map(Some),
             RpcArgument::Long(value) => self.add_long(*value).map(Some),
             RpcArgument::Uuid(value) => self.add_uuid(*value).map(Some),
+            RpcArgument::Enum { class_name, constant } => {
+                self.add_enum(class_name, constant).map(Some)
+            }
             RpcArgument::Existing(value) => Ok(Some(*value)),
         }
     }
@@ -2523,6 +2572,66 @@ mod tests {
             class_data.last().unwrap().custom_data,
             [CustomData::Block(vec![0, 0, 0, 16, 0, 0, 0, 0])]
         );
+    }
+
+    #[test]
+    fn serializes_schema_validated_mana_type_enum_arguments() {
+        let message = InvocationBuilder::new()
+            .build_mage_server_call_from_catalog(
+                "sendPlayerManaType",
+                &[
+                    RpcArgument::Uuid(0x1234),
+                    RpcArgument::Uuid(0x5678),
+                    RpcArgument::String("player-session".into()),
+                    RpcArgument::Enum {
+                        class_name: "mage.constants.ManaType".into(),
+                        constant: "BLUE".into(),
+                    },
+                ],
+                "transport-session",
+                &[],
+            )
+            .unwrap();
+        let decoded = xmage_java_ser::decode_stream(
+            &message.encode(DecodeLimits::default()).unwrap(),
+            DecodeLimits::default(),
+        )
+        .unwrap();
+        let request =
+            decode_invocation_request(&decoded.graph, decoded.graph.roots()[0]).unwrap();
+        let invocation = decode_name_based_invocation(
+            &decoded.graph,
+            request.argument.expect("sendPlayerManaType argument"),
+        )
+        .unwrap();
+        assert_eq!(invocation.method_name, "sendPlayerManaType");
+        assert_eq!(
+            invocation.signature,
+            [
+                "java.util.UUID",
+                "java.util.UUID",
+                "java.lang.String",
+                "mage.constants.ManaType"
+            ]
+        );
+        let enum_node = invocation.parameters[3].expect("ManaType argument");
+        let Some(ValueNode::Enum { class, constant }) = decoded.graph.node(enum_node) else {
+            panic!("ManaType must serialize as a Java enum, not a String");
+        };
+        assert_eq!(
+            decoded.graph.class(*class).unwrap().name,
+            "mage.constants.ManaType"
+        );
+        assert_eq!(constant.try_to_string().as_deref(), Some("BLUE"));
+    }
+
+    #[test]
+    fn rejects_unknown_java_enum_constants_before_serialization() {
+        let result = InvocationBuilder::new().add_enum(
+            "mage.constants.ManaType",
+            "ULTRAVIOLET",
+        );
+        assert!(matches!(result, Err(WireError::InvalidEnumConstant { .. })));
     }
 
     #[test]
