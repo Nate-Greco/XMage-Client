@@ -1279,7 +1279,10 @@ unsafe fn poll_prompt_rpc(
             if response.is_exception() {
                 Err("XMage rejected the prompt response with a server exception".to_owned())
             } else if response.result_boolean() == Some(false) {
-                Err("XMage did not accept the requested session operation".to_owned())
+                // Keep explicit server rejection distinct from transport errors:
+                // owner-table rollback is safe only when the server says the join
+                // did not happen, not after an ambiguous timeout.
+                Err("XMAGE_RPC_REJECTED: XMage did not accept the requested session operation".to_owned())
             } else {
                 Ok(Some(()))
             }
