@@ -444,6 +444,54 @@ pub unsafe extern "C" fn xmage_session_send_player_mana_type(
     )
 }
 
+/// Return the game/deck/player choices supplied by the authenticated XMage
+/// ServerState. json_out receives an allocated UTF-8 JSON object; release it
+/// with xmage_string_free.
+///
+/// # Safety
+/// handle must be live and not concurrently destroyed. json_out must be writable;
+/// error_out must be null or point to writable char-pointer storage.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_get_lobby_options(
+    handle: *mut XmageSessionHandle,
+    json_out: *mut *mut c_char,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    clear_error(error_out);
+    if handle.is_null() {
+        set_error(error_out, "session handle must not be null");
+        return -1;
+    }
+    if json_out.is_null() {
+        set_error(error_out, "json_out must not be null");
+        return -1;
+    }
+    unsafe { *json_out = ptr::null_mut() };
+    let result = catch_unwind(AssertUnwindSafe(|| unsafe {
+        let handle = &*handle;
+        let state = handle
+            .state
+            .lock()
+            .map_err(|_| "session handle is poisoned".to_owned())?;
+        CString::new(state.lobby_options_json.clone())
+            .map_err(|_| "server lobby options unexpectedly contained a NUL byte".to_owned())
+    }));
+    match result {
+        Ok(Ok(value)) => {
+            unsafe { *json_out = value.into_raw() };
+            0
+        }
+        Ok(Err(error)) => {
+            set_error(error_out, error);
+            -1
+        }
+        Err(_) => {
+            set_error(error_out, "Rust networking core panicked while reading lobby options");
+            -1
+        }
+    }
+}
+
 /// Queue a read-only query for the user's main-room tables. The query
 /// asynchronously resolves serverGetMainRoomId before roomGetAllTables.
 ///
