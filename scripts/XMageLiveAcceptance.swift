@@ -144,7 +144,11 @@ struct XMageLiveAcceptance {
             throw failure
         } catch {
             let message = error.localizedDescription.lowercased()
-            guard message.contains("version mismatch") else {
+            // XMage 1.4.64 reports MageVersionException as "Wrong client version";
+            // other server builds may format the same rejection as "version mismatch".
+            guard message.contains("version mismatch")
+                || message.contains("wrong client version")
+                || message.contains("mageversionexception") else {
                 throw AcceptanceFailure(message: "Expected a version-mismatch rejection, received: \(error.localizedDescription)")
             }
             guard !XMageNativeSessionError.isRetryableStartupError(error) else {
