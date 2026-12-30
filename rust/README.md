@@ -97,9 +97,12 @@ and connect login/logout/app-background lifecycle events to the runtime.
 The xmage-ffi C ABI exposes session start, event polling, orderly shutdown,
 owned event buffers and error-string release. The Swift XMageNativeSession
 wrapper copies returned bytes into Data and frees native buffers deterministically.
-The macOS smoke workflow cross-builds arm64 and x86_64 libraries, combines them,
-imports the Clang module map, links the Swift wrapper and runs the ABI-version
-check. The app still needs a user-facing connection flow and lifecycle wiring.
+XMageSessionController runs polling off the main actor, publishes typed events
+and shuts down its session task on disconnect. The macOS smoke workflow
+cross-builds arm64 and x86_64 libraries, combines them, imports the Clang module
+map, compiles both Swift wrappers and runs the ABI-version check. The app still
+needs a user-facing connection form and integration with the app's navigation
+and lifecycle.
 Explicit shutdown sends removeListener, closes callback sockets, releases the
 ClientHolder/lease, then closes the primary RPC socket; dropping the runtime
 closes local callback sockets but cannot guarantee server cleanup.
