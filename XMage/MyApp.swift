@@ -10,7 +10,7 @@ struct MyApp: App {
             ContentView(model: model, sessionController: sessionController)
         }
 #if os(macOS)
-        WindowGroup("XMage Network", id: "xmage-network") {
+        Window("XMage Network", id: "xmage-network") {
             XMageConnectionView(controller: sessionController)
         }
 #endif
