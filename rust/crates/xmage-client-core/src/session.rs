@@ -3193,6 +3193,21 @@ mod tests {
                 .unwrap(),
             crate::jboss_remoting::BisocketCommand::CreateCallbackSocket
         );
+        assert!(!connected.callback_transport.has_callback_socket());
+        assert_eq!(
+            connected
+                .callback_transport
+                .receive_control_command()
+                .unwrap(),
+            crate::jboss_remoting::BisocketCommand::Ping
+        );
+        assert_eq!(
+            connected
+                .callback_transport
+                .receive_control_command()
+                .unwrap(),
+            crate::jboss_remoting::BisocketCommand::CreateCallbackSocket
+        );
         assert!(connected.callback_transport.has_callback_socket());
 
         let removed = session
@@ -3384,7 +3399,7 @@ mod tests {
 
         let version = ClientMageVersion::new(1, 4, 64, "client-build", "V1");
         let preferences = MageUserData::default();
-        let connected = session
+        let mut connected = session
             .reconnect_user_session_after_primary_loss(
                 MageServerConnectionConfig::new(new_primary_address)
                     .with_timeouts(Duration::from_secs(2), Duration::from_secs(2)),
