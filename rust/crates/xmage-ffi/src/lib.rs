@@ -91,7 +91,11 @@ pub extern "C" fn xmage_ffi_api_version() -> u32 {
 
 /// Perform primary connection, secondary locator discovery, lease bootstrap,
 /// callback-first user login and runtime startup. Returns null on failure.
-#[unsafe(no_mangle)]
+///
+/// # Safety
+/// options must point to a readable XmageSessionOptions whose non-null string
+/// pointers are valid NUL-terminated UTF-8 strings. error_out must be null or
+/// point to writable storage for one char pointer.
 pub unsafe extern "C" fn xmage_session_start(
     options: *const XmageSessionOptions,
     error_out: *mut *mut c_char,
@@ -121,7 +125,11 @@ pub unsafe extern "C" fn xmage_session_start(
 
 /// Return one typed event: 1 means event_out is populated, 0 means no event is
 /// ready, and -1 means error_out contains an allocated error message.
-#[unsafe(no_mangle)]
+///
+/// # Safety
+/// handle must be a live handle returned by xmage_session_start and must not be
+/// concurrently destroyed. event_out must point to writable event-pointer
+/// storage. error_out must be null or point to writable char-pointer storage.
 pub unsafe extern "C" fn xmage_session_next_event(
     handle: *mut XmageSessionHandle,
     event_out: *mut *mut XmageOwnedEvent,
@@ -161,7 +169,11 @@ pub unsafe extern "C" fn xmage_session_next_event(
 
 /// Consume the handle and attempt orderly server-side and local cleanup.
 /// Returns 0 on success and -1 if one or more cleanup stages fail.
-#[unsafe(no_mangle)]
+///
+/// # Safety
+/// handle must be a live handle returned by xmage_session_start, must not have
+/// been shut down already, and must not be used by another thread during this
+/// call. error_out must be null or point to writable char-pointer storage.
 pub unsafe extern "C" fn xmage_session_shutdown(
     handle: *mut XmageSessionHandle,
     error_out: *mut *mut c_char,
@@ -198,7 +210,10 @@ pub unsafe extern "C" fn xmage_session_shutdown(
 }
 
 /// Release an event returned by xmage_session_next_event.
-#[unsafe(no_mangle)]
+///
+/// # Safety
+/// event must be null or a pointer returned by xmage_session_next_event that
+/// has not already been released.
 pub unsafe extern "C" fn xmage_event_free(event: *mut XmageOwnedEvent) {
     if event.is_null() {
         return;
@@ -217,7 +232,10 @@ pub unsafe extern "C" fn xmage_event_free(event: *mut XmageOwnedEvent) {
 }
 
 /// Release an error string allocated by this API.
-#[unsafe(no_mangle)]
+///
+/// # Safety
+/// value must be null or a pointer returned by this API that has not already
+/// been released.
 pub unsafe extern "C" fn xmage_string_free(value: *mut c_char) {
     unsafe { free_c_string(value) };
 }
