@@ -240,9 +240,38 @@ impl<T> CallbackReorderBuffer<T> {
     }
 
     /// Called by the session's gap timer after its configured timeout. It
-    /// advances to the first buffered ID and drains the contiguous run. The
-    /// skipped interval is returned for diagnostics and metrics.
+    /// advances to the first buffered ID and drains the contiguous run.
     pub fn skip_expired_gap(&mut self) -> Result<GapResult<T>, ReorderError> {
+        self.skip_expired_gap_before_id(None)
+    }
+
+    /// Advance over a timed-out gap without stepping over a callback that has
+    /// already been received but is temporarily held outside this buffer.
+    /// Earlier pending callbacks are still released so the application can
+    /// drain capacity and accept the protected callback on the next retry.
+    pub fn skip_expired_gap_before(
+        &mut self,
+        protected_message_id: i32,
+    ) -> Result<GapResult<T>, ReorderError> {
+        if protected_message_id <= 0 {
+            return Err(ReorderError::InvalidMessageId {
+                received: protected_message_id,
+            });
+        }
+        self.skip_expired_gap_before_id(Some(i64::from(protected_message_id)))
+    }
+
+    fn skip_expired_gap_before_id(
+        &mut self,
+        protected_message_id: Option<i64>,
+    ) -> Result<GapResult<T>, ReorderError> {
+        if protected_message_id.is_some_and(|protected| protected <= self.next_expected) {
+            return Ok(GapResult {
+                disposition: GapDisposition::NoGap,
+                delivered: Vec::new(),
+            });
+        }
+
         let Some((&first_available, _)) = self.pending.first_key_value() else {
             return Ok(GapResult {
                 disposition: GapDisposition::NoGap,
@@ -260,8 +289,12 @@ impl<T> CallbackReorderBuffer<T> {
         }
 
         let first_missing = self.next_expected;
-        let last_missing = i64::from(first_available) - 1;
-        self.next_expected = i64::from(first_available);
+        let first_available = i64::from(first_available);
+        let target = protected_message_id
+            .filter(|protected| *protected < first_available)
+            .unwrap_or(first_available);
+        let last_missing = target - 1;
+        self.next_expected = target;
 
         let mut delivered = Vec::with_capacity(self.pending.len());
         self.drain_contiguous(&mut delivered);
@@ -361,6 +394,59 @@ mod tests {
             order.offer(1, 777).unwrap().disposition,
             OfferDisposition::Stale
         );
+    }
+
+    #[test]
+    fn expired_gap_stops_before_a_retained_callback_and_retries_it_in_order() {
+        let mut order = buffer();
+        assert_eq!(
+            order.offer(3, "third").unwrap().disposition,
+            OfferDisposition::Buffered { missing_id: 1 }
+        );
+
+        let first_gap = order.skip_expired_gap_before(2).unwrap();
+        assert_eq!(
+            first_gap.disposition,
+            GapDisposition::Skipped {
+                first_missing: 1,
+                last_missing: 1,
+            }
+        );
+        assert!(first_gap.delivered.is_empty());
+        assert_eq!(order.expected_message_id(), 2);
+        assert_eq!(order.pending_len(), 1);
+
+        assert_eq!(
+            order.skip_expired_gap_before(2).unwrap().disposition,
+            GapDisposition::NoGap
+        );
+        assert_eq!(order.expected_message_id(), 2);
+
+        let retried = order.offer(2, "second").unwrap();
+        assert_eq!(retried.delivered, ["second", "third"]);
+        assert_eq!(order.expected_message_id(), 4);
+        assert!(order.is_empty());
+    }
+
+    #[test]
+    fn expired_gap_releases_earlier_pending_callbacks_before_a_later_retained_id() {
+        let mut order = buffer();
+        assert_eq!(
+            order.offer(2, "second").unwrap().disposition,
+            OfferDisposition::Buffered { missing_id: 1 }
+        );
+
+        let gap = order.skip_expired_gap_before(4).unwrap();
+        assert_eq!(
+            gap.disposition,
+            GapDisposition::Skipped {
+                first_missing: 1,
+                last_missing: 1,
+            }
+        );
+        assert_eq!(gap.delivered, ["second"]);
+        assert_eq!(order.expected_message_id(), 3);
+        assert!(order.is_empty());
     }
 
     #[test]
