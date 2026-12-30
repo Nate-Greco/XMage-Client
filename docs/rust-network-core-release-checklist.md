@@ -123,7 +123,7 @@ Do not mark the client release-ready until every required item is checked.
   and strict version-mismatch rejection.
 
 - [x] Complete a live acceptance run on December 30, 2026:
-  [GitHub Actions run 52683029485](https://github.com/Nate-Greco/XMage-Client/actions/runs/52683029485).
+  [GitHub Actions run 52688450000](https://github.com/Nate-Greco/XMage-Client/actions/runs/52688450000).
   The pinned server identified itself as XMage 1.4.64-V1, build
   `2026-12-27 17:28`. The acceptance response does not expose the server JVM/JDK
   version, so that detail remains unknown.
