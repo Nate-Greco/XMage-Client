@@ -360,6 +360,8 @@ private struct XMageLobbyTablesView: View {
     @State private var tables: [XMageLobbyTable] = []
     @State private var isLoading = false
     @State private var loadError: String?
+    @State private var watchingTableID: String?
+    @State private var watchStatusMessage: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -397,6 +399,11 @@ private struct XMageLobbyTablesView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
+                if let watchStatusMessage {
+                    Text(watchStatusMessage)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(tables) { table in
                         VStack(alignment: .leading, spacing: 5) {
@@ -429,7 +436,7 @@ private struct XMageLobbyTablesView: View {
                                     Label("Password", systemImage: "lock.fill")
                                 }
                                 if table.spectatorsAllowed == true {
-                                    Label("Watch", systemImage: "eye")
+                                    Text("Spectators allowed")
                                 }
                             }
                             .font(.caption2)
@@ -447,6 +454,24 @@ private struct XMageLobbyTablesView: View {
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(2)
+                            }
+                            if table.spectatorsAllowed == true {
+                                HStack {
+                                    Spacer()
+                                    Button {
+                                        Task { await watch(table) }
+                                    } label: {
+                                        if watchingTableID == table.id {
+                                            ProgressView()
+                                                .controlSize(.small)
+                                        } else {
+                                            Label("Watch table", systemImage: "eye")
+                                        }
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                    .disabled(watchingTableID != nil || !status.isConnected)
+                                }
                             }
                         }
                         .padding(.vertical, 5)
@@ -467,6 +492,22 @@ private struct XMageLobbyTablesView: View {
                 tables = []
                 loadError = nil
             }
+        }
+    }
+
+    @MainActor
+    private func watch(_ table: XMageLobbyTable) async {
+        guard status.isConnected, table.spectatorsAllowed == true, watchingTableID == nil else {
+            return
+        }
+        watchingTableID = table.id
+        watchStatusMessage = nil
+        defer { watchingTableID = nil }
+        do {
+            try await controller.watchTable(tableID: table.id)
+            watchStatusMessage = "Watch request sent for \(table.tableName ?? "table"). Waiting for game callbacks."
+        } catch {
+            watchStatusMessage = error.localizedDescription
         }
     }
 
