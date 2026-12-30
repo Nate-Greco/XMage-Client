@@ -69,7 +69,10 @@ impl fmt::Display for RpcError {
             Self::InvalidBooleanResult { operation } => {
                 write!(formatter, "XMage {operation} returned a non-Boolean result")
             }
-            Self::ServerException { operation, response } => {
+            Self::ServerException {
+                operation,
+                response,
+            } => {
                 write!(formatter, "XMage {operation} returned a server exception")?;
                 if let Some(summary) = response.exception_summary() {
                     write!(formatter, ": {summary}")?;
