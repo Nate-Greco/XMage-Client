@@ -1526,10 +1526,11 @@ unsafe fn enqueue_join_table_rpc(
 }
 
 fn default_table_player_count(game_type: &GameTypeOption) -> usize {
-    // Stock NewTableDialog defaults the player-count spinner to minPlayers.
-    // Its UI then lets the user increase the seat count; the compact native
-    // form uses that same stock default until it exposes a seat-count picker.
-    game_type.min_players.clamp(1, 16) as usize
+    // Stock NewTableDialog restores the saved player count (default 2), then
+    // clamps it to the selected game's server-advertised min/max range.
+    let minimum = game_type.min_players.clamp(1, 16);
+    let maximum = game_type.max_players.clamp(minimum, 16);
+    2_i32.clamp(minimum, maximum) as usize
 }
 
 unsafe fn enqueue_create_table_rpc(
@@ -2548,17 +2549,19 @@ mod tests {
     }
 
     #[test]
-    fn table_creation_defaults_to_stock_minimum_player_count() {
-        let game_type = GameTypeOption {
-            name: "Commander Free For All".into(),
-            min_players: 2,
-            max_players: 10,
+    fn table_creation_defaults_to_stock_saved_player_count_clamped_to_game_type() {
+        let game_type = |minimum, maximum| GameTypeOption {
+            name: "Test".into(),
+            min_players: minimum,
+            max_players: maximum,
             num_teams: 0,
             players_per_team: 0,
             use_attack_option: true,
             use_range: true,
         };
-        assert_eq!(default_table_player_count(&game_type), 2);
+        assert_eq!(default_table_player_count(&game_type(2, 10)), 2);
+        assert_eq!(default_table_player_count(&game_type(4, 10)), 4);
+        assert_eq!(default_table_player_count(&game_type(1, 1)), 1);
     }
 
     #[test]
