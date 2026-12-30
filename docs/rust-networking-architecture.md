@@ -326,6 +326,25 @@ RPC that has already reached the transport.
 Object-valued `sendPlayerAction` responses remain outside the public API until their
 Java object payloads and legal value sets are represented by schema-backed DTOs.
 
+## Callback-channel recovery policy
+
+The runtime keeps callback transport recovery on the existing single-owner poll path.
+On an action-2 or action-4 transport failure it marks recovery due immediately; a
+transient recovery failure schedules up to five additional attempts at 250 ms, 500 ms,
+1 s, 2 s and 4 s. The delay is capped at 4 s. The action-2 control socket and listener
+registration are rebuilt, while the callback dispatcher, queued callbacks, and message
+ordering cursor are retained.
+
+The C ABI event poller calls the recovery state machine automatically from its normal
+poll path and from backpressure-only maintenance polling. It does not spawn another
+reader. Direct Rust integrations can schedule using `callback_recovery_deadline`
+and call `recover_callback_transport_at`.
+
+Recovery classifies failures rather than replaying arbitrary requests. Transient
+callback-socket failures stay on the current session; ambiguous primary-RPC failures
+require a fresh authenticated session; malformed protocol/control data and exhausted
+retries are terminal for the active runtime.
+
 ## Session-start retry policy
 
 `XMageSessionController.connectWithRetry` is a bounded app-level primitive for

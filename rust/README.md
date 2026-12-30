@@ -183,6 +183,25 @@ Arbitrary object-valued actions such as `sendPlayerAction` are not yet exposed. 
 require schema-verified Java DTO construction and legal-response modeling; callers
 should not substitute guessed maps, strings, or serialized Java objects.
 
+## Callback-channel recovery
+
+The Rust runtime retries transient action-2 control-channel and action-4 callback-channel
+failures without starting a second socket reader. Recovery reuses the existing poll
+owner, re-establishes the control channel/listener, and retains the dispatcher queue
+and callback message-ID cursor.
+
+The initial recovery attempt is immediate. After transient failures, up to five retries
+are scheduled with 250 ms, 500 ms, 1 s, 2 s and 4 s delays (4 s maximum). The C ABI
+event poller drives this schedule automatically; direct Rust callers can use
+`callback_recovery_deadline` and `recover_callback_transport_at` from their own
+session-management loop.
+
+A transient callback-socket failure is retried on the active authenticated session.
+An ambiguous primary-RPC timeout transitions to fresh-session reconnect instead of
+replaying the RPC. Invalid protocol/control messages and other terminal errors stop
+recovery. Backpressure maintenance uses the same recovery path, so a lost control
+channel does not terminate the event poller while it is retaining a callback.
+
 ## Bounded session reconnect
 
 The macOS session controller provides `connectWithRetry(policy:optionsProvider:shouldRetry:)`

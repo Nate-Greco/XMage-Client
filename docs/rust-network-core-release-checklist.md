@@ -71,8 +71,10 @@ Do not mark the client release-ready until every required item is checked.
   are preserved in typed projections.
 - [ ] Complete nested DTO coverage for all lobby/table/player/game/prompts,
   including target/choice/pile and personal-information payloads.
-- [ ] Add typed prompt-response RPC APIs and model legal response values without
-  implementing game rules or guessing server state.
+- [x] Add queued typed prompt-response RPC APIs for Boolean, Integer, String,
+  UUID and the schema-pinned ManaType enum, with asynchronous C/Swift call IDs.
+- [ ] Add object-valued sendPlayerAction responses after its Java DTO payload and
+  legal response values can be modeled without guessing server state.
 - [ ] Preserve unknown fields, unknown callback methods and original serialized
   callback bytes in diagnostics.
 - [ ] Model prompt identity and legal user responses without implementing game
