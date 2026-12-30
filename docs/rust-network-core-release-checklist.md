@@ -94,8 +94,9 @@ Do not mark the client release-ready until every required item is checked.
   active deck-builder's exact selected set/collector-number printings.
 - [x] Match stock NewTableDialog creation defaults: player count starts at 2
   clamped to the game type's advertised bounds, attack option defaults to
-  MULTIPLE, the priority clock defaults to MIN__25 (1,500 seconds), and
-  MatchOptions.limited remains false.
+  MULTIPLE, and the priority clock defaults to MIN__25 (1,500 seconds).
+  MatchOptions.limited follows the selected deck type: Limited decks and
+  Freeform Unlimited Commander are limited; other deck types are not.
 - [x] Follow stock XMage owner flow: create the table, then join the creator's
   human seat with the same password and deck. If the owner join fails, queue the
   schema-pinned `tableRemove(sessionId, roomId, tableId)` cleanup RPC and report
