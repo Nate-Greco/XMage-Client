@@ -54,8 +54,16 @@ Do not mark the client release-ready until every required item is checked.
 
 ### Typed application events
 
-- [ ] Add pinned DTO decoders and typed models for lobby/table updates, chat,
-  game snapshots, prompts, personal information and game completion.
+- [x] Add forward-compatible event classification for all 43 pinned callback
+  methods, preserving unknown methods and original serialized callback bytes.
+- [x] Add top-level pinned DTO projections for chat, table/draft messages, game
+  snapshots, player/card summaries, user-request dialogs, ability pickers,
+  multi-amount prompts and game-end summaries. CardsView map order and UUID keys
+  are preserved in typed projections.
+- [ ] Complete nested DTO coverage for all lobby/table/player/game/prompts,
+  including target/choice/pile and personal-information payloads.
+- [ ] Add typed prompt-response RPC APIs and model legal response values without
+  implementing game rules or guessing server state.
 - [ ] Preserve unknown fields, unknown callback methods and original serialized
   callback bytes in diagnostics.
 - [ ] Model prompt identity and legal user responses without implementing game
