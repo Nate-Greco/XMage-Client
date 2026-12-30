@@ -1,0 +1,16 @@
+[package]
+name = "xmage-client-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+bytes.workspace = true
+flate2.workspace = true
+uuid.workspace = true
+xmage-java-ser.workspace = true
+xmage-jboss-remoting.workspace = true
+xmage-protocol.workspace = true
+
+[lib]
+path = "src/lib.rs"

@@ -1,0 +1,124 @@
+name: XMage schema compatibility
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["feat/rust-network-core"]
+    paths:
+      - "rust/upstream-xmage.toml"
+      - "rust/crates/xmage-protocol/**"
+      - "tools/schema-extract/**"
+      - "schema/**"
+      - ".github/workflows/xmage-schema.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  extract-and-validate:
+    name: Extract schema from pinned XMage release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
+      - name: Download and verify exact XMage release
+        run: |
+          eval "$(python3 - <<'PY'
+          import shlex
+          import tomllib
+          from pathlib import Path
+
+          pin = tomllib.loads(Path("rust/upstream-xmage.toml").read_text())
+          distribution = pin["distribution"]
+          print("export XMAGE_RELEASE=" + shlex.quote(pin["upstream"]["release"]))
+          print("export XMAGE_ASSET_URL=" + shlex.quote(distribution["asset_url"]))
+          print("export XMAGE_ASSET_SHA256=" + shlex.quote(distribution["sha256"]))
+          PY
+          )"
+          echo "XMAGE_RELEASE=$XMAGE_RELEASE" >> "$GITHUB_ENV"
+          curl --fail --location --retry 3 --silent --show-error \
+            "$XMAGE_ASSET_URL" -o "$RUNNER_TEMP/xmage-release.zip"
+          echo "$XMAGE_ASSET_SHA256  $RUNNER_TEMP/xmage-release.zip" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/xmage-release"
+          unzip -q "$RUNNER_TEMP/xmage-release.zip" -d "$RUNNER_TEMP/xmage-release"
+          test -d "$RUNNER_TEMP/xmage-release/xmage/mage-server/lib"
+
+      - name: Compile schema extractor
+        run: |
+          mkdir -p "$RUNNER_TEMP/xmage-schema-extractor"
+          javac --release 17 \
+            -d "$RUNNER_TEMP/xmage-schema-extractor" \
+            tools/schema-extract/src/main/java/xmage/schema/SchemaExtract.java
+
+      - name: Extract version-pinned schema
+        run: |
+          java -cp "$RUNNER_TEMP/xmage-schema-extractor" \
+            xmage.schema.SchemaExtract \
+            "$RUNNER_TEMP/xmage-release/xmage/mage-server/lib" \
+            "$RUNNER_TEMP/xmage-wire.json" "$XMAGE_RELEASE"
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          schema_path = Path(os.environ["RUNNER_TEMP"]) / "xmage-wire.json"
+          schema = json.loads(schema_path.read_text())
+          assert schema["mageVersion"] == "1.4.64-V1", schema.get("mageVersion")
+          assert schema["schemaVersion"] == 1
+          assert schema["classCount"] == len(schema["classes"])
+          assert len(schema["callbackMethods"]) == 43
+          assert len(schema["mageServer"]) > 0
+          assert schema["jarSha256"], "missing input JAR digests"
+          assert not schema["errors"], schema["errors"]
+          print(
+              f"XMage {schema['mageVersion']}: {schema['classCount']} serializable "
+              f"classes, {len(schema['mageServer'])} MageServer methods, "
+              f"{len(schema['callbackMethods'])} callbacks, "
+              f"{len(schema['errors'])} extraction errors"
+          )
+          if schema["errors"]:
+              for name, error in schema["errors"].items():
+                  print(f"EXTRACTION ERROR: {name}: {error}")
+          PY
+
+      - name: Validate generated schema with Rust
+        env:
+          XMAGE_SCHEMA_PATH: ${{ runner.temp }}/xmage-wire.json
+        run: cargo test --manifest-path rust/Cargo.toml -p xmage-protocol
+
+      - name: Generate and compile static Rust descriptors
+        run: |
+          cargo run --manifest-path rust/Cargo.toml -p xmage-protocol \
+            --bin xmage-schema-codegen -- \
+            "$RUNNER_TEMP/xmage-wire.json" "$RUNNER_TEMP/xmage-wire-1.4.64-V1.rs"
+          rustfmt --edition 2024 "$RUNNER_TEMP/xmage-wire-1.4.64-V1.rs"
+          rustc --edition 2024 --crate-name xmage_wire_generated --crate-type lib \
+            "$RUNNER_TEMP/xmage-wire-1.4.64-V1.rs" \
+            -o "$RUNNER_TEMP/libxmage_wire_generated.rlib"
+          (cd "$RUNNER_TEMP" && sha256sum xmage-wire-1.4.64-V1.rs | \
+            awk '{print $1 "  xmage-wire-1.4.64-V1.rs"}' \
+            > xmage-wire-1.4.64-V1.rs.sha256)
+
+      - name: Upload generated schema and static descriptors
+        uses: actions/upload-artifact@v4
+        with:
+          name: xmage-1.4.64-V1-wire-schema
+          path: |
+            ${{ runner.temp }}/xmage-wire.json
+            ${{ runner.temp }}/xmage-wire-1.4.64-V1.rs
+            ${{ runner.temp }}/xmage-wire-1.4.64-V1.rs.sha256
+          if-no-files-found: error
+          retention-days: 30

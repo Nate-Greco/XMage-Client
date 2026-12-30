@@ -1,0 +1,2130 @@
+//! Application-owned XMage session runtime.
+//!
+//! A single RPC worker serializes every MageServer request. The owning runtime
+//! thread remains free to poll both Bisocket callback channels, advance message
+//! gap deadlines, and schedule lease renewals. No async runtime is required.
+//! Callers should invoke poll_at regularly from their event loop.
+//!
+//! Explicit shutdown performs removeListener -> local socket shutdown ->
+//! ClientHolder/lease disconnect -> primary RPC close. Dropping the runtime
+//! closes local callback sockets and releases the worker channel; use shutdown
+//! when server-side cleanup is required.
+
+use std::io;
+use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use xmage_jboss_remoting::{BisocketError, ConnectionError, InvocationBuilder, RpcArgument};
+
+use crate::callback_decode::{CallbackReceiveError, DecodedClientCallback};
+use crate::callback_dispatch::{
+    CallbackDispatchError, CallbackDispatchResult, CallbackGapResult, CallbackPollError,
+};
+use crate::callback_order::ReorderError;
+use crate::callback_transport::{
+    CallbackLeaseSchedule, CallbackTransportError, CallbackTransportPoll,
+};
+use crate::events::ClientEvent;
+use crate::session::{
+    CallbackLease, CallbackTransportRegistration, ConnectedUserSession, MageServerRpcSession,
+    RpcError, RpcResponse,
+};
+
+/// Schema-pinned color choices accepted by MageServer.sendPlayerManaType.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ManaType {
+    Black,
+    Blue,
+    Green,
+    Red,
+    White,
+    Generic,
+    Colorless,
+}
+
+impl ManaType {
+    pub const fn java_constant(self) -> &'static str {
+        match self {
+            Self::Black => "BLACK",
+            Self::Blue => "BLUE",
+            Self::Green => "GREEN",
+            Self::Red => "RED",
+            Self::White => "WHITE",
+            Self::Generic => "GENERIC",
+            Self::Colorless => "COLORLESS",
+        }
+    }
+
+    pub fn from_java_constant(value: &str) -> Option<Self> {
+        match value {
+            "BLACK" => Some(Self::Black),
+            "BLUE" => Some(Self::Blue),
+            "GREEN" => Some(Self::Green),
+            "RED" => Some(Self::Red),
+            "WHITE" => Some(Self::White),
+            "GENERIC" => Some(Self::Generic),
+            "COLORLESS" => Some(Self::Colorless),
+            _ => None,
+        }
+    }
+}
+
+const RPC_QUEUE_CAPACITY: usize = 1;
+const RPC_CONTROL_QUEUE_CAPACITY: usize = 4;
+const RPC_PRIORITY_POLL_INTERVAL: Duration = Duration::from_millis(10);
+const RPC_QUEUE_BUSY_RETRY: Duration = Duration::from_millis(50);
+
+/// Retry and gap policy for one active user session.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SessionRuntimeConfig {
+    /// How long to wait before explicitly skipping a missing callback ID.
+    pub callback_gap_timeout: Duration,
+    /// First retry delay after a transient lease-renewal failure.
+    pub lease_retry_initial: Duration,
+    /// Upper bound for exponential lease-renewal backoff.
+    pub lease_retry_max: Duration,
+    /// Number of transient retries after the initial renewal failure.
+    pub max_lease_retry_attempts: u32,
+    /// First delay before retrying callback-channel recovery.
+    pub callback_recovery_retry_initial: Duration,
+    /// Maximum delay between callback-channel recovery attempts.
+    pub callback_recovery_retry_max: Duration,
+    /// Number of transient callback recovery retries after the initial attempt.
+    pub max_callback_recovery_retries: u32,
+}
+
+impl Default for SessionRuntimeConfig {
+    fn default() -> Self {
+        Self {
+            callback_gap_timeout: Duration::from_secs(2),
+            lease_retry_initial: Duration::from_millis(250),
+            lease_retry_max: Duration::from_secs(2),
+            max_lease_retry_attempts: 5,
+            callback_recovery_retry_initial: Duration::from_millis(250),
+            callback_recovery_retry_max: Duration::from_secs(4),
+            max_callback_recovery_retries: 5,
+        }
+    }
+}
+
+impl SessionRuntimeConfig {
+    pub fn with_callback_gap_timeout(mut self, timeout: Duration) -> Self {
+        self.callback_gap_timeout = timeout;
+        self
+    }
+
+    pub fn with_lease_retry(
+        mut self,
+        initial: Duration,
+        maximum: Duration,
+        max_attempts: u32,
+    ) -> Self {
+        self.lease_retry_initial = initial;
+        self.lease_retry_max = maximum.max(initial);
+        self.max_lease_retry_attempts = max_attempts;
+        self
+    }
+
+    pub fn with_callback_recovery_retry(
+        mut self,
+        initial: Duration,
+        maximum: Duration,
+        max_retries: u32,
+    ) -> Self {
+        self.callback_recovery_retry_initial = initial.max(Duration::from_millis(1));
+        self.callback_recovery_retry_max = maximum.max(self.callback_recovery_retry_initial);
+        self.max_callback_recovery_retries = max_retries;
+        self
+    }
+
+    fn retry_delay(self, attempt: u32) -> Duration {
+        let exponent = attempt.saturating_sub(1).min(31);
+        let multiplier = 1u32.checked_shl(exponent).unwrap_or(u32::MAX);
+        self.lease_retry_initial
+            .max(Duration::from_millis(1))
+            .saturating_mul(multiplier)
+            .min(self.lease_retry_max.max(Duration::from_millis(1)))
+    }
+
+    fn callback_recovery_retry_delay(self, retry: u32) -> Duration {
+        let exponent = retry.saturating_sub(1).min(31);
+        let multiplier = 1u32.checked_shl(exponent).unwrap_or(u32::MAX);
+        self.callback_recovery_retry_initial
+            .max(Duration::from_millis(1))
+            .saturating_mul(multiplier)
+            .min(
+                self.callback_recovery_retry_max
+                    .max(Duration::from_millis(1)),
+            )
+    }
+}
+
+/// High-level classification of a primary RPC failure.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RuntimeRpcFailureClass {
+    /// The RPC may be retried after a bounded delay on the same connection.
+    Transient,
+    /// The primary connection or authenticated session must be rebuilt.
+    ReconnectRequired,
+    /// The request or protocol state is invalid and automatic retry is unsafe.
+    Terminal,
+}
+
+/// Classify errors without guessing that a failed network request is safe to replay.
+pub fn classify_rpc_failure(error: &RpcError) -> RuntimeRpcFailureClass {
+    match error {
+        RpcError::ServerClosed => RuntimeRpcFailureClass::ReconnectRequired,
+        RpcError::Connection(ConnectionError::Closed) => RuntimeRpcFailureClass::ReconnectRequired,
+        RpcError::Connection(ConnectionError::Io(error)) => match error.kind() {
+            io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted => {
+                RuntimeRpcFailureClass::Transient
+            }
+            // A blocking read may have consumed part of a response before the
+            // timeout. Reusing the persistent stream could mistake its late
+            // response for the next request's response, so require reconnect.
+            io::ErrorKind::TimedOut => RuntimeRpcFailureClass::ReconnectRequired,
+            io::ErrorKind::ConnectionReset
+            | io::ErrorKind::ConnectionAborted
+            | io::ErrorKind::BrokenPipe
+            | io::ErrorKind::UnexpectedEof
+            | io::ErrorKind::NotConnected => RuntimeRpcFailureClass::ReconnectRequired,
+            _ => RuntimeRpcFailureClass::Terminal,
+        },
+        RpcError::AuthenticationRejected | RpcError::VersionMismatch { .. } => {
+            RuntimeRpcFailureClass::Terminal
+        }
+        RpcError::ServerException { .. }
+        | RpcError::InvalidServerState
+        | RpcError::InvalidBooleanResult { .. }
+        | RpcError::SessionIdMismatch { .. }
+        | RpcError::Wire(_)
+        | RpcError::Bisocket(_)
+        | RpcError::Connection(_) => RuntimeRpcFailureClass::Terminal,
+    }
+}
+
+/// Runtime lifecycle. Reconnect is explicit because it requires fresh credentials.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum SessionRuntimeLifecycle {
+    #[default]
+    Active,
+    CallbackNeedsRecovery,
+    ReconnectRequired,
+    Failed,
+    ShuttingDown,
+    Closed,
+}
+
+/// Result of one bounded callback-channel recovery attempt.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum CallbackRecoveryEvent {
+    /// Recovery is waiting for its scheduled retry deadline.
+    NotDue { retry_at: Instant },
+    /// The control channel and listener registration were re-established.
+    Recovered,
+    /// A transient failure was classified and a retry was scheduled.
+    RetryScheduled {
+        attempt: u32,
+        retry_at: Instant,
+        error: String,
+    },
+    /// The primary RPC connection or authenticated session must be rebuilt.
+    ReconnectRequired { error: String },
+    /// The failure is not safe to retry on the current session.
+    TerminalFailure { error: String },
+    /// All configured callback-channel retries have been consumed.
+    RetriesExhausted { attempts: u32, error: String },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CallbackRecoveryFailureClass {
+    Transient,
+    ReconnectRequired,
+    Terminal,
+}
+
+/// Lease-renewal transition emitted by a runtime poll.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum LeaseRenewalEvent {
+    Started,
+    Succeeded,
+    RetryScheduled {
+        attempt: u32,
+        retry_at: Instant,
+        error: String,
+    },
+    ReconnectRequired {
+        error: String,
+    },
+    TerminalFailure {
+        error: String,
+    },
+    RetriesExhausted {
+        attempts: u32,
+        error: String,
+    },
+}
+
+/// Results from one runtime poll. Application callbacks remain available through
+/// pop_ready_callback so the UI can drain them at its own pace.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct SessionRuntimePoll {
+    pub callback_transport: CallbackTransportPoll,
+    pub skipped_gap: Option<CallbackGapResult>,
+    pub lease_renewal: Option<LeaseRenewalEvent>,
+    pub lifecycle: SessionRuntimeLifecycle,
+}
+
+/// Error while starting or operating a session runtime.
+#[derive(Debug)]
+pub enum SessionRuntimeError {
+    InvalidSessionOwnership,
+    InvalidLifecycle(SessionRuntimeLifecycle),
+    CallbackTransport(CallbackTransportError),
+    CallbackSocketRecovery(BisocketError),
+    CallbackRecoveryPending { retry_at: Instant, message: String },
+    CallbackRecoveryStopped(String),
+    Reorder(ReorderError),
+    Rpc(RpcError),
+    RpcQueueFull,
+    RpcWorkerStopped,
+    RpcWorkerRequest(String),
+}
+
+impl std::fmt::Display for SessionRuntimeError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidSessionOwnership => formatter.write_str(
+                "connected callback transport and callback lease do not belong to the same registered session",
+            ),
+            Self::InvalidLifecycle(state) => {
+                write!(formatter, "session runtime cannot perform this operation in state {state:?}")
+            }
+            Self::CallbackTransport(error) => write!(formatter, "callback transport: {error}"),
+            Self::CallbackSocketRecovery(error) => {
+                write!(formatter, "callback socket recovery: {error}")
+            }
+            Self::CallbackRecoveryPending { retry_at, message } => {
+                write!(formatter, "callback recovery retry pending at {retry_at:?}: {message}")
+            }
+            Self::CallbackRecoveryStopped(message) => {
+                write!(formatter, "callback recovery stopped: {message}")
+            }
+            Self::Reorder(error) => write!(formatter, "callback reorder: {error:?}"),
+            Self::Rpc(error) => write!(formatter, "MageServer RPC: {error}"),
+            Self::RpcQueueFull => formatter.write_str("the serialized MageServer RPC queue is busy"),
+            Self::RpcWorkerStopped => formatter.write_str("the MageServer RPC worker has stopped"),
+            Self::RpcWorkerRequest(message) => write!(formatter, "MageServer RPC worker request: {message}"),
+        }
+    }
+}
+
+impl std::error::Error for SessionRuntimeError {}
+
+impl From<CallbackTransportError> for SessionRuntimeError {
+    fn from(value: CallbackTransportError) -> Self {
+        Self::CallbackTransport(value)
+    }
+}
+
+impl From<BisocketError> for SessionRuntimeError {
+    fn from(value: BisocketError) -> Self {
+        Self::CallbackSocketRecovery(value)
+    }
+}
+
+impl From<RpcError> for SessionRuntimeError {
+    fn from(value: RpcError) -> Self {
+        Self::Rpc(value)
+    }
+}
+
+/// Failure to move an authenticated connection into its runtime worker.
+#[derive(Debug)]
+pub enum SessionRuntimeStartError {
+    InvalidSessionOwnership,
+    WorkerSpawn(io::Error),
+}
+
+impl std::fmt::Display for SessionRuntimeStartError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidSessionOwnership => formatter.write_str(
+                "connected callback transport and callback lease do not belong to the same registered session",
+            ),
+            Self::WorkerSpawn(error) => write!(formatter, "could not start MageServer RPC worker: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for SessionRuntimeStartError {}
+
+/// A queued primary RPC. The response is returned without decoding away its
+/// Java object graph, so callers can retain NodeIds and inspect unknown DTOs.
+pub struct RpcCallHandle {
+    receiver: Receiver<Result<RpcResponse, RpcError>>,
+    completed: bool,
+}
+
+impl RpcCallHandle {
+    /// Poll once for a response. A completed handle returns None on subsequent
+    /// polls; callers should drop it after consuming its result.
+    pub fn try_complete(
+        &mut self,
+    ) -> Result<Option<Result<RpcResponse, RpcError>>, SessionRuntimeError> {
+        if self.completed {
+            return Ok(None);
+        }
+        match self.receiver.try_recv() {
+            Ok(result) => {
+                self.completed = true;
+                Ok(Some(result))
+            }
+            Err(TryRecvError::Empty) => Ok(None),
+            Err(TryRecvError::Disconnected) => {
+                self.completed = true;
+                Err(SessionRuntimeError::RpcWorkerStopped)
+            }
+        }
+    }
+
+    pub fn wait(self) -> Result<RpcResponse, SessionRuntimeError> {
+        self.receiver
+            .recv()
+            .map_err(|_| SessionRuntimeError::RpcWorkerStopped)?
+            .map_err(SessionRuntimeError::Rpc)
+    }
+}
+
+enum RpcCommand {
+    Call {
+        method: String,
+        arguments: Vec<RpcArgument>,
+        reply: mpsc::Sender<Result<RpcResponse, RpcError>>,
+    },
+    CallWithBuilder {
+        builder: InvocationBuilder,
+        method: String,
+        arguments: Vec<RpcArgument>,
+        reply: mpsc::Sender<Result<RpcResponse, RpcError>>,
+    },
+    RenewLease {
+        lease: CallbackLease,
+        timestamp_ms: u128,
+        reply: mpsc::Sender<Result<Instant, RpcError>>,
+    },
+    RemoveListener {
+        listener_id: String,
+        callback_session_id: String,
+        reply: mpsc::Sender<Result<(), RpcError>>,
+    },
+    RegisterListener {
+        listener_id: String,
+        callback_host: String,
+        callback_port: u16,
+        callback_session_id: String,
+        reply: mpsc::Sender<Result<CallbackTransportRegistration, RpcError>>,
+    },
+    DisconnectLease {
+        lease: CallbackLease,
+        reply: mpsc::Sender<Result<(), RpcError>>,
+    },
+    Close {
+        reply: mpsc::Sender<Result<(), RpcError>>,
+    },
+}
+
+fn server_response_result(operation: &'static str, response: RpcResponse) -> Result<(), RpcError> {
+    if response.is_exception() {
+        Err(RpcError::ServerException {
+            operation,
+            response: Box::new(response),
+        })
+    } else {
+        Ok(())
+    }
+}
+
+fn execute_rpc_command(session: &mut MageServerRpcSession, command: RpcCommand) -> bool {
+    match command {
+        RpcCommand::Call {
+            method,
+            arguments,
+            reply,
+        } => {
+            let _ = reply.send(session.call(&method, &arguments));
+        }
+        RpcCommand::CallWithBuilder {
+            builder,
+            method,
+            arguments,
+            reply,
+        } => {
+            let _ = reply.send(session.call_with_builder(builder, &method, &arguments));
+        }
+        RpcCommand::RenewLease {
+            lease,
+            timestamp_ms,
+            reply,
+        } => {
+            let result = session
+                .renew_callback_lease(&lease, timestamp_ms)
+                .and_then(|response| server_response_result("$PING$", response))
+                .map(|()| Instant::now());
+            let _ = reply.send(result);
+        }
+        RpcCommand::RemoveListener {
+            listener_id,
+            callback_session_id,
+            reply,
+        } => {
+            let result = session
+                .remove_callback_listener(&listener_id, &callback_session_id)
+                .and_then(|response| server_response_result("removeListener", response));
+            let _ = reply.send(result);
+        }
+        RpcCommand::RegisterListener {
+            listener_id,
+            callback_host,
+            callback_port,
+            callback_session_id,
+            reply,
+        } => {
+            let result = session
+                .register_callback_listener(
+                    &listener_id,
+                    &callback_host,
+                    callback_port,
+                    &callback_session_id,
+                )
+                .map(|(add_listener_response, stream_open_response)| {
+                    CallbackTransportRegistration {
+                        add_listener_response,
+                        stream_open_response,
+                    }
+                });
+            let _ = reply.send(result);
+        }
+        RpcCommand::DisconnectLease { lease, reply } => {
+            let result =
+                session
+                    .disconnect_callback_lease(&lease)
+                    .and_then(|(holder, lease_response)| {
+                        server_response_result("ClientHolder disconnect", holder)?;
+                        server_response_result("$DISCONNECT$", lease_response)
+                    });
+            let _ = reply.send(result);
+        }
+        RpcCommand::Close { reply } => {
+            let _ = reply.send(session.close());
+            return false;
+        }
+    }
+    true
+}
+
+/// One serialized primary RPC worker. Runtime control operations are checked
+/// before ordinary app calls, so a queued app request cannot jump ahead of a
+/// lease renewal or recovery operation. An already-running RPC is not
+/// preemptible; the RPC socket's configured I/O timeout bounds that interval.
+fn run_rpc_worker(
+    mut session: MageServerRpcSession,
+    control_commands: Receiver<RpcCommand>,
+    application_commands: Receiver<RpcCommand>,
+) {
+    let mut control_open = true;
+    let mut application_open = true;
+
+    loop {
+        if control_open {
+            match control_commands.try_recv() {
+                Ok(command) => {
+                    if !execute_rpc_command(&mut session, command) {
+                        break;
+                    }
+                    continue;
+                }
+                Err(TryRecvError::Disconnected) => control_open = false,
+                Err(TryRecvError::Empty) => {}
+            }
+        }
+
+        if application_open {
+            match application_commands.recv_timeout(RPC_PRIORITY_POLL_INTERVAL) {
+                Ok(command) => {
+                    if !execute_rpc_command(&mut session, command) {
+                        break;
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => application_open = false,
+            }
+        } else if control_open {
+            match control_commands.recv() {
+                Ok(command) => {
+                    if !execute_rpc_command(&mut session, command) {
+                        break;
+                    }
+                }
+                Err(_) => break,
+            }
+        } else {
+            break;
+        }
+    }
+}
+/// One active XMage session.
+///
+/// Move the MageServerRpcSession and ConnectedUserSession into this type after
+/// callback-first login and lease bootstrap. All subsequent primary RPCs must
+/// go through call/call_with_builder so the RPC socket remains single-owner.
+pub struct SessionRuntime {
+    connected: Option<ConnectedUserSession>,
+    lease: CallbackLease,
+    lease_schedule: CallbackLeaseSchedule,
+    config: SessionRuntimeConfig,
+    lifecycle: SessionRuntimeLifecycle,
+    rpc_commands: SyncSender<RpcCommand>,
+    rpc_control_commands: SyncSender<RpcCommand>,
+    rpc_worker: Option<JoinHandle<()>>,
+    renewal_in_flight: Option<Receiver<Result<Instant, RpcError>>>,
+    renewal_attempts: u32,
+    callback_recovery_attempts: u32,
+    callback_recovery_retry_at: Option<Instant>,
+    gap_deadline_expected: Option<i64>,
+    gap_deadline: Option<Instant>,
+}
+
+impl SessionRuntime {
+    /// The final argument is the monotonic instant when the initial callback
+    /// lease $PING$ succeeded. It can be earlier than the end of callback-first
+    /// login; passing the original instant prevents a slow login from delaying
+    /// the first renewal beyond the server-negotiated lease period.
+    pub fn start(
+        primary_rpc: MageServerRpcSession,
+        connected: ConnectedUserSession,
+        lease: CallbackLease,
+        config: SessionRuntimeConfig,
+        lease_established_at: Instant,
+    ) -> Result<Self, SessionRuntimeStartError> {
+        // The server creates action-4 callback sockets lazily when it has
+        // a callback to deliver. Listener registration and the action-2 control
+        // channel are sufficient ownership proof when the runtime starts.
+        if !connected.callback_transport.listener_registered()
+            || connected.callback_transport.callback_session_id() != lease.callback_session_id()
+            || primary_rpc.session_id() != lease.callback_session_id()
+        {
+            return Err(SessionRuntimeStartError::InvalidSessionOwnership);
+        }
+
+        let (command_tx, command_rx) = mpsc::sync_channel(RPC_QUEUE_CAPACITY);
+        let (control_tx, control_rx) = mpsc::sync_channel(RPC_CONTROL_QUEUE_CAPACITY);
+        let worker = thread::Builder::new()
+            .name("xmage-mageserver-rpc".to_owned())
+            .spawn(move || run_rpc_worker(primary_rpc, control_rx, command_rx))
+            .map_err(SessionRuntimeStartError::WorkerSpawn)?;
+
+        Ok(Self {
+            connected: Some(connected),
+            lease_schedule: CallbackLeaseSchedule::new(&lease, lease_established_at),
+            lease,
+            config,
+            lifecycle: SessionRuntimeLifecycle::Active,
+            rpc_commands: command_tx,
+            rpc_control_commands: control_tx,
+            rpc_worker: Some(worker),
+            renewal_in_flight: None,
+            renewal_attempts: 0,
+            callback_recovery_attempts: 0,
+            callback_recovery_retry_at: None,
+            gap_deadline_expected: None,
+            gap_deadline: None,
+        })
+    }
+
+    pub fn lifecycle(&self) -> SessionRuntimeLifecycle {
+        self.lifecycle
+    }
+
+    pub fn lease(&self) -> &CallbackLease {
+        &self.lease
+    }
+
+    pub fn login(&self) -> &crate::session::UserLoginResult {
+        &self
+            .connected
+            .as_ref()
+            .expect("runtime owns connected session")
+            .login
+    }
+
+    pub fn callback_registration(&self) -> &CallbackTransportRegistration {
+        &self
+            .connected
+            .as_ref()
+            .expect("runtime owns connected session")
+            .callback_registration
+    }
+
+    pub fn callback_transport(&self) -> &crate::callback_transport::CallbackTransport {
+        &self
+            .connected
+            .as_ref()
+            .expect("runtime owns connected session")
+            .callback_transport
+    }
+
+    pub fn queued_callbacks(&self) -> usize {
+        self.callback_transport().queued_len()
+    }
+
+    pub fn ready_callbacks(&self) -> usize {
+        self.callback_transport().ready_len()
+    }
+
+    pub fn pending_callbacks(&self) -> usize {
+        self.callback_transport().pending_len()
+    }
+
+    pub fn expected_message_id(&self) -> i64 {
+        self.callback_transport().expected_message_id()
+    }
+
+    pub fn pop_ready_callback(&mut self) -> Option<DecodedClientCallback> {
+        self.connected
+            .as_mut()
+            .and_then(|connected| connected.callback_transport.pop_ready())
+    }
+
+    /// Pop one callback and project its stable fields into a typed application
+    /// event. The ClientEvent retains the original callback bytes and graph.
+    pub fn pop_ready_event(&mut self) -> Option<ClientEvent> {
+        self.pop_ready_callback().map(ClientEvent::from_callback)
+    }
+
+    /// Drain at most max_events ready callbacks as typed application events.
+    /// The upper bound lets the UI cap work per frame and avoid starving input.
+    pub fn drain_ready_events(&mut self, max_events: usize) -> Vec<ClientEvent> {
+        let mut events = Vec::with_capacity(max_events.min(self.ready_callbacks()));
+        for _ in 0..max_events {
+            let Some(event) = self.pop_ready_event() else {
+                break;
+            };
+            events.push(event);
+        }
+        events
+    }
+
+    /// Retry a callback returned intact by a dispatch backpressure error.
+    pub fn retry_callback(
+        &mut self,
+        callback: DecodedClientCallback,
+    ) -> Result<CallbackDispatchResult, CallbackDispatchError> {
+        self.connected
+            .as_mut()
+            .expect("runtime owns connected session")
+            .callback_transport
+            .retry_callback(callback)
+    }
+
+    /// Update lifecycle state after an ordinary RPC call returns an error.
+    /// RpcCallHandle intentionally keeps the response visible to the caller;
+    /// the app reports its failure here so reconnect/terminal state is explicit.
+    pub fn report_rpc_failure(&mut self, error: &RpcError) -> RuntimeRpcFailureClass {
+        let class = classify_rpc_failure(error);
+        self.apply_rpc_failure_state(error);
+        class
+    }
+
+    /// Queue an ordinary MageServer invocation on the session's serialized RPC worker.
+    /// Only one additional request may wait behind the currently executing RPC.
+    pub fn call(
+        &self,
+        method: impl Into<String>,
+        arguments: Vec<RpcArgument>,
+    ) -> Result<RpcCallHandle, SessionRuntimeError> {
+        self.ensure_active()?;
+        let (reply, receiver) = mpsc::channel();
+        self.try_send(RpcCommand::Call {
+            method: method.into(),
+            arguments,
+            reply,
+        })?;
+        Ok(RpcCallHandle {
+            receiver,
+            completed: false,
+        })
+    }
+
+    /// Queue XMage's typed Boolean prompt-response method.
+    ///
+    /// This invokes MageServer.sendPlayerBoolean(UUID, String, Boolean).
+    /// game_id and player_session_id are supplied by the active prompt/session;
+    /// the method does not infer either from callback payloads.
+    pub fn send_player_boolean(
+        &self,
+        game_id: u128,
+        player_session_id: impl Into<String>,
+        value: bool,
+    ) -> Result<RpcCallHandle, SessionRuntimeError> {
+        self.call(
+            "sendPlayerBoolean",
+            vec![
+                RpcArgument::Uuid(game_id),
+                RpcArgument::String(player_session_id.into()),
+                RpcArgument::Boolean(value),
+            ],
+        )
+    }
+
+    /// Queue XMage's typed Integer prompt-response method.
+    ///
+    /// This invokes MageServer.sendPlayerInteger(UUID, String, Integer).
+    pub fn send_player_integer(
+        &self,
+        game_id: u128,
+        player_session_id: impl Into<String>,
+        value: i32,
+    ) -> Result<RpcCallHandle, SessionRuntimeError> {
+        self.call(
+            "sendPlayerInteger",
+            vec![
+                RpcArgument::Uuid(game_id),
+                RpcArgument::String(player_session_id.into()),
+                RpcArgument::Integer(value),
+            ],
+        )
+    }
+
+    /// Queue XMage's typed String prompt-response method.
+    ///
+    /// This invokes MageServer.sendPlayerString(UUID, String, String).
+    pub fn send_player_string(
+        &self,
+        game_id: u128,
+        player_session_id: impl Into<String>,
+        value: impl Into<String>,
+    ) -> Result<RpcCallHandle, SessionRuntimeError> {
+        self.call(
+            "sendPlayerString",
+            vec![
+                RpcArgument::Uuid(game_id),
+                RpcArgument::String(player_session_id.into()),
+                RpcArgument::String(value.into()),
+            ],
+        )
+    }
+
+    /// Queue XMage's typed UUID prompt-response method.
+    ///
+    /// This invokes MageServer.sendPlayerUUID(UUID, String, UUID). UUID values
+    /// use the same canonical 128-bit representation as the wire builder.
+    pub fn send_player_uuid(
+        &self,
+        game_id: u128,
+        player_session_id: impl Into<String>,
+        value: u128,
+    ) -> Result<RpcCallHandle, SessionRuntimeError> {
+        self.call(
+            "sendPlayerUUID",
+            vec![
+                RpcArgument::Uuid(game_id),
+                RpcArgument::String(player_session_id.into()),
+                RpcArgument::Uuid(value),
+            ],
+        )
+    }
+
+    /// Queue MageServer.sendPlayerManaType(UUID, UUID, String, ManaType).
+    ///
+    /// Both UUID arguments are preserved in their schema-defined order. The
+    /// session ID and closed ManaType enum are supplied by the active prompt.
+    pub fn send_player_mana_type(
+        &self,
+        first_uuid: u128,
+        second_uuid: u128,
+        player_session_id: impl Into<String>,
+        mana_type: ManaType,
+    ) -> Result<RpcCallHandle, SessionRuntimeError> {
+        self.call(
+            "sendPlayerManaType",
+            vec![
+                RpcArgument::Uuid(first_uuid),
+                RpcArgument::Uuid(second_uuid),
+                RpcArgument::String(player_session_id.into()),
+                RpcArgument::Enum {
+                    class_name: "mage.constants.ManaType".to_owned(),
+                    constant: mana_type.java_constant().to_owned(),
+                },
+            ],
+        )
+    }
+
+    /// Queue an invocation whose builder already contains complex DTO nodes.
+    pub fn call_with_builder(
+        &self,
+        builder: InvocationBuilder,
+        method: impl Into<String>,
+        arguments: Vec<RpcArgument>,
+    ) -> Result<RpcCallHandle, SessionRuntimeError> {
+        self.ensure_active()?;
+        let (reply, receiver) = mpsc::channel();
+        self.try_send(RpcCommand::CallWithBuilder {
+            builder,
+            method: method.into(),
+            arguments,
+            reply,
+        })?;
+        Ok(RpcCallHandle {
+            receiver,
+            completed: false,
+        })
+    }
+
+    /// Poll both callback sockets, advance expired ordering gaps, and enqueue a
+    /// lease renewal when due. The primary RPC itself runs on the worker thread,
+    /// so a slow renewal does not stop callback polling on this thread.
+    pub fn poll(&mut self) -> Result<SessionRuntimePoll, SessionRuntimeError> {
+        let now = Instant::now();
+        let unix_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis();
+        self.poll_at(now, unix_ms)
+    }
+
+    /// Deterministic-clock variant for event loops and tests.
+    pub fn poll_at(
+        &mut self,
+        now: Instant,
+        unix_timestamp_ms: u128,
+    ) -> Result<SessionRuntimePoll, SessionRuntimeError> {
+        self.ensure_active()?;
+
+        let mut result = SessionRuntimePoll {
+            lease_renewal: self.complete_renewal_if_ready(now)?,
+            lifecycle: self.lifecycle,
+            ..SessionRuntimePoll::default()
+        };
+        if self.lifecycle != SessionRuntimeLifecycle::Active {
+            result.lifecycle = self.lifecycle;
+            return Ok(result);
+        }
+
+        let callback_result = {
+            let connected = self
+                .connected
+                .as_mut()
+                .expect("runtime owns connected session");
+            connected.callback_transport.poll_once()
+        };
+        match callback_result {
+            Ok(callback_poll) => result.callback_transport = callback_poll,
+            Err(error) => {
+                if callback_error_needs_recovery(&error) {
+                    self.enter_callback_recovery(now);
+                } else if !callback_error_is_backpressure(&error) {
+                    self.lifecycle = SessionRuntimeLifecycle::Failed;
+                }
+                // A dispatch backpressure error owns the complete callback and
+                // returns it to the caller. The session stays active so the
+                // application can drain or retry that callback before reading.
+                return Err(SessionRuntimeError::CallbackTransport(error));
+            }
+        }
+
+        result.skipped_gap = self.advance_gap_deadline(now)?;
+        if result.lease_renewal.is_none() {
+            result.lease_renewal = self.schedule_renewal(now, unix_timestamp_ms)?;
+        }
+        result.lifecycle = self.lifecycle;
+        Ok(result)
+    }
+
+    /// Poll only the action-2 control channel and advance lease/gap timers.
+    /// Use this while the application is holding a callback returned intact by
+    /// dispatch backpressure: it keeps PING/CREATE_CALLBACK_SOCKET and lease
+    /// maintenance alive without reading another action-4 callback.
+    pub fn poll_maintenance(&mut self) -> Result<SessionRuntimePoll, SessionRuntimeError> {
+        let now = Instant::now();
+        let unix_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis();
+        self.poll_maintenance_at(now, unix_ms)
+    }
+
+    /// Deterministic-clock variant of poll_maintenance.
+    pub fn poll_maintenance_at(
+        &mut self,
+        now: Instant,
+        unix_timestamp_ms: u128,
+    ) -> Result<SessionRuntimePoll, SessionRuntimeError> {
+        self.ensure_active()?;
+        let mut result = SessionRuntimePoll {
+            lease_renewal: self.complete_renewal_if_ready(now)?,
+            lifecycle: self.lifecycle,
+            ..SessionRuntimePoll::default()
+        };
+        if self.lifecycle != SessionRuntimeLifecycle::Active {
+            return Ok(result);
+        }
+
+        let command = self
+            .connected
+            .as_mut()
+            .expect("runtime owns connected session")
+            .callback_transport
+            .try_receive_control_command();
+        match command {
+            Ok(control_command) => {
+                result.callback_transport.control_command = control_command;
+            }
+            Err(error) => {
+                if callback_error_needs_recovery(&error) {
+                    self.enter_callback_recovery(now);
+                } else {
+                    self.lifecycle = SessionRuntimeLifecycle::Failed;
+                }
+                return Err(SessionRuntimeError::CallbackTransport(error));
+            }
+        }
+
+        result.skipped_gap = self.advance_gap_deadline(now)?;
+        if result.lease_renewal.is_none() {
+            result.lease_renewal = self.schedule_renewal(now, unix_timestamp_ms)?;
+        }
+        result.lifecycle = self.lifecycle;
+        Ok(result)
+    }
+
+    /// Earliest timer deadline the app should include in its event loop.
+    /// Returns None while the lease RPC is in flight or the runtime is inactive.
+    pub fn next_deadline(&self) -> Option<Instant> {
+        if self.lifecycle == SessionRuntimeLifecycle::CallbackNeedsRecovery {
+            return self.callback_recovery_retry_at;
+        }
+        if self.lifecycle != SessionRuntimeLifecycle::Active {
+            return None;
+        }
+        let lease_deadline = if self.renewal_in_flight.is_none() {
+            Some(self.lease_schedule.deadline())
+        } else {
+            None
+        };
+        match (lease_deadline, self.gap_deadline) {
+            (Some(lease), Some(gap)) => Some(lease.min(gap)),
+            (Some(deadline), None) | (None, Some(deadline)) => Some(deadline),
+            (None, None) => None,
+        }
+    }
+
+    /// Retry callback-channel recovery when its bounded backoff deadline is due.
+    /// The dispatcher and its queued callbacks/message cursor are retained.
+    /// This operation performs synchronous RPCs and socket handshakes, so call
+    /// it from the session-management/polling task rather than a UI thread.
+    pub fn recover_callback_transport_at(
+        &mut self,
+        now: Instant,
+    ) -> Result<CallbackRecoveryEvent, SessionRuntimeError> {
+        if self.lifecycle != SessionRuntimeLifecycle::CallbackNeedsRecovery {
+            return Err(SessionRuntimeError::InvalidLifecycle(self.lifecycle));
+        }
+
+        let retry_at = self.callback_recovery_retry_at.unwrap_or(now);
+        if now < retry_at {
+            return Ok(CallbackRecoveryEvent::NotDue { retry_at });
+        }
+
+        match self.recover_callback_transport_once() {
+            Ok(()) => {
+                self.lifecycle = SessionRuntimeLifecycle::Active;
+                self.callback_recovery_attempts = 0;
+                self.callback_recovery_retry_at = None;
+                self.gap_deadline_expected = None;
+                self.gap_deadline = None;
+                Ok(CallbackRecoveryEvent::Recovered)
+            }
+            Err(error) => {
+                let message = error.to_string();
+                let failure_class = classify_callback_recovery_failure(&error, self.lifecycle);
+                match failure_class {
+                    CallbackRecoveryFailureClass::Transient => {
+                        self.callback_recovery_attempts =
+                            self.callback_recovery_attempts.saturating_add(1);
+                        if self.callback_recovery_attempts
+                            > self.config.max_callback_recovery_retries
+                        {
+                            self.lifecycle = SessionRuntimeLifecycle::Failed;
+                            self.callback_recovery_retry_at = None;
+                            Ok(CallbackRecoveryEvent::RetriesExhausted {
+                                attempts: self.callback_recovery_attempts.saturating_sub(1),
+                                error: message,
+                            })
+                        } else {
+                            let attempt = self.callback_recovery_attempts;
+                            let delay = self.config.callback_recovery_retry_delay(attempt);
+                            let retry_at = now.checked_add(delay).unwrap_or(now);
+                            self.callback_recovery_retry_at = Some(retry_at);
+                            Ok(CallbackRecoveryEvent::RetryScheduled {
+                                attempt,
+                                retry_at,
+                                error: message,
+                            })
+                        }
+                    }
+                    CallbackRecoveryFailureClass::ReconnectRequired => {
+                        self.lifecycle = SessionRuntimeLifecycle::ReconnectRequired;
+                        self.callback_recovery_retry_at = None;
+                        Ok(CallbackRecoveryEvent::ReconnectRequired { error: message })
+                    }
+                    CallbackRecoveryFailureClass::Terminal => {
+                        self.lifecycle = SessionRuntimeLifecycle::Failed;
+                        self.callback_recovery_retry_at = None;
+                        Ok(CallbackRecoveryEvent::TerminalFailure { error: message })
+                    }
+                }
+            }
+        }
+    }
+
+    /// Current callback recovery deadline, if callback-channel recovery is pending.
+    pub fn callback_recovery_deadline(&self) -> Option<Instant> {
+        if self.lifecycle == SessionRuntimeLifecycle::CallbackNeedsRecovery {
+            self.callback_recovery_retry_at
+        } else {
+            None
+        }
+    }
+
+    /// Compatibility wrapper for callers that expect a synchronous Result.
+    /// Prefer recover_callback_transport_at to distinguish scheduled retries
+    /// from terminal and primary-reconnect outcomes.
+    pub fn recover_callback_transport(&mut self) -> Result<(), SessionRuntimeError> {
+        match self.recover_callback_transport_at(Instant::now())? {
+            CallbackRecoveryEvent::Recovered => Ok(()),
+            CallbackRecoveryEvent::NotDue { retry_at } => {
+                Err(SessionRuntimeError::CallbackRecoveryPending {
+                    retry_at,
+                    message: "backoff deadline has not elapsed".to_owned(),
+                })
+            }
+            CallbackRecoveryEvent::RetryScheduled {
+                retry_at, error, ..
+            } => Err(SessionRuntimeError::CallbackRecoveryPending {
+                retry_at,
+                message: error,
+            }),
+            CallbackRecoveryEvent::ReconnectRequired { error }
+            | CallbackRecoveryEvent::TerminalFailure { error }
+            | CallbackRecoveryEvent::RetriesExhausted { error, .. } => {
+                Err(SessionRuntimeError::CallbackRecoveryStopped(error))
+            }
+        }
+    }
+
+    fn enter_callback_recovery(&mut self, now: Instant) {
+        if self.lifecycle != SessionRuntimeLifecycle::CallbackNeedsRecovery {
+            self.callback_recovery_attempts = 0;
+            self.callback_recovery_retry_at = Some(now);
+        }
+        self.lifecycle = SessionRuntimeLifecycle::CallbackNeedsRecovery;
+    }
+
+    fn recover_callback_transport_once(&mut self) -> Result<(), SessionRuntimeError> {
+        self.wait_for_renewal_during_recovery()?;
+
+        let (listener_id, callback_session_id, callback_host, callback_port, registered) = {
+            let transport = &self
+                .connected
+                .as_ref()
+                .expect("runtime owns connected session")
+                .callback_transport;
+            (
+                transport.listener_id().to_owned(),
+                transport.callback_session_id().to_owned(),
+                transport.callback_host().to_owned(),
+                transport.callback_port(),
+                transport.listener_registered(),
+            )
+        };
+
+        if registered {
+            self.request_remove_listener(&listener_id, &callback_session_id)?;
+            self.connected
+                .as_mut()
+                .expect("runtime owns connected session")
+                .callback_transport
+                .set_listener_registered(false);
+        }
+
+        self.connected
+            .as_mut()
+            .expect("runtime owns connected session")
+            .callback_transport
+            .reconnect_control()?;
+
+        let registration = self.request_register_listener(
+            listener_id,
+            callback_host,
+            callback_port,
+            callback_session_id,
+        )?;
+
+        let connected = self
+            .connected
+            .as_mut()
+            .expect("runtime owns connected session");
+        connected.callback_transport.set_listener_registered(true);
+        connected.callback_registration = registration;
+        Ok(())
+    }
+
+    /// Orderly shutdown. This waits for any in-flight renewal, removes the
+    /// listener, closes local callback sockets, releases the ClientHolder and
+    /// lease, and finally closes the primary RPC connection.
+    pub fn shutdown(mut self) -> Result<(), SessionRuntimeShutdownError> {
+        self.lifecycle = SessionRuntimeLifecycle::ShuttingDown;
+        let mut issues = Vec::new();
+
+        if let Some(receiver) = self.renewal_in_flight.take() {
+            match receiver.recv() {
+                Ok(Ok(_completed_at)) => {}
+                Ok(Err(error)) => issues.push(SessionRuntimeShutdownIssue {
+                    operation: "finish in-flight lease renewal",
+                    message: error.to_string(),
+                }),
+                Err(_) => issues.push(SessionRuntimeShutdownIssue {
+                    operation: "finish in-flight lease renewal",
+                    message: "RPC worker stopped before returning a result".to_owned(),
+                }),
+            }
+        }
+
+        let listener_to_remove = self.connected.as_ref().and_then(|connected| {
+            connected.callback_transport.listener_registered().then(|| {
+                (
+                    connected.callback_transport.listener_id().to_owned(),
+                    connected
+                        .callback_transport
+                        .callback_session_id()
+                        .to_owned(),
+                )
+            })
+        });
+        if let Some((listener_id, callback_session_id)) = listener_to_remove {
+            if let Err(message) = self.wait_unit_command(|reply| RpcCommand::RemoveListener {
+                listener_id,
+                callback_session_id,
+                reply,
+            }) {
+                issues.push(SessionRuntimeShutdownIssue {
+                    operation: "removeListener",
+                    message,
+                });
+            }
+            if let Some(connected) = self.connected.as_mut() {
+                connected.callback_transport.set_listener_registered(false);
+            }
+        }
+        if let Some(connected) = self.connected.as_mut() {
+            connected.callback_transport.shutdown();
+        }
+
+        let lease = self.lease.clone();
+        if let Err(message) =
+            self.wait_unit_command(|reply| RpcCommand::DisconnectLease { lease, reply })
+        {
+            issues.push(SessionRuntimeShutdownIssue {
+                operation: "disconnect callback lease",
+                message,
+            });
+        }
+
+        if let Err(message) = self.wait_unit_command(|reply| RpcCommand::Close { reply }) {
+            issues.push(SessionRuntimeShutdownIssue {
+                operation: "close primary RPC connection",
+                message,
+            });
+        }
+
+        if let Some(worker) = self.rpc_worker.take() {
+            if worker.join().is_err() {
+                issues.push(SessionRuntimeShutdownIssue {
+                    operation: "join RPC worker",
+                    message: "RPC worker panicked".to_owned(),
+                });
+            }
+        }
+
+        self.lifecycle = SessionRuntimeLifecycle::Closed;
+        if issues.is_empty() {
+            Ok(())
+        } else {
+            Err(SessionRuntimeShutdownError { issues })
+        }
+    }
+
+    fn apply_rpc_failure_state(&mut self, error: &RpcError) {
+        match classify_rpc_failure(error) {
+            RuntimeRpcFailureClass::Transient => {}
+            RuntimeRpcFailureClass::ReconnectRequired => {
+                self.lifecycle = SessionRuntimeLifecycle::ReconnectRequired;
+            }
+            RuntimeRpcFailureClass::Terminal => {
+                self.lifecycle = SessionRuntimeLifecycle::Failed;
+            }
+        }
+    }
+
+    fn ensure_active(&self) -> Result<(), SessionRuntimeError> {
+        if self.lifecycle == SessionRuntimeLifecycle::Active {
+            Ok(())
+        } else {
+            Err(SessionRuntimeError::InvalidLifecycle(self.lifecycle))
+        }
+    }
+
+    fn try_send(&self, command: RpcCommand) -> Result<(), SessionRuntimeError> {
+        match self.rpc_commands.try_send(command) {
+            Ok(()) => Ok(()),
+            Err(TrySendError::Full(_)) => Err(SessionRuntimeError::RpcQueueFull),
+            Err(TrySendError::Disconnected(_)) => Err(SessionRuntimeError::RpcWorkerStopped),
+        }
+    }
+
+    fn schedule_renewal(
+        &mut self,
+        now: Instant,
+        unix_timestamp_ms: u128,
+    ) -> Result<Option<LeaseRenewalEvent>, SessionRuntimeError> {
+        if self.renewal_in_flight.is_some() || !self.lease_schedule.is_due(now) {
+            return Ok(None);
+        }
+
+        let (reply, receiver) = mpsc::channel();
+        let command = RpcCommand::RenewLease {
+            lease: self.lease.clone(),
+            timestamp_ms: unix_timestamp_ms,
+            reply,
+        };
+        match self.rpc_control_commands.try_send(command) {
+            Ok(()) => {
+                self.renewal_in_flight = Some(receiver);
+                Ok(Some(LeaseRenewalEvent::Started))
+            }
+            Err(TrySendError::Full(_)) => {
+                // An application RPC is already queued or being written. Keep
+                // callback polling active and retry shortly instead of queueing
+                // an unbounded backlog ahead of lease traffic.
+                self.lease_schedule.defer_retry(now, RPC_QUEUE_BUSY_RETRY);
+                Ok(None)
+            }
+            Err(TrySendError::Disconnected(_)) => {
+                self.lifecycle = SessionRuntimeLifecycle::Failed;
+                Err(SessionRuntimeError::RpcWorkerStopped)
+            }
+        }
+    }
+
+    fn complete_renewal_if_ready(
+        &mut self,
+        now: Instant,
+    ) -> Result<Option<LeaseRenewalEvent>, SessionRuntimeError> {
+        let completion = match self.renewal_in_flight.as_ref() {
+            None => return Ok(None),
+            Some(receiver) => match receiver.try_recv() {
+                Ok(result) => Some(result),
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => {
+                    self.renewal_in_flight = None;
+                    self.lifecycle = SessionRuntimeLifecycle::Failed;
+                    return Err(SessionRuntimeError::RpcWorkerStopped);
+                }
+            },
+        };
+        let Some(completion) = completion else {
+            return Ok(None);
+        };
+
+        self.renewal_in_flight = None;
+        match completion {
+            Ok(completed_at) => {
+                self.renewal_attempts = 0;
+                self.lease_schedule.mark_renewed(completed_at);
+                Ok(Some(LeaseRenewalEvent::Succeeded))
+            }
+            Err(error) => Ok(Some(self.handle_renewal_error(now, error))),
+        }
+    }
+
+    fn handle_renewal_error(&mut self, now: Instant, error: RpcError) -> LeaseRenewalEvent {
+        let message = error.to_string();
+        match classify_rpc_failure(&error) {
+            RuntimeRpcFailureClass::Transient => {
+                self.renewal_attempts = self.renewal_attempts.saturating_add(1);
+                if self.renewal_attempts > self.config.max_lease_retry_attempts {
+                    self.lifecycle = SessionRuntimeLifecycle::Failed;
+                    LeaseRenewalEvent::RetriesExhausted {
+                        attempts: self.renewal_attempts.saturating_sub(1),
+                        error: message,
+                    }
+                } else {
+                    let delay = self.config.retry_delay(self.renewal_attempts);
+                    self.lease_schedule.defer_retry(now, delay);
+                    LeaseRenewalEvent::RetryScheduled {
+                        attempt: self.renewal_attempts,
+                        retry_at: now.checked_add(delay).unwrap_or(now),
+                        error: message,
+                    }
+                }
+            }
+            RuntimeRpcFailureClass::ReconnectRequired => {
+                self.lifecycle = SessionRuntimeLifecycle::ReconnectRequired;
+                LeaseRenewalEvent::ReconnectRequired { error: message }
+            }
+            RuntimeRpcFailureClass::Terminal => {
+                self.lifecycle = SessionRuntimeLifecycle::Failed;
+                LeaseRenewalEvent::TerminalFailure { error: message }
+            }
+        }
+    }
+
+    fn advance_gap_deadline(
+        &mut self,
+        now: Instant,
+    ) -> Result<Option<CallbackGapResult>, SessionRuntimeError> {
+        let pending = self.callback_transport().pending_len();
+        let expected_message_id = self.callback_transport().expected_message_id();
+        refresh_gap_deadline(
+            pending,
+            expected_message_id,
+            self.config.callback_gap_timeout,
+            now,
+            &mut self.gap_deadline_expected,
+            &mut self.gap_deadline,
+        );
+
+        if !self.gap_deadline.is_some_and(|deadline| now >= deadline) {
+            return Ok(None);
+        }
+
+        let skipped = self
+            .connected
+            .as_mut()
+            .expect("runtime owns connected session")
+            .callback_transport
+            .skip_expired_gap()
+            .map_err(SessionRuntimeError::Reorder)?;
+
+        // A gap skip advances the ordering cursor. Any remaining pending
+        // callbacks are now waiting behind a different expected ID and receive
+        // a fresh timeout window.
+        self.gap_deadline_expected = None;
+        self.gap_deadline = None;
+        let pending = self.callback_transport().pending_len();
+        let expected_message_id = self.callback_transport().expected_message_id();
+        refresh_gap_deadline(
+            pending,
+            expected_message_id,
+            self.config.callback_gap_timeout,
+            now,
+            &mut self.gap_deadline_expected,
+            &mut self.gap_deadline,
+        );
+        Ok(Some(skipped))
+    }
+
+    fn request_remove_listener(
+        &mut self,
+        listener_id: &str,
+        callback_session_id: &str,
+    ) -> Result<(), SessionRuntimeError> {
+        let (reply, receiver) = mpsc::channel();
+        self.rpc_control_commands
+            .send(RpcCommand::RemoveListener {
+                listener_id: listener_id.to_owned(),
+                callback_session_id: callback_session_id.to_owned(),
+                reply,
+            })
+            .map_err(|_| SessionRuntimeError::RpcWorkerStopped)?;
+        match receiver
+            .recv()
+            .map_err(|_| SessionRuntimeError::RpcWorkerStopped)?
+        {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                self.apply_rpc_failure_state(&error);
+                Err(SessionRuntimeError::Rpc(error))
+            }
+        }
+    }
+
+    fn request_register_listener(
+        &mut self,
+        listener_id: String,
+        callback_host: String,
+        callback_port: u16,
+        callback_session_id: String,
+    ) -> Result<CallbackTransportRegistration, SessionRuntimeError> {
+        let (reply, receiver) = mpsc::channel();
+        self.rpc_control_commands
+            .send(RpcCommand::RegisterListener {
+                listener_id,
+                callback_host,
+                callback_port,
+                callback_session_id,
+                reply,
+            })
+            .map_err(|_| SessionRuntimeError::RpcWorkerStopped)?;
+        match receiver
+            .recv()
+            .map_err(|_| SessionRuntimeError::RpcWorkerStopped)?
+        {
+            Ok(registration) => Ok(registration),
+            Err(error) => {
+                self.apply_rpc_failure_state(&error);
+                Err(SessionRuntimeError::Rpc(error))
+            }
+        }
+    }
+
+    fn wait_unit_command(
+        &self,
+        build: impl FnOnce(mpsc::Sender<Result<(), RpcError>>) -> RpcCommand,
+    ) -> Result<(), String> {
+        let (reply, receiver) = mpsc::channel();
+        self.rpc_control_commands
+            .send(build(reply))
+            .map_err(|_| "RPC worker stopped before accepting cleanup request".to_owned())?;
+        receiver
+            .recv()
+            .map_err(|_| "RPC worker stopped before returning cleanup result".to_owned())?
+            .map_err(|error| error.to_string())
+    }
+
+    fn wait_for_renewal_during_recovery(&mut self) -> Result<(), SessionRuntimeError> {
+        let Some(receiver) = self.renewal_in_flight.take() else {
+            return Ok(());
+        };
+        match receiver.recv() {
+            Ok(Ok(completed_at)) => {
+                self.lease_schedule.mark_renewed(completed_at);
+                self.renewal_attempts = 0;
+                Ok(())
+            }
+            Ok(Err(error)) => {
+                let message = error.to_string();
+                let event = self.handle_renewal_error(Instant::now(), error);
+                if matches!(event, LeaseRenewalEvent::RetryScheduled { .. }) {
+                    Ok(())
+                } else {
+                    Err(SessionRuntimeError::RpcWorkerRequest(message))
+                }
+            }
+            Err(_) => {
+                self.lifecycle = SessionRuntimeLifecycle::Failed;
+                Err(SessionRuntimeError::RpcWorkerStopped)
+            }
+        }
+    }
+}
+
+fn refresh_gap_deadline(
+    pending_callbacks: usize,
+    expected_message_id: i64,
+    timeout: Duration,
+    now: Instant,
+    tracked_expected: &mut Option<i64>,
+    deadline: &mut Option<Instant>,
+) {
+    if pending_callbacks == 0 {
+        *tracked_expected = None;
+        *deadline = None;
+    } else if *tracked_expected != Some(expected_message_id) || deadline.is_none() {
+        *tracked_expected = Some(expected_message_id);
+        *deadline = Some(now.checked_add(timeout).unwrap_or(now));
+    }
+}
+
+fn is_transient_callback_io(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::WouldBlock
+            | io::ErrorKind::Interrupted
+            | io::ErrorKind::TimedOut
+            | io::ErrorKind::ConnectionRefused
+            | io::ErrorKind::ConnectionReset
+            | io::ErrorKind::ConnectionAborted
+            | io::ErrorKind::BrokenPipe
+            | io::ErrorKind::UnexpectedEof
+            | io::ErrorKind::NotConnected
+            | io::ErrorKind::AddrNotAvailable
+            | io::ErrorKind::AddrInUse
+    )
+}
+
+fn classify_callback_recovery_failure(
+    error: &SessionRuntimeError,
+    lifecycle: SessionRuntimeLifecycle,
+) -> CallbackRecoveryFailureClass {
+    match lifecycle {
+        SessionRuntimeLifecycle::ReconnectRequired => {
+            return CallbackRecoveryFailureClass::ReconnectRequired;
+        }
+        SessionRuntimeLifecycle::Failed => return CallbackRecoveryFailureClass::Terminal,
+        _ => {}
+    }
+
+    match error {
+        SessionRuntimeError::CallbackSocketRecovery(BisocketError::Io(error))
+        | SessionRuntimeError::CallbackSocketRecovery(BisocketError::Connection(
+            xmage_jboss_remoting::ConnectionError::Io(error),
+        )) if is_transient_callback_io(error) => CallbackRecoveryFailureClass::Transient,
+        SessionRuntimeError::CallbackSocketRecovery(BisocketError::Connection(
+            xmage_jboss_remoting::ConnectionError::Closed,
+        )) => CallbackRecoveryFailureClass::Transient,
+        SessionRuntimeError::CallbackSocketRecovery(_) => CallbackRecoveryFailureClass::Terminal,
+        SessionRuntimeError::Rpc(error) => match classify_rpc_failure(error) {
+            RuntimeRpcFailureClass::Transient => CallbackRecoveryFailureClass::Transient,
+            RuntimeRpcFailureClass::ReconnectRequired => {
+                CallbackRecoveryFailureClass::ReconnectRequired
+            }
+            RuntimeRpcFailureClass::Terminal => CallbackRecoveryFailureClass::Terminal,
+        },
+        SessionRuntimeError::RpcQueueFull => CallbackRecoveryFailureClass::Transient,
+        SessionRuntimeError::RpcWorkerStopped => CallbackRecoveryFailureClass::ReconnectRequired,
+        SessionRuntimeError::CallbackTransport(error) if callback_error_needs_recovery(error) => {
+            CallbackRecoveryFailureClass::Transient
+        }
+        _ => CallbackRecoveryFailureClass::Terminal,
+    }
+}
+
+fn callback_error_is_backpressure(error: &CallbackTransportError) -> bool {
+    matches!(
+        error,
+        CallbackTransportError::CallbackPoll(CallbackPollError::Dispatch(_))
+    )
+}
+
+fn callback_error_needs_recovery(error: &CallbackTransportError) -> bool {
+    match error {
+        CallbackTransportError::Bisocket(BisocketError::Io(_))
+        | CallbackTransportError::Bisocket(BisocketError::Connection(_)) => true,
+        CallbackTransportError::CallbackPoll(CallbackPollError::Receive(
+            CallbackReceiveError::Socket(_) | CallbackReceiveError::Closed,
+        )) => true,
+        CallbackTransportError::CallbackSocketNotReady
+        | CallbackTransportError::Bisocket(
+            BisocketError::InvalidListenerIdLength(_) | BisocketError::UnexpectedCommand(_),
+        )
+        | CallbackTransportError::CallbackPoll(
+            CallbackPollError::Receive(
+                CallbackReceiveError::Decode(_) | CallbackReceiveError::Wire(_),
+            )
+            | CallbackPollError::Dispatch(_),
+        ) => false,
+    }
+}
+
+/// A cleanup failure does not prevent later cleanup stages from being attempted.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SessionRuntimeShutdownIssue {
+    pub operation: &'static str,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SessionRuntimeShutdownError {
+    pub issues: Vec<SessionRuntimeShutdownIssue>,
+}
+
+impl std::fmt::Display for SessionRuntimeShutdownError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "session shutdown had {} failure(s)",
+            self.issues.len()
+        )?;
+        for issue in &self.issues {
+            write!(formatter, "; {}: {}", issue.operation, issue.message)?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for SessionRuntimeShutdownError {}
+
+impl Drop for SessionRuntime {
+    fn drop(&mut self) {
+        if let Some(connected) = self.connected.as_mut() {
+            connected.callback_transport.shutdown();
+        }
+        // Dropping rpc_commands closes the worker's receive loop after any
+        // currently-running call. No blocking join is performed from Drop.
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bytes::Bytes;
+    use std::net::TcpListener;
+    use std::thread;
+    use xmage_java_ser::ObjectGraph;
+
+    use crate::callback::CallbackEnvelope;
+    use crate::callback_dispatch::CallbackDispatchErrorKind;
+
+    fn test_callback(message_id: i32) -> DecodedClientCallback {
+        DecodedClientCallback {
+            envelope: CallbackEnvelope::new(
+                "GAME_SELECT",
+                message_id,
+                None,
+                Bytes::from_static(b"callback"),
+                None,
+            ),
+            payload_graph: ObjectGraph::default(),
+            payload_node: None,
+            payload_was_compressed: false,
+            decompressed_payload_bytes: 0,
+        }
+    }
+
+    fn read_rpc_method_and_first_string(
+        connection: &mut xmage_jboss_remoting::RemotingConnection,
+    ) -> String {
+        let record = connection.receive_record().unwrap();
+        let xmage_jboss_remoting::RemotingRecord::Message {
+            payload, decoded, ..
+        } = record
+        else {
+            panic!("expected an RPC request");
+        };
+        let request =
+            xmage_jboss_remoting::decode_invocation_request(&decoded.graph, payload).unwrap();
+        assert_eq!(request.session_id.as_deref(), Some("worker-session"));
+        let invocation = xmage_jboss_remoting::decode_name_based_invocation(
+            &decoded.graph,
+            request.argument.unwrap(),
+        )
+        .unwrap();
+        assert_eq!(invocation.method_name, "ping");
+        let first = invocation.parameters[0].expect("ping request should include a first argument");
+        match decoded.graph.node(first) {
+            Some(xmage_java_ser::ValueNode::String(value)) => value.try_to_string().unwrap(),
+            other => panic!("expected first string parameter, got {other:?}"),
+        }
+    }
+
+    fn send_rpc_ack(connection: &mut xmage_jboss_remoting::RemotingConnection) {
+        let mut builder = InvocationBuilder::new();
+        let ack = builder.add_string("ack").unwrap();
+        let response = builder
+            .build_response(Some("worker-session"), false, Some(ack), None)
+            .unwrap();
+        response.send(connection).unwrap();
+    }
+
+    #[test]
+    fn rpc_worker_prioritizes_lease_control_before_queued_app_calls() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let (first_seen_tx, first_seen_rx) = mpsc::channel();
+        let (release_first_tx, release_first_rx) = mpsc::channel();
+
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut connection = xmage_jboss_remoting::RemotingConnection::handshake(
+                stream,
+                Duration::from_secs(2),
+                xmage_java_ser::DecodeLimits::default(),
+            )
+            .unwrap();
+
+            assert_eq!(read_rpc_method_and_first_string(&mut connection), "first");
+            first_seen_tx.send(()).unwrap();
+            release_first_rx.recv().unwrap();
+            send_rpc_ack(&mut connection);
+
+            assert_eq!(read_rpc_method_and_first_string(&mut connection), "control");
+            send_rpc_ack(&mut connection);
+
+            assert_eq!(
+                read_rpc_method_and_first_string(&mut connection),
+                "app-queued"
+            );
+            send_rpc_ack(&mut connection);
+        });
+
+        let connection = xmage_jboss_remoting::RemotingConnection::connect(
+            address,
+            Duration::from_secs(2),
+            Duration::from_secs(2),
+            xmage_java_ser::DecodeLimits::default(),
+        )
+        .unwrap();
+        let session = MageServerRpcSession::new(connection, "worker-session");
+        let (app_tx, app_rx) = mpsc::sync_channel(RPC_QUEUE_CAPACITY);
+        let (control_tx, control_rx) = mpsc::sync_channel(RPC_CONTROL_QUEUE_CAPACITY);
+        let worker = thread::spawn(move || run_rpc_worker(session, control_rx, app_rx));
+
+        let (first_reply, first_result) = mpsc::channel();
+        app_tx
+            .send(RpcCommand::Call {
+                method: "ping".to_owned(),
+                arguments: vec![
+                    RpcArgument::String("first".to_owned()),
+                    RpcArgument::String("session".to_owned()),
+                ],
+                reply: first_reply,
+            })
+            .unwrap();
+        first_seen_rx.recv().unwrap();
+
+        let (app_reply, app_result) = mpsc::channel();
+        app_tx
+            .send(RpcCommand::Call {
+                method: "ping".to_owned(),
+                arguments: vec![
+                    RpcArgument::String("app-queued".to_owned()),
+                    RpcArgument::String("session".to_owned()),
+                ],
+                reply: app_reply,
+            })
+            .unwrap();
+
+        let (control_reply, control_result) = mpsc::channel();
+        control_tx
+            .send(RpcCommand::Call {
+                method: "ping".to_owned(),
+                arguments: vec![
+                    RpcArgument::String("control".to_owned()),
+                    RpcArgument::String("session".to_owned()),
+                ],
+                reply: control_reply,
+            })
+            .unwrap();
+
+        release_first_tx.send(()).unwrap();
+        assert_eq!(
+            first_result
+                .recv()
+                .unwrap()
+                .unwrap()
+                .result_string()
+                .as_deref(),
+            Some("ack")
+        );
+        assert_eq!(
+            control_result
+                .recv()
+                .unwrap()
+                .unwrap()
+                .result_string()
+                .as_deref(),
+            Some("ack")
+        );
+        assert_eq!(
+            app_result
+                .recv()
+                .unwrap()
+                .unwrap()
+                .result_string()
+                .as_deref(),
+            Some("ack")
+        );
+
+        drop(app_tx);
+        drop(control_tx);
+        worker.join().unwrap();
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn gap_deadline_restarts_when_the_missing_message_id_changes() {
+        let start = Instant::now();
+        let timeout = Duration::from_secs(2);
+        let mut tracked_expected = None;
+        let mut deadline = None;
+
+        refresh_gap_deadline(1, 1, timeout, start, &mut tracked_expected, &mut deadline);
+        assert_eq!(tracked_expected, Some(1));
+        assert_eq!(deadline, Some(start + timeout));
+
+        // The same gap does not keep extending just because poll() runs.
+        refresh_gap_deadline(
+            1,
+            1,
+            timeout,
+            start + Duration::from_millis(500),
+            &mut tracked_expected,
+            &mut deadline,
+        );
+        assert_eq!(deadline, Some(start + timeout));
+
+        // When the old missing ID arrives and exposes a new gap, start a full
+        // deadline window for that new expected ID.
+        refresh_gap_deadline(
+            1,
+            3,
+            timeout,
+            start + Duration::from_millis(500),
+            &mut tracked_expected,
+            &mut deadline,
+        );
+        assert_eq!(tracked_expected, Some(3));
+        assert_eq!(deadline, Some(start + Duration::from_millis(2_500)));
+
+        refresh_gap_deadline(
+            0,
+            3,
+            timeout,
+            start + Duration::from_secs(1),
+            &mut tracked_expected,
+            &mut deadline,
+        );
+        assert_eq!(tracked_expected, None);
+        assert_eq!(deadline, None);
+    }
+
+    #[test]
+    fn callback_dispatch_backpressure_does_not_require_session_recovery() {
+        let error = CallbackTransportError::CallbackPoll(CallbackPollError::Dispatch(
+            CallbackDispatchError {
+                kind: CallbackDispatchErrorKind::QueueFull { limit: 1 },
+                callback: Box::new(test_callback(2)),
+            },
+        ));
+
+        assert!(callback_error_is_backpressure(&error));
+        assert!(!callback_error_needs_recovery(&error));
+    }
+
+    #[test]
+    fn typed_prompt_response_arguments_match_the_pinned_mage_server_catalog() {
+        let session_id = "prompt-session".to_owned();
+        let cases: [(&str, Vec<RpcArgument>); 4] = [
+            (
+                "sendPlayerBoolean",
+                vec![
+                    RpcArgument::Uuid(0x1234),
+                    RpcArgument::String(session_id.clone()),
+                    RpcArgument::Boolean(true),
+                ],
+            ),
+            (
+                "sendPlayerInteger",
+                vec![
+                    RpcArgument::Uuid(0x1234),
+                    RpcArgument::String(session_id.clone()),
+                    RpcArgument::Integer(7),
+                ],
+            ),
+            (
+                "sendPlayerString",
+                vec![
+                    RpcArgument::Uuid(0x1234),
+                    RpcArgument::String(session_id.clone()),
+                    RpcArgument::String("selected".to_owned()),
+                ],
+            ),
+            (
+                "sendPlayerUUID",
+                vec![
+                    RpcArgument::Uuid(0x1234),
+                    RpcArgument::String(session_id),
+                    RpcArgument::Uuid(0x5678),
+                ],
+            ),
+        ];
+
+        for (method, arguments) in cases {
+            let result = InvocationBuilder::new().build_mage_server_call_from_catalog(
+                method,
+                &arguments,
+                "transport-session",
+                &[],
+            );
+            assert!(
+                result.is_ok(),
+                "{method} arguments should match schema: {result:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn typed_mana_response_uses_only_pinned_mana_type_constants() {
+        let constants = [
+            ManaType::Black,
+            ManaType::Blue,
+            ManaType::Green,
+            ManaType::Red,
+            ManaType::White,
+            ManaType::Generic,
+            ManaType::Colorless,
+        ];
+        for mana_type in constants {
+            assert_eq!(
+                ManaType::from_java_constant(mana_type.java_constant()),
+                Some(mana_type)
+            );
+            let args = vec![
+                RpcArgument::Uuid(0x1234),
+                RpcArgument::Uuid(0x5678),
+                RpcArgument::String("player-session".into()),
+                RpcArgument::Enum {
+                    class_name: "mage.constants.ManaType".into(),
+                    constant: mana_type.java_constant().to_owned(),
+                },
+            ];
+            let result = InvocationBuilder::new().build_mage_server_call_from_catalog(
+                "sendPlayerManaType",
+                &args,
+                "transport-session",
+                &[],
+            );
+            assert!(
+                result.is_ok(),
+                "{mana_type:?} should match the pinned schema"
+            );
+        }
+        assert_eq!(ManaType::from_java_constant("SNOW"), None);
+    }
+
+    #[test]
+    fn callback_recovery_backoff_is_exponential_and_bounded() {
+        let config = SessionRuntimeConfig::default();
+        assert_eq!(
+            config.callback_recovery_retry_delay(1),
+            Duration::from_millis(250)
+        );
+        assert_eq!(
+            config.callback_recovery_retry_delay(2),
+            Duration::from_millis(500)
+        );
+        assert_eq!(
+            config.callback_recovery_retry_delay(3),
+            Duration::from_secs(1)
+        );
+        assert_eq!(
+            config.callback_recovery_retry_delay(4),
+            Duration::from_secs(2)
+        );
+        assert_eq!(
+            config.callback_recovery_retry_delay(5),
+            Duration::from_secs(4)
+        );
+        assert_eq!(
+            config.callback_recovery_retry_delay(6),
+            Duration::from_secs(4)
+        );
+
+        let custom = config.with_callback_recovery_retry(
+            Duration::from_millis(100),
+            Duration::from_millis(300),
+            2,
+        );
+        assert_eq!(
+            custom.callback_recovery_retry_delay(1),
+            Duration::from_millis(100)
+        );
+        assert_eq!(
+            custom.callback_recovery_retry_delay(2),
+            Duration::from_millis(200)
+        );
+        assert_eq!(
+            custom.callback_recovery_retry_delay(3),
+            Duration::from_millis(300)
+        );
+    }
+
+    #[test]
+    fn callback_recovery_failures_are_classified_without_replaying_primary_rpc() {
+        let transient_socket =
+            SessionRuntimeError::CallbackSocketRecovery(BisocketError::Io(io::Error::new(
+                io::ErrorKind::ConnectionRefused,
+                "temporary secondary listener refusal",
+            )));
+        assert_eq!(
+            classify_callback_recovery_failure(
+                &transient_socket,
+                SessionRuntimeLifecycle::CallbackNeedsRecovery,
+            ),
+            CallbackRecoveryFailureClass::Transient
+        );
+
+        let primary_timeout =
+            SessionRuntimeError::Rpc(RpcError::Connection(ConnectionError::Io(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "primary response outcome is ambiguous",
+            ))));
+        assert_eq!(
+            classify_callback_recovery_failure(
+                &primary_timeout,
+                SessionRuntimeLifecycle::CallbackNeedsRecovery,
+            ),
+            CallbackRecoveryFailureClass::ReconnectRequired
+        );
+
+        let invalid_control =
+            SessionRuntimeError::CallbackSocketRecovery(BisocketError::UnexpectedCommand(99));
+        assert_eq!(
+            classify_callback_recovery_failure(
+                &invalid_control,
+                SessionRuntimeLifecycle::CallbackNeedsRecovery,
+            ),
+            CallbackRecoveryFailureClass::Terminal
+        );
+
+        assert_eq!(
+            classify_callback_recovery_failure(
+                &SessionRuntimeError::RpcQueueFull,
+                SessionRuntimeLifecycle::CallbackNeedsRecovery,
+            ),
+            CallbackRecoveryFailureClass::Transient
+        );
+    }
+
+    #[test]
+    fn retry_backoff_is_exponential_and_bounded() {
+        let config = SessionRuntimeConfig::default();
+        assert_eq!(config.retry_delay(1), Duration::from_millis(250));
+        assert_eq!(config.retry_delay(2), Duration::from_millis(500));
+        assert_eq!(config.retry_delay(3), Duration::from_secs(1));
+        assert_eq!(config.retry_delay(4), Duration::from_secs(2));
+        assert_eq!(config.retry_delay(5), Duration::from_secs(2));
+        assert_eq!(config.retry_delay(0), Duration::from_millis(250));
+    }
+
+    #[test]
+    fn primary_rpc_failures_are_classified_without_unsafe_replay() {
+        let transient = RpcError::Connection(ConnectionError::Io(io::Error::new(
+            io::ErrorKind::WouldBlock,
+            "test would-block",
+        )));
+        let timed_out = RpcError::Connection(ConnectionError::Io(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "test timeout",
+        )));
+        assert_eq!(
+            classify_rpc_failure(&transient),
+            RuntimeRpcFailureClass::Transient
+        );
+        assert_eq!(
+            classify_rpc_failure(&timed_out),
+            RuntimeRpcFailureClass::ReconnectRequired
+        );
+        assert_eq!(
+            classify_rpc_failure(&RpcError::ServerClosed),
+            RuntimeRpcFailureClass::ReconnectRequired
+        );
+        assert_eq!(
+            classify_rpc_failure(&RpcError::AuthenticationRejected),
+            RuntimeRpcFailureClass::Terminal
+        );
+    }
+}

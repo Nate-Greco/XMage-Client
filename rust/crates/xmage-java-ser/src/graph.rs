@@ -1,0 +1,479 @@
+//! Lossless arena representation for a Java serialization object graph.
+
+use std::borrow::Borrow;
+
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct NodeId(pub u32);
+
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct ClassId(pub u32);
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ClassField {
+    pub name: String,
+    /// Java serialization field type code (B, C, D, F, I, J, S, Z, L or [).
+    pub type_code: u8,
+    /// JVM field signature for object and array fields, when applicable.
+    pub signature: Option<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ClassDescriptor {
+    pub name: String,
+    pub serial_version_uid: i64,
+    pub flags: u8,
+    pub fields: Vec<ClassField>,
+    /// Populated for TC_PROXYCLASSDESC; empty for ordinary descriptors.
+    pub proxy_interfaces: Vec<String>,
+    /// Class-level annotation objects and block-data records.
+    pub annotations: Vec<CustomData>,
+    pub superclass: Option<ClassId>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum PrimitiveValue {
+    Boolean(bool),
+    Byte(i8),
+    Char(u16),
+    Short(i16),
+    Int(i32),
+    Long(i64),
+    Float(f32),
+    Double(f64),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum FieldValue {
+    Primitive(PrimitiveValue),
+    Reference(Option<NodeId>),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum CustomData {
+    /// Bytes emitted through ObjectOutputStream block-data mode.
+    Block(Vec<u8>),
+    /// A nested object, array, string, enum or class value.
+    Value(NodeId),
+    /// Explicit null written inside a custom annotation block.
+    Null,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClassData {
+    pub class: ClassId,
+    /// Values in descriptor field order, not alphabetic order.
+    pub fields: Vec<FieldValue>,
+    /// writeObject/custom data belonging to this class in the hierarchy.
+    pub custom_data: Vec<CustomData>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ArrayElements {
+    Primitive(Vec<PrimitiveValue>),
+    References(Vec<Option<NodeId>>),
+}
+
+/// Java strings are UTF-16 code units, not Rust UTF-8 strings. Keeping the
+/// units directly preserves values containing unpaired surrogate code units.
+#[derive(Clone, Debug, Default, Eq, Hash, PartialEq)]
+pub struct JavaString(Vec<u16>);
+
+impl JavaString {
+    pub fn from_utf16_units(units: Vec<u16>) -> Self {
+        Self(units)
+    }
+
+    pub fn as_utf16_units(&self) -> &[u16] {
+        &self.0
+    }
+
+    /// Returns None for a Java string containing an unpaired surrogate.
+    pub fn try_to_string(&self) -> Option<String> {
+        String::from_utf16(&self.0).ok()
+    }
+}
+
+impl From<&str> for JavaString {
+    fn from(value: &str) -> Self {
+        Self(value.encode_utf16().collect())
+    }
+}
+
+impl From<String> for JavaString {
+    fn from(value: String) -> Self {
+        Self(value.encode_utf16().collect())
+    }
+}
+
+impl Borrow<[u16]> for JavaString {
+    fn borrow(&self) -> &[u16] {
+        self.as_utf16_units()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ValueNode {
+    String(JavaString),
+    Enum {
+        class: ClassId,
+        constant: JavaString,
+    },
+    Object {
+        class_data: Vec<ClassData>,
+    },
+    Array {
+        class: ClassId,
+        elements: ArrayElements,
+    },
+    /// java.lang.Class objects refer to a descriptor, not an object node.
+    Class(ClassId),
+}
+
+/// A Java serialization stream segment. Node references are indices into this
+/// arena, so shared references and cycles do not require recursive allocations.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ObjectGraph {
+    classes: Vec<ClassDescriptor>,
+    nodes: Vec<ValueNode>,
+    roots: Vec<NodeId>,
+}
+
+impl ObjectGraph {
+    pub fn classes(&self) -> &[ClassDescriptor] {
+        &self.classes
+    }
+
+    pub fn nodes(&self) -> &[ValueNode] {
+        &self.nodes
+    }
+
+    pub fn roots(&self) -> &[NodeId] {
+        &self.roots
+    }
+
+    pub fn node(&self, id: NodeId) -> Option<&ValueNode> {
+        self.nodes.get(id.0 as usize)
+    }
+
+    pub fn class(&self, id: ClassId) -> Option<&ClassDescriptor> {
+        self.classes.get(id.0 as usize)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GraphError {
+    TooManyNodes,
+    TooManyClasses,
+    InvalidNodeId(NodeId),
+    InvalidClassId(ClassId),
+    ClassAlreadyDefined(ClassId),
+    ClassNotDefined(ClassId),
+    NodeAlreadyDefined(NodeId),
+    NodeNotDefined(NodeId),
+}
+
+/// Builds graphs in two phases: reserve IDs first, then define nodes. This
+/// permits self-references and cycles while retaining one contiguous arena.
+#[derive(Default)]
+pub struct GraphBuilder {
+    classes: Vec<Option<ClassDescriptor>>,
+    nodes: Vec<Option<ValueNode>>,
+    roots: Vec<NodeId>,
+}
+
+impl GraphBuilder {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Reserve a descriptor handle before its descriptor is completely read.
+    /// Java writes a class descriptor before recursively writing its superclass,
+    /// so this permits superclass handles to be forward references.
+    pub fn reserve_class(&mut self) -> Result<ClassId, GraphError> {
+        let index = u32::try_from(self.classes.len()).map_err(|_| GraphError::TooManyClasses)?;
+        self.classes.push(None);
+        Ok(ClassId(index))
+    }
+
+    pub fn define_class(
+        &mut self,
+        id: ClassId,
+        descriptor: ClassDescriptor,
+    ) -> Result<(), GraphError> {
+        if id.0 as usize >= self.classes.len() {
+            return Err(GraphError::InvalidClassId(id));
+        }
+        if let Some(parent) = descriptor.superclass {
+            if parent.0 as usize >= self.classes.len() {
+                return Err(GraphError::InvalidClassId(parent));
+            }
+        }
+
+        let slot = &mut self.classes[id.0 as usize];
+        if slot.is_some() {
+            return Err(GraphError::ClassAlreadyDefined(id));
+        }
+        *slot = Some(descriptor);
+        Ok(())
+    }
+
+    /// Convenience path for descriptors whose superclass was already reserved.
+    pub fn add_class(&mut self, descriptor: ClassDescriptor) -> Result<ClassId, GraphError> {
+        let id = self.reserve_class()?;
+        self.define_class(id, descriptor)?;
+        Ok(id)
+    }
+
+    pub fn class_descriptor(&self, id: ClassId) -> Option<&ClassDescriptor> {
+        self.classes.get(id.0 as usize)?.as_ref()
+    }
+
+    pub fn node_value(&self, id: NodeId) -> Option<&ValueNode> {
+        self.nodes.get(id.0 as usize)?.as_ref()
+    }
+
+    pub fn reserve_node(&mut self) -> Result<NodeId, GraphError> {
+        let index = u32::try_from(self.nodes.len()).map_err(|_| GraphError::TooManyNodes)?;
+        self.nodes.push(None);
+        Ok(NodeId(index))
+    }
+
+    pub fn define_node(&mut self, id: NodeId, node: ValueNode) -> Result<(), GraphError> {
+        let Some(slot) = self.nodes.get_mut(id.0 as usize) else {
+            return Err(GraphError::InvalidNodeId(id));
+        };
+        if slot.is_some() {
+            return Err(GraphError::NodeAlreadyDefined(id));
+        }
+        slot.replace(node);
+        Ok(())
+    }
+
+    pub fn add_root(&mut self, id: NodeId) -> Result<(), GraphError> {
+        if id.0 as usize >= self.nodes.len() {
+            return Err(GraphError::InvalidNodeId(id));
+        }
+        self.roots.push(id);
+        Ok(())
+    }
+
+    pub fn finish(self) -> Result<ObjectGraph, GraphError> {
+        let mut classes = Vec::with_capacity(self.classes.len());
+        for (index, descriptor) in self.classes.into_iter().enumerate() {
+            classes.push(descriptor.ok_or(GraphError::ClassNotDefined(ClassId(index as u32)))?);
+        }
+
+        let mut nodes = Vec::with_capacity(self.nodes.len());
+        for (index, node) in self.nodes.into_iter().enumerate() {
+            nodes.push(node.ok_or(GraphError::NodeNotDefined(NodeId(index as u32)))?);
+        }
+
+        let graph = ObjectGraph {
+            classes,
+            nodes,
+            roots: self.roots,
+        };
+        validate_graph(&graph)?;
+        Ok(graph)
+    }
+}
+
+fn validate_graph(graph: &ObjectGraph) -> Result<(), GraphError> {
+    let class_exists = |id: ClassId| (id.0 as usize) < graph.classes.len();
+    let node_exists = |id: NodeId| (id.0 as usize) < graph.nodes.len();
+
+    for root in &graph.roots {
+        if !node_exists(*root) {
+            return Err(GraphError::InvalidNodeId(*root));
+        }
+    }
+
+    for descriptor in &graph.classes {
+        if let Some(parent) = descriptor.superclass {
+            if !class_exists(parent) {
+                return Err(GraphError::InvalidClassId(parent));
+            }
+        }
+        for annotation in &descriptor.annotations {
+            if let CustomData::Value(id) = annotation {
+                if !node_exists(*id) {
+                    return Err(GraphError::InvalidNodeId(*id));
+                }
+            }
+        }
+    }
+
+    for node in &graph.nodes {
+        match node {
+            ValueNode::String(_) => {}
+            ValueNode::Enum { class, .. } | ValueNode::Class(class) => {
+                if !class_exists(*class) {
+                    return Err(GraphError::InvalidClassId(*class));
+                }
+            }
+            ValueNode::Array { class, elements } => {
+                if !class_exists(*class) {
+                    return Err(GraphError::InvalidClassId(*class));
+                }
+                if let ArrayElements::References(values) = elements {
+                    for id in values.iter().flatten() {
+                        if !node_exists(*id) {
+                            return Err(GraphError::InvalidNodeId(*id));
+                        }
+                    }
+                }
+            }
+            ValueNode::Object { class_data } => {
+                for data in class_data {
+                    if !class_exists(data.class) {
+                        return Err(GraphError::InvalidClassId(data.class));
+                    }
+                    if let Some(descriptor) = graph.class(data.class) {
+                        if descriptor.fields.len() != data.fields.len() {
+                            return Err(GraphError::InvalidClassId(data.class));
+                        }
+                    }
+                    for field in &data.fields {
+                        if let FieldValue::Reference(Some(id)) = field {
+                            if !node_exists(*id) {
+                                return Err(GraphError::InvalidNodeId(*id));
+                            }
+                        }
+                    }
+                    for custom in &data.custom_data {
+                        if let CustomData::Value(id) = custom {
+                            if !node_exists(*id) {
+                                return Err(GraphError::InvalidNodeId(*id));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn class(name: &str, fields: &[&str]) -> ClassDescriptor {
+        ClassDescriptor {
+            name: name.into(),
+            serial_version_uid: 1,
+            flags: 2,
+            fields: fields
+                .iter()
+                .map(|name| ClassField {
+                    name: (*name).into(),
+                    type_code: b'L',
+                    signature: Some("Ljava/lang/Object;".into()),
+                })
+                .collect(),
+            proxy_interfaces: vec![],
+            annotations: vec![],
+            superclass: None,
+        }
+    }
+
+    #[test]
+    fn arena_represents_self_references_and_cycles() {
+        let mut builder = GraphBuilder::new();
+        let class_id = builder.add_class(class("example.Node", &["next"])).unwrap();
+        let node_id = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                node_id,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: class_id,
+                        fields: vec![FieldValue::Reference(Some(node_id))],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+        builder.add_root(node_id).unwrap();
+
+        let graph = builder.finish().unwrap();
+        let Some(ValueNode::Object { class_data }) = graph.node(node_id) else {
+            panic!("expected object node");
+        };
+        assert_eq!(class_data[0].fields, [FieldValue::Reference(Some(node_id))]);
+    }
+
+    #[test]
+    fn arena_preserves_shared_references() {
+        let mut builder = GraphBuilder::new();
+        let class_id = builder
+            .add_class(class("example.Pair", &["left", "right"]))
+            .unwrap();
+        let text_id = builder.reserve_node().unwrap();
+        let pair_id = builder.reserve_node().unwrap();
+
+        builder
+            .define_node(text_id, ValueNode::String("shared".into()))
+            .unwrap();
+        builder
+            .define_node(
+                pair_id,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: class_id,
+                        fields: vec![
+                            FieldValue::Reference(Some(text_id)),
+                            FieldValue::Reference(Some(text_id)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+        builder.add_root(pair_id).unwrap();
+
+        let graph = builder.finish().unwrap();
+        let Some(ValueNode::Object { class_data }) = graph.node(pair_id) else {
+            panic!("expected object node");
+        };
+        assert_eq!(class_data[0].fields[0], class_data[0].fields[1]);
+    }
+
+    #[test]
+    fn class_descriptors_allow_forward_superclass_references() {
+        let mut builder = GraphBuilder::new();
+        let child = builder.reserve_class().unwrap();
+        let parent = builder.reserve_class().unwrap();
+
+        builder
+            .define_class(
+                child,
+                ClassDescriptor {
+                    superclass: Some(parent),
+                    ..class("example.Child", &[])
+                },
+            )
+            .unwrap();
+        builder
+            .define_class(parent, class("example.Parent", &[]))
+            .unwrap();
+
+        let graph = builder.finish().unwrap();
+        assert_eq!(graph.class(child).unwrap().superclass, Some(parent));
+        assert_eq!(graph.class(parent).unwrap().name, "example.Parent");
+    }
+
+    #[test]
+    fn undefined_reserved_class_descriptors_are_rejected() {
+        let mut builder = GraphBuilder::new();
+        let id = builder.reserve_class().unwrap();
+        assert_eq!(builder.finish(), Err(GraphError::ClassNotDefined(id)));
+    }
+
+    #[test]
+    fn undefined_reserved_nodes_are_rejected() {
+        let mut builder = GraphBuilder::new();
+        let id = builder.reserve_node().unwrap();
+        assert_eq!(builder.finish(), Err(GraphError::NodeNotDefined(id)));
+    }
+}

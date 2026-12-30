@@ -1,0 +1,164 @@
+#ifndef XMAGE_FFI_H
+#define XMAGE_FFI_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct XmageSessionHandle XmageSessionHandle;
+
+typedef struct XmageSessionOptions {
+    const char *primary_host;
+    uint16_t primary_port;
+    const char *callback_host;
+    uint16_t callback_port;
+    const char *username;
+    const char *password;
+    const char *transport_session_id;
+    const char *player_session_id;
+    const char *restore_session_id;
+    const char *lease_session_id;
+    const char *lease_pinger_id;
+    const char *listener_id;
+    const char *user_id_str;
+    int32_t client_major;
+    int32_t client_minor;
+    int32_t client_release;
+    const char *client_build_time;
+    const char *client_release_info;
+    uint32_t connect_timeout_ms;
+    uint32_t io_timeout_ms;
+    uint32_t callback_gap_timeout_ms;
+} XmageSessionOptions;
+
+/*
+ * event_kind is a stable dot-separated identifier, for example:
+ *   message.chat
+ *   table.joined
+ *   update.game_snapshot
+ *   prompt.get_amount
+ *   client_local.redraw_game_gui
+ * payload_json is a UTF-8 JSON object with a "type" field and known typed
+ * projections. Nested values that are not projected remain represented by
+ * node identifiers; raw_wire_bytes always retains the original callback
+ * record independently of the JSON projection.
+ */
+typedef struct XmageOwnedEvent {
+    int32_t message_id;
+    char *method_name;
+    char *event_kind;
+    char *object_id;
+    char *payload_json;
+    uint8_t *raw_wire_bytes;
+    size_t raw_wire_length;
+} XmageOwnedEvent;
+
+uint32_t xmage_ffi_api_version(void);
+
+XmageSessionHandle *xmage_session_start(
+    const XmageSessionOptions *options,
+    char **error_out
+);
+
+/*
+ * Classified startup variant: error_code_out receives 0 on success,
+ * 1 for transient initial TCP/ObjectStream transport failures, and 2 for
+ * configuration, authentication, protocol, or other non-retryable failures.
+ * Only error code 1 is safe for bounded automatic retry.
+ */
+XmageSessionHandle *xmage_session_start_with_error_code(
+    const XmageSessionOptions *options,
+    char **error_out,
+    int32_t *error_code_out
+);
+
+/* 1 = event returned, 0 = no event ready, -1 = error. */
+int32_t xmage_session_next_event(
+    XmageSessionHandle *handle,
+    XmageOwnedEvent **event_out,
+    char **error_out
+);
+
+/*
+ * Typed prompt responses are queued on the serialized RPC worker. Queue calls
+ * return immediately with a call ID; poll separately while xmage_session_next_event
+ * continues dispatching callbacks. poll: 0 = pending, 1 = success, -1 = error.
+ * UUID inputs accept canonical hyphenated or 32-hex-digit forms.
+ */
+int32_t xmage_session_send_player_boolean(
+    XmageSessionHandle *handle,
+    const char *game_id,
+    const char *player_session_id,
+    uint8_t value,
+    uint64_t *call_id_out,
+    char **error_out
+);
+
+int32_t xmage_session_send_player_integer(
+    XmageSessionHandle *handle,
+    const char *game_id,
+    const char *player_session_id,
+    int32_t value,
+    uint64_t *call_id_out,
+    char **error_out
+);
+
+int32_t xmage_session_send_player_string(
+    XmageSessionHandle *handle,
+    const char *game_id,
+    const char *player_session_id,
+    const char *value,
+    uint64_t *call_id_out,
+    char **error_out
+);
+
+int32_t xmage_session_send_player_uuid(
+    XmageSessionHandle *handle,
+    const char *game_id,
+    const char *player_session_id,
+    const char *value_uuid,
+    uint64_t *call_id_out,
+    char **error_out
+);
+
+int32_t xmage_session_send_player_mana_type(
+    XmageSessionHandle *handle,
+    const char *first_uuid,
+    const char *second_uuid,
+    const char *player_session_id,
+    const char *mana_type,
+    uint64_t *call_id_out,
+    char **error_out
+);
+
+/* 0 = pending, 1 = completed successfully, -1 = failed. */
+int32_t xmage_session_poll_rpc(
+    XmageSessionHandle *handle,
+    uint64_t call_id,
+    char **error_out
+);
+
+/* Releases local pending state; the remote request may already be in flight. */
+int32_t xmage_session_cancel_rpc(
+    XmageSessionHandle *handle,
+    uint64_t call_id,
+    char **error_out
+);
+
+/* Consumes the handle and attempts orderly remote and local cleanup. */
+int32_t xmage_session_shutdown(
+    XmageSessionHandle *handle,
+    char **error_out
+);
+
+void xmage_event_free(XmageOwnedEvent *event);
+void xmage_string_free(char *value);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* XMAGE_FFI_H */

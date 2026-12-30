@@ -1,0 +1,169 @@
+name: XMage native Swift bridge
+
+on:
+  push:
+    branches: [main, feat/rust-network-core]
+    paths:
+      - "rust/**"
+      - "XMage/**"
+      - "XMage.xcodeproj/**"
+      - ".github/workflows/xmage-ffi-macos.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "rust/**"
+      - "XMage/**"
+      - "XMage.xcodeproj/**"
+      - ".github/workflows/xmage-ffi-macos.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  swift-ffi-smoke:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain and Apple targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Build arm64 and x86_64 native libraries
+        run: |
+          cargo build --manifest-path rust/Cargo.toml -p xmage-ffi --release --target aarch64-apple-darwin
+          cargo build --manifest-path rust/Cargo.toml -p xmage-ffi --release --target x86_64-apple-darwin
+
+      - name: Combine universal static library
+        run: |
+          mkdir -p build/xmage-ffi
+          lipo -create \
+            rust/target/aarch64-apple-darwin/release/libxmage_ffi.a \
+            rust/target/x86_64-apple-darwin/release/libxmage_ffi.a \
+            -output build/xmage-ffi/libxmage_ffi.a
+
+      - name: Import module map, link static library, and run Swift smoke test
+        run: |
+          cat > build/xmage-ffi/Smoke.swift <<'SWIFT'
+          import Foundation
+
+          @main
+          struct Smoke {
+              static func main() async {
+                  precondition(XMageNativeSession.apiVersion == 2)
+                  precondition(XMageNativeSessionError.isRetryableStartupError(
+                      XMageNativeSessionError.classifiedStart(
+                          "connection timed out",
+                          .retryableTransport
+                      )
+                  ))
+                  precondition(!XMageNativeSessionError.isRetryableStartupError(
+                      XMageNativeSessionError.classifiedStart(
+                          "authentication rejected",
+                          .nonRetryable
+                      )
+                  ))
+                  precondition(!XMageNativeSessionError.isRetryableStartupError(
+                      XMageNativeSessionError.poll("callback channel closed")
+                  ))
+
+                  let controller = XMageSessionController()
+                  var attemptIDs: [String] = []
+                  do {
+                      try await controller.connectWithRetry(
+                          policy: XMageReconnectPolicy(
+                              maxAttempts: 3,
+                              initialDelayMilliseconds: 1,
+                              maximumDelayMilliseconds: 2
+                          ),
+                          optionsProvider: {
+                              let options = XMageNativeConnectionOptions(
+                                  primaryHost: "127.0.0.1",
+                                  primaryPort: 1,
+                                  callbackHost: "127.0.0.1",
+                                  callbackPort: 1,
+                                  username: "integration-test",
+                                  password: "invalid",
+                                  clientMajor: 1,
+                                  clientMinor: 4,
+                                  clientRelease: 64,
+                                  clientBuildTime: "",
+                                  clientReleaseInfo: "V1"
+                              )
+                              attemptIDs.append(options.transportSessionID)
+                              return options
+                          },
+                          shouldRetry: XMageNativeSessionError.isRetryableStartupError
+                      )
+                      preconditionFailure("closed loopback port unexpectedly connected")
+                  } catch {
+                      precondition(XMageNativeSessionError.isRetryableStartupError(error))
+                  }
+                  precondition(attemptIDs.count == 3)
+                  precondition(Set(attemptIDs).count == attemptIDs.count)
+                  precondition(!controller.isConnected)
+                  precondition(!controller.isConnecting)
+
+                  let cancelledController = XMageSessionController()
+                  let retryTask = Task { @MainActor in
+                      try await cancelledController.connectWithRetry(
+                          policy: XMageReconnectPolicy(
+                              maxAttempts: 3,
+                              initialDelayMilliseconds: 1_000,
+                              maximumDelayMilliseconds: 1_000
+                          ),
+                          optionsProvider: {
+                              XMageNativeConnectionOptions(
+                                  primaryHost: "127.0.0.1",
+                                  primaryPort: 1,
+                                  callbackHost: "127.0.0.1",
+                                  callbackPort: 1,
+                                  username: "integration-test",
+                                  password: "invalid",
+                                  clientMajor: 1,
+                                  clientMinor: 4,
+                                  clientRelease: 64,
+                                  clientBuildTime: "",
+                                  clientReleaseInfo: "V1"
+                              )
+                          },
+                          shouldRetry: XMageNativeSessionError.isRetryableStartupError
+                      )
+                  }
+                  try? await Task.sleep(nanoseconds: 100_000_000)
+                  await cancelledController.disconnect()
+                  do {
+                      try await retryTask.value
+                      preconditionFailure("disconnect did not cancel retry")
+                  } catch is CancellationError {
+                      // Expected: disconnect invalidates the retry generation.
+                  } catch {
+                      preconditionFailure("unexpected cancellation error: \\(error)")
+                  }
+                  precondition(!cancelledController.isConnected)
+                  precondition(!cancelledController.isConnecting)
+                  print("XMage Swift/Rust retry and cancellation integration checks passed.")
+              }
+          }
+          SWIFT
+          swiftc \
+            -I rust/crates/xmage-ffi/include \
+            -L build/xmage-ffi -lxmage_ffi \
+            -framework SwiftUI \
+            XMage/XMageNativeSession.swift \
+            XMage/XMageSessionController.swift \
+            XMage/XMageConnectionView.swift \
+            build/xmage-ffi/Smoke.swift \
+            -o build/xmage-ffi/ffi-smoke
+          build/xmage-ffi/ffi-smoke
+
+      - name: Compile live acceptance runner
+        run: |
+          swiftc \
+            -I rust/crates/xmage-ffi/include \
+            -L build/xmage-ffi -lxmage_ffi \
+            XMage/XMageNativeSession.swift \
+            scripts/XMageLiveAcceptance.swift \
+            -o build/xmage-ffi/live-acceptance

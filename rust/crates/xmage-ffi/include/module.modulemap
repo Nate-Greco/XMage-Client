@@ -1,0 +1,4 @@
+module XmageFFI {
+    header "xmage_ffi.h"
+    export *
+}

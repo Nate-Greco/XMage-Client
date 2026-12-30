@@ -1,0 +1,473 @@
+//! Bounded, lossless callback dispatch between the Bisocket reader and the UI model.
+//!
+//! This layer does not decode application DTOs or decide game semantics. It
+//! orders already-decoded callbacks by XMage message ID, retains the original
+//! callback envelope, and exposes a non-blocking pull API to the session task.
+//! A full queue returns the incoming callback to its caller rather than
+//! dropping a prompt or silently advancing the message sequence.
+
+use std::collections::VecDeque;
+use std::fmt;
+
+use xmage_java_ser::DecodeLimits;
+use xmage_jboss_remoting::CallbackSocket;
+
+use crate::callback_decode::{
+    CallbackReceiveError, DecodedClientCallback, receive_callback, try_receive_callback,
+};
+use crate::callback_order::{CallbackReorderBuffer, GapDisposition, ReorderError, ReorderLimits};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CallbackDispatchLimits {
+    /// Maximum number of ordinary callbacks retained across both the ready
+    /// queue and reorder buffer. One additional callback may be admitted when
+    /// it fills a gap, preventing a full queue of later IDs from deadlocking.
+    pub max_queued_callbacks: usize,
+    /// Maximum serialized wire bytes retained across both queues. A gap-filler
+    /// may exceed this by its own bounded size to release already-retained work.
+    /// Compressed callbacks also count their bounded decompressed stream size.
+    pub max_queued_wire_bytes: usize,
+    /// Limits for callbacks waiting on an earlier message ID.
+    pub reorder: ReorderLimits,
+}
+
+impl Default for CallbackDispatchLimits {
+    fn default() -> Self {
+        Self {
+            max_queued_callbacks: 512,
+            max_queued_wire_bytes: 64 * 1024 * 1024,
+            reorder: ReorderLimits::default(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CallbackDispatchDisposition {
+    /// The callback and any newly contiguous callbacks are available to pop.
+    Ready { released: usize },
+    /// The callback is retained until the missing message ID arrives or times out.
+    Buffered { missing_id: i64 },
+    /// A duplicate of a callback already buffered; no additional memory retained.
+    Duplicate,
+    /// The callback is older than the next expected message ID.
+    Stale,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CallbackDispatchErrorKind {
+    QueueFull {
+        limit: usize,
+    },
+    WireByteBudgetExceeded {
+        limit: usize,
+        retained: usize,
+        incoming: usize,
+    },
+    Reorder(ReorderError),
+}
+
+/// A rejected callback is returned intact so the session can apply backpressure,
+/// close the stream, or reconnect without losing the message.
+#[derive(Debug)]
+pub struct CallbackDispatchError {
+    pub kind: CallbackDispatchErrorKind,
+    pub callback: Box<DecodedClientCallback>,
+}
+
+impl fmt::Display for CallbackDispatchError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.kind {
+            CallbackDispatchErrorKind::QueueFull { limit } => {
+                write!(formatter, "callback dispatch queue is full (limit {limit})")
+            }
+            CallbackDispatchErrorKind::WireByteBudgetExceeded {
+                limit,
+                retained,
+                incoming,
+            } => write!(
+                formatter,
+                "callback wire-byte budget exceeded (limit {limit}, retained {retained}, incoming {incoming})"
+            ),
+            CallbackDispatchErrorKind::Reorder(error) => {
+                write!(formatter, "callback reorder rejected message: {error:?}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for CallbackDispatchError {}
+
+/// Failure while reading and dispatching one callback from a Bisocket stream.
+#[derive(Debug)]
+pub enum CallbackPollError {
+    Receive(CallbackReceiveError),
+    Dispatch(CallbackDispatchError),
+}
+
+impl fmt::Display for CallbackPollError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Receive(error) => write!(formatter, "callback receive failed: {error}"),
+            Self::Dispatch(error) => write!(formatter, "callback dispatch failed: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for CallbackPollError {}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CallbackDispatchResult {
+    pub disposition: CallbackDispatchDisposition,
+    /// Number of callbacks now available from pop_ready.
+    pub ready_callbacks: usize,
+    /// Total number of callbacks retained by this dispatcher.
+    pub queued_callbacks: usize,
+    /// Serialized/decompressed wire bytes currently retained.
+    pub queued_wire_bytes: usize,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CallbackGapResult {
+    pub disposition: GapDisposition,
+    /// Number of callbacks released from the reorder buffer into the ready queue.
+    pub released: usize,
+    pub ready_callbacks: usize,
+}
+
+/// A single XMage session's ordered callback handoff.
+///
+/// Construct one dispatcher per callback session, starting at message ID 1
+/// unless the server session explicitly communicates another starting point.
+/// offer is synchronous and non-blocking. Consumers call pop_ready from
+/// their own task; no runtime or executor is imposed on the application.
+pub struct CallbackDispatcher {
+    limits: CallbackDispatchLimits,
+    reorder: CallbackReorderBuffer<DecodedClientCallback>,
+    ready: VecDeque<DecodedClientCallback>,
+    queued_callbacks: usize,
+    queued_wire_bytes: usize,
+}
+
+impl Default for CallbackDispatcher {
+    fn default() -> Self {
+        Self::new(1, CallbackDispatchLimits::default())
+    }
+}
+
+impl CallbackDispatcher {
+    pub fn new(first_message_id: i32, limits: CallbackDispatchLimits) -> Self {
+        Self {
+            limits,
+            reorder: CallbackReorderBuffer::new(first_message_id, limits.reorder),
+            ready: VecDeque::new(),
+            queued_callbacks: 0,
+            queued_wire_bytes: 0,
+        }
+    }
+
+    /// Read, decode, and dispatch one callback from an already-open callback
+    /// socket. The socket remains caller-owned so its Bisocket control peer and
+    /// connection lifecycle can be managed by the session task.
+    ///
+    /// A Dispatch error contains the callback that was read but could not be
+    /// queued. The caller must retain or retry it after consumers free capacity.
+    pub fn receive_one(
+        &mut self,
+        socket: &mut CallbackSocket,
+        decode_limits: DecodeLimits,
+    ) -> Result<CallbackDispatchResult, CallbackPollError> {
+        let callback =
+            receive_callback(socket, decode_limits).map_err(CallbackPollError::Receive)?;
+        self.offer(callback).map_err(CallbackPollError::Dispatch)
+    }
+
+    /// Nonblocking counterpart to receive_one. Returns None when no complete
+    /// callback record is currently available.
+    pub fn try_receive_one(
+        &mut self,
+        socket: &mut CallbackSocket,
+        decode_limits: DecodeLimits,
+    ) -> Result<Option<CallbackDispatchResult>, CallbackPollError> {
+        let Some(callback) =
+            try_receive_callback(socket, decode_limits).map_err(CallbackPollError::Receive)?
+        else {
+            return Ok(None);
+        };
+        self.offer(callback)
+            .map(Some)
+            .map_err(CallbackPollError::Dispatch)
+    }
+
+    /// Insert one decoded callback, preserving message order and applying
+    /// count/byte backpressure before ownership moves into the dispatcher.
+    pub fn offer(
+        &mut self,
+        callback: DecodedClientCallback,
+    ) -> Result<CallbackDispatchResult, CallbackDispatchError> {
+        let message_id = callback.envelope.message_id();
+        let incoming_bytes = callback.retained_wire_bytes();
+        let will_retain = self.reorder.would_retain(message_id);
+        let releases_gap = self.reorder.would_release_pending(message_id);
+
+        // Stale and duplicate messages do not consume capacity. One missing
+        // message ID may bypass the limits to release callbacks already held
+        // behind its gap; this prevents a full reorder queue from deadlocking.
+        if will_retain && !releases_gap && self.queued_callbacks >= self.limits.max_queued_callbacks
+        {
+            return Err(CallbackDispatchError {
+                kind: CallbackDispatchErrorKind::QueueFull {
+                    limit: self.limits.max_queued_callbacks,
+                },
+                callback: Box::new(callback),
+            });
+        }
+
+        if will_retain
+            && !releases_gap
+            && incoming_bytes
+                > self
+                    .limits
+                    .max_queued_wire_bytes
+                    .saturating_sub(self.queued_wire_bytes)
+        {
+            return Err(CallbackDispatchError {
+                kind: CallbackDispatchErrorKind::WireByteBudgetExceeded {
+                    limit: self.limits.max_queued_wire_bytes,
+                    retained: self.queued_wire_bytes,
+                    incoming: incoming_bytes,
+                },
+                callback: Box::new(callback),
+            });
+        }
+
+        let offered = self
+            .reorder
+            .offer_sized(message_id, callback, incoming_bytes)
+            .map_err(|error| CallbackDispatchError {
+                kind: CallbackDispatchErrorKind::Reorder(error.kind),
+                callback: Box::new(error.callback),
+            })?;
+
+        let released = offered.delivered.len();
+        self.ready.extend(offered.delivered);
+
+        if will_retain {
+            self.queued_callbacks += 1;
+            self.queued_wire_bytes += incoming_bytes;
+        }
+
+        let disposition = match offered.disposition {
+            crate::callback_order::OfferDisposition::Delivered => {
+                CallbackDispatchDisposition::Ready { released }
+            }
+            crate::callback_order::OfferDisposition::Buffered { missing_id } => {
+                CallbackDispatchDisposition::Buffered { missing_id }
+            }
+            crate::callback_order::OfferDisposition::Duplicate => {
+                CallbackDispatchDisposition::Duplicate
+            }
+            crate::callback_order::OfferDisposition::Stale => CallbackDispatchDisposition::Stale,
+        };
+
+        Ok(self.snapshot(disposition))
+    }
+
+    /// Advance over a timed-out gap explicitly. The skipped ID range is
+    /// returned for diagnostics; no missing message is silently fabricated.
+    pub fn skip_expired_gap(&mut self) -> Result<CallbackGapResult, ReorderError> {
+        let gap = self.reorder.skip_expired_gap()?;
+        let released = gap.delivered.len();
+        self.ready.extend(gap.delivered);
+        Ok(CallbackGapResult {
+            disposition: gap.disposition,
+            released,
+            ready_callbacks: self.ready.len(),
+        })
+    }
+
+    /// Pop the next application callback. Removing it releases queue count and
+    /// wire-byte budget; raw Java serialization remains attached to the value.
+    pub fn pop_ready(&mut self) -> Option<DecodedClientCallback> {
+        let callback = self.ready.pop_front()?;
+        self.queued_callbacks = self.queued_callbacks.saturating_sub(1);
+        self.queued_wire_bytes = self
+            .queued_wire_bytes
+            .saturating_sub(callback.retained_wire_bytes());
+        Some(callback)
+    }
+
+    pub fn ready_len(&self) -> usize {
+        self.ready.len()
+    }
+
+    pub fn pending_len(&self) -> usize {
+        self.reorder.pending_len()
+    }
+
+    pub fn queued_len(&self) -> usize {
+        self.queued_callbacks
+    }
+
+    pub fn queued_wire_bytes(&self) -> usize {
+        self.queued_wire_bytes
+    }
+
+    pub fn expected_message_id(&self) -> i64 {
+        self.reorder.expected_message_id()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.queued_callbacks == 0
+    }
+
+    fn snapshot(&self, disposition: CallbackDispatchDisposition) -> CallbackDispatchResult {
+        CallbackDispatchResult {
+            disposition,
+            ready_callbacks: self.ready.len(),
+            queued_callbacks: self.queued_callbacks,
+            queued_wire_bytes: self.queued_wire_bytes,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bytes::Bytes;
+    use xmage_java_ser::ObjectGraph;
+
+    use super::*;
+    use crate::callback::CallbackEnvelope;
+
+    fn callback(message_id: i32, raw_bytes: &'static [u8]) -> DecodedClientCallback {
+        DecodedClientCallback {
+            envelope: CallbackEnvelope::new(
+                "GAME_SELECT",
+                message_id,
+                None,
+                Bytes::from_static(raw_bytes),
+                None,
+            ),
+            payload_graph: ObjectGraph::default(),
+            payload_node: None,
+            payload_was_compressed: false,
+            decompressed_payload_bytes: 0,
+        }
+    }
+
+    fn limits(max_callbacks: usize, max_bytes: usize) -> CallbackDispatchLimits {
+        CallbackDispatchLimits {
+            max_queued_callbacks: max_callbacks,
+            max_queued_wire_bytes: max_bytes,
+            reorder: ReorderLimits {
+                max_pending: 4,
+                max_gap: 8,
+                max_pending_bytes: max_bytes,
+            },
+        }
+    }
+
+    #[test]
+    fn callbacks_are_released_in_message_id_order() {
+        let mut dispatcher = CallbackDispatcher::new(1, limits(8, 1024));
+
+        let later = dispatcher.offer(callback(2, b"two")).unwrap();
+        assert_eq!(
+            later.disposition,
+            CallbackDispatchDisposition::Buffered { missing_id: 1 }
+        );
+        assert_eq!(dispatcher.ready_len(), 0);
+        assert_eq!(dispatcher.pending_len(), 1);
+
+        let first = dispatcher.offer(callback(1, b"one")).unwrap();
+        assert_eq!(
+            first.disposition,
+            CallbackDispatchDisposition::Ready { released: 2 }
+        );
+        assert_eq!(dispatcher.ready_len(), 2);
+        assert_eq!(dispatcher.pop_ready().unwrap().envelope.message_id(), 1);
+        assert_eq!(dispatcher.pop_ready().unwrap().envelope.message_id(), 2);
+        assert!(dispatcher.is_empty());
+        assert_eq!(dispatcher.queued_wire_bytes(), 0);
+    }
+
+    #[test]
+    fn rejected_callback_is_returned_and_can_be_retried_after_consumption() {
+        let mut dispatcher = CallbackDispatcher::new(1, limits(1, 1024));
+        dispatcher.offer(callback(1, b"first")).unwrap();
+
+        let error = dispatcher.offer(callback(2, b"second")).unwrap_err();
+        assert_eq!(
+            error.kind,
+            CallbackDispatchErrorKind::QueueFull { limit: 1 }
+        );
+        assert_eq!(error.callback.envelope.message_id(), 2);
+
+        assert_eq!(dispatcher.pop_ready().unwrap().envelope.message_id(), 1);
+        dispatcher.offer(*error.callback).unwrap();
+        assert_eq!(dispatcher.pop_ready().unwrap().envelope.message_id(), 2);
+    }
+
+    #[test]
+    fn queue_byte_budget_includes_raw_and_decompressed_payload_bytes() {
+        let mut dispatcher = CallbackDispatcher::new(1, limits(8, 8));
+        let mut large = callback(1, b"raw!!");
+        large.decompressed_payload_bytes = 4;
+
+        let error = dispatcher.offer(large).unwrap_err();
+        assert_eq!(
+            error.kind,
+            CallbackDispatchErrorKind::WireByteBudgetExceeded {
+                limit: 8,
+                retained: 0,
+                incoming: 9,
+            }
+        );
+        assert_eq!(error.callback.envelope.message_id(), 1);
+        assert!(dispatcher.is_empty());
+    }
+
+    #[test]
+    fn duplicate_and_stale_callbacks_do_not_consume_queue_capacity() {
+        let mut dispatcher = CallbackDispatcher::new(1, limits(1, 1024));
+        dispatcher.offer(callback(2, b"later")).unwrap();
+
+        assert_eq!(
+            dispatcher
+                .offer(callback(2, b"duplicate"))
+                .unwrap()
+                .disposition,
+            CallbackDispatchDisposition::Duplicate
+        );
+        assert_eq!(dispatcher.queued_len(), 1);
+
+        dispatcher.offer(callback(1, b"first")).unwrap();
+        assert_eq!(dispatcher.queued_len(), 2);
+        dispatcher.pop_ready();
+        dispatcher.pop_ready();
+
+        assert_eq!(
+            dispatcher.offer(callback(1, b"stale")).unwrap().disposition,
+            CallbackDispatchDisposition::Stale
+        );
+        assert_eq!(dispatcher.queued_len(), 0);
+    }
+
+    #[test]
+    fn expired_gap_releases_waiting_callbacks_without_losing_order() {
+        let mut dispatcher = CallbackDispatcher::new(1, limits(8, 1024));
+        dispatcher.offer(callback(3, b"three")).unwrap();
+        dispatcher.offer(callback(4, b"four")).unwrap();
+
+        let gap = dispatcher.skip_expired_gap().unwrap();
+        assert_eq!(
+            gap.disposition,
+            GapDisposition::Skipped {
+                first_missing: 1,
+                last_missing: 2,
+            }
+        );
+        assert_eq!(gap.released, 2);
+        assert_eq!(dispatcher.pop_ready().unwrap().envelope.message_id(), 3);
+        assert_eq!(dispatcher.pop_ready().unwrap().envelope.message_id(), 4);
+    }
+}

@@ -1,0 +1,1697 @@
+//! Narrow C ABI for the Swift/macOS XMage client.
+//!
+//! All protocol and session state stays in Rust. Inputs are copied during
+//! xmage_session_start. Poll from a background task, not the UI rendering
+//! thread: a CREATE_CALLBACK_SOCKET command can perform a bounded connect and
+//! Java ObjectStream handshake.
+
+use std::collections::HashMap;
+use std::ffi::{CStr, CString, c_char};
+use std::io::ErrorKind;
+use std::net::{SocketAddr, TcpListener, ToSocketAddrs, UdpSocket};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::ptr;
+use std::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use serde_json::{Value, json};
+use xmage_client_core::jboss_remoting::{ConnectionError, RemotingConnection};
+use xmage_client_core::{
+    AbilityPickerView, CallbackLease, CallbackPollError, CallbackTransportConfig,
+    CallbackTransportError, CardViewProjection, ChatMessageView, ClientEvent, ClientEventKind,
+    ClientMageVersion, DraftClientMessageView, GameClientMessageView, GameEndView,
+    GameSnapshotView, MageServerConnectionConfig, MageServerRpcSession, MageUserData, ManaType,
+    MultiAmountMessageView, PermanentViewProjection, PlayerView, RpcCallHandle, SessionRuntime,
+    SessionRuntimeConfig, SessionRuntimeError, SessionRuntimeLifecycle, TableClientMessageView,
+    TypedCallbackPayload, UserLoginRequest, UserRequestMessageView,
+};
+
+const API_VERSION: u32 = 2;
+const START_ERROR_NONE: i32 = 0;
+const START_ERROR_RETRYABLE_TRANSPORT: i32 = 1;
+const START_ERROR_NON_RETRYABLE: i32 = 2;
+const MAX_PENDING_RPC_CALLS: usize = 64;
+
+/// C ABI input structure for one session. Required string pointers must refer
+/// to NUL-terminated UTF-8 strings and remain valid for xmage_session_start.
+/// restore_session_id and user_id_str may be null. callback_host/port are the
+/// locator values advertised by addListener; the secondary address is
+/// discovered from the XMage server.
+#[repr(C)]
+pub struct XmageSessionOptions {
+    pub primary_host: *const c_char,
+    pub primary_port: u16,
+    pub callback_host: *const c_char,
+    pub callback_port: u16,
+    pub username: *const c_char,
+    pub password: *const c_char,
+    pub transport_session_id: *const c_char,
+    pub player_session_id: *const c_char,
+    pub restore_session_id: *const c_char,
+    pub lease_session_id: *const c_char,
+    pub lease_pinger_id: *const c_char,
+    pub listener_id: *const c_char,
+    pub user_id_str: *const c_char,
+    pub client_major: i32,
+    pub client_minor: i32,
+    pub client_release: i32,
+    pub client_build_time: *const c_char,
+    pub client_release_info: *const c_char,
+    /// Zero selects 10 seconds.
+    pub connect_timeout_ms: u32,
+    /// Zero selects 30 seconds.
+    pub io_timeout_ms: u32,
+    /// Zero selects 2 seconds.
+    pub callback_gap_timeout_ms: u32,
+}
+
+/// Opaque single-session handle.
+pub struct XmageSessionHandle {
+    state: Mutex<SessionState>,
+}
+
+struct SessionState {
+    runtime: SessionRuntime,
+    /// A dispatch-rejected callback is returned intact by the Rust core.
+    /// Retain that one callback and retry it after the consumer drains events.
+    retry_callback: Option<xmage_client_core::DecodedClientCallback>,
+    /// Queued prompt responses are completed separately from callback polling.
+    pending_rpc_calls: HashMap<u64, RpcCallHandle>,
+    next_rpc_call_id: u64,
+}
+
+/// Owned event returned by xmage_session_next_event. Release with
+/// xmage_event_free; all contained pointers remain valid until then.
+#[repr(C)]
+pub struct XmageOwnedEvent {
+    pub message_id: i32,
+    pub method_name: *mut c_char,
+    pub event_kind: *mut c_char,
+    pub object_id: *mut c_char,
+    pub payload_json: *mut c_char,
+    pub raw_wire_bytes: *mut u8,
+    pub raw_wire_length: usize,
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn xmage_ffi_api_version() -> u32 {
+    API_VERSION
+}
+
+/// Perform primary connection, secondary locator discovery, lease bootstrap,
+/// callback-first user login and runtime startup. Returns null on failure.
+///
+/// # Safety
+/// options must point to a readable XmageSessionOptions whose non-null string
+/// pointers are valid NUL-terminated UTF-8 strings. error_out must be null or
+/// point to writable storage for one char pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_start(
+    options: *const XmageSessionOptions,
+    error_out: *mut *mut c_char,
+) -> *mut XmageSessionHandle {
+    unsafe { start_session_handle(options, error_out, ptr::null_mut()) }
+}
+
+/// Start a session and return a stable failure category for safe app retries.
+/// error_code_out is set to 0 on success, 1 for a transient initial transport
+/// failure, or 2 for every other failure. Only category 1 should be retried.
+///
+/// # Safety
+/// options must point to a readable XmageSessionOptions whose non-null string
+/// pointers are valid NUL-terminated UTF-8 strings. error_out must be null or
+/// point to writable storage for one char pointer. error_code_out must point to
+/// writable storage for one i32 value.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_start_with_error_code(
+    options: *const XmageSessionOptions,
+    error_out: *mut *mut c_char,
+    error_code_out: *mut i32,
+) -> *mut XmageSessionHandle {
+    if error_code_out.is_null() {
+        clear_error(error_out);
+        set_error(error_out, "error_code_out must not be null");
+        return ptr::null_mut();
+    }
+    unsafe { start_session_handle(options, error_out, error_code_out) }
+}
+
+unsafe fn start_session_handle(
+    options: *const XmageSessionOptions,
+    error_out: *mut *mut c_char,
+    error_code_out: *mut i32,
+) -> *mut XmageSessionHandle {
+    clear_error(error_out);
+    set_start_error_code(error_code_out, START_ERROR_NONE);
+    let result = catch_unwind(AssertUnwindSafe(|| unsafe {
+        start_session(options, error_code_out)
+    }));
+    match result {
+        Ok(Ok(runtime)) => {
+            set_start_error_code(error_code_out, START_ERROR_NONE);
+            Box::into_raw(Box::new(XmageSessionHandle {
+                state: Mutex::new(SessionState {
+                    runtime,
+                    retry_callback: None,
+                    pending_rpc_calls: HashMap::new(),
+                    next_rpc_call_id: 1,
+                }),
+            }))
+        }
+        Ok(Err(error)) => {
+            set_error(error_out, error);
+            ptr::null_mut()
+        }
+        Err(_) => {
+            set_start_error_code(error_code_out, START_ERROR_NON_RETRYABLE);
+            set_error(
+                error_out,
+                "Rust networking core panicked while starting the session",
+            );
+            ptr::null_mut()
+        }
+    }
+}
+
+/// Return one typed event: 1 means event_out is populated, 0 means no event is
+/// ready, and -1 means error_out contains an allocated error message.
+///
+/// # Safety
+/// handle must be a live handle returned by xmage_session_start and must not be
+/// concurrently destroyed. event_out must point to writable event-pointer
+/// storage. error_out must be null or point to writable char-pointer storage.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_next_event(
+    handle: *mut XmageSessionHandle,
+    event_out: *mut *mut XmageOwnedEvent,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    clear_error(error_out);
+    if event_out.is_null() {
+        set_error(error_out, "event_out must not be null");
+        return -1;
+    }
+    unsafe {
+        *event_out = ptr::null_mut();
+    }
+
+    let result = catch_unwind(AssertUnwindSafe(|| unsafe { next_event(handle) }));
+    match result {
+        Ok(Ok(Some(event))) => {
+            unsafe {
+                *event_out = Box::into_raw(Box::new(event));
+            }
+            1
+        }
+        Ok(Ok(None)) => 0,
+        Ok(Err(error)) => {
+            set_error(error_out, error);
+            -1
+        }
+        Err(_) => {
+            set_error(
+                error_out,
+                "Rust networking core panicked while polling the session",
+            );
+            -1
+        }
+    }
+}
+
+/// Queue a prompt RPC and translate its result into the shared C ABI convention.
+fn queue_prompt_rpc_ffi(
+    call_id_out: *mut u64,
+    error_out: *mut *mut c_char,
+    panic_message: &'static str,
+    enqueue: impl FnOnce() -> Result<u64, String>,
+) -> i32 {
+    clear_error(error_out);
+    if call_id_out.is_null() {
+        set_error(error_out, "call_id_out must not be null");
+        return -1;
+    }
+    unsafe { *call_id_out = 0 };
+
+    match catch_unwind(AssertUnwindSafe(enqueue)) {
+        Ok(Ok(call_id)) => {
+            unsafe { *call_id_out = call_id };
+            0
+        }
+        Ok(Err(error)) => {
+            set_error(error_out, error);
+            -1
+        }
+        Err(_) => {
+            set_error(error_out, panic_message);
+            -1
+        }
+    }
+}
+
+fn prompt_identity(
+    game_id: *const c_char,
+    player_session_id: *const c_char,
+) -> Result<(u128, String), String> {
+    let game_id = parse_uuid_string(&required_string(game_id, "game_id")?, "game_id")?;
+    let player_session_id = required_string(player_session_id, "player_session_id")?;
+    Ok((game_id, player_session_id))
+}
+
+/// Queue a Boolean prompt response. Returns 0 when queued and writes call_id_out.
+///
+/// # Safety
+/// handle must be live and not concurrently destroyed. UUID/session string
+/// pointers must be valid NUL-terminated UTF-8 strings. call_id_out must be
+/// writable; error_out must be null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_send_player_boolean(
+    handle: *mut XmageSessionHandle,
+    game_id: *const c_char,
+    player_session_id: *const c_char,
+    value: u8,
+    call_id_out: *mut u64,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    queue_prompt_rpc_ffi(
+        call_id_out,
+        error_out,
+        "Rust networking core panicked while queuing Boolean response",
+        || {
+            if value > 1 {
+                return Err("Boolean prompt response must be 0 or 1".to_owned());
+            }
+            let (game_id, player_session_id) = prompt_identity(game_id, player_session_id)?;
+            unsafe {
+                enqueue_prompt_rpc(handle, |runtime| {
+                    runtime.send_player_boolean(game_id, player_session_id, value != 0)
+                })
+            }
+        },
+    )
+}
+
+/// Queue an Integer prompt response. Poll xmage_session_poll_rpc to observe completion.
+///
+/// # Safety
+/// handle must be live and not concurrently destroyed. UUID/session string
+/// pointers must be valid NUL-terminated UTF-8 strings. call_id_out must be
+/// writable; error_out must be null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_send_player_integer(
+    handle: *mut XmageSessionHandle,
+    game_id: *const c_char,
+    player_session_id: *const c_char,
+    value: i32,
+    call_id_out: *mut u64,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    queue_prompt_rpc_ffi(
+        call_id_out,
+        error_out,
+        "Rust networking core panicked while queuing Integer response",
+        || {
+            let (game_id, player_session_id) = prompt_identity(game_id, player_session_id)?;
+            unsafe {
+                enqueue_prompt_rpc(handle, |runtime| {
+                    runtime.send_player_integer(game_id, player_session_id, value)
+                })
+            }
+        },
+    )
+}
+
+/// Queue a String prompt response. Poll xmage_session_poll_rpc to observe completion.
+///
+/// # Safety
+/// handle must be live and not concurrently destroyed. UUID/session/value string
+/// pointers must be valid NUL-terminated UTF-8 strings. call_id_out must be
+/// writable; error_out must be null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_send_player_string(
+    handle: *mut XmageSessionHandle,
+    game_id: *const c_char,
+    player_session_id: *const c_char,
+    value: *const c_char,
+    call_id_out: *mut u64,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    queue_prompt_rpc_ffi(
+        call_id_out,
+        error_out,
+        "Rust networking core panicked while queuing String response",
+        || {
+            let (game_id, player_session_id) = prompt_identity(game_id, player_session_id)?;
+            let value = required_string(value, "value")?;
+            unsafe {
+                enqueue_prompt_rpc(handle, |runtime| {
+                    runtime.send_player_string(game_id, player_session_id, value)
+                })
+            }
+        },
+    )
+}
+
+/// Queue a UUID prompt response. Poll xmage_session_poll_rpc to observe completion.
+///
+/// # Safety
+/// handle must be live and not concurrently destroyed. UUID/session string
+/// pointers must be valid NUL-terminated UTF-8 strings. call_id_out must be
+/// writable; error_out must be null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_send_player_uuid(
+    handle: *mut XmageSessionHandle,
+    game_id: *const c_char,
+    player_session_id: *const c_char,
+    value_uuid: *const c_char,
+    call_id_out: *mut u64,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    queue_prompt_rpc_ffi(
+        call_id_out,
+        error_out,
+        "Rust networking core panicked while queuing UUID response",
+        || {
+            let (game_id, player_session_id) = prompt_identity(game_id, player_session_id)?;
+            let value_uuid =
+                parse_uuid_string(&required_string(value_uuid, "value_uuid")?, "value_uuid")?;
+            unsafe {
+                enqueue_prompt_rpc(handle, |runtime| {
+                    runtime.send_player_uuid(game_id, player_session_id, value_uuid)
+                })
+            }
+        },
+    )
+}
+
+/// Queue a schema-pinned ManaType prompt response.
+///
+/// # Safety
+/// handle must be live and not concurrently destroyed. UUID/session/type string
+/// pointers must be valid NUL-terminated UTF-8 strings. call_id_out must be
+/// writable; error_out must be null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_send_player_mana_type(
+    handle: *mut XmageSessionHandle,
+    first_uuid: *const c_char,
+    second_uuid: *const c_char,
+    player_session_id: *const c_char,
+    mana_type: *const c_char,
+    call_id_out: *mut u64,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    queue_prompt_rpc_ffi(
+        call_id_out,
+        error_out,
+        "Rust networking core panicked while queuing ManaType response",
+        || {
+            let first_uuid =
+                parse_uuid_string(&required_string(first_uuid, "first_uuid")?, "first_uuid")?;
+            let second_uuid =
+                parse_uuid_string(&required_string(second_uuid, "second_uuid")?, "second_uuid")?;
+            let player_session_id = required_string(player_session_id, "player_session_id")?;
+            let mana_type = parse_mana_type(&required_string(mana_type, "mana_type")?)?;
+            unsafe {
+                enqueue_prompt_rpc(handle, |runtime| {
+                    runtime.send_player_mana_type(
+                        first_uuid,
+                        second_uuid,
+                        player_session_id,
+                        mana_type,
+                    )
+                })
+            }
+        },
+    )
+}
+
+/// Poll a queued RPC. Returns 0 while pending, 1 on success, or -1 on failure.
+///
+/// # Safety
+/// handle must be live and not concurrently destroyed. error_out must be null
+/// or point to writable char-pointer storage.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_poll_rpc(
+    handle: *mut XmageSessionHandle,
+    call_id: u64,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    clear_error(error_out);
+    let result = catch_unwind(AssertUnwindSafe(|| unsafe {
+        poll_prompt_rpc(handle, call_id)
+    }));
+    match result {
+        Ok(Ok(None)) => 0,
+        Ok(Ok(Some(()))) => 1,
+        Ok(Err(error)) => {
+            set_error(error_out, error);
+            -1
+        }
+        Err(_) => {
+            set_error(
+                error_out,
+                "Rust networking core panicked while polling RPC response",
+            );
+            -1
+        }
+    }
+}
+
+/// Remove a queued RPC result after caller cancellation. This does not replay
+/// or cancel bytes already sent to XMage; it only releases local pending state.
+///
+/// # Safety
+/// handle must be live and not concurrently destroyed. error_out must be null
+/// or point to writable char-pointer storage.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_cancel_rpc(
+    handle: *mut XmageSessionHandle,
+    call_id: u64,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    clear_error(error_out);
+    if handle.is_null() {
+        set_error(error_out, "session handle must not be null");
+        return -1;
+    }
+    let result = catch_unwind(AssertUnwindSafe(|| unsafe {
+        let handle = &*handle;
+        let mut state = handle
+            .state
+            .lock()
+            .map_err(|_| "session handle is poisoned".to_owned())?;
+        if state.pending_rpc_calls.remove(&call_id).is_some() {
+            Ok(())
+        } else {
+            Err(format!("unknown or already completed RPC call {call_id}"))
+        }
+    }));
+    match result {
+        Ok(Ok(())) => 0,
+        Ok(Err(error)) => {
+            set_error(error_out, error);
+            -1
+        }
+        Err(_) => {
+            set_error(
+                error_out,
+                "Rust networking core panicked while cancelling RPC response",
+            );
+            -1
+        }
+    }
+}
+
+/// Consume the handle and attempt orderly server-side and local cleanup.
+/// Returns 0 on success and -1 if one or more cleanup stages fail.
+///
+/// # Safety
+/// handle must be a live handle returned by xmage_session_start, must not have
+/// been shut down already, and must not be used by another thread during this
+/// call. error_out must be null or point to writable char-pointer storage.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_shutdown(
+    handle: *mut XmageSessionHandle,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    clear_error(error_out);
+    if handle.is_null() {
+        set_error(error_out, "session handle must not be null");
+        return -1;
+    }
+
+    let result = catch_unwind(AssertUnwindSafe(|| unsafe {
+        let handle = Box::from_raw(handle);
+        let state = match handle.state.into_inner() {
+            Ok(state) => state,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        state.runtime.shutdown()
+    }));
+
+    match result {
+        Ok(Ok(())) => 0,
+        Ok(Err(error)) => {
+            set_error(error_out, error.to_string());
+            -1
+        }
+        Err(_) => {
+            set_error(
+                error_out,
+                "Rust networking core panicked during session shutdown",
+            );
+            -1
+        }
+    }
+}
+
+/// Release an event returned by xmage_session_next_event.
+///
+/// # Safety
+/// event must be null or a pointer returned by xmage_session_next_event that
+/// has not already been released.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_event_free(event: *mut XmageOwnedEvent) {
+    if event.is_null() {
+        return;
+    }
+    let event = unsafe { Box::from_raw(event) };
+    unsafe {
+        free_c_string(event.method_name);
+        free_c_string(event.event_kind);
+        free_c_string(event.object_id);
+        free_c_string(event.payload_json);
+        if !event.raw_wire_bytes.is_null() {
+            let raw = ptr::slice_from_raw_parts_mut(event.raw_wire_bytes, event.raw_wire_length);
+            drop(Box::from_raw(raw));
+        }
+    }
+}
+
+/// Release an error string allocated by this API.
+///
+/// # Safety
+/// value must be null or a pointer returned by this API that has not already
+/// been released.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_string_free(value: *mut c_char) {
+    unsafe { free_c_string(value) };
+}
+
+unsafe fn start_session(
+    options: *const XmageSessionOptions,
+    error_code_out: *mut i32,
+) -> Result<SessionRuntime, String> {
+    set_start_error_code(error_code_out, START_ERROR_NON_RETRYABLE);
+    if options.is_null() {
+        return Err("session options must not be null".to_owned());
+    }
+    let options = unsafe { &*options };
+
+    let primary_host = required_string(options.primary_host, "primary_host")?;
+    let callback_host = optional_string(options.callback_host)?.unwrap_or_default();
+    let username = required_string(options.username, "username")?;
+    let password = required_string(options.password, "password")?;
+    let transport_session_id =
+        required_string(options.transport_session_id, "transport_session_id")?;
+    let player_session_id = required_string(options.player_session_id, "player_session_id")?;
+    let lease_session_id = required_string(options.lease_session_id, "lease_session_id")?;
+    let lease_pinger_id = required_string(options.lease_pinger_id, "lease_pinger_id")?;
+    let listener_id = required_string(options.listener_id, "listener_id")?;
+    let build_time = required_string(options.client_build_time, "client_build_time")?;
+    let release_info = required_string(options.client_release_info, "client_release_info")?;
+    // The pinned XMage SessionManagerImpl calls restoreSessionId.isEmpty()
+    // after successful login. Match the stock Java client's empty-string
+    // default instead of serializing Java null when no restore ID is supplied.
+    let restore_session_id = optional_string(options.restore_session_id)?.unwrap_or_default();
+    let user_id_str = optional_string(options.user_id_str)?;
+
+    if options.primary_port == 0 {
+        return Err("primary_port must be non-zero".to_owned());
+    }
+
+    let connect_timeout = if options.connect_timeout_ms == 0 {
+        Duration::from_secs(10)
+    } else {
+        Duration::from_millis(u64::from(options.connect_timeout_ms))
+    };
+    let io_timeout = if options.io_timeout_ms == 0 {
+        Duration::from_secs(30)
+    } else {
+        Duration::from_millis(u64::from(options.io_timeout_ms))
+    };
+
+    let primary_address = resolve_address(&primary_host, options.primary_port)?;
+    // JBoss derives callbackServerHost from the local interface selected by
+    // the route to the primary server and chooses an unused local port.
+    let callback_host = if callback_host.trim().is_empty() {
+        UdpSocket::bind(("0.0.0.0", 0))
+            .and_then(|socket| {
+                socket.connect(primary_address)?;
+                socket.local_addr()
+            })
+            .map_err(|error| format!("could not determine local callback host: {error}"))?
+            .ip()
+            .to_string()
+    } else {
+        callback_host
+    };
+    let callback_port = if options.callback_port == 0 {
+        let listener = TcpListener::bind((callback_host.as_str(), 0))
+            .or_else(|_| TcpListener::bind(("0.0.0.0", 0)))
+            .map_err(|error| format!("could not choose a local callback locator port: {error}"))?;
+        let port = listener
+            .local_addr()
+            .map_err(|error| format!("could not read local callback locator port: {error}"))?
+            .port();
+        drop(listener);
+        port
+    } else {
+        options.callback_port
+    };
+    let primary_config =
+        MageServerConnectionConfig::new(primary_address).with_timeouts(connect_timeout, io_timeout);
+    let connection = RemotingConnection::connect(
+        primary_config.address,
+        primary_config.connect_timeout,
+        primary_config.io_timeout,
+        primary_config.decode_limits,
+    )
+    .map_err(|error| {
+        if is_retryable_primary_connect_error(&error) {
+            set_start_error_code(error_code_out, START_ERROR_RETRYABLE_TRANSPORT);
+        }
+        format!("primary connection failed: {error}")
+    })?;
+    let mut session = MageServerRpcSession::new(connection, transport_session_id);
+
+    let (_locator_response, locator) = session
+        .discover_secondary_locator()
+        .map_err(|error| format!("secondary Bisocket locator discovery failed: {error}"))?;
+    if locator
+        .protocol
+        .as_deref()
+        .is_some_and(|protocol| protocol != "bisocket")
+    {
+        return Err(format!(
+            "XMage returned unsupported callback protocol {:?} at {:?}:{}",
+            locator.protocol, locator.host, locator.port
+        ));
+    }
+    // XMage's stock Java client builds the callback Client from the primary
+    // Bisocket locator. Some server builds return the secondary endpoint with
+    // a null protocol field (for example, null://host:port). When the scheme is
+    // absent, inherit the already-selected primary Bisocket transport; do not
+    // infer any alternate protocol. An explicit non-Bisocket scheme is rejected
+    // above.
+    let secondary_host = locator
+        .host
+        .ok_or_else(|| "XMage secondary locator omitted its host".to_owned())?;
+    let secondary_port = u16::try_from(locator.port)
+        .ok()
+        .filter(|port| *port != 0)
+        .ok_or_else(|| {
+            format!(
+                "XMage secondary locator returned invalid port {}",
+                locator.port
+            )
+        })?;
+    let secondary_address = resolve_address(&secondary_host, secondary_port)?;
+
+    let lease_bootstrap = session
+        .establish_callback_lease(&lease_session_id, &lease_pinger_id, unix_timestamp_ms())
+        .map_err(|error| format!("callback lease bootstrap failed: {error}"))?;
+    if lease_bootstrap.is_exception() {
+        return Err("XMage rejected the callback lease bootstrap".to_owned());
+    }
+    // Callback-first login can consume part of the lease period.
+    let lease_established_at = Instant::now();
+    let lease = CallbackLease::from_bootstrap_response(
+        lease_session_id,
+        lease_pinger_id,
+        &player_session_id,
+        &lease_bootstrap,
+    );
+
+    let callback_config = CallbackTransportConfig::new(
+        secondary_address,
+        listener_id,
+        callback_host,
+        callback_port,
+        player_session_id.clone(),
+    )
+    .with_timeouts(connect_timeout, io_timeout);
+
+    let version = ClientMageVersion::new(
+        options.client_major,
+        options.client_minor,
+        options.client_release,
+        build_time,
+        release_info,
+    );
+    let mut user_data = MageUserData::default();
+    if let Some(user_id) = user_id_str.as_ref() {
+        user_data.user_id_str = user_id.clone();
+    }
+
+    let connected = match session.login_user_with_callback_transport(
+        callback_config,
+        UserLoginRequest {
+            username: &username,
+            password: &password,
+            player_session_id: &player_session_id,
+            restore_session_id: Some(&restore_session_id),
+            version: &version,
+            user_id_str: user_id_str.as_deref(),
+            user_data: &user_data,
+        },
+    ) {
+        Ok(connected) => connected,
+        Err(error) => {
+            let _ = session.disconnect_callback_lease(&lease);
+            return Err(format!("callback-first XMage user login failed: {error}"));
+        }
+    };
+
+    let gap_timeout = if options.callback_gap_timeout_ms == 0 {
+        Duration::from_secs(2)
+    } else {
+        Duration::from_millis(u64::from(options.callback_gap_timeout_ms))
+    };
+    let runtime_config = SessionRuntimeConfig::default().with_callback_gap_timeout(gap_timeout);
+    SessionRuntime::start(
+        session,
+        connected,
+        lease,
+        runtime_config,
+        lease_established_at,
+    )
+    .map_err(|error| format!("session runtime start failed: {error}"))
+}
+
+unsafe fn enqueue_prompt_rpc(
+    handle: *mut XmageSessionHandle,
+    enqueue: impl FnOnce(&SessionRuntime) -> Result<RpcCallHandle, SessionRuntimeError>,
+) -> Result<u64, String> {
+    if handle.is_null() {
+        return Err("session handle must not be null".to_owned());
+    }
+    let handle = unsafe { &*handle };
+    let mut state = handle
+        .state
+        .lock()
+        .map_err(|_| "session handle is poisoned".to_owned())?;
+    if state.pending_rpc_calls.len() >= MAX_PENDING_RPC_CALLS {
+        return Err(format!(
+            "too many outstanding prompt responses (limit {MAX_PENDING_RPC_CALLS})"
+        ));
+    }
+    let call = enqueue(&state.runtime).map_err(|error| error.to_string())?;
+
+    let mut call_id = state.next_rpc_call_id.max(1);
+    while state.pending_rpc_calls.contains_key(&call_id) {
+        call_id = call_id.wrapping_add(1).max(1);
+    }
+    state.next_rpc_call_id = call_id.wrapping_add(1).max(1);
+    state.pending_rpc_calls.insert(call_id, call);
+    Ok(call_id)
+}
+
+unsafe fn poll_prompt_rpc(
+    handle: *mut XmageSessionHandle,
+    call_id: u64,
+) -> Result<Option<()>, String> {
+    if handle.is_null() {
+        return Err("session handle must not be null".to_owned());
+    }
+    let handle = unsafe { &*handle };
+    let mut state = handle
+        .state
+        .lock()
+        .map_err(|_| "session handle is poisoned".to_owned())?;
+
+    let completion = {
+        let call = state
+            .pending_rpc_calls
+            .get_mut(&call_id)
+            .ok_or_else(|| format!("unknown or already completed RPC call {call_id}"))?;
+        call.try_complete()
+    };
+
+    match completion {
+        Ok(None) => Ok(None),
+        Ok(Some(Ok(response))) => {
+            state.pending_rpc_calls.remove(&call_id);
+            if response.is_exception() {
+                Err("XMage rejected the prompt response with a server exception".to_owned())
+            } else {
+                Ok(Some(()))
+            }
+        }
+        Ok(Some(Err(error))) => {
+            state.pending_rpc_calls.remove(&call_id);
+            state.runtime.report_rpc_failure(&error);
+            Err(error.to_string())
+        }
+        Err(error) => {
+            state.pending_rpc_calls.remove(&call_id);
+            Err(error.to_string())
+        }
+    }
+}
+
+fn parse_mana_type(value: &str) -> Result<ManaType, String> {
+    ManaType::from_java_constant(value)
+        .ok_or_else(|| format!("unsupported XMage ManaType constant {value:?}"))
+}
+
+fn parse_uuid_string(value: &str, name: &str) -> Result<u128, String> {
+    let bytes = value.as_bytes();
+    let hyphenated = match bytes.len() {
+        32 => false,
+        36 => true,
+        _ => return Err(format!("{name} must be a 32-digit or hyphenated UUID")),
+    };
+
+    let mut uuid = 0u128;
+    for (index, &byte) in bytes.iter().enumerate() {
+        if hyphenated && matches!(index, 8 | 13 | 18 | 23) {
+            if byte != b'-' {
+                return Err(format!("{name} must be a 32-digit or hyphenated UUID"));
+            }
+            continue;
+        }
+
+        let digit = match byte {
+            b'0'..=b'9' => byte - b'0',
+            b'a'..=b'f' => byte - b'a' + 10,
+            b'A'..=b'F' => byte - b'A' + 10,
+            _ => return Err(format!("{name} contains non-hexadecimal UUID characters")),
+        };
+        uuid = (uuid << 4) | u128::from(digit);
+    }
+
+    Ok(uuid)
+}
+
+fn attempt_callback_recovery(runtime: &mut SessionRuntime) -> Result<bool, String> {
+    match runtime
+        .recover_callback_transport_at(std::time::Instant::now())
+        .map_err(|error| format!("callback recovery failed: {error}"))?
+    {
+        xmage_client_core::CallbackRecoveryEvent::Recovered => Ok(true),
+        xmage_client_core::CallbackRecoveryEvent::NotDue { .. }
+        | xmage_client_core::CallbackRecoveryEvent::RetryScheduled { .. } => Ok(false),
+        xmage_client_core::CallbackRecoveryEvent::ReconnectRequired { error } => Err(format!(
+            "callback recovery requires a fresh authenticated session: {error}"
+        )),
+        xmage_client_core::CallbackRecoveryEvent::TerminalFailure { error } => Err(format!(
+            "callback recovery stopped on a terminal failure: {error}"
+        )),
+        xmage_client_core::CallbackRecoveryEvent::RetriesExhausted { attempts, error } => Err(
+            format!("callback recovery exhausted {attempts} retries: {error}"),
+        ),
+    }
+}
+
+unsafe fn next_event(handle: *mut XmageSessionHandle) -> Result<Option<XmageOwnedEvent>, String> {
+    if handle.is_null() {
+        return Err("session handle must not be null".to_owned());
+    }
+    let handle = unsafe { &*handle };
+    let mut state = handle
+        .state
+        .lock()
+        .map_err(|_| "session handle is poisoned".to_owned())?;
+
+    // A failed callback channel is retried by this existing poll owner. While
+    // backoff is pending, no second reader is started and queued callbacks remain
+    // available to the consumer.
+    if state.runtime.lifecycle() == SessionRuntimeLifecycle::CallbackNeedsRecovery
+        && !attempt_callback_recovery(&mut state.runtime)?
+    {
+        return Ok(state.runtime.pop_ready_event().map(owned_event));
+    }
+
+    let mut dispatch_backpressure = false;
+    if let Some(callback) = state.retry_callback.take() {
+        match state.runtime.retry_callback(callback) {
+            Ok(_) => {}
+            Err(error) => {
+                state.retry_callback = Some(*error.callback);
+                dispatch_backpressure = true;
+            }
+        }
+    }
+
+    if dispatch_backpressure {
+        match state.runtime.poll_maintenance() {
+            Ok(_) => {}
+            Err(_)
+                if state.runtime.lifecycle() == SessionRuntimeLifecycle::CallbackNeedsRecovery =>
+            {
+                // Maintenance-only polling can lose the action-2 channel too.
+                // Keep the recovery state machine active instead of terminating
+                // the event task while it drains a retained callback.
+                let _ = attempt_callback_recovery(&mut state.runtime)?;
+            }
+            Err(error) => return Err(format!("session maintenance failed: {error}")),
+        }
+    } else {
+        match state.runtime.poll() {
+            Ok(_) => {}
+            Err(SessionRuntimeError::CallbackTransport(CallbackTransportError::CallbackPoll(
+                CallbackPollError::Dispatch(error),
+            ))) => {
+                state.retry_callback = Some(*error.callback);
+            }
+            Err(_)
+                if state.runtime.lifecycle() == SessionRuntimeLifecycle::CallbackNeedsRecovery =>
+            {
+                // The initial failure has transitioned the runtime into recovery.
+                // Attempt immediately once; subsequent attempts are backoff-driven.
+                let _ = attempt_callback_recovery(&mut state.runtime)?;
+            }
+            Err(error) => return Err(format!("session poll failed: {error}")),
+        }
+    }
+
+    Ok(state.runtime.pop_ready_event().map(owned_event))
+}
+
+fn event_kind_name(kind: ClientEventKind) -> &'static str {
+    match kind {
+        ClientEventKind::Message(kind) => match kind {
+            xmage_client_core::MessageEventKind::Chat => "message.chat",
+            xmage_client_core::MessageEventKind::UserMessage => "message.user_message",
+            xmage_client_core::MessageEventKind::ServerMessage => "message.server_message",
+            xmage_client_core::MessageEventKind::PersonalGameInformation => {
+                "message.personal_game_information"
+            }
+            xmage_client_core::MessageEventKind::GameError => "message.game_error",
+            xmage_client_core::MessageEventKind::ViewLimitedDeck => "message.view_limited_deck",
+            xmage_client_core::MessageEventKind::ViewSideboard => "message.view_sideboard",
+        },
+        ClientEventKind::TableChange(kind) => match kind {
+            xmage_client_core::TableChangeEventKind::JoinedTable => "table.joined",
+            xmage_client_core::TableChangeEventKind::StartTournament => "table.start_tournament",
+            xmage_client_core::TableChangeEventKind::TournamentInit => "table.tournament_init",
+            xmage_client_core::TableChangeEventKind::TournamentOver => "table.tournament_over",
+            xmage_client_core::TableChangeEventKind::StartDraft => "table.start_draft",
+            xmage_client_core::TableChangeEventKind::Sideboard => "table.sideboard",
+            xmage_client_core::TableChangeEventKind::Construct => "table.construct",
+            xmage_client_core::TableChangeEventKind::DraftOver => "table.draft_over",
+            xmage_client_core::TableChangeEventKind::DraftInit => "table.draft_init",
+            xmage_client_core::TableChangeEventKind::DraftPick => "table.draft_pick",
+            xmage_client_core::TableChangeEventKind::ShowTournament => "table.show_tournament",
+            xmage_client_core::TableChangeEventKind::WatchGame => "table.watch_game",
+            xmage_client_core::TableChangeEventKind::StartGame => "table.start_game",
+            xmage_client_core::TableChangeEventKind::GameInit => "table.game_init",
+            xmage_client_core::TableChangeEventKind::GameOver => "table.game_over",
+            xmage_client_core::TableChangeEventKind::EndGameInfo => "table.end_game_info",
+            xmage_client_core::TableChangeEventKind::ReplayGame => "table.replay_game",
+            xmage_client_core::TableChangeEventKind::ReplayInit => "table.replay_init",
+            xmage_client_core::TableChangeEventKind::ReplayDone => "table.replay_done",
+        },
+        ClientEventKind::Update(kind) => match kind {
+            xmage_client_core::UpdateEventKind::Tournament => "update.tournament",
+            xmage_client_core::UpdateEventKind::Draft => "update.draft",
+            xmage_client_core::UpdateEventKind::GameSnapshot => "update.game_snapshot",
+            xmage_client_core::UpdateEventKind::GameSnapshotWithInform => {
+                "update.game_snapshot_with_inform"
+            }
+            xmage_client_core::UpdateEventKind::ReplaySnapshot => "update.replay_snapshot",
+        },
+        ClientEventKind::Prompt(kind) => match kind {
+            xmage_client_core::PromptEventKind::UserRequest => "prompt.user_request",
+            xmage_client_core::PromptEventKind::Target => "prompt.target",
+            xmage_client_core::PromptEventKind::ChooseAbility => "prompt.choose_ability",
+            xmage_client_core::PromptEventKind::ChoosePile => "prompt.choose_pile",
+            xmage_client_core::PromptEventKind::ChooseChoice => "prompt.choose_choice",
+            xmage_client_core::PromptEventKind::Ask => "prompt.ask",
+            xmage_client_core::PromptEventKind::Select => "prompt.select",
+            xmage_client_core::PromptEventKind::PlayMana => "prompt.play_mana",
+            xmage_client_core::PromptEventKind::PlayXMana => "prompt.play_x_mana",
+            xmage_client_core::PromptEventKind::GetAmount => "prompt.get_amount",
+            xmage_client_core::PromptEventKind::GetMultiAmount => "prompt.get_multi_amount",
+        },
+        ClientEventKind::ClientLocal(kind) => match kind {
+            xmage_client_core::ClientLocalEventKind::RedrawGameGui => {
+                "client_local.redraw_game_gui"
+            }
+        },
+        ClientEventKind::KnownUnprojected(_) => "known_unprojected",
+        ClientEventKind::Unknown => "unknown",
+    }
+}
+
+fn owned_event(event: ClientEvent) -> XmageOwnedEvent {
+    let envelope = event.envelope();
+    let payload = payload_json(event.payload());
+    let payload_json = CString::new(payload.to_string()).unwrap_or_default();
+    let method_name = CString::new(envelope.method_name()).unwrap_or_default();
+    let event_kind = CString::new(event_kind_name(event.kind())).unwrap_or_default();
+    let object_id = envelope
+        .object_id()
+        .map(|uuid| CString::new(uuid.to_string()).unwrap_or_default())
+        .unwrap_or_default();
+    let raw_wire = envelope
+        .raw_serialized_callback()
+        .to_vec()
+        .into_boxed_slice();
+    let raw_wire_length = raw_wire.len();
+    let raw_wire_bytes = Box::into_raw(raw_wire) as *mut u8;
+
+    XmageOwnedEvent {
+        message_id: event.message_id(),
+        method_name: method_name.into_raw(),
+        event_kind: event_kind.into_raw(),
+        object_id: object_id.into_raw(),
+        payload_json: payload_json.into_raw(),
+        raw_wire_bytes,
+        raw_wire_length,
+    }
+}
+
+fn payload_json(payload: &TypedCallbackPayload) -> Value {
+    match payload {
+        TypedCallbackPayload::None => json!({ "type": "none" }),
+        TypedCallbackPayload::Text(text) => json!({ "type": "text", "value": text }),
+        TypedCallbackPayload::TextList(values) => json!({ "type": "text_list", "values": values }),
+        TypedCallbackPayload::ChatMessage(view) => chat_json(view),
+        TypedCallbackPayload::TableMessage(view) => table_json(view),
+        TypedCallbackPayload::DraftMessage(view) => draft_json(view),
+        TypedCallbackPayload::GameSnapshot(view) => game_snapshot_json(view),
+        TypedCallbackPayload::GameMessage(view) => game_message_json(view),
+        TypedCallbackPayload::UserRequest(view) => user_request_json(view),
+        TypedCallbackPayload::AbilityPicker(view) => ability_picker_json(view),
+        TypedCallbackPayload::GameEnd(view) => game_end_json(view),
+        TypedCallbackPayload::Opaque { class_name, node } => json!({
+            "type": "opaque",
+            "class_name": class_name,
+            "node": format!("{node:?}")
+        }),
+    }
+}
+
+fn node_id(value: Option<xmage_client_core::java_serialization::NodeId>) -> Option<String> {
+    value.map(|node| format!("{node:?}"))
+}
+
+fn chat_json(view: &ChatMessageView) -> Value {
+    json!({
+        "type": "chat_message",
+        "username": view.username,
+        "message": view.message,
+        "turn_info": view.turn_info,
+        "message_type": view.message_type,
+        "color": view.color,
+        "sound_to_play": view.sound_to_play,
+        "time_node": node_id(view.time),
+    })
+}
+
+fn table_json(view: &TableClientMessageView) -> Value {
+    json!({
+        "type": "table_message",
+        "flag": view.flag,
+        "time": view.time,
+        "current_table_id_node": node_id(view.current_table_id),
+        "deck_node": node_id(view.deck),
+        "game_id_node": node_id(view.game_id),
+        "parent_table_id_node": node_id(view.parent_table_id),
+        "player_id_node": node_id(view.player_id),
+        "room_id_node": node_id(view.room_id),
+    })
+}
+
+fn simple_card_json(view: &xmage_client_core::SimpleCardViewProjection) -> Value {
+    json!({
+        "game_object": view.game_object,
+        "is_choosable": view.is_choosable,
+        "is_selected": view.is_selected,
+        "uses_various_art": view.uses_various_art,
+        "card_number": view.card_number,
+        "expansion_set_code": view.expansion_set_code,
+        "id_node": node_id(view.id),
+        "id": view.id_uuid,
+        "playable_stats_node": node_id(view.playable_stats),
+        "playable_stats": view.playable_stats_typed.as_ref().map(playable_object_stats_json),
+    })
+}
+
+fn simple_cards_json(view: &xmage_client_core::SimpleCardsViewProjection) -> Value {
+    json!({
+        "entries": view.entries.iter().map(|entry| json!({
+            "key_node": node_id(entry.key_node),
+            "key_uuid": entry.key_uuid,
+            "card_node": node_id(entry.card_node),
+            "card": entry.card.as_ref().map(simple_card_json),
+        })).collect::<Vec<_>>(),
+    })
+}
+
+fn draft_pick_suggest_json(view: &xmage_client_core::DraftPickSuggestView) -> Value {
+    json!({
+        "rank": view.rank,
+        "card_id_node": node_id(view.card_id),
+        "card_id": view.card_id_uuid,
+        "info": view.info,
+        "source": view.source,
+    })
+}
+
+fn draft_json(view: &DraftClientMessageView) -> Value {
+    json!({
+        "type": "draft_message",
+        "draft_view_node": node_id(view.draft_view),
+        "draft_pick_view_node": node_id(view.draft_pick_view),
+        "draft_view": view.draft_view_typed.as_ref().map(|draft| json!({
+            "booster_num": draft.booster_num,
+            "card_num": draft.card_num,
+            "is_cube": draft.is_cube,
+            "players": draft.players,
+            "set_codes": draft.set_codes,
+            "set_names": draft.set_names,
+        })),
+        "draft_pick_view": view.draft_pick_view_typed.as_ref().map(|pick| json!({
+            "picking": pick.picking,
+            "timeout": pick.timeout,
+            "booster_node": node_id(pick.booster),
+            "booster": pick.booster_typed.as_ref().map(simple_cards_json),
+            "pick_suggests_node": node_id(pick.pick_suggests),
+            "pick_suggests": pick.pick_suggests_typed.as_ref().map(|items| items.iter().map(|item| item.as_ref().map(draft_pick_suggest_json)).collect::<Vec<_>>()),
+            "picks_node": node_id(pick.picks),
+            "picks": pick.picks_typed.as_ref().map(simple_cards_json),
+        }))
+    })
+}
+
+fn game_snapshot_json(view: &GameSnapshotView) -> Value {
+    json!({
+        "type": "game_snapshot",
+        "buffer_time": view.buffer_time,
+        "game_cycle": view.game_cycle,
+        "priority_time": view.priority_time,
+        "rollback_turns_allowed": view.rollback_turns_allowed,
+        "special": view.special,
+        "total_effects_count": view.total_effects_count,
+        "total_errors_count": view.total_errors_count,
+        "turn": view.turn,
+        "active_player_id_node": node_id(view.active_player_id),
+        "active_player_name": view.active_player_name,
+        "can_play_objects_node": node_id(view.can_play_objects),
+        "can_play_objects": view.can_play_objects_typed.as_ref().map(playable_objects_json),
+        "phase": view.phase,
+        "priority_player_name": view.priority_player_name,
+        "step": view.step,
+        "my_player_id_node": node_id(view.my_player_id),
+        "players_node": node_id(view.players),
+        "player_views": view.player_views.as_ref().map(|players| players.iter().map(|player| player.as_ref().map(player_json)).collect::<Vec<_>>()),
+        "combat_node": node_id(view.combat),
+        "combat_groups": view.combat_groups.as_ref().map(|items| items.iter().map(|item| item.as_ref().map(combat_group_json)).collect::<Vec<_>>()),
+        "companion_node": node_id(view.companion),
+        "companion_views": view.companion_views.as_ref().map(|items| items.iter().map(|item| item.as_ref().map(revealed_view_json)).collect::<Vec<_>>()),
+        "exiles_node": node_id(view.exiles),
+        "exile_views": view.exile_views.as_ref().map(|items| items.iter().map(|item| item.as_ref().map(exile_view_json)).collect::<Vec<_>>()),
+        "looked_at_node": node_id(view.looked_at),
+        "looked_at_views": view.looked_at_views.as_ref().map(|items| items.iter().map(|item| item.as_ref().map(looked_at_view_json)).collect::<Vec<_>>()),
+        "stack_node": node_id(view.stack),
+        "revealed_node": node_id(view.revealed),
+        "revealed_views": view.revealed_views.as_ref().map(|items| items.iter().map(|item| item.as_ref().map(revealed_view_json)).collect::<Vec<_>>()),
+        "my_hand_node": node_id(view.my_hand),
+        "opponent_hands_node": node_id(view.opponent_hands),
+        "opponent_hands": view.opponent_hands_typed.as_ref().map(named_simple_cards_map_json),
+        "watched_hands_node": node_id(view.watched_hands),
+        "watched_hands": view.watched_hands_typed.as_ref().map(named_simple_cards_map_json),
+    })
+}
+
+fn cards_view_json(view: &xmage_client_core::CardsViewProjection) -> Value {
+    json!({
+        "entries": view.entries.iter().map(|entry| json!({
+            "key_node": node_id(entry.key_node),
+            "key_uuid": entry.key_uuid,
+            "card_node": node_id(entry.card_node),
+            "card": entry.card.as_ref().map(card_json),
+        })).collect::<Vec<_>>(),
+    })
+}
+
+fn combat_group_json(view: &xmage_client_core::CombatGroupView) -> Value {
+    json!({
+        "is_blocked": view.is_blocked,
+        "attackers_node": node_id(view.attackers),
+        "attackers": view.attackers_cards.as_ref().map(cards_view_json),
+        "blockers_node": node_id(view.blockers),
+        "blockers": view.blockers_cards.as_ref().map(cards_view_json),
+        "defender_id_node": node_id(view.defender_id),
+        "defender_id": view.defender_id_uuid,
+        "defender_name": view.defender_name,
+    })
+}
+
+fn revealed_view_json(view: &xmage_client_core::RevealedView) -> Value {
+    json!({
+        "name": view.name,
+        "cards_node": node_id(view.cards),
+        "cards": view.cards_view.as_ref().map(cards_view_json),
+    })
+}
+
+fn exile_view_json(view: &xmage_client_core::ExileView) -> Value {
+    json!({
+        "id_node": node_id(view.id),
+        "id": view.id_uuid,
+        "name": view.name,
+        "cards": view.cards_view.as_ref().map(cards_view_json),
+    })
+}
+
+fn looked_at_view_json(view: &xmage_client_core::LookedAtView) -> Value {
+    json!({
+        "name": view.name,
+        "cards_node": node_id(view.cards),
+        "cards": view.cards_typed.as_ref().map(simple_cards_json),
+    })
+}
+
+fn named_simple_cards_map_json(view: &xmage_client_core::NamedSimpleCardsMapProjection) -> Value {
+    json!({
+        "entries": view.entries.iter().map(|entry| json!({
+            "player_name_node": node_id(entry.player_name_node),
+            "player_name": entry.player_name,
+            "cards_node": node_id(entry.cards_node),
+            "cards": entry.cards.as_ref().map(simple_cards_json),
+        })).collect::<Vec<_>>(),
+    })
+}
+
+fn playable_object_record_json(view: &xmage_client_core::PlayableObjectRecordView) -> Value {
+    json!({
+        "id_node": node_id(view.id),
+        "id": view.id_uuid,
+        "value": view.value,
+    })
+}
+
+fn playable_object_stats_json(view: &xmage_client_core::PlayableObjectStatsProjection) -> Value {
+    json!({
+        "basic_cast_abilities": view.basic_cast_abilities.as_ref().map(|items| items.iter().map(|item| item.as_ref().map(playable_object_record_json)).collect::<Vec<_>>()),
+        "basic_mana_abilities": view.basic_mana_abilities.as_ref().map(|items| items.iter().map(|item| item.as_ref().map(playable_object_record_json)).collect::<Vec<_>>()),
+        "basic_play_abilities": view.basic_play_abilities.as_ref().map(|items| items.iter().map(|item| item.as_ref().map(playable_object_record_json)).collect::<Vec<_>>()),
+        "other": view.other.as_ref().map(|items| items.iter().map(|item| item.as_ref().map(playable_object_record_json)).collect::<Vec<_>>()),
+    })
+}
+
+fn playable_objects_json(view: &xmage_client_core::PlayableObjectsProjection) -> Value {
+    json!({
+        "entries": view.entries.iter().map(|entry| json!({
+            "key_node": node_id(entry.key_node),
+            "key_uuid": entry.key_uuid,
+            "stats_node": node_id(entry.stats_node),
+            "stats": entry.stats.as_ref().map(playable_object_stats_json),
+        })).collect::<Vec<_>>(),
+    })
+}
+
+fn player_json(view: &PlayerView) -> Value {
+    json!({
+        "name": view.name,
+        "life": view.life,
+        "is_active": view.is_active,
+        "is_human": view.is_human,
+        "has_priority": view.has_priority,
+        "has_left": view.has_left,
+        "hand_count": view.hand_count,
+        "library_count": view.library_count,
+        "wins": view.wins,
+        "wins_needed": view.wins_needed,
+        "timer_active": view.timer_active,
+        "player_id_node": node_id(view.player_id),
+        "attachments_node": node_id(view.attachments),
+        "attachments": view.attachments_uuids,
+        "battlefield_node": node_id(view.battlefield),
+        "graveyard_node": node_id(view.graveyard),
+        "sideboard_node": node_id(view.sideboard),
+        "top_card": view.top_card_typed.as_ref().map(card_json),
+        "designation_names_node": node_id(view.designation_names),
+        "designation_names": view.designation_names_typed,
+        "counters": view.counters_typed.as_ref().map(|items| items.iter().map(|item| item.as_ref().map(counter_json)).collect::<Vec<_>>()),
+        "mana_pool": view.mana_pool_typed.as_ref().map(mana_pool_json),
+        "user_data": view.user_data_typed.as_ref().map(user_data_json),
+    })
+}
+
+fn counter_json(view: &xmage_client_core::CounterView) -> Value {
+    json!({ "count": view.count, "name": view.name })
+}
+
+fn mana_pool_json(view: &xmage_client_core::ManaPoolView) -> Value {
+    json!({
+        "black": view.black,
+        "blue": view.blue,
+        "colorless": view.colorless,
+        "green": view.green,
+        "red": view.red,
+        "white": view.white,
+    })
+}
+
+fn user_data_json(view: &xmage_client_core::UserDataProjection) -> Value {
+    json!({
+        "allow_request_show_hand_cards": view.allow_request_show_hand_cards,
+        "ask_move_to_grave_order": view.ask_move_to_grave_order,
+        "auto_order_trigger": view.auto_order_trigger,
+        "auto_target_level": view.auto_target_level,
+        "avatar_id": view.avatar_id,
+        "confirm_empty_mana_pool": view.confirm_empty_mana_pool,
+        "flag_name": view.flag_name,
+        "mana_pool_automatic": view.mana_pool_automatic,
+        "mana_pool_automatic_restricted": view.mana_pool_automatic_restricted,
+        "pass_priority_activation": view.pass_priority_activation,
+        "pass_priority_cast": view.pass_priority_cast,
+        "use_first_mana_ability": view.use_first_mana_ability,
+        "use_same_settings_for_replacement_effects": view.use_same_settings_for_replacement_effects,
+        "user_skip_priority_steps_node": node_id(view.user_skip_priority_steps),
+        "user_skip_priority_steps": view.user_skip_priority_steps_typed.as_ref().map(user_skip_priority_steps_json),
+    })
+}
+
+fn skip_priority_steps_json(view: &xmage_client_core::SkipPriorityStepsProjection) -> Value {
+    json!({
+        "before_combat": view.before_combat,
+        "draw": view.draw,
+        "end_of_combat": view.end_of_combat,
+        "end_of_turn": view.end_of_turn,
+        "main1": view.main1,
+        "main2": view.main2,
+        "upkeep": view.upkeep,
+    })
+}
+
+fn user_skip_priority_steps_json(
+    view: &xmage_client_core::UserSkipPriorityStepsProjection,
+) -> Value {
+    json!({
+        "stop_on_all_end_phases": view.stop_on_all_end_phases,
+        "stop_on_all_main_phases": view.stop_on_all_main_phases,
+        "stop_on_declare_attackers": view.stop_on_declare_attackers,
+        "stop_on_declare_blockers_with_any_permanents": view.stop_on_declare_blockers_with_any_permanents,
+        "stop_on_declare_blockers_with_zero_permanents": view.stop_on_declare_blockers_with_zero_permanents,
+        "stop_on_stack_new_objects": view.stop_on_stack_new_objects,
+        "opponent_turn": view.opponent_turn.as_ref().map(skip_priority_steps_json),
+        "your_turn": view.your_turn.as_ref().map(skip_priority_steps_json),
+    })
+}
+
+fn card_json(view: &CardViewProjection) -> Value {
+    json!({
+        "class_name": view.class_name,
+        "name": view.name,
+        "display_name": view.display_name,
+        "display_full_name": view.display_full_name,
+        "mana_value": view.mana_value,
+        "power": view.power,
+        "toughness": view.toughness,
+        "loyalty": view.loyalty,
+        "defense": view.defense,
+        "zone": view.zone,
+        "rarity": view.rarity,
+        "can_attack": view.can_attack,
+        "can_block": view.can_block,
+        "is_token": view.is_token,
+        "is_ability": view.is_ability,
+        "card_number": view.card_number,
+        "expansion_set_code": view.expansion_set_code,
+        "id_node": node_id(view.id),
+        "playable_stats_node": node_id(view.playable_stats),
+        "playable_stats": view.playable_stats_typed.as_ref().map(playable_object_stats_json),
+        "rules": view.rules,
+        "card_types": view.card_types,
+        "super_types": view.super_types,
+        "permanent": view.permanent.as_ref().map(permanent_json),
+    })
+}
+
+fn permanent_json(view: &PermanentViewProjection) -> Value {
+    json!({
+        "controlled": view.controlled,
+        "copy": view.copy,
+        "damage": view.damage,
+        "tapped": view.tapped,
+        "phased_in": view.phased_in,
+        "summoning_sickness": view.summoning_sickness,
+        "attached_to_node": node_id(view.attached_to),
+        "attachments_node": node_id(view.attachments),
+        "name_controller": view.name_controller,
+        "name_owner": view.name_owner,
+    })
+}
+
+fn game_message_json(view: &GameClientMessageView) -> Value {
+    json!({
+        "type": "game_message",
+        "flag": view.flag,
+        "min": view.min,
+        "max": view.max,
+        "message": view.message,
+        "cards_view1_node": node_id(view.cards_view1),
+        "cards_view1": view.cards_view1_typed.as_ref().map(cards_view_json),
+        "cards_view2_node": node_id(view.cards_view2),
+        "cards_view2": view.cards_view2_typed.as_ref().map(cards_view_json),
+        "choice_node": node_id(view.choice),
+        "game_view_node": node_id(view.game_view),
+        "messages_node": node_id(view.messages),
+        "multi_amount_messages": view.multi_amount_messages.as_ref().map(|messages| messages.iter().map(|item| item.as_ref().map(multi_amount_json)).collect::<Vec<_>>()),
+        "options_node": node_id(view.options),
+        "targets_node": node_id(view.targets),
+        "target_ids": view.target_ids,
+    })
+}
+
+fn multi_amount_json(view: &MultiAmountMessageView) -> Value {
+    json!({
+        "default_value": view.default_value,
+        "min": view.min,
+        "max": view.max,
+        "message": view.message,
+    })
+}
+
+fn user_request_json(view: &UserRequestMessageView) -> Value {
+    json!({
+        "type": "user_request",
+        "window_size_ratio": view.window_size_ratio,
+        "button1_action": view.button1_action,
+        "button1_text": view.button1_text,
+        "button2_action": view.button2_action,
+        "button2_text": view.button2_text,
+        "button3_action": view.button3_action,
+        "button3_text": view.button3_text,
+        "message": view.message,
+        "title": view.title,
+        "related_user_name": view.related_user_name,
+        "game_id_node": node_id(view.game_id),
+        "match_id_node": node_id(view.match_id),
+        "related_user_id_node": node_id(view.related_user_id),
+        "room_id_node": node_id(view.room_id),
+        "table_id_node": node_id(view.table_id),
+        "tournament_id_node": node_id(view.tournament_id),
+    })
+}
+
+fn ability_picker_json(view: &AbilityPickerView) -> Value {
+    json!({
+        "type": "ability_picker",
+        "message": view.message,
+        "choices_node": node_id(view.choices),
+        "choices": view.choices_typed.as_ref().map(|items| items.iter().map(|item| json!({
+            "id_node": node_id(item.id_node),
+            "id": item.id_uuid,
+            "label_node": node_id(item.label_node),
+            "label": item.label,
+        })).collect::<Vec<_>>()),
+        "game_view_node": node_id(view.game_view),
+    })
+}
+
+fn game_end_json(view: &GameEndView) -> Value {
+    json!({
+        "type": "game_end",
+        "loses": view.loses,
+        "wins": view.wins,
+        "wins_needed": view.wins_needed,
+        "won": view.won,
+        "additional_info": view.additional_info,
+        "game_info": view.game_info,
+        "match_info": view.match_info,
+        "client_player_node": node_id(view.client_player),
+        "match_view_node": node_id(view.match_view),
+        "players_node": node_id(view.players),
+        "start_time_node": node_id(view.start_time),
+        "end_time_node": node_id(view.end_time),
+    })
+}
+
+fn resolve_address(host: &str, port: u16) -> Result<SocketAddr, String> {
+    (host, port)
+        .to_socket_addrs()
+        .map_err(|error| format!("could not resolve {host}:{port}: {error}"))?
+        .next()
+        .ok_or_else(|| format!("no address resolved for {host}:{port}"))
+}
+
+fn unix_timestamp_ms() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+}
+
+fn required_string(pointer: *const c_char, name: &str) -> Result<String, String> {
+    if pointer.is_null() {
+        return Err(format!("{name} must not be null"));
+    }
+    let value = unsafe { CStr::from_ptr(pointer) };
+    value
+        .to_str()
+        .map(str::to_owned)
+        .map_err(|_| format!("{name} must be UTF-8"))
+}
+
+fn optional_string(pointer: *const c_char) -> Result<Option<String>, String> {
+    if pointer.is_null() {
+        return Ok(None);
+    }
+    let value = unsafe { CStr::from_ptr(pointer) };
+    value
+        .to_str()
+        .map(|value| Some(value.to_owned()))
+        .map_err(|_| "optional session string must be UTF-8".to_owned())
+}
+
+fn set_start_error_code(error_code_out: *mut i32, code: i32) {
+    if !error_code_out.is_null() {
+        unsafe {
+            *error_code_out = code;
+        }
+    }
+}
+
+fn is_retryable_primary_connect_error(error: &ConnectionError) -> bool {
+    match error {
+        ConnectionError::Closed => true,
+        ConnectionError::Io(error) => matches!(
+            error.kind(),
+            ErrorKind::ConnectionRefused
+                | ErrorKind::ConnectionReset
+                | ErrorKind::ConnectionAborted
+                | ErrorKind::NotConnected
+                | ErrorKind::AddrNotAvailable
+                | ErrorKind::TimedOut
+                | ErrorKind::WouldBlock
+                | ErrorKind::Interrupted
+                | ErrorKind::UnexpectedEof
+                | ErrorKind::BrokenPipe
+        ),
+        ConnectionError::Frame(_)
+        | ConnectionError::Serialization(_)
+        | ConnectionError::InvalidStreamHeader
+        | ConnectionError::MessageTooLarge { .. } => false,
+    }
+}
+
+fn clear_error(error_out: *mut *mut c_char) {
+    if !error_out.is_null() {
+        unsafe {
+            *error_out = ptr::null_mut();
+        }
+    }
+}
+
+fn set_error(error_out: *mut *mut c_char, message: impl AsRef<str>) {
+    if error_out.is_null() {
+        return;
+    }
+    let clean = message.as_ref().replace('\0', "�");
+    let value = CString::new(clean).unwrap_or_default();
+    unsafe {
+        *error_out = value.into_raw();
+    }
+}
+
+unsafe fn free_c_string(value: *mut c_char) {
+    if !value.is_null() {
+        drop(unsafe { CString::from_raw(value) });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn c_abi_version_is_explicit() {
+        assert_eq!(xmage_ffi_api_version(), 2);
+    }
+
+    #[test]
+    fn retries_only_transient_initial_transport_failures() {
+        assert!(is_retryable_primary_connect_error(&ConnectionError::Closed));
+        assert!(is_retryable_primary_connect_error(&ConnectionError::Io(
+            std::io::Error::from(ErrorKind::ConnectionRefused)
+        )));
+        assert!(is_retryable_primary_connect_error(&ConnectionError::Io(
+            std::io::Error::from(ErrorKind::TimedOut)
+        )));
+        assert!(!is_retryable_primary_connect_error(
+            &ConnectionError::InvalidStreamHeader
+        ));
+    }
+
+    #[test]
+    fn parses_only_schema_pinned_mana_type_values() {
+        assert_eq!(parse_mana_type("BLUE").unwrap(), ManaType::Blue);
+        assert_eq!(parse_mana_type("COLORLESS").unwrap(), ManaType::Colorless);
+        assert!(parse_mana_type("SNOW").is_err());
+        assert!(parse_mana_type("blue").is_err());
+    }
+
+    #[test]
+    fn parses_standard_and_compact_uuids_for_c_abi_requests() {
+        let expected = 0x1234_5678_9abc_def0_0fed_cba9_8765_4321_u128;
+        assert_eq!(
+            parse_uuid_string("12345678-9abc-def0-0fed-cba987654321", "uuid").unwrap(),
+            expected
+        );
+        assert_eq!(
+            parse_uuid_string("123456789abcdef00fedcba987654321", "uuid").unwrap(),
+            expected
+        );
+        assert!(parse_uuid_string("12345678-9abc-def0-0fed-cba98765432z", "uuid").is_err());
+        assert!(parse_uuid_string("1234", "uuid").is_err());
+        assert!(parse_uuid_string("12345678_9abc_def0_0fed_cba987654321", "uuid").is_err());
+    }
+
+    #[test]
+    fn game_message_json_includes_typed_card_views() {
+        let view = GameClientMessageView {
+            cards_view1_typed: Some(xmage_client_core::CardsViewProjection::default()),
+            cards_view2_typed: Some(xmage_client_core::CardsViewProjection::default()),
+            ..GameClientMessageView::default()
+        };
+        let payload = game_message_json(&view);
+        assert_eq!(
+            payload["cards_view1"]["entries"].as_array().unwrap().len(),
+            0
+        );
+        assert_eq!(
+            payload["cards_view2"]["entries"].as_array().unwrap().len(),
+            0
+        );
+        assert!(payload["cards_view1_node"].is_null());
+        assert!(payload["cards_view2_node"].is_null());
+    }
+
+    #[test]
+    fn event_kind_strings_are_stable_and_not_debug_formatted() {
+        assert_eq!(
+            event_kind_name(ClientEventKind::Prompt(
+                xmage_client_core::PromptEventKind::GetAmount
+            )),
+            "prompt.get_amount"
+        );
+        assert_eq!(
+            event_kind_name(ClientEventKind::Update(
+                xmage_client_core::UpdateEventKind::GameSnapshotWithInform
+            )),
+            "update.game_snapshot_with_inform"
+        );
+        assert_eq!(
+            event_kind_name(ClientEventKind::Message(
+                xmage_client_core::MessageEventKind::Chat
+            )),
+            "message.chat"
+        );
+    }
+}

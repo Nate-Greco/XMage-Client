@@ -1,0 +1,4721 @@
+//! Typed application-facing callback event classification and DTO projections.
+//!
+//! This layer deliberately keeps the original DecodedClientCallback, including
+//! its Java object graph and wire bytes. The typed views project only stable,
+//! schema-pinned top-level fields. Nested collections and DTOs remain NodeIds
+//! into the retained graph so newer fields are never discarded or guessed.
+
+use xmage_java_ser::{
+    ArrayElements, CustomData, FieldValue, NodeId, ObjectGraph, PrimitiveValue, ValueNode,
+};
+use xmage_protocol::CallbackMethod;
+
+use crate::callback::CallbackEnvelope;
+use crate::callback_decode::DecodedClientCallback;
+
+/// User-visible category for one callback. GAME_UPDATE and
+/// GAME_UPDATE_AND_INFORM intentionally have different variants.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ClientEventKind {
+    Message(MessageEventKind),
+    TableChange(TableChangeEventKind),
+    Update(UpdateEventKind),
+    Prompt(PromptEventKind),
+    ClientLocal(ClientLocalEventKind),
+    KnownUnprojected(CallbackMethod),
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MessageEventKind {
+    Chat,
+    UserMessage,
+    ServerMessage,
+    PersonalGameInformation,
+    GameError,
+    ViewLimitedDeck,
+    ViewSideboard,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TableChangeEventKind {
+    JoinedTable,
+    StartTournament,
+    TournamentInit,
+    TournamentOver,
+    StartDraft,
+    Sideboard,
+    Construct,
+    DraftOver,
+    DraftInit,
+    DraftPick,
+    ShowTournament,
+    WatchGame,
+    StartGame,
+    GameInit,
+    GameOver,
+    EndGameInfo,
+    ReplayGame,
+    ReplayInit,
+    ReplayDone,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UpdateEventKind {
+    Tournament,
+    Draft,
+    GameSnapshot,
+    GameSnapshotWithInform,
+    ReplaySnapshot,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PromptEventKind {
+    UserRequest,
+    Target,
+    ChooseAbility,
+    ChoosePile,
+    ChooseChoice,
+    Ask,
+    Select,
+    PlayMana,
+    PlayXMana,
+    GetAmount,
+    GetMultiAmount,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ClientLocalEventKind {
+    RedrawGameGui,
+}
+
+/// One callback plus a stable typed view of its top-level payload.
+/// All NodeIds in payload views refer to callback().payload_graph.
+#[derive(Clone, Debug)]
+pub struct ClientEvent {
+    kind: ClientEventKind,
+    payload: TypedCallbackPayload,
+    callback: DecodedClientCallback,
+}
+
+impl ClientEvent {
+    pub fn from_callback(callback: DecodedClientCallback) -> Self {
+        let kind = classify_callback(callback.envelope.known_method());
+        let payload = project_payload(
+            callback.envelope.known_method(),
+            &callback.payload_graph,
+            callback.payload_node,
+        );
+        Self {
+            kind,
+            payload,
+            callback,
+        }
+    }
+
+    pub fn kind(&self) -> ClientEventKind {
+        self.kind
+    }
+
+    pub fn payload(&self) -> &TypedCallbackPayload {
+        &self.payload
+    }
+
+    pub fn callback(&self) -> &DecodedClientCallback {
+        &self.callback
+    }
+
+    pub fn into_callback(self) -> DecodedClientCallback {
+        self.callback
+    }
+
+    pub fn envelope(&self) -> &CallbackEnvelope {
+        &self.callback.envelope
+    }
+
+    pub fn message_id(&self) -> i32 {
+        self.callback.envelope.message_id()
+    }
+}
+
+/// Typed top-level payload projections. Reference fields are retained as
+/// NodeIds rather than recursively flattened, preserving access to unknown
+/// nested DTO fields in the original graph.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TypedCallbackPayload {
+    None,
+    Text(String),
+    TextList(Vec<Option<String>>),
+    ChatMessage(Box<ChatMessageView>),
+    TableMessage(Box<TableClientMessageView>),
+    DraftMessage(Box<DraftClientMessageView>),
+    GameSnapshot(Box<GameSnapshotView>),
+    GameMessage(Box<GameClientMessageView>),
+    UserRequest(Box<UserRequestMessageView>),
+    AbilityPicker(Box<AbilityPickerView>),
+    GameEnd(Box<GameEndView>),
+    Opaque {
+        class_name: Option<String>,
+        node: NodeId,
+    },
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ChatMessageView {
+    pub username: Option<String>,
+    pub message: Option<String>,
+    pub turn_info: Option<String>,
+    pub message_type: Option<String>,
+    pub color: Option<String>,
+    pub sound_to_play: Option<String>,
+    /// java.util.Date node in the retained payload graph.
+    pub time: Option<NodeId>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct TableClientMessageView {
+    pub flag: Option<bool>,
+    pub time: Option<i32>,
+    pub current_table_id: Option<NodeId>,
+    pub deck: Option<NodeId>,
+    pub game_id: Option<NodeId>,
+    pub parent_table_id: Option<NodeId>,
+    pub player_id: Option<NodeId>,
+    pub room_id: Option<NodeId>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct DraftClientMessageView {
+    pub draft_pick_view: Option<NodeId>,
+    pub draft_view: Option<NodeId>,
+    pub draft_pick_view_typed: Option<DraftPickView>,
+    pub draft_view_typed: Option<DraftView>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct DraftView {
+    pub booster_num: Option<i32>,
+    pub card_num: Option<i32>,
+    pub is_cube: Option<bool>,
+    pub players: Option<Vec<Option<String>>>,
+    pub set_codes: Option<Vec<Option<String>>>,
+    pub set_names: Option<Vec<Option<String>>>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct SimpleCardViewProjection {
+    pub game_object: Option<bool>,
+    pub is_choosable: Option<bool>,
+    pub is_selected: Option<bool>,
+    pub uses_various_art: Option<bool>,
+    pub card_number: Option<String>,
+    pub expansion_set_code: Option<String>,
+    pub id: Option<NodeId>,
+    pub id_uuid: Option<String>,
+    pub playable_stats: Option<NodeId>,
+    pub playable_stats_typed: Option<PlayableObjectStatsProjection>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct SimpleCardMapEntryView {
+    pub key_node: Option<NodeId>,
+    pub key_uuid: Option<String>,
+    pub card_node: Option<NodeId>,
+    pub card: Option<SimpleCardViewProjection>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct SimpleCardsViewProjection {
+    pub entries: Vec<SimpleCardMapEntryView>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct DraftPickSuggestView {
+    pub rank: Option<i32>,
+    pub card_id: Option<NodeId>,
+    pub card_id_uuid: Option<String>,
+    pub info: Option<String>,
+    pub source: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct DraftPickView {
+    pub picking: Option<bool>,
+    pub timeout: Option<i32>,
+    pub booster: Option<NodeId>,
+    pub booster_typed: Option<SimpleCardsViewProjection>,
+    pub pick_suggests: Option<NodeId>,
+    pub pick_suggests_typed: Option<Vec<Option<DraftPickSuggestView>>>,
+    pub picks: Option<NodeId>,
+    pub picks_typed: Option<SimpleCardsViewProjection>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct CardViewProjection {
+    pub class_name: Option<String>,
+    pub game_object: Option<bool>,
+    pub is_choosable: Option<bool>,
+    pub is_selected: Option<bool>,
+    pub uses_various_art: Option<bool>,
+    pub card_number: Option<String>,
+    pub expansion_set_code: Option<String>,
+    pub id: Option<NodeId>,
+    pub playable_stats: Option<NodeId>,
+    pub playable_stats_typed: Option<PlayableObjectStatsProjection>,
+    pub can_attack: Option<bool>,
+    pub can_block: Option<bool>,
+    pub controlled_by_owner: Option<bool>,
+    pub extra_deck_card: Option<bool>,
+    pub face_down: Option<bool>,
+    pub flip_card: Option<bool>,
+    pub hide_info: Option<bool>,
+    pub image_number: Option<i32>,
+    pub in_viewer_only: Option<bool>,
+    pub is_ability: Option<bool>,
+    pub is_double_faced_card: Option<bool>,
+    pub is_split_card: Option<bool>,
+    pub is_token: Option<bool>,
+    pub mana_value: Option<i32>,
+    pub original_is_copy: Option<bool>,
+    pub paid: Option<bool>,
+    pub rotate: Option<bool>,
+    pub transformable: Option<bool>,
+    pub transformed: Option<bool>,
+    pub alternate_name: Option<String>,
+    pub display_full_name: Option<String>,
+    pub display_name: Option<String>,
+    pub image_file_name: Option<String>,
+    pub name: Option<String>,
+    pub power: Option<String>,
+    pub toughness: Option<String>,
+    pub loyalty: Option<String>,
+    pub defense: Option<String>,
+    pub rules: Option<Vec<Option<String>>>,
+    pub card_types: Option<Vec<Option<String>>>,
+    pub super_types: Option<Vec<Option<String>>>,
+    pub ability_type: Option<String>,
+    pub zone: Option<String>,
+    pub rarity: Option<String>,
+    pub color: Option<NodeId>,
+    pub second_card_face: Option<NodeId>,
+    pub permanent: Option<PermanentViewProjection>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct PermanentViewProjection {
+    pub attached_controller_differs: Option<bool>,
+    pub attached_to_permanent: Option<bool>,
+    pub cloaked: Option<bool>,
+    pub controlled: Option<bool>,
+    pub copy: Option<bool>,
+    pub damage: Option<i32>,
+    pub disguised: Option<bool>,
+    pub flipped: Option<bool>,
+    pub manifested: Option<bool>,
+    pub morphed: Option<bool>,
+    pub mutated: Option<bool>,
+    pub phased_in: Option<bool>,
+    pub summoning_sickness: Option<bool>,
+    pub tapped: Option<bool>,
+    pub attached_to: Option<NodeId>,
+    pub attachments: Option<NodeId>,
+    pub name_controller: Option<String>,
+    pub name_owner: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct CardsViewProjection {
+    pub entries: Vec<CardMapEntryView>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct CardMapEntryView {
+    /// Map key is normally a java.util.UUID. The original graph node is kept
+    /// even when its Java shape is not recognized by this projection.
+    pub key_node: Option<NodeId>,
+    /// Canonical UUID text when the retained Java key has the expected shape.
+    pub key_uuid: Option<String>,
+    pub card_node: Option<NodeId>,
+    pub card: Option<CardViewProjection>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct CombatGroupView {
+    pub is_blocked: Option<bool>,
+    pub attackers: Option<NodeId>,
+    pub attackers_cards: Option<CardsViewProjection>,
+    pub blockers: Option<NodeId>,
+    pub blockers_cards: Option<CardsViewProjection>,
+    pub defender_id: Option<NodeId>,
+    pub defender_id_uuid: Option<String>,
+    pub defender_name: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct RevealedView {
+    pub cards: Option<NodeId>,
+    pub cards_view: Option<CardsViewProjection>,
+    pub name: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ExileView {
+    pub id: Option<NodeId>,
+    pub id_uuid: Option<String>,
+    pub name: Option<String>,
+    pub cards_view: Option<CardsViewProjection>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct LookedAtView {
+    pub cards: Option<NodeId>,
+    pub cards_typed: Option<SimpleCardsViewProjection>,
+    pub name: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct PlayableObjectRecordView {
+    pub id: Option<NodeId>,
+    pub id_uuid: Option<String>,
+    pub value: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct PlayableObjectStatsProjection {
+    pub basic_cast_abilities: Option<Vec<Option<PlayableObjectRecordView>>>,
+    pub basic_mana_abilities: Option<Vec<Option<PlayableObjectRecordView>>>,
+    pub basic_play_abilities: Option<Vec<Option<PlayableObjectRecordView>>>,
+    pub other: Option<Vec<Option<PlayableObjectRecordView>>>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct PlayableObjectMapEntryView {
+    pub key_node: Option<NodeId>,
+    pub key_uuid: Option<String>,
+    pub stats_node: Option<NodeId>,
+    pub stats: Option<PlayableObjectStatsProjection>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct PlayableObjectsProjection {
+    pub entries: Vec<PlayableObjectMapEntryView>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct CounterView {
+    pub count: Option<i32>,
+    pub name: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ManaPoolView {
+    pub black: Option<i32>,
+    pub blue: Option<i32>,
+    pub colorless: Option<i32>,
+    pub green: Option<i32>,
+    pub red: Option<i32>,
+    pub white: Option<i32>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct SkipPriorityStepsProjection {
+    pub before_combat: Option<bool>,
+    pub draw: Option<bool>,
+    pub end_of_combat: Option<bool>,
+    pub end_of_turn: Option<bool>,
+    pub main1: Option<bool>,
+    pub main2: Option<bool>,
+    pub upkeep: Option<bool>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct UserSkipPriorityStepsProjection {
+    pub stop_on_all_end_phases: Option<bool>,
+    pub stop_on_all_main_phases: Option<bool>,
+    pub stop_on_declare_attackers: Option<bool>,
+    pub stop_on_declare_blockers_with_any_permanents: Option<bool>,
+    pub stop_on_declare_blockers_with_zero_permanents: Option<bool>,
+    pub stop_on_stack_new_objects: Option<bool>,
+    pub opponent_turn: Option<SkipPriorityStepsProjection>,
+    pub your_turn: Option<SkipPriorityStepsProjection>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct UserDataProjection {
+    pub allow_request_show_hand_cards: Option<bool>,
+    pub ask_move_to_grave_order: Option<bool>,
+    pub auto_order_trigger: Option<bool>,
+    pub auto_target_level: Option<i32>,
+    pub avatar_id: Option<i32>,
+    pub confirm_empty_mana_pool: Option<bool>,
+    pub flag_name: Option<String>,
+    pub mana_pool_automatic: Option<bool>,
+    pub mana_pool_automatic_restricted: Option<bool>,
+    pub pass_priority_activation: Option<bool>,
+    pub pass_priority_cast: Option<bool>,
+    pub use_first_mana_ability: Option<bool>,
+    pub use_same_settings_for_replacement_effects: Option<bool>,
+    pub user_skip_priority_steps: Option<NodeId>,
+    pub user_skip_priority_steps_typed: Option<UserSkipPriorityStepsProjection>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct PlayerView {
+    pub buffer_time_left: Option<i32>,
+    pub controlled: Option<bool>,
+    pub hand_count: Option<i32>,
+    pub has_left: Option<bool>,
+    pub has_priority: Option<bool>,
+    pub initiative: Option<bool>,
+    pub is_active: Option<bool>,
+    pub is_human: Option<bool>,
+    pub library_count: Option<i32>,
+    pub life: Option<i32>,
+    pub monarch: Option<bool>,
+    pub passed_all_turns: Option<bool>,
+    pub passed_turn: Option<bool>,
+    pub passed_until_end_of_turn: Option<bool>,
+    pub passed_until_end_step_before_my_turn: Option<bool>,
+    pub passed_until_next_main: Option<bool>,
+    pub passed_until_stack_resolved: Option<bool>,
+    pub priority_time_left_secs: Option<i32>,
+    pub priority_time_saved_time_ms: Option<i64>,
+    pub states_saved_size: Option<i32>,
+    pub timer_active: Option<bool>,
+    pub wins: Option<i32>,
+    pub wins_needed: Option<i32>,
+    pub name: Option<String>,
+    pub player_id: Option<NodeId>,
+    pub attachments: Option<NodeId>,
+    pub attachments_uuids: Option<Vec<Option<String>>>,
+    pub battlefield: Option<NodeId>,
+    pub command_list: Option<NodeId>,
+    pub counters: Option<NodeId>,
+    pub designation_names: Option<NodeId>,
+    pub designation_names_typed: Option<Vec<Option<String>>>,
+    pub exile: Option<NodeId>,
+    pub graveyard: Option<NodeId>,
+    pub helper_cards: Option<NodeId>,
+    pub mana_pool: Option<NodeId>,
+    pub sideboard: Option<NodeId>,
+    pub top_card: Option<NodeId>,
+    pub top_card_typed: Option<CardViewProjection>,
+    pub battlefield_cards: Option<CardsViewProjection>,
+    pub graveyard_cards: Option<CardsViewProjection>,
+    pub sideboard_cards: Option<CardsViewProjection>,
+    pub command_list_cards: Option<CardsViewProjection>,
+    pub helper_cards_view: Option<CardsViewProjection>,
+    pub counters_typed: Option<Vec<Option<CounterView>>>,
+    pub mana_pool_typed: Option<ManaPoolView>,
+    pub user_data: Option<NodeId>,
+    pub user_data_typed: Option<UserDataProjection>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct MultiAmountMessageView {
+    pub default_value: Option<i32>,
+    pub max: Option<i32>,
+    pub min: Option<i32>,
+    pub message: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct NamedSimpleCardsEntryView {
+    pub player_name_node: Option<NodeId>,
+    pub player_name: Option<String>,
+    pub cards_node: Option<NodeId>,
+    pub cards: Option<SimpleCardsViewProjection>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct NamedSimpleCardsMapProjection {
+    pub entries: Vec<NamedSimpleCardsEntryView>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct GameSnapshotView {
+    pub buffer_time: Option<i32>,
+    pub game_cycle: Option<i32>,
+    pub priority_time: Option<i32>,
+    pub rollback_turns_allowed: Option<bool>,
+    pub special: Option<bool>,
+    pub total_effects_count: Option<i32>,
+    pub total_errors_count: Option<i32>,
+    pub turn: Option<i32>,
+    pub active_player_id: Option<NodeId>,
+    pub active_player_name: Option<String>,
+    pub can_play_objects: Option<NodeId>,
+    pub can_play_objects_typed: Option<PlayableObjectsProjection>,
+    pub combat: Option<NodeId>,
+    pub combat_groups: Option<Vec<Option<CombatGroupView>>>,
+    pub companion: Option<NodeId>,
+    pub companion_views: Option<Vec<Option<RevealedView>>>,
+    pub exiles: Option<NodeId>,
+    pub exile_views: Option<Vec<Option<ExileView>>>,
+    pub looked_at: Option<NodeId>,
+    pub looked_at_views: Option<Vec<Option<LookedAtView>>>,
+    pub my_hand: Option<NodeId>,
+    pub my_hand_cards: Option<CardsViewProjection>,
+    pub my_helper_emblems: Option<NodeId>,
+    pub my_player_id: Option<NodeId>,
+    pub opponent_hands: Option<NodeId>,
+    pub opponent_hands_typed: Option<NamedSimpleCardsMapProjection>,
+    pub phase: Option<String>,
+    pub players: Option<NodeId>,
+    pub player_views: Option<Vec<Option<PlayerView>>>,
+    pub priority_player_name: Option<String>,
+    pub revealed: Option<NodeId>,
+    pub revealed_cards: Option<CardsViewProjection>,
+    pub revealed_views: Option<Vec<Option<RevealedView>>>,
+    pub stack: Option<NodeId>,
+    pub step: Option<String>,
+    pub watched_hands: Option<NodeId>,
+    pub watched_hands_typed: Option<NamedSimpleCardsMapProjection>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct OpaqueMapEntryView {
+    pub key_node: Option<NodeId>,
+    pub key_text: Option<String>,
+    pub value_node: Option<NodeId>,
+    pub value_class_name: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct GameClientMessageView {
+    pub flag: Option<bool>,
+    pub max: Option<i32>,
+    pub min: Option<i32>,
+    pub cards_view1: Option<NodeId>,
+    pub cards_view2: Option<NodeId>,
+    /// Choice is a server-defined mage.choices.Choice implementation. Keep its
+    /// node and concrete runtime class rather than guessing an interface schema.
+    pub choice: Option<NodeId>,
+    pub choice_class_name: Option<String>,
+    pub game_view: Option<NodeId>,
+    pub message: Option<String>,
+    pub messages: Option<NodeId>,
+    pub multi_amount_messages: Option<Vec<Option<MultiAmountMessageView>>>,
+    /// Raw options node plus lossless map entry references for prompt-specific
+    /// serializable values whose concrete DTOs are not in the pinned schema.
+    pub options: Option<NodeId>,
+    pub options_entries: Option<Vec<OpaqueMapEntryView>>,
+    pub targets: Option<NodeId>,
+    pub target_value_class_names: Option<Vec<Option<String>>>,
+    /// Canonical UUIDs for the target set when its serialized collection is recognized.
+    pub target_ids: Option<Vec<Option<String>>>,
+    pub cards_view1_typed: Option<CardsViewProjection>,
+    pub cards_view2_typed: Option<CardsViewProjection>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct UserRequestMessageView {
+    pub window_size_ratio: Option<f64>,
+    pub button1_action: Option<String>,
+    pub button1_text: Option<String>,
+    pub button2_action: Option<String>,
+    pub button2_text: Option<String>,
+    pub button3_action: Option<String>,
+    pub button3_text: Option<String>,
+    pub game_id: Option<NodeId>,
+    pub match_id: Option<NodeId>,
+    pub message: Option<String>,
+    pub related_user_id: Option<NodeId>,
+    pub related_user_name: Option<String>,
+    pub room_id: Option<NodeId>,
+    pub table_id: Option<NodeId>,
+    pub title: Option<String>,
+    pub tournament_id: Option<NodeId>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct AbilityChoiceView {
+    pub id_node: Option<NodeId>,
+    pub id_uuid: Option<String>,
+    pub label_node: Option<NodeId>,
+    pub label: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct AbilityPickerView {
+    pub choices: Option<NodeId>,
+    pub choices_typed: Option<Vec<AbilityChoiceView>>,
+    pub game_view: Option<NodeId>,
+    pub message: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct GameEndView {
+    pub loses: Option<i32>,
+    pub wins: Option<i32>,
+    pub wins_needed: Option<i32>,
+    pub won: Option<bool>,
+    pub additional_info: Option<String>,
+    pub client_player: Option<NodeId>,
+    pub end_time: Option<NodeId>,
+    pub game_info: Option<String>,
+    pub match_info: Option<String>,
+    pub match_view: Option<NodeId>,
+    pub players: Option<NodeId>,
+    pub start_time: Option<NodeId>,
+}
+
+pub fn classify_callback(method: Option<CallbackMethod>) -> ClientEventKind {
+    match method {
+        Some(CallbackMethod::ChatMessage) => ClientEventKind::Message(MessageEventKind::Chat),
+        Some(CallbackMethod::ShowUserMessage) => {
+            ClientEventKind::Message(MessageEventKind::UserMessage)
+        }
+        Some(CallbackMethod::ServerMessage) => {
+            ClientEventKind::Message(MessageEventKind::ServerMessage)
+        }
+        Some(CallbackMethod::ViewLimitedDeck) => {
+            ClientEventKind::Message(MessageEventKind::ViewLimitedDeck)
+        }
+        Some(CallbackMethod::ViewSideboard) => {
+            ClientEventKind::Message(MessageEventKind::ViewSideboard)
+        }
+        Some(CallbackMethod::GameInformPersonal) => {
+            ClientEventKind::Message(MessageEventKind::PersonalGameInformation)
+        }
+        Some(CallbackMethod::GameError) => ClientEventKind::Message(MessageEventKind::GameError),
+        Some(CallbackMethod::JoinedTable) => {
+            ClientEventKind::TableChange(TableChangeEventKind::JoinedTable)
+        }
+        Some(CallbackMethod::StartTournament) => {
+            ClientEventKind::TableChange(TableChangeEventKind::StartTournament)
+        }
+        Some(CallbackMethod::TournamentInit) => {
+            ClientEventKind::TableChange(TableChangeEventKind::TournamentInit)
+        }
+        Some(CallbackMethod::TournamentOver) => {
+            ClientEventKind::TableChange(TableChangeEventKind::TournamentOver)
+        }
+        Some(CallbackMethod::StartDraft) => {
+            ClientEventKind::TableChange(TableChangeEventKind::StartDraft)
+        }
+        Some(CallbackMethod::Sideboard) => {
+            ClientEventKind::TableChange(TableChangeEventKind::Sideboard)
+        }
+        Some(CallbackMethod::Construct) => {
+            ClientEventKind::TableChange(TableChangeEventKind::Construct)
+        }
+        Some(CallbackMethod::DraftOver) => {
+            ClientEventKind::TableChange(TableChangeEventKind::DraftOver)
+        }
+        Some(CallbackMethod::DraftInit) => {
+            ClientEventKind::TableChange(TableChangeEventKind::DraftInit)
+        }
+        Some(CallbackMethod::DraftPick) => {
+            ClientEventKind::TableChange(TableChangeEventKind::DraftPick)
+        }
+        Some(CallbackMethod::ShowTournament) => {
+            ClientEventKind::TableChange(TableChangeEventKind::ShowTournament)
+        }
+        Some(CallbackMethod::WatchGame) => {
+            ClientEventKind::TableChange(TableChangeEventKind::WatchGame)
+        }
+        Some(CallbackMethod::StartGame) => {
+            ClientEventKind::TableChange(TableChangeEventKind::StartGame)
+        }
+        Some(CallbackMethod::GameInit) => {
+            ClientEventKind::TableChange(TableChangeEventKind::GameInit)
+        }
+        Some(CallbackMethod::GameOver) => {
+            ClientEventKind::TableChange(TableChangeEventKind::GameOver)
+        }
+        Some(CallbackMethod::EndGameInfo) => {
+            ClientEventKind::TableChange(TableChangeEventKind::EndGameInfo)
+        }
+        Some(CallbackMethod::ReplayGame) => {
+            ClientEventKind::TableChange(TableChangeEventKind::ReplayGame)
+        }
+        Some(CallbackMethod::ReplayInit) => {
+            ClientEventKind::TableChange(TableChangeEventKind::ReplayInit)
+        }
+        Some(CallbackMethod::ReplayDone) => {
+            ClientEventKind::TableChange(TableChangeEventKind::ReplayDone)
+        }
+        Some(CallbackMethod::TournamentUpdate) => {
+            ClientEventKind::Update(UpdateEventKind::Tournament)
+        }
+        Some(CallbackMethod::DraftUpdate) => ClientEventKind::Update(UpdateEventKind::Draft),
+        Some(CallbackMethod::GameUpdate) => ClientEventKind::Update(UpdateEventKind::GameSnapshot),
+        Some(CallbackMethod::GameUpdateAndInform) => {
+            ClientEventKind::Update(UpdateEventKind::GameSnapshotWithInform)
+        }
+        Some(CallbackMethod::ReplayUpdate) => {
+            ClientEventKind::Update(UpdateEventKind::ReplaySnapshot)
+        }
+        Some(CallbackMethod::UserRequestDialog) => {
+            ClientEventKind::Prompt(PromptEventKind::UserRequest)
+        }
+        Some(CallbackMethod::GameTarget) => ClientEventKind::Prompt(PromptEventKind::Target),
+        Some(CallbackMethod::GameChooseAbility) => {
+            ClientEventKind::Prompt(PromptEventKind::ChooseAbility)
+        }
+        Some(CallbackMethod::GameChoosePile) => {
+            ClientEventKind::Prompt(PromptEventKind::ChoosePile)
+        }
+        Some(CallbackMethod::GameChooseChoice) => {
+            ClientEventKind::Prompt(PromptEventKind::ChooseChoice)
+        }
+        Some(CallbackMethod::GameAsk) => ClientEventKind::Prompt(PromptEventKind::Ask),
+        Some(CallbackMethod::GameSelect) => ClientEventKind::Prompt(PromptEventKind::Select),
+        Some(CallbackMethod::GamePlayMana) => ClientEventKind::Prompt(PromptEventKind::PlayMana),
+        Some(CallbackMethod::GamePlayXmana) => ClientEventKind::Prompt(PromptEventKind::PlayXMana),
+        Some(CallbackMethod::GameGetAmount) => ClientEventKind::Prompt(PromptEventKind::GetAmount),
+        Some(CallbackMethod::GameGetMultiAmount) => {
+            ClientEventKind::Prompt(PromptEventKind::GetMultiAmount)
+        }
+        Some(CallbackMethod::GameRedrawGui) => {
+            ClientEventKind::ClientLocal(ClientLocalEventKind::RedrawGameGui)
+        }
+        None => ClientEventKind::Unknown,
+    }
+}
+
+fn project_payload(
+    method: Option<CallbackMethod>,
+    graph: &ObjectGraph,
+    node: Option<NodeId>,
+) -> TypedCallbackPayload {
+    let Some(node) = node else {
+        return TypedCallbackPayload::None;
+    };
+    let Some(method) = method else {
+        return opaque(graph, node);
+    };
+
+    match method {
+        CallbackMethod::ChatMessage | CallbackMethod::ServerMessage => {
+            project_chat_message(graph, node)
+                .map(|view| TypedCallbackPayload::ChatMessage(Box::new(view)))
+                .unwrap_or_else(|| opaque(graph, node))
+        }
+        CallbackMethod::ShowUserMessage => project_string_list(graph, node)
+            .map(TypedCallbackPayload::TextList)
+            .unwrap_or_else(|| opaque(graph, node)),
+        CallbackMethod::JoinedTable
+        | CallbackMethod::StartTournament
+        | CallbackMethod::StartDraft
+        | CallbackMethod::Sideboard
+        | CallbackMethod::Construct
+        | CallbackMethod::ShowTournament
+        | CallbackMethod::WatchGame
+        | CallbackMethod::StartGame
+        | CallbackMethod::ViewLimitedDeck
+        | CallbackMethod::ViewSideboard => project_table_message(graph, node)
+            .map(|view| TypedCallbackPayload::TableMessage(Box::new(view)))
+            .unwrap_or_else(|| opaque(graph, node)),
+        CallbackMethod::DraftInit | CallbackMethod::DraftPick | CallbackMethod::DraftUpdate => {
+            project_draft_message(graph, node)
+                .map(|view| TypedCallbackPayload::DraftMessage(Box::new(view)))
+                .unwrap_or_else(|| opaque(graph, node))
+        }
+        CallbackMethod::GameInit
+        | CallbackMethod::GameUpdate
+        | CallbackMethod::ReplayInit
+        | CallbackMethod::ReplayUpdate => project_game_snapshot(graph, node)
+            .map(|view| TypedCallbackPayload::GameSnapshot(Box::new(view)))
+            .unwrap_or_else(|| opaque(graph, node)),
+        CallbackMethod::GameUpdateAndInform
+        | CallbackMethod::GameInformPersonal
+        | CallbackMethod::GameTarget
+        | CallbackMethod::GameChoosePile
+        | CallbackMethod::GameChooseChoice
+        | CallbackMethod::GameAsk
+        | CallbackMethod::GameSelect
+        | CallbackMethod::GamePlayMana
+        | CallbackMethod::GamePlayXmana
+        | CallbackMethod::GameGetAmount
+        | CallbackMethod::GameGetMultiAmount
+        | CallbackMethod::GameOver => project_game_message(graph, node)
+            .map(|view| TypedCallbackPayload::GameMessage(Box::new(view)))
+            .unwrap_or_else(|| opaque(graph, node)),
+        CallbackMethod::UserRequestDialog => project_user_request(graph, node)
+            .map(|view| TypedCallbackPayload::UserRequest(Box::new(view)))
+            .unwrap_or_else(|| opaque(graph, node)),
+        CallbackMethod::GameChooseAbility => project_ability_picker(graph, node)
+            .map(|view| TypedCallbackPayload::AbilityPicker(Box::new(view)))
+            .unwrap_or_else(|| opaque(graph, node)),
+        CallbackMethod::EndGameInfo => project_game_end(graph, node)
+            .map(|view| TypedCallbackPayload::GameEnd(Box::new(view)))
+            .unwrap_or_else(|| opaque(graph, node)),
+        CallbackMethod::GameError | CallbackMethod::ReplayDone => string_node(graph, node)
+            .map(TypedCallbackPayload::Text)
+            .unwrap_or_else(|| opaque(graph, node)),
+        CallbackMethod::TournamentInit
+        | CallbackMethod::TournamentUpdate
+        | CallbackMethod::TournamentOver
+        | CallbackMethod::DraftOver
+        | CallbackMethod::ReplayGame
+        | CallbackMethod::GameRedrawGui => opaque(graph, node),
+    }
+}
+
+fn project_chat_message(graph: &ObjectGraph, node: NodeId) -> Option<ChatMessageView> {
+    const CLASS: &str = "mage.view.ChatMessage";
+    if !is_class(graph, node, CLASS) {
+        return None;
+    }
+    Some(ChatMessageView {
+        username: string_field(graph, node, CLASS, "username"),
+        message: string_field(graph, node, CLASS, "message"),
+        turn_info: string_field(graph, node, CLASS, "turnInfo"),
+        message_type: enum_field(graph, node, CLASS, "messageType"),
+        color: enum_field(graph, node, CLASS, "color"),
+        sound_to_play: enum_field(graph, node, CLASS, "soundToPlay"),
+        time: reference_field(graph, node, CLASS, "time"),
+    })
+}
+
+fn project_table_message(graph: &ObjectGraph, node: NodeId) -> Option<TableClientMessageView> {
+    const CLASS: &str = "mage.view.TableClientMessage";
+    if !is_class(graph, node, CLASS) {
+        return None;
+    }
+    Some(TableClientMessageView {
+        flag: bool_field(graph, node, CLASS, "flag"),
+        time: int_field(graph, node, CLASS, "time"),
+        current_table_id: reference_field(graph, node, CLASS, "currentTableId"),
+        deck: reference_field(graph, node, CLASS, "deck"),
+        game_id: reference_field(graph, node, CLASS, "gameId"),
+        parent_table_id: reference_field(graph, node, CLASS, "parentTableId"),
+        player_id: reference_field(graph, node, CLASS, "playerId"),
+        room_id: reference_field(graph, node, CLASS, "roomId"),
+    })
+}
+
+fn project_draft_message(graph: &ObjectGraph, node: NodeId) -> Option<DraftClientMessageView> {
+    const CLASS: &str = "mage.view.DraftClientMessage";
+    if !is_class(graph, node, CLASS) {
+        return None;
+    }
+    let draft_pick_view = reference_field(graph, node, CLASS, "draftPickView");
+    let draft_view = reference_field(graph, node, CLASS, "draftView");
+    Some(DraftClientMessageView {
+        draft_pick_view,
+        draft_view,
+        draft_pick_view_typed: draft_pick_view
+            .and_then(|node| project_draft_pick_view(graph, node)),
+        draft_view_typed: draft_view.and_then(|node| project_draft_view(graph, node)),
+    })
+}
+
+fn project_draft_view(graph: &ObjectGraph, node: NodeId) -> Option<DraftView> {
+    const CLASS: &str = "mage.view.DraftView";
+    if !is_class(graph, node, CLASS) {
+        return None;
+    }
+    Some(DraftView {
+        booster_num: int_field(graph, node, CLASS, "boosterNum"),
+        card_num: int_field(graph, node, CLASS, "cardNum"),
+        is_cube: bool_field(graph, node, CLASS, "isCube"),
+        players: reference_field(graph, node, CLASS, "players")
+            .and_then(|players| project_string_list(graph, players)),
+        set_codes: reference_field(graph, node, CLASS, "setCodes")
+            .and_then(|codes| project_string_list(graph, codes)),
+        set_names: reference_field(graph, node, CLASS, "setNames")
+            .and_then(|names| project_string_list(graph, names)),
+    })
+}
+
+fn project_simple_card_view(graph: &ObjectGraph, node: NodeId) -> Option<SimpleCardViewProjection> {
+    const CLASS: &str = "mage.view.SimpleCardView";
+    if !is_class(graph, node, CLASS) {
+        return None;
+    }
+    let id = reference_field(graph, node, CLASS, "id");
+    let playable_stats = reference_field(graph, node, CLASS, "playableStats");
+    Some(SimpleCardViewProjection {
+        game_object: bool_field(graph, node, CLASS, "gameObject"),
+        is_choosable: bool_field(graph, node, CLASS, "isChoosable"),
+        is_selected: bool_field(graph, node, CLASS, "isSelected"),
+        uses_various_art: bool_field(graph, node, CLASS, "usesVariousArt"),
+        card_number: string_field(graph, node, CLASS, "cardNumber"),
+        expansion_set_code: string_field(graph, node, CLASS, "expansionSetCode"),
+        id,
+        id_uuid: id.and_then(|id| uuid_string_node(graph, id)),
+        playable_stats,
+        playable_stats_typed: playable_stats
+            .and_then(|stats| project_playable_object_stats(graph, stats)),
+    })
+}
+
+fn project_simple_cards_view(
+    graph: &ObjectGraph,
+    node: NodeId,
+) -> Option<SimpleCardsViewProjection> {
+    const CLASS: &str = "mage.view.SimpleCardsView";
+    if !has_class_data(graph, node, CLASS) {
+        return None;
+    }
+    let entries = project_map_entries(graph, node, |key_node, card_node| SimpleCardMapEntryView {
+        key_uuid: key_node.and_then(|key| uuid_string_node(graph, key)),
+        key_node,
+        card: card_node.and_then(|card| project_simple_card_view(graph, card)),
+        card_node,
+    })?;
+    Some(SimpleCardsViewProjection { entries })
+}
+
+fn project_draft_pick_suggest(graph: &ObjectGraph, node: NodeId) -> Option<DraftPickSuggestView> {
+    const CLASS: &str = "mage.game.draft.DraftPickSuggest";
+    if !is_class(graph, node, CLASS) {
+        return None;
+    }
+    let card_id = reference_field(graph, node, CLASS, "cardId");
+    Some(DraftPickSuggestView {
+        rank: int_field(graph, node, CLASS, "rank"),
+        card_id,
+        card_id_uuid: card_id.and_then(|id| uuid_string_node(graph, id)),
+        info: string_field(graph, node, CLASS, "info"),
+        source: string_field(graph, node, CLASS, "source"),
+    })
+}
+
+fn project_draft_pick_view(graph: &ObjectGraph, node: NodeId) -> Option<DraftPickView> {
+    const CLASS: &str = "mage.view.DraftPickView";
+    if !is_class(graph, node, CLASS) {
+        return None;
+    }
+    let booster = reference_field(graph, node, CLASS, "booster");
+    let pick_suggests = reference_field(graph, node, CLASS, "pickSuggests");
+    let picks = reference_field(graph, node, CLASS, "picks");
+    Some(DraftPickView {
+        picking: bool_field(graph, node, CLASS, "picking"),
+        timeout: int_field(graph, node, CLASS, "timeout"),
+        booster,
+        booster_typed: booster.and_then(|items| project_simple_cards_view(graph, items)),
+        pick_suggests,
+        pick_suggests_typed: pick_suggests
+            .and_then(|items| project_collection(graph, items, project_draft_pick_suggest)),
+        picks,
+        picks_typed: picks.and_then(|items| project_simple_cards_view(graph, items)),
+    })
+}
+
+fn has_class_data(graph: &ObjectGraph, node: NodeId, expected_class: &str) -> bool {
+    let Some(ValueNode::Object { class_data }) = graph.node(node) else {
+        return false;
+    };
+    class_data.iter().any(|data| {
+        graph
+            .class(data.class)
+            .is_some_and(|descriptor| descriptor.name == expected_class)
+    })
+}
+
+fn project_map_entries<T>(
+    graph: &ObjectGraph,
+    node: NodeId,
+    mut project: impl FnMut(Option<NodeId>, Option<NodeId>) -> T,
+) -> Option<Vec<T>> {
+    let ValueNode::Object { class_data } = graph.node(node)? else {
+        return None;
+    };
+    let map_data = class_data.iter().find(|data| {
+        graph
+            .class(data.class)
+            .is_some_and(|descriptor| descriptor.name == "java.util.HashMap")
+    })?;
+    let mut values = map_data.custom_data.iter().filter_map(|item| match item {
+        CustomData::Block(_) => None,
+        CustomData::Value(node) => Some(Some(*node)),
+        CustomData::Null => Some(None),
+    });
+
+    // Materialize only the final projection and reject an unmatched trailing key.
+    let mut entries = Vec::new();
+    while let Some(key) = values.next() {
+        let value = values.next()?;
+        entries.push(project(key, value));
+    }
+    Some(entries)
+}
+fn project_uuid_string_map(graph: &ObjectGraph, node: NodeId) -> Option<Vec<AbilityChoiceView>> {
+    project_map_entries(graph, node, |id_node, label_node| AbilityChoiceView {
+        id_uuid: id_node.and_then(|id| uuid_string_node(graph, id)),
+        id_node,
+        label: label_node.and_then(|label| string_node(graph, label)),
+        label_node,
+    })
+}
+
+fn project_cards_view(graph: &ObjectGraph, node: NodeId) -> Option<CardsViewProjection> {
+    const CLASS: &str = "mage.view.CardsView";
+    if !has_class_data(graph, node, CLASS) {
+        return None;
+    }
+    // HashMap/LinkedHashMap entries alternate key/value after block metadata.
+    let entries = project_map_entries(graph, node, |key_node, card_node| CardMapEntryView {
+        key_uuid: key_node.and_then(|key| uuid_string_node(graph, key)),
+        key_node,
+        card_node,
+        card: card_node.and_then(|card| project_card_view(graph, card)),
+    })?;
+    Some(CardsViewProjection { entries })
+}
+
+fn project_card_view(graph: &ObjectGraph, node: NodeId) -> Option<CardViewProjection> {
+    const SIMPLE: &str = "mage.view.SimpleCardView";
+    const CARD: &str = "mage.view.CardView";
+    const PERMANENT: &str = "mage.view.PermanentView";
+    if !has_class_data(graph, node, CARD) {
+        return None;
+    }
+
+    let id = reference_field(graph, node, SIMPLE, "id");
+    let playable_stats = reference_field(graph, node, SIMPLE, "playableStats");
+    let rules = reference_field(graph, node, CARD, "rules");
+    let card_types = reference_field(graph, node, CARD, "cardTypes");
+    let super_types = reference_field(graph, node, CARD, "superTypes");
+    let permanent = has_class_data(graph, node, PERMANENT).then(|| PermanentViewProjection {
+        attached_controller_differs: bool_field(
+            graph,
+            node,
+            PERMANENT,
+            "attachedControllerDiffers",
+        ),
+        attached_to_permanent: bool_field(graph, node, PERMANENT, "attachedToPermanent"),
+        cloaked: bool_field(graph, node, PERMANENT, "cloaked"),
+        controlled: bool_field(graph, node, PERMANENT, "controlled"),
+        copy: bool_field(graph, node, PERMANENT, "copy"),
+        damage: int_field(graph, node, PERMANENT, "damage"),
+        disguised: bool_field(graph, node, PERMANENT, "disguised"),
+        flipped: bool_field(graph, node, PERMANENT, "flipped"),
+        manifested: bool_field(graph, node, PERMANENT, "manifested"),
+        morphed: bool_field(graph, node, PERMANENT, "morphed"),
+        mutated: bool_field(graph, node, PERMANENT, "mutated"),
+        phased_in: bool_field(graph, node, PERMANENT, "phasedIn"),
+        summoning_sickness: bool_field(graph, node, PERMANENT, "summoningSickness"),
+        tapped: bool_field(graph, node, PERMANENT, "tapped"),
+        attached_to: reference_field(graph, node, PERMANENT, "attachedTo"),
+        attachments: reference_field(graph, node, PERMANENT, "attachments"),
+        name_controller: string_field(graph, node, PERMANENT, "nameController"),
+        name_owner: string_field(graph, node, PERMANENT, "nameOwner"),
+    });
+
+    Some(CardViewProjection {
+        class_name: class_name(graph, node),
+        game_object: bool_field(graph, node, SIMPLE, "gameObject"),
+        is_choosable: bool_field(graph, node, SIMPLE, "isChoosable"),
+        is_selected: bool_field(graph, node, SIMPLE, "isSelected"),
+        uses_various_art: bool_field(graph, node, SIMPLE, "usesVariousArt"),
+        card_number: string_field(graph, node, SIMPLE, "cardNumber"),
+        expansion_set_code: string_field(graph, node, SIMPLE, "expansionSetCode"),
+        id,
+        playable_stats,
+        playable_stats_typed: playable_stats
+            .and_then(|stats| project_playable_object_stats(graph, stats)),
+        can_attack: bool_field(graph, node, CARD, "canAttack"),
+        can_block: bool_field(graph, node, CARD, "canBlock"),
+        controlled_by_owner: bool_field(graph, node, CARD, "controlledByOwner"),
+        extra_deck_card: bool_field(graph, node, CARD, "extraDeckCard"),
+        face_down: bool_field(graph, node, CARD, "faceDown"),
+        flip_card: bool_field(graph, node, CARD, "flipCard"),
+        hide_info: bool_field(graph, node, CARD, "hideInfo"),
+        image_number: int_field(graph, node, CARD, "imageNumber"),
+        in_viewer_only: bool_field(graph, node, CARD, "inViewerOnly"),
+        is_ability: bool_field(graph, node, CARD, "isAbility"),
+        is_double_faced_card: bool_field(graph, node, CARD, "isDoubleFacedCard"),
+        is_split_card: bool_field(graph, node, CARD, "isSplitCard"),
+        is_token: bool_field(graph, node, CARD, "isToken"),
+        mana_value: int_field(graph, node, CARD, "manaValue"),
+        original_is_copy: bool_field(graph, node, CARD, "originalIsCopy"),
+        paid: bool_field(graph, node, CARD, "paid"),
+        rotate: bool_field(graph, node, CARD, "rotate"),
+        transformable: bool_field(graph, node, CARD, "transformable"),
+        transformed: bool_field(graph, node, CARD, "transformed"),
+        alternate_name: string_field(graph, node, CARD, "alternateName"),
+        display_full_name: string_field(graph, node, CARD, "displayFullName"),
+        display_name: string_field(graph, node, CARD, "displayName"),
+        image_file_name: string_field(graph, node, CARD, "imageFileName"),
+        name: string_field(graph, node, CARD, "name"),
+        power: string_field(graph, node, CARD, "power"),
+        toughness: string_field(graph, node, CARD, "toughness"),
+        loyalty: string_field(graph, node, CARD, "loyalty"),
+        defense: string_field(graph, node, CARD, "defense"),
+        rules: rules.and_then(|items| project_string_list(graph, items)),
+        card_types: card_types.and_then(|items| project_enum_list(graph, items)),
+        super_types: super_types.and_then(|items| project_enum_list(graph, items)),
+        ability_type: enum_field(graph, node, CARD, "abilityType"),
+        zone: enum_field(graph, node, CARD, "zone"),
+        rarity: enum_field(graph, node, CARD, "rarity"),
+        color: reference_field(graph, node, CARD, "color"),
+        second_card_face: reference_field(graph, node, CARD, "secondCardFace"),
+        permanent,
+    })
+}
+
+fn project_enum_list(graph: &ObjectGraph, node: NodeId) -> Option<Vec<Option<String>>> {
+    collection_nodes(graph, node)?
+        .map(|item| match item {
+            None => Some(None),
+            Some(node) => enum_node(graph, node).map(Some),
+        })
+        .collect()
+}
+
+fn project_uuid_collection(graph: &ObjectGraph, node: NodeId) -> Option<Vec<Option<String>>> {
+    collection_nodes(graph, node)?
+        .map(|item| match item {
+            None => Some(None),
+            Some(node) => uuid_string_node(graph, node).map(Some),
+        })
+        .collect()
+}
+
+fn enum_node(graph: &ObjectGraph, node: NodeId) -> Option<String> {
+    match graph.node(node)? {
+        ValueNode::Enum { constant, .. } | ValueNode::String(constant) => constant.try_to_string(),
+        _ => None,
+    }
+}
+
+fn project_playable_object_record(
+    graph: &ObjectGraph,
+    node: NodeId,
+) -> Option<PlayableObjectRecordView> {
+    const CLASS: &str = "mage.players.PlayableObjectRecord";
+    if !is_class(graph, node, CLASS) {
+        return None;
+    }
+    let id = reference_field(graph, node, CLASS, "id");
+    Some(PlayableObjectRecordView {
+        id,
+        id_uuid: id.and_then(|value| uuid_string_node(graph, value)),
+        value: string_field(graph, node, CLASS, "value"),
+    })
+}
+
+fn project_playable_object_stats(
+    graph: &ObjectGraph,
+    node: NodeId,
+) -> Option<PlayableObjectStatsProjection> {
+    const CLASS: &str = "mage.players.PlayableObjectStats";
+    if !is_class(graph, node, CLASS) {
+        return None;
+    }
+    Some(PlayableObjectStatsProjection {
+        basic_cast_abilities: reference_field(graph, node, CLASS, "basicCastAbilities")
+            .and_then(|items| project_collection(graph, items, project_playable_object_record)),
+        basic_mana_abilities: reference_field(graph, node, CLASS, "basicManaAbilities")
+            .and_then(|items| project_collection(graph, items, project_playable_object_record)),
+        basic_play_abilities: reference_field(graph, node, CLASS, "basicPlayAbilities")
+            .and_then(|items| project_collection(graph, items, project_playable_object_record)),
+        other: reference_field(graph, node, CLASS, "other")
+            .and_then(|items| project_collection(graph, items, project_playable_object_record)),
+    })
+}
+
+fn project_named_simple_cards_map(
+    graph: &ObjectGraph,
+    node: NodeId,
+) -> Option<NamedSimpleCardsMapProjection> {
+    let entries = project_map_entries(graph, node, |player_name_node, cards_node| {
+        NamedSimpleCardsEntryView {
+            player_name: player_name_node.and_then(|name| string_node(graph, name)),
+            player_name_node,
+            cards: cards_node.and_then(|cards| project_simple_cards_view(graph, cards)),
+            cards_node,
+        }
+    })?;
+    Some(NamedSimpleCardsMapProjection { entries })
+}
+
+fn project_playable_objects_list(
+    graph: &ObjectGraph,
+    node: NodeId,
+) -> Option<PlayableObjectsProjection> {
+    const CLASS: &str = "mage.players.PlayableObjectsList";
+    if !is_class(graph, node, CLASS) {
+        return None;
+    }
+    let objects = reference_field(graph, node, CLASS, "objects")?;
+    let entries = project_map_entries(graph, objects, |key_node, stats_node| {
+        PlayableObjectMapEntryView {
+            key_uuid: key_node.and_then(|key| uuid_string_node(graph, key)),
+            key_node,
+            stats: stats_node.and_then(|stats| project_playable_object_stats(graph, stats)),
+            stats_node,
+        }
+    })?;
+    Some(PlayableObjectsProjection { entries })
+}
+
+fn project_counter_view(graph: &ObjectGraph, node: NodeId) -> Option<CounterView> {
+    const CLASS: &str = "mage.view.CounterView";
+    if !is_class(graph, node, CLASS) {
+        return None;
+    }
+    Some(CounterView {
+        count: int_field(graph, node, CLASS, "count"),
+        name: string_field(graph, node, CLASS, "name"),
+    })
+}
+
+fn project_mana_pool(graph: &ObjectGraph, node: NodeId) -> Option<ManaPoolView> {
+    const CLASS: &str = "mage.view.ManaPoolView";
+    if !is_class(graph, node, CLASS) {
+        return None;
+    }
+    Some(ManaPoolView {
+        black: int_field(graph, node, CLASS, "black"),
+        blue: int_field(graph, node, CLASS, "blue"),
+        colorless: int_field(graph, node, CLASS, "colorless"),
+        green: int_field(graph, node, CLASS, "green"),
+        red: int_field(graph, node, CLASS, "red"),
+        white: int_field(graph, node, CLASS, "white"),
+    })
+}
+
+fn project_skip_priority_steps(
+    graph: &ObjectGraph,
+    node: NodeId,
+) -> Option<SkipPriorityStepsProjection> {
+    const CLASS: &str = "mage.players.net.SkipPrioritySteps";
+    if !is_class(graph, node, CLASS) {
+        return None;
+    }
+    Some(SkipPriorityStepsProjection {
+        before_combat: bool_field(graph, node, CLASS, "beforeCombat"),
+        draw: bool_field(graph, node, CLASS, "draw"),
+        end_of_combat: bool_field(graph, node, CLASS, "endOfCombat"),
+        end_of_turn: bool_field(graph, node, CLASS, "endOfTurn"),
+        main1: bool_field(graph, node, CLASS, "main1"),
+        main2: bool_field(graph, node, CLASS, "main2"),
+        upkeep: bool_field(graph, node, CLASS, "upkeep"),
+    })
+}
+
+fn project_user_skip_priority_steps(
+    graph: &ObjectGraph,
+    node: NodeId,
+) -> Option<UserSkipPriorityStepsProjection> {
+    const CLASS: &str = "mage.players.net.UserSkipPrioritySteps";
+    if !is_class(graph, node, CLASS) {
+        return None;
+    }
+    let opponent_turn = reference_field(graph, node, CLASS, "opponentTurn");
+    let your_turn = reference_field(graph, node, CLASS, "yourTurn");
+    Some(UserSkipPriorityStepsProjection {
+        stop_on_all_end_phases: bool_field(graph, node, CLASS, "stopOnAllEndPhases"),
+        stop_on_all_main_phases: bool_field(graph, node, CLASS, "stopOnAllMainPhases"),
+        stop_on_declare_attackers: bool_field(graph, node, CLASS, "stopOnDeclareAttackers"),
+        stop_on_declare_blockers_with_any_permanents: bool_field(
+            graph,
+            node,
+            CLASS,
+            "stopOnDeclareBlockersWithAnyPermanents",
+        ),
+        stop_on_declare_blockers_with_zero_permanents: bool_field(
+            graph,
+            node,
+            CLASS,
+            "stopOnDeclareBlockersWithZeroPermanents",
+        ),
+        stop_on_stack_new_objects: bool_field(graph, node, CLASS, "stopOnStackNewObjects"),
+        opponent_turn: opponent_turn.and_then(|steps| project_skip_priority_steps(graph, steps)),
+        your_turn: your_turn.and_then(|steps| project_skip_priority_steps(graph, steps)),
+    })
+}
+
+fn project_user_data(graph: &ObjectGraph, node: NodeId) -> Option<UserDataProjection> {
+    const CLASS: &str = "mage.players.net.UserData";
+    if !is_class(graph, node, CLASS) {
+        return None;
+    }
+    let user_skip_priority_steps = reference_field(graph, node, CLASS, "userSkipPrioritySteps");
+    Some(UserDataProjection {
+        allow_request_show_hand_cards: bool_field(graph, node, CLASS, "allowRequestShowHandCards"),
+        ask_move_to_grave_order: bool_field(graph, node, CLASS, "askMoveToGraveOrder"),
+        auto_order_trigger: bool_field(graph, node, CLASS, "autoOrderTrigger"),
+        auto_target_level: int_field(graph, node, CLASS, "autoTargetLevel"),
+        avatar_id: int_field(graph, node, CLASS, "avatarId"),
+        confirm_empty_mana_pool: bool_field(graph, node, CLASS, "confirmEmptyManaPool"),
+        flag_name: string_field(graph, node, CLASS, "flagName"),
+        mana_pool_automatic: bool_field(graph, node, CLASS, "manaPoolAutomatic"),
+        mana_pool_automatic_restricted: bool_field(
+            graph,
+            node,
+            CLASS,
+            "manaPoolAutomaticRestricted",
+        ),
+        pass_priority_activation: bool_field(graph, node, CLASS, "passPriorityActivation"),
+        pass_priority_cast: bool_field(graph, node, CLASS, "passPriorityCast"),
+        use_first_mana_ability: bool_field(graph, node, CLASS, "useFirstManaAbility"),
+        use_same_settings_for_replacement_effects: bool_field(
+            graph,
+            node,
+            CLASS,
+            "useSameSettingsForReplacementEffects",
+        ),
+        user_skip_priority_steps,
+        user_skip_priority_steps_typed: user_skip_priority_steps
+            .and_then(|steps| project_user_skip_priority_steps(graph, steps)),
+    })
+}
+
+fn project_player_view(graph: &ObjectGraph, node: NodeId) -> Option<PlayerView> {
+    const CLASS: &str = "mage.view.PlayerView";
+    if !is_class(graph, node, CLASS) {
+        return None;
+    }
+
+    let player_id = reference_field(graph, node, CLASS, "playerId");
+    let attachments = reference_field(graph, node, CLASS, "attachments");
+    let battlefield = reference_field(graph, node, CLASS, "battlefield");
+    let command_list = reference_field(graph, node, CLASS, "commandList");
+    let counters = reference_field(graph, node, CLASS, "counters");
+    let designation_names = reference_field(graph, node, CLASS, "designationNames");
+    let exile = reference_field(graph, node, CLASS, "exile");
+    let graveyard = reference_field(graph, node, CLASS, "graveyard");
+    let helper_cards = reference_field(graph, node, CLASS, "helperCards");
+    let mana_pool = reference_field(graph, node, CLASS, "manaPool");
+    let sideboard = reference_field(graph, node, CLASS, "sideboard");
+    let top_card = reference_field(graph, node, CLASS, "topCard");
+    let user_data = reference_field(graph, node, CLASS, "userData");
+
+    Some(PlayerView {
+        buffer_time_left: int_field(graph, node, CLASS, "bufferTimeLeft"),
+        controlled: bool_field(graph, node, CLASS, "controlled"),
+        hand_count: int_field(graph, node, CLASS, "handCount"),
+        has_left: bool_field(graph, node, CLASS, "hasLeft"),
+        has_priority: bool_field(graph, node, CLASS, "hasPriority"),
+        initiative: bool_field(graph, node, CLASS, "initiative"),
+        is_active: bool_field(graph, node, CLASS, "isActive"),
+        is_human: bool_field(graph, node, CLASS, "isHuman"),
+        library_count: int_field(graph, node, CLASS, "libraryCount"),
+        life: int_field(graph, node, CLASS, "life"),
+        monarch: bool_field(graph, node, CLASS, "monarch"),
+        passed_all_turns: bool_field(graph, node, CLASS, "passedAllTurns"),
+        passed_turn: bool_field(graph, node, CLASS, "passedTurn"),
+        passed_until_end_of_turn: bool_field(graph, node, CLASS, "passedUntilEndOfTurn"),
+        passed_until_end_step_before_my_turn: bool_field(
+            graph,
+            node,
+            CLASS,
+            "passedUntilEndStepBeforeMyTurn",
+        ),
+        passed_until_next_main: bool_field(graph, node, CLASS, "passedUntilNextMain"),
+        passed_until_stack_resolved: bool_field(graph, node, CLASS, "passedUntilStackResolved"),
+        priority_time_left_secs: int_field(graph, node, CLASS, "priorityTimeLeftSecs"),
+        priority_time_saved_time_ms: long_field(graph, node, CLASS, "priorityTimeSavedTimeMs"),
+        states_saved_size: int_field(graph, node, CLASS, "statesSavedSize"),
+        timer_active: bool_field(graph, node, CLASS, "timerActive"),
+        wins: int_field(graph, node, CLASS, "wins"),
+        wins_needed: int_field(graph, node, CLASS, "winsNeeded"),
+        name: string_field(graph, node, CLASS, "name"),
+        player_id,
+        attachments,
+        attachments_uuids: attachments.and_then(|items| project_uuid_collection(graph, items)),
+        battlefield,
+        command_list,
+        counters,
+        designation_names,
+        designation_names_typed: designation_names
+            .and_then(|items| project_string_list(graph, items)),
+        exile,
+        graveyard,
+        helper_cards,
+        mana_pool,
+        sideboard,
+        top_card,
+        top_card_typed: top_card.and_then(|card| project_card_view(graph, card)),
+        battlefield_cards: battlefield.and_then(|cards| project_cards_view(graph, cards)),
+        graveyard_cards: graveyard.and_then(|cards| project_cards_view(graph, cards)),
+        sideboard_cards: sideboard.and_then(|cards| project_cards_view(graph, cards)),
+        command_list_cards: command_list.and_then(|cards| project_cards_view(graph, cards)),
+        helper_cards_view: helper_cards.and_then(|cards| project_cards_view(graph, cards)),
+        counters_typed: counters
+            .and_then(|items| project_collection(graph, items, project_counter_view)),
+        mana_pool_typed: mana_pool.and_then(|pool| project_mana_pool(graph, pool)),
+        user_data,
+        user_data_typed: user_data.and_then(|data| project_user_data(graph, data)),
+    })
+}
+
+fn project_multi_amount_message(
+    graph: &ObjectGraph,
+    node: NodeId,
+) -> Option<MultiAmountMessageView> {
+    const CLASS: &str = "mage.util.MultiAmountMessage";
+    if !is_class(graph, node, CLASS) {
+        return None;
+    }
+    Some(MultiAmountMessageView {
+        default_value: int_field(graph, node, CLASS, "defaultValue"),
+        max: int_field(graph, node, CLASS, "max"),
+        min: int_field(graph, node, CLASS, "min"),
+        message: string_field(graph, node, CLASS, "message"),
+    })
+}
+
+fn project_collection<T>(
+    graph: &ObjectGraph,
+    node: NodeId,
+    project: impl Fn(&ObjectGraph, NodeId) -> Option<T>,
+) -> Option<Vec<Option<T>>> {
+    collection_nodes(graph, node)?
+        .map(|item| match item {
+            None => Some(None),
+            Some(node) => project(graph, node).map(Some),
+        })
+        .collect()
+}
+
+enum CollectionNodes<'a> {
+    References(std::slice::Iter<'a, Option<NodeId>>),
+    Custom(std::slice::Iter<'a, CustomData>),
+}
+
+impl Iterator for CollectionNodes<'_> {
+    type Item = Option<NodeId>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::References(items) => items.next().copied(),
+            Self::Custom(items) => loop {
+                match items.next()? {
+                    CustomData::Value(node) => return Some(Some(*node)),
+                    CustomData::Null => return Some(None),
+                    CustomData::Block(_) => {}
+                }
+            },
+        }
+    }
+}
+
+fn collection_nodes(graph: &ObjectGraph, node: NodeId) -> Option<CollectionNodes<'_>> {
+    match graph.node(node)? {
+        ValueNode::Array {
+            elements: ArrayElements::References(values),
+            ..
+        } => Some(CollectionNodes::References(values.iter())),
+        ValueNode::Object { class_data } => {
+            let data = class_data.iter().find(|data| {
+                graph.class(data.class).is_some_and(|descriptor| {
+                    matches!(
+                        descriptor.name.as_str(),
+                        "java.util.ArrayList"
+                            | "java.util.LinkedList"
+                            | "java.util.Vector"
+                            | "java.util.HashSet"
+                            | "java.util.LinkedHashSet"
+                    )
+                })
+            })?;
+            Some(CollectionNodes::Custom(data.custom_data.iter()))
+        }
+        _ => None,
+    }
+}
+
+fn project_combat_group(graph: &ObjectGraph, node: NodeId) -> Option<CombatGroupView> {
+    const CLASS: &str = "mage.view.CombatGroupView";
+    if !is_class(graph, node, CLASS) {
+        return None;
+    }
+    let attackers = reference_field(graph, node, CLASS, "attackers");
+    let blockers = reference_field(graph, node, CLASS, "blockers");
+    let defender_id = reference_field(graph, node, CLASS, "defenderId");
+    Some(CombatGroupView {
+        is_blocked: bool_field(graph, node, CLASS, "isBlocked"),
+        attackers,
+        attackers_cards: attackers.and_then(|cards| project_cards_view(graph, cards)),
+        blockers,
+        blockers_cards: blockers.and_then(|cards| project_cards_view(graph, cards)),
+        defender_id,
+        defender_id_uuid: defender_id.and_then(|id| uuid_string_node(graph, id)),
+        defender_name: string_field(graph, node, CLASS, "defenderName"),
+    })
+}
+
+fn project_revealed_view(graph: &ObjectGraph, node: NodeId) -> Option<RevealedView> {
+    const CLASS: &str = "mage.view.RevealedView";
+    if !is_class(graph, node, CLASS) {
+        return None;
+    }
+    let cards = reference_field(graph, node, CLASS, "cards");
+    Some(RevealedView {
+        cards,
+        cards_view: cards.and_then(|cards| project_cards_view(graph, cards)),
+        name: string_field(graph, node, CLASS, "name"),
+    })
+}
+
+fn project_exile_view(graph: &ObjectGraph, node: NodeId) -> Option<ExileView> {
+    const CLASS: &str = "mage.view.ExileView";
+    if !is_class(graph, node, CLASS) {
+        return None;
+    }
+    let id = reference_field(graph, node, CLASS, "id");
+    Some(ExileView {
+        id,
+        id_uuid: id.and_then(|id| uuid_string_node(graph, id)),
+        name: string_field(graph, node, CLASS, "name"),
+        cards_view: project_cards_view(graph, node),
+    })
+}
+
+fn project_looked_at_view(graph: &ObjectGraph, node: NodeId) -> Option<LookedAtView> {
+    const CLASS: &str = "mage.view.LookedAtView";
+    if !is_class(graph, node, CLASS) {
+        return None;
+    }
+    let cards = reference_field(graph, node, CLASS, "cards");
+    Some(LookedAtView {
+        cards,
+        cards_typed: cards.and_then(|cards| project_simple_cards_view(graph, cards)),
+        name: string_field(graph, node, CLASS, "name"),
+    })
+}
+
+fn project_game_snapshot(graph: &ObjectGraph, node: NodeId) -> Option<GameSnapshotView> {
+    const CLASS: &str = "mage.view.GameView";
+    if !is_class(graph, node, CLASS) {
+        return None;
+    }
+
+    let active_player_id = reference_field(graph, node, CLASS, "activePlayerId");
+    let can_play_objects = reference_field(graph, node, CLASS, "canPlayObjects");
+    let combat = reference_field(graph, node, CLASS, "combat");
+    let companion = reference_field(graph, node, CLASS, "companion");
+    let exiles = reference_field(graph, node, CLASS, "exiles");
+    let looked_at = reference_field(graph, node, CLASS, "lookedAt");
+    let my_hand = reference_field(graph, node, CLASS, "myHand");
+    let my_player_id = reference_field(graph, node, CLASS, "myPlayerId");
+    let opponent_hands = reference_field(graph, node, CLASS, "opponentHands");
+    let players = reference_field(graph, node, CLASS, "players");
+    let revealed = reference_field(graph, node, CLASS, "revealed");
+    let stack = reference_field(graph, node, CLASS, "stack");
+    let watched_hands = reference_field(graph, node, CLASS, "watchedHands");
+
+    Some(GameSnapshotView {
+        buffer_time: int_field(graph, node, CLASS, "bufferTime"),
+        game_cycle: int_field(graph, node, CLASS, "gameCycle"),
+        priority_time: int_field(graph, node, CLASS, "priorityTime"),
+        rollback_turns_allowed: bool_field(graph, node, CLASS, "rollbackTurnsAllowed"),
+        special: bool_field(graph, node, CLASS, "special"),
+        total_effects_count: int_field(graph, node, CLASS, "totalEffectsCount"),
+        total_errors_count: int_field(graph, node, CLASS, "totalErrorsCount"),
+        turn: int_field(graph, node, CLASS, "turn"),
+        active_player_id,
+        active_player_name: string_field(graph, node, CLASS, "activePlayerName"),
+        can_play_objects,
+        can_play_objects_typed: can_play_objects
+            .and_then(|objects| project_playable_objects_list(graph, objects)),
+        combat,
+        combat_groups: combat
+            .and_then(|items| project_collection(graph, items, project_combat_group)),
+        companion,
+        companion_views: companion
+            .and_then(|items| project_collection(graph, items, project_revealed_view)),
+        exiles,
+        exile_views: exiles.and_then(|items| project_collection(graph, items, project_exile_view)),
+        looked_at,
+        looked_at_views: looked_at
+            .and_then(|items| project_collection(graph, items, project_looked_at_view)),
+        my_hand,
+        my_hand_cards: my_hand.and_then(|cards| project_cards_view(graph, cards)),
+        my_helper_emblems: reference_field(graph, node, CLASS, "myHelperEmblems"),
+        my_player_id,
+        opponent_hands,
+        opponent_hands_typed: opponent_hands
+            .and_then(|hands| project_named_simple_cards_map(graph, hands)),
+        phase: enum_field(graph, node, CLASS, "phase"),
+        players,
+        player_views: players
+            .and_then(|items| project_collection(graph, items, project_player_view)),
+        priority_player_name: string_field(graph, node, CLASS, "priorityPlayerName"),
+        revealed,
+        revealed_cards: revealed.and_then(|cards| project_cards_view(graph, cards)),
+        revealed_views: revealed
+            .and_then(|items| project_collection(graph, items, project_revealed_view)),
+        stack,
+        step: enum_field(graph, node, CLASS, "step"),
+        watched_hands,
+        watched_hands_typed: watched_hands
+            .and_then(|hands| project_named_simple_cards_map(graph, hands)),
+    })
+}
+
+fn project_game_message(graph: &ObjectGraph, node: NodeId) -> Option<GameClientMessageView> {
+    const CLASS: &str = "mage.view.GameClientMessage";
+    if !is_class(graph, node, CLASS) {
+        return None;
+    }
+
+    let cards_view1 = reference_field(graph, node, CLASS, "cardsView1");
+    let cards_view2 = reference_field(graph, node, CLASS, "cardsView2");
+    let choice = reference_field(graph, node, CLASS, "choice");
+    let messages = reference_field(graph, node, CLASS, "messages");
+    let options = reference_field(graph, node, CLASS, "options");
+    let targets = reference_field(graph, node, CLASS, "targets");
+
+    Some(GameClientMessageView {
+        flag: bool_field(graph, node, CLASS, "flag"),
+        max: int_field(graph, node, CLASS, "max"),
+        min: int_field(graph, node, CLASS, "min"),
+        cards_view1,
+        cards_view2,
+        choice,
+        choice_class_name: choice.and_then(|choice| class_name(graph, choice)),
+        game_view: reference_field(graph, node, CLASS, "gameView"),
+        message: string_field(graph, node, CLASS, "message"),
+        messages,
+        multi_amount_messages: messages
+            .and_then(|items| project_collection(graph, items, project_multi_amount_message)),
+        options,
+        options_entries: options.and_then(|items| project_opaque_map_entries(graph, items)),
+        targets,
+        target_value_class_names: targets
+            .and_then(|items| collection_nodes(graph, items))
+            .map(|nodes| {
+                nodes
+                    .map(|item| item.and_then(|id| class_name(graph, id)))
+                    .collect()
+            }),
+        target_ids: targets.and_then(|items| project_uuid_collection(graph, items)),
+        cards_view1_typed: cards_view1.and_then(|cards| project_cards_view(graph, cards)),
+        cards_view2_typed: cards_view2.and_then(|cards| project_cards_view(graph, cards)),
+    })
+}
+
+fn project_user_request(graph: &ObjectGraph, node: NodeId) -> Option<UserRequestMessageView> {
+    const CLASS: &str = "mage.view.UserRequestMessage";
+    if !is_class(graph, node, CLASS) {
+        return None;
+    }
+    Some(UserRequestMessageView {
+        window_size_ratio: double_field(graph, node, CLASS, "windowSizeRatio"),
+        button1_action: enum_field(graph, node, CLASS, "button1Action"),
+        button1_text: string_field(graph, node, CLASS, "button1Text"),
+        button2_action: enum_field(graph, node, CLASS, "button2Action"),
+        button2_text: string_field(graph, node, CLASS, "button2Text"),
+        button3_action: enum_field(graph, node, CLASS, "button3Action"),
+        button3_text: string_field(graph, node, CLASS, "button3Text"),
+        game_id: reference_field(graph, node, CLASS, "gameId"),
+        match_id: reference_field(graph, node, CLASS, "matchId"),
+        message: string_field(graph, node, CLASS, "message"),
+        related_user_id: reference_field(graph, node, CLASS, "relatedUserId"),
+        related_user_name: string_field(graph, node, CLASS, "relatedUserName"),
+        room_id: reference_field(graph, node, CLASS, "roomId"),
+        table_id: reference_field(graph, node, CLASS, "tableId"),
+        title: string_field(graph, node, CLASS, "title"),
+        tournament_id: reference_field(graph, node, CLASS, "tournamentId"),
+    })
+}
+
+fn project_ability_picker(graph: &ObjectGraph, node: NodeId) -> Option<AbilityPickerView> {
+    const CLASS: &str = "mage.view.AbilityPickerView";
+    if !is_class(graph, node, CLASS) {
+        return None;
+    }
+    let choices = reference_field(graph, node, CLASS, "choices");
+    Some(AbilityPickerView {
+        choices,
+        choices_typed: choices.and_then(|choices| project_uuid_string_map(graph, choices)),
+        game_view: reference_field(graph, node, CLASS, "gameView"),
+        message: string_field(graph, node, CLASS, "message"),
+    })
+}
+
+fn project_game_end(graph: &ObjectGraph, node: NodeId) -> Option<GameEndView> {
+    const CLASS: &str = "mage.view.GameEndView";
+    if !is_class(graph, node, CLASS) {
+        return None;
+    }
+    Some(GameEndView {
+        loses: int_field(graph, node, CLASS, "loses"),
+        wins: int_field(graph, node, CLASS, "wins"),
+        wins_needed: int_field(graph, node, CLASS, "winsNeeded"),
+        won: bool_field(graph, node, CLASS, "won"),
+        additional_info: string_field(graph, node, CLASS, "additionalInfo"),
+        client_player: reference_field(graph, node, CLASS, "clientPlayer"),
+        end_time: reference_field(graph, node, CLASS, "endTime"),
+        game_info: string_field(graph, node, CLASS, "gameInfo"),
+        match_info: string_field(graph, node, CLASS, "matchInfo"),
+        match_view: reference_field(graph, node, CLASS, "matchView"),
+        players: reference_field(graph, node, CLASS, "players"),
+        start_time: reference_field(graph, node, CLASS, "startTime"),
+    })
+}
+
+fn project_opaque_map_entries(
+    graph: &ObjectGraph,
+    node: NodeId,
+) -> Option<Vec<OpaqueMapEntryView>> {
+    project_map_entries(graph, node, |key_node, value_node| OpaqueMapEntryView {
+        key_text: key_node.and_then(|key| string_node(graph, key)),
+        key_node,
+        value_class_name: value_node.and_then(|value| class_name(graph, value)),
+        value_node,
+    })
+}
+
+fn project_string_list(graph: &ObjectGraph, node: NodeId) -> Option<Vec<Option<String>>> {
+    collection_nodes(graph, node)?
+        .map(|item| match item {
+            None => Some(None),
+            Some(node) => string_node(graph, node).map(Some),
+        })
+        .collect()
+}
+
+fn opaque(graph: &ObjectGraph, node: NodeId) -> TypedCallbackPayload {
+    TypedCallbackPayload::Opaque {
+        class_name: class_name(graph, node),
+        node,
+    }
+}
+
+fn is_class(graph: &ObjectGraph, node: NodeId, expected: &str) -> bool {
+    match graph.node(node) {
+        Some(ValueNode::String(_)) => expected == "java.lang.String",
+        Some(ValueNode::Enum { class, .. })
+        | Some(ValueNode::Array { class, .. })
+        | Some(ValueNode::Class(class)) => graph
+            .class(*class)
+            .is_some_and(|descriptor| descriptor.name == expected),
+        Some(ValueNode::Object { class_data }) => class_data
+            .iter()
+            .rev()
+            .find_map(|data| graph.class(data.class))
+            .is_some_and(|descriptor| descriptor.name == expected),
+        None => false,
+    }
+}
+
+fn class_name(graph: &ObjectGraph, node: NodeId) -> Option<String> {
+    match graph.node(node)? {
+        ValueNode::String(_) => Some("java.lang.String".to_owned()),
+        ValueNode::Enum { class, .. } => graph.class(*class).map(|class| class.name.clone()),
+        ValueNode::Array { class, .. } => graph.class(*class).map(|class| class.name.clone()),
+        ValueNode::Object { class_data } => class_data
+            .iter()
+            .rev()
+            .find_map(|data| graph.class(data.class).map(|class| class.name.clone())),
+        ValueNode::Class(class) => graph.class(*class).map(|class| class.name.clone()),
+    }
+}
+
+fn field_value<'a>(
+    graph: &'a ObjectGraph,
+    node: NodeId,
+    expected_class: &str,
+    field_name: &str,
+) -> Option<&'a FieldValue> {
+    let ValueNode::Object { class_data } = graph.node(node)? else {
+        return None;
+    };
+    for data in class_data.iter().rev() {
+        let descriptor = graph.class(data.class)?;
+        if descriptor.name != expected_class {
+            continue;
+        }
+        let index = descriptor
+            .fields
+            .iter()
+            .position(|field| field.name == field_name)?;
+        return data.fields.get(index);
+    }
+    None
+}
+
+fn reference_field(
+    graph: &ObjectGraph,
+    node: NodeId,
+    expected_class: &str,
+    field_name: &str,
+) -> Option<NodeId> {
+    match field_value(graph, node, expected_class, field_name)? {
+        FieldValue::Reference(value) => *value,
+        FieldValue::Primitive(_) => None,
+    }
+}
+
+fn string_node(graph: &ObjectGraph, node: NodeId) -> Option<String> {
+    match graph.node(node)? {
+        ValueNode::String(value) => value.try_to_string(),
+        _ => None,
+    }
+}
+
+fn string_field(
+    graph: &ObjectGraph,
+    node: NodeId,
+    expected_class: &str,
+    field_name: &str,
+) -> Option<String> {
+    let node = reference_field(graph, node, expected_class, field_name)?;
+    string_node(graph, node)
+}
+
+fn enum_field(
+    graph: &ObjectGraph,
+    node: NodeId,
+    expected_class: &str,
+    field_name: &str,
+) -> Option<String> {
+    let node = reference_field(graph, node, expected_class, field_name)?;
+    match graph.node(node)? {
+        ValueNode::Enum { constant, .. } => constant.try_to_string(),
+        ValueNode::String(value) => value.try_to_string(),
+        _ => None,
+    }
+}
+
+fn int_field(
+    graph: &ObjectGraph,
+    node: NodeId,
+    expected_class: &str,
+    field_name: &str,
+) -> Option<i32> {
+    match field_value(graph, node, expected_class, field_name)? {
+        FieldValue::Primitive(PrimitiveValue::Int(value)) => Some(*value),
+        _ => None,
+    }
+}
+
+fn bool_field(
+    graph: &ObjectGraph,
+    node: NodeId,
+    expected_class: &str,
+    field_name: &str,
+) -> Option<bool> {
+    match field_value(graph, node, expected_class, field_name)? {
+        FieldValue::Primitive(PrimitiveValue::Boolean(value)) => Some(*value),
+        _ => None,
+    }
+}
+
+fn long_field(
+    graph: &ObjectGraph,
+    node: NodeId,
+    expected_class: &str,
+    field_name: &str,
+) -> Option<i64> {
+    match field_value(graph, node, expected_class, field_name)? {
+        FieldValue::Primitive(PrimitiveValue::Long(value)) => Some(*value),
+        _ => None,
+    }
+}
+
+fn uuid_string_node(graph: &ObjectGraph, node: NodeId) -> Option<String> {
+    const UUID_CLASS: &str = "java.util.UUID";
+    if class_name(graph, node).as_deref() != Some(UUID_CLASS) {
+        return None;
+    }
+    let most_significant = long_field(graph, node, UUID_CLASS, "mostSigBits")?;
+    let least_significant = long_field(graph, node, UUID_CLASS, "leastSigBits")?;
+    let hex = format!("{most_significant:016x}{least_significant:016x}");
+    Some(format!(
+        "{}-{}-{}-{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32],
+    ))
+}
+
+fn double_field(
+    graph: &ObjectGraph,
+    node: NodeId,
+    expected_class: &str,
+    field_name: &str,
+) -> Option<f64> {
+    match field_value(graph, node, expected_class, field_name)? {
+        FieldValue::Primitive(PrimitiveValue::Double(value)) => Some(*value),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use xmage_java_ser::{ClassData, ClassDescriptor, ClassField, GraphBuilder};
+
+    fn descriptor(name: &str, fields: &[ClassField]) -> ClassDescriptor {
+        ClassDescriptor {
+            name: name.into(),
+            serial_version_uid: 1,
+            flags: 0x02,
+            fields: fields.to_vec(),
+            proxy_interfaces: vec![],
+            annotations: vec![],
+            superclass: None,
+        }
+    }
+
+    fn add_string(builder: &mut GraphBuilder, value: &str) -> NodeId {
+        let node = builder.reserve_node().unwrap();
+        builder
+            .define_node(node, ValueNode::String(value.into()))
+            .unwrap();
+        node
+    }
+    fn callback(graph: ObjectGraph, node: NodeId, method: &str) -> DecodedClientCallback {
+        DecodedClientCallback {
+            envelope: CallbackEnvelope::new(
+                method,
+                1,
+                None,
+                bytes::Bytes::from_static(b"callback-wire"),
+                None,
+            ),
+            payload_graph: graph,
+            payload_node: Some(node),
+            payload_was_compressed: false,
+            decompressed_payload_bytes: 0,
+        }
+    }
+
+    #[test]
+    fn classifies_every_server_callback_and_preserves_the_update_inform_distinction() {
+        assert_eq!(CallbackMethod::ALL.len(), 43);
+        assert!(
+            CallbackMethod::ALL
+                .iter()
+                .all(|method| { classify_callback(Some(*method)) != ClientEventKind::Unknown })
+        );
+        assert_eq!(
+            classify_callback(Some(CallbackMethod::GameUpdate)),
+            ClientEventKind::Update(UpdateEventKind::GameSnapshot)
+        );
+        assert_eq!(
+            classify_callback(Some(CallbackMethod::GameUpdateAndInform)),
+            ClientEventKind::Update(UpdateEventKind::GameSnapshotWithInform)
+        );
+        assert_eq!(classify_callback(None), ClientEventKind::Unknown);
+    }
+
+    #[test]
+    fn projects_chat_message_fields_while_preserving_the_graph() {
+        let mut builder = GraphBuilder::new();
+        let class = builder
+            .add_class(descriptor(
+                "mage.view.ChatMessage",
+                &[
+                    ClassField {
+                        name: "username".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
+                    ClassField {
+                        name: "message".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
+                    ClassField {
+                        name: "turnInfo".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
+                    ClassField {
+                        name: "messageType".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/Object;".into()),
+                    },
+                    ClassField {
+                        name: "color".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/Object;".into()),
+                    },
+                    ClassField {
+                        name: "soundToPlay".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/Object;".into()),
+                    },
+                    ClassField {
+                        name: "time".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/util/Date;".into()),
+                    },
+                ],
+            ))
+            .unwrap();
+        let username = add_string(&mut builder, "Alice");
+        let message = add_string(&mut builder, "Good game");
+        let turn_info = add_string(&mut builder, "Turn 3");
+        let node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                node,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class,
+                        fields: vec![
+                            FieldValue::Reference(Some(username)),
+                            FieldValue::Reference(Some(message)),
+                            FieldValue::Reference(Some(turn_info)),
+                            FieldValue::Reference(None),
+                            FieldValue::Reference(None),
+                            FieldValue::Reference(None),
+                            FieldValue::Reference(None),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let decoded = callback(builder.finish().unwrap(), node, "CHATMESSAGE");
+        let event = ClientEvent::from_callback(decoded);
+        assert_eq!(
+            event.kind(),
+            ClientEventKind::Message(MessageEventKind::Chat)
+        );
+        let TypedCallbackPayload::ChatMessage(view) = event.payload() else {
+            panic!("expected typed chat message");
+        };
+        assert_eq!(view.username.as_deref(), Some("Alice"));
+        assert_eq!(view.message.as_deref(), Some("Good game"));
+        assert_eq!(view.turn_info.as_deref(), Some("Turn 3"));
+        assert!(event.callback().payload_graph.node(node).is_some());
+    }
+
+    #[test]
+    fn projects_user_request_dialog_without_guessing_missing_actions() {
+        let mut builder = GraphBuilder::new();
+        let class = builder
+            .add_class(descriptor(
+                "mage.view.UserRequestMessage",
+                &[
+                    ClassField {
+                        name: "windowSizeRatio".into(),
+                        type_code: b'D',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "title".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
+                    ClassField {
+                        name: "message".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
+                    ClassField {
+                        name: "button1Text".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
+                    ClassField {
+                        name: "button1Action".into(),
+                        type_code: b'L',
+                        signature: Some("Lmage/constants/PlayerAction;".into()),
+                    },
+                ],
+            ))
+            .unwrap();
+        let title = add_string(&mut builder, "Reconnect?");
+        let message = add_string(&mut builder, "The game session was interrupted.");
+        let button_text = add_string(&mut builder, "Reconnect");
+        let button_action = add_string(&mut builder, "RECONNECT");
+        let node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                node,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Double(0.75)),
+                            FieldValue::Reference(Some(title)),
+                            FieldValue::Reference(Some(message)),
+                            FieldValue::Reference(Some(button_text)),
+                            FieldValue::Reference(Some(button_action)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let event = ClientEvent::from_callback(callback(
+            builder.finish().unwrap(),
+            node,
+            "USER_REQUEST_DIALOG",
+        ));
+        assert_eq!(
+            event.kind(),
+            ClientEventKind::Prompt(PromptEventKind::UserRequest)
+        );
+        let TypedCallbackPayload::UserRequest(view) = event.payload() else {
+            panic!("expected typed user-request view");
+        };
+        assert_eq!(view.title.as_deref(), Some("Reconnect?"));
+        assert_eq!(
+            view.message.as_deref(),
+            Some("The game session was interrupted.")
+        );
+        assert_eq!(view.button1_text.as_deref(), Some("Reconnect"));
+        assert_eq!(view.button1_action.as_deref(), Some("RECONNECT"));
+        assert_eq!(view.button2_text, None);
+        assert_eq!(view.button3_action, None);
+        assert_eq!(view.window_size_ratio, Some(0.75));
+    }
+
+    #[test]
+    fn projects_game_prompt_range_and_message_as_optional_typed_fields() {
+        let mut builder = GraphBuilder::new();
+        let class = builder
+            .add_class(descriptor(
+                "mage.view.GameClientMessage",
+                &[
+                    ClassField {
+                        name: "flag".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "max".into(),
+                        type_code: b'I',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "min".into(),
+                        type_code: b'I',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "message".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
+                ],
+            ))
+            .unwrap();
+        let message = add_string(&mut builder, "Choose an amount");
+        let node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                node,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Primitive(PrimitiveValue::Int(9)),
+                            FieldValue::Primitive(PrimitiveValue::Int(2)),
+                            FieldValue::Reference(Some(message)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let event = ClientEvent::from_callback(callback(
+            builder.finish().unwrap(),
+            node,
+            "GAME_GET_AMOUNT",
+        ));
+        assert_eq!(
+            event.kind(),
+            ClientEventKind::Prompt(PromptEventKind::GetAmount)
+        );
+        let TypedCallbackPayload::GameMessage(view) = event.payload() else {
+            panic!("expected typed game-prompt view");
+        };
+        assert_eq!(view.min, Some(2));
+        assert_eq!(view.max, Some(9));
+        assert_eq!(view.flag, Some(true));
+        assert_eq!(view.message.as_deref(), Some("Choose an amount"));
+        assert_eq!(view.targets, None);
+    }
+
+    #[test]
+    fn projects_player_view_summaries_from_game_snapshot_list() {
+        let mut builder = GraphBuilder::new();
+        let player_class = builder
+            .add_class(descriptor(
+                "mage.view.PlayerView",
+                &[
+                    ClassField {
+                        name: "name".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
+                    ClassField {
+                        name: "life".into(),
+                        type_code: b'I',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "isActive".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "priorityTimeSavedTimeMs".into(),
+                        type_code: b'J',
+                        signature: None,
+                    },
+                ],
+            ))
+            .unwrap();
+        let player_name = add_string(&mut builder, "Alice");
+        let player_node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                player_node,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: player_class,
+                        fields: vec![
+                            FieldValue::Reference(Some(player_name)),
+                            FieldValue::Primitive(PrimitiveValue::Int(24)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Primitive(PrimitiveValue::Long(12_500)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let mut list_descriptor = descriptor("java.util.ArrayList", &[]);
+        list_descriptor.flags = 0x03;
+        let list_class = builder.add_class(list_descriptor).unwrap();
+        let list_node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                list_node,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: list_class,
+                        fields: vec![],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 1]),
+                            CustomData::Value(player_node),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let game_class = builder
+            .add_class(descriptor(
+                "mage.view.GameView",
+                &[ClassField {
+                    name: "players".into(),
+                    type_code: b'L',
+                    signature: Some("Ljava/util/List;".into()),
+                }],
+            ))
+            .unwrap();
+        let game_node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                game_node,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: game_class,
+                        fields: vec![FieldValue::Reference(Some(list_node))],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let event = ClientEvent::from_callback(callback(
+            builder.finish().unwrap(),
+            game_node,
+            "GAME_UPDATE",
+        ));
+        let TypedCallbackPayload::GameSnapshot(snapshot) = event.payload() else {
+            panic!("expected typed game snapshot");
+        };
+        let players = snapshot.player_views.as_ref().unwrap();
+        assert_eq!(players.len(), 1);
+        let player = players[0].as_ref().unwrap();
+        assert_eq!(player.name.as_deref(), Some("Alice"));
+        assert_eq!(player.life, Some(24));
+        assert_eq!(player.is_active, Some(true));
+        assert_eq!(player.priority_time_saved_time_ms, Some(12_500));
+        assert_eq!(snapshot.players, Some(list_node));
+    }
+
+    #[test]
+    fn projects_draft_view_and_pick_details_from_draft_message() {
+        let mut builder = GraphBuilder::new();
+        let draft_view_class = builder
+            .add_class(descriptor(
+                "mage.view.DraftView",
+                &[
+                    ClassField {
+                        name: "boosterNum".into(),
+                        type_code: b'I',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "cardNum".into(),
+                        type_code: b'I',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "isCube".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                ],
+            ))
+            .unwrap();
+        let draft_view_node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                draft_view_node,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: draft_view_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Int(2)),
+                            FieldValue::Primitive(PrimitiveValue::Int(5)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let draft_pick_class = builder
+            .add_class(descriptor(
+                "mage.view.DraftPickView",
+                &[
+                    ClassField {
+                        name: "picking".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "timeout".into(),
+                        type_code: b'I',
+                        signature: None,
+                    },
+                ],
+            ))
+            .unwrap();
+        let draft_pick_node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                draft_pick_node,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: draft_pick_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Primitive(PrimitiveValue::Int(30)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let message_class = builder
+            .add_class(descriptor(
+                "mage.view.DraftClientMessage",
+                &[
+                    ClassField {
+                        name: "draftPickView".into(),
+                        type_code: b'L',
+                        signature: Some("Lmage/view/DraftPickView;".into()),
+                    },
+                    ClassField {
+                        name: "draftView".into(),
+                        type_code: b'L',
+                        signature: Some("Lmage/view/DraftView;".into()),
+                    },
+                ],
+            ))
+            .unwrap();
+        let message_node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                message_node,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: message_class,
+                        fields: vec![
+                            FieldValue::Reference(Some(draft_pick_node)),
+                            FieldValue::Reference(Some(draft_view_node)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let event = ClientEvent::from_callback(callback(
+            builder.finish().unwrap(),
+            message_node,
+            "DRAFT_PICK",
+        ));
+        let TypedCallbackPayload::DraftMessage(view) = event.payload() else {
+            panic!("expected typed draft message");
+        };
+        let draft = view.draft_view_typed.as_ref().unwrap();
+        assert_eq!(draft.booster_num, Some(2));
+        assert_eq!(draft.card_num, Some(5));
+        assert_eq!(draft.is_cube, Some(false));
+        let pick = view.draft_pick_view_typed.as_ref().unwrap();
+        assert_eq!(pick.picking, Some(true));
+        assert_eq!(pick.timeout, Some(30));
+        assert_eq!(view.draft_view, Some(draft_view_node));
+        assert_eq!(view.draft_pick_view, Some(draft_pick_node));
+    }
+
+    #[test]
+    fn projects_multi_amount_messages_from_game_prompt_list() {
+        let mut builder = GraphBuilder::new();
+        let label = add_string(&mut builder, "Choose payment amount");
+        let amount_class = builder
+            .add_class(descriptor(
+                "mage.util.MultiAmountMessage",
+                &[
+                    ClassField {
+                        name: "defaultValue".into(),
+                        type_code: b'I',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "max".into(),
+                        type_code: b'I',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "min".into(),
+                        type_code: b'I',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "message".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
+                ],
+            ))
+            .unwrap();
+        let amount_node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                amount_node,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: amount_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Int(3)),
+                            FieldValue::Primitive(PrimitiveValue::Int(7)),
+                            FieldValue::Primitive(PrimitiveValue::Int(1)),
+                            FieldValue::Reference(Some(label)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let mut list_descriptor = descriptor("java.util.ArrayList", &[]);
+        list_descriptor.flags = 0x03;
+        let list_class = builder.add_class(list_descriptor).unwrap();
+        let list_node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                list_node,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: list_class,
+                        fields: vec![],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 1]),
+                            CustomData::Value(amount_node),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let message_class = builder
+            .add_class(descriptor(
+                "mage.view.GameClientMessage",
+                &[ClassField {
+                    name: "messages".into(),
+                    type_code: b'L',
+                    signature: Some("Ljava/util/List;".into()),
+                }],
+            ))
+            .unwrap();
+        let message_node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                message_node,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: message_class,
+                        fields: vec![FieldValue::Reference(Some(list_node))],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let event = ClientEvent::from_callback(callback(
+            builder.finish().unwrap(),
+            message_node,
+            "GAME_GET_MULTI_AMOUNT",
+        ));
+        let TypedCallbackPayload::GameMessage(view) = event.payload() else {
+            panic!("expected typed game prompt");
+        };
+        let messages = view.multi_amount_messages.as_ref().unwrap();
+        assert_eq!(messages.len(), 1);
+        let amount = messages[0].as_ref().unwrap();
+        assert_eq!(amount.default_value, Some(3));
+        assert_eq!(amount.min, Some(1));
+        assert_eq!(amount.max, Some(7));
+        assert_eq!(amount.message.as_deref(), Some("Choose payment amount"));
+        assert_eq!(view.messages, Some(list_node));
+    }
+
+    #[test]
+    fn projects_card_view_fields_across_java_class_hierarchy() {
+        let mut builder = GraphBuilder::new();
+        let base_class = builder.reserve_class().unwrap();
+        let mut base_descriptor = descriptor(
+            "mage.view.SimpleCardView",
+            &[
+                ClassField {
+                    name: "gameObject".into(),
+                    type_code: b'Z',
+                    signature: None,
+                },
+                ClassField {
+                    name: "cardNumber".into(),
+                    type_code: b'L',
+                    signature: Some("Ljava/lang/String;".into()),
+                },
+            ],
+        );
+        base_descriptor.serial_version_uid = -7_153_408_484_438_866_000;
+        builder.define_class(base_class, base_descriptor).unwrap();
+
+        let mut card_descriptor = descriptor(
+            "mage.view.CardView",
+            &[
+                ClassField {
+                    name: "name".into(),
+                    type_code: b'L',
+                    signature: Some("Ljava/lang/String;".into()),
+                },
+                ClassField {
+                    name: "manaValue".into(),
+                    type_code: b'I',
+                    signature: None,
+                },
+                ClassField {
+                    name: "canAttack".into(),
+                    type_code: b'Z',
+                    signature: None,
+                },
+                ClassField {
+                    name: "zone".into(),
+                    type_code: b'L',
+                    signature: Some("Lmage/constants/Zone;".into()),
+                },
+            ],
+        );
+        card_descriptor.superclass = Some(base_class);
+        let card_class = builder.add_class(card_descriptor).unwrap();
+
+        let card_number = add_string(&mut builder, "001");
+        let name = add_string(&mut builder, "Skyknight");
+        let zone = add_string(&mut builder, "BATTLEFIELD");
+        let card_node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                card_node,
+                ValueNode::Object {
+                    class_data: vec![
+                        ClassData {
+                            class: base_class,
+                            fields: vec![
+                                FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                                FieldValue::Reference(Some(card_number)),
+                            ],
+                            custom_data: vec![],
+                        },
+                        ClassData {
+                            class: card_class,
+                            fields: vec![
+                                FieldValue::Reference(Some(name)),
+                                FieldValue::Primitive(PrimitiveValue::Int(3)),
+                                FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                                FieldValue::Reference(Some(zone)),
+                            ],
+                            custom_data: vec![],
+                        },
+                    ],
+                },
+            )
+            .unwrap();
+
+        let graph = builder.finish().unwrap();
+        let view = project_card_view(&graph, card_node).unwrap();
+        assert_eq!(view.class_name.as_deref(), Some("mage.view.CardView"));
+        assert_eq!(view.game_object, Some(true));
+        assert_eq!(view.card_number.as_deref(), Some("001"));
+        assert_eq!(view.name.as_deref(), Some("Skyknight"));
+        assert_eq!(view.mana_value, Some(3));
+        assert_eq!(view.can_attack, Some(true));
+        assert_eq!(view.zone.as_deref(), Some("BATTLEFIELD"));
+        assert_eq!(view.permanent, None);
+    }
+
+    #[test]
+    fn projects_cards_view_map_entries_in_linked_hash_map_order() {
+        let mut builder = GraphBuilder::new();
+        let base_class = builder.reserve_class().unwrap();
+        builder
+            .define_class(
+                base_class,
+                descriptor(
+                    "mage.view.SimpleCardView",
+                    &[ClassField {
+                        name: "cardNumber".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    }],
+                ),
+            )
+            .unwrap();
+        let mut card_descriptor = descriptor(
+            "mage.view.CardView",
+            &[ClassField {
+                name: "name".into(),
+                type_code: b'L',
+                signature: Some("Ljava/lang/String;".into()),
+            }],
+        );
+        card_descriptor.superclass = Some(base_class);
+        let card_class = builder.add_class(card_descriptor).unwrap();
+
+        let card_number = add_string(&mut builder, "010");
+        let card_name = add_string(&mut builder, "Sample Card");
+        let card_node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                card_node,
+                ValueNode::Object {
+                    class_data: vec![
+                        ClassData {
+                            class: base_class,
+                            fields: vec![FieldValue::Reference(Some(card_number))],
+                            custom_data: vec![],
+                        },
+                        ClassData {
+                            class: card_class,
+                            fields: vec![FieldValue::Reference(Some(card_name))],
+                            custom_data: vec![],
+                        },
+                    ],
+                },
+            )
+            .unwrap();
+
+        let uuid_class = builder
+            .add_class(descriptor(
+                "java.util.UUID",
+                &[
+                    ClassField {
+                        name: "mostSigBits".into(),
+                        type_code: b'J',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "leastSigBits".into(),
+                        type_code: b'J',
+                        signature: None,
+                    },
+                ],
+            ))
+            .unwrap();
+        let key = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                key,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: uuid_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Long(0x1234_5678_9abc_def0)),
+                            FieldValue::Primitive(PrimitiveValue::Long(0x0fed_cba9_8765_4321)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let mut hash_map = descriptor("java.util.HashMap", &[]);
+        hash_map.flags = 0x03;
+        let hash_map_class = builder.add_class(hash_map).unwrap();
+        let mut linked_map = descriptor("java.util.LinkedHashMap", &[]);
+        linked_map.superclass = Some(hash_map_class);
+        linked_map.flags = 0x02;
+        let linked_map_class = builder.add_class(linked_map).unwrap();
+        let mut cards_view = descriptor("mage.view.CardsView", &[]);
+        cards_view.superclass = Some(linked_map_class);
+        let cards_view_class = builder.add_class(cards_view).unwrap();
+
+        let cards_node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                cards_node,
+                ValueNode::Object {
+                    class_data: vec![
+                        ClassData {
+                            class: hash_map_class,
+                            fields: vec![],
+                            custom_data: vec![
+                                CustomData::Block(vec![0, 0, 0, 1]),
+                                CustomData::Value(key),
+                                CustomData::Value(card_node),
+                            ],
+                        },
+                        ClassData {
+                            class: linked_map_class,
+                            fields: vec![],
+                            custom_data: vec![],
+                        },
+                        ClassData {
+                            class: cards_view_class,
+                            fields: vec![],
+                            custom_data: vec![],
+                        },
+                    ],
+                },
+            )
+            .unwrap();
+
+        let graph = builder.finish().unwrap();
+        let cards = project_cards_view(&graph, cards_node).unwrap();
+        assert_eq!(cards.entries.len(), 1);
+        assert_eq!(cards.entries[0].key_node, Some(key));
+        assert_eq!(
+            cards.entries[0].key_uuid.as_deref(),
+            Some("12345678-9abc-def0-0fed-cba987654321")
+        );
+        assert_eq!(cards.entries[0].card_node, Some(card_node));
+        let card = cards.entries[0].card.as_ref().unwrap();
+        assert_eq!(card.card_number.as_deref(), Some("010"));
+        assert_eq!(card.name.as_deref(), Some("Sample Card"));
+    }
+
+    #[test]
+    fn projects_simple_card_maps_and_draft_pick_suggestions() {
+        let mut builder = GraphBuilder::new();
+        let card_number = add_string(&mut builder, "013");
+        let set_code = add_string(&mut builder, "M21");
+        let suggestion_info = add_string(&mut builder, "Best pick");
+        let suggestion_source = add_string(&mut builder, "ranker");
+
+        let uuid_class = builder
+            .add_class(descriptor(
+                "java.util.UUID",
+                &[
+                    ClassField {
+                        name: "mostSigBits".into(),
+                        type_code: b'J',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "leastSigBits".into(),
+                        type_code: b'J',
+                        signature: None,
+                    },
+                ],
+            ))
+            .unwrap();
+        let card_id = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                card_id,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: uuid_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Long(0x1234_5678_9abc_def0)),
+                            FieldValue::Primitive(PrimitiveValue::Long(0x0fed_cba9_8765_4321)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let simple_card_class = builder
+            .add_class(descriptor(
+                "mage.view.SimpleCardView",
+                &[
+                    ClassField {
+                        name: "gameObject".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "isChoosable".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "isSelected".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "usesVariousArt".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "cardNumber".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
+                    ClassField {
+                        name: "expansionSetCode".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
+                    ClassField {
+                        name: "id".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/util/UUID;".into()),
+                    },
+                    ClassField {
+                        name: "playableStats".into(),
+                        type_code: b'L',
+                        signature: Some("Lmage/players/PlayableObjectStats;".into()),
+                    },
+                ],
+            ))
+            .unwrap();
+        let simple_card = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                simple_card,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: simple_card_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                            FieldValue::Reference(Some(card_number)),
+                            FieldValue::Reference(Some(set_code)),
+                            FieldValue::Reference(Some(card_id)),
+                            FieldValue::Reference(None),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let mut hash_map_descriptor = descriptor("java.util.HashMap", &[]);
+        hash_map_descriptor.flags = 0x03;
+        let hash_map_class = builder.add_class(hash_map_descriptor).unwrap();
+        let mut linked_map_descriptor = descriptor("java.util.LinkedHashMap", &[]);
+        linked_map_descriptor.flags = 0x02;
+        linked_map_descriptor.superclass = Some(hash_map_class);
+        let linked_map_class = builder.add_class(linked_map_descriptor).unwrap();
+        let mut simple_cards_descriptor = descriptor("mage.view.SimpleCardsView", &[]);
+        simple_cards_descriptor.superclass = Some(linked_map_class);
+        let simple_cards_class = builder.add_class(simple_cards_descriptor).unwrap();
+        let simple_cards = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                simple_cards,
+                ValueNode::Object {
+                    class_data: vec![
+                        ClassData {
+                            class: hash_map_class,
+                            fields: vec![],
+                            custom_data: vec![
+                                CustomData::Block(vec![0, 0, 0, 1]),
+                                CustomData::Value(card_id),
+                                CustomData::Value(simple_card),
+                            ],
+                        },
+                        ClassData {
+                            class: linked_map_class,
+                            fields: vec![],
+                            custom_data: vec![],
+                        },
+                        ClassData {
+                            class: simple_cards_class,
+                            fields: vec![],
+                            custom_data: vec![],
+                        },
+                    ],
+                },
+            )
+            .unwrap();
+
+        let suggest_class = builder
+            .add_class(descriptor(
+                "mage.game.draft.DraftPickSuggest",
+                &[
+                    ClassField {
+                        name: "rank".into(),
+                        type_code: b'I',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "cardId".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/util/UUID;".into()),
+                    },
+                    ClassField {
+                        name: "info".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
+                    ClassField {
+                        name: "source".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
+                ],
+            ))
+            .unwrap();
+        let suggest = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                suggest,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: suggest_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Int(1)),
+                            FieldValue::Reference(Some(card_id)),
+                            FieldValue::Reference(Some(suggestion_info)),
+                            FieldValue::Reference(Some(suggestion_source)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+        let list_class = builder
+            .add_class(descriptor("java.util.ArrayList", &[]))
+            .unwrap();
+        let suggestions = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                suggestions,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: list_class,
+                        fields: vec![],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 1]),
+                            CustomData::Value(suggest),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let pick_class = builder
+            .add_class(descriptor(
+                "mage.view.DraftPickView",
+                &[
+                    ClassField {
+                        name: "picking".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "timeout".into(),
+                        type_code: b'I',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "booster".into(),
+                        type_code: b'L',
+                        signature: Some("Lmage/view/SimpleCardsView;".into()),
+                    },
+                    ClassField {
+                        name: "pickSuggests".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/util/List;".into()),
+                    },
+                    ClassField {
+                        name: "picks".into(),
+                        type_code: b'L',
+                        signature: Some("Lmage/view/SimpleCardsView;".into()),
+                    },
+                ],
+            ))
+            .unwrap();
+        let pick = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                pick,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: pick_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Primitive(PrimitiveValue::Int(15)),
+                            FieldValue::Reference(Some(simple_cards)),
+                            FieldValue::Reference(Some(suggestions)),
+                            FieldValue::Reference(Some(simple_cards)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let graph = builder.finish().unwrap();
+        let view = project_draft_pick_view(&graph, pick).unwrap();
+        assert_eq!(view.picking, Some(true));
+        let booster = view.booster_typed.as_ref().unwrap();
+        assert_eq!(
+            booster.entries[0].key_uuid.as_deref(),
+            Some("12345678-9abc-def0-0fed-cba987654321")
+        );
+        let projected_card = booster.entries[0].card.as_ref().unwrap();
+        assert_eq!(projected_card.card_number.as_deref(), Some("013"));
+        assert_eq!(projected_card.expansion_set_code.as_deref(), Some("M21"));
+        let suggestion = view.pick_suggests_typed.as_ref().unwrap()[0]
+            .as_ref()
+            .unwrap();
+        assert_eq!(suggestion.rank, Some(1));
+        assert_eq!(suggestion.info.as_deref(), Some("Best pick"));
+        assert_eq!(suggestion.source.as_deref(), Some("ranker"));
+        assert_eq!(
+            suggestion.card_id_uuid.as_deref(),
+            Some("12345678-9abc-def0-0fed-cba987654321")
+        );
+    }
+
+    #[test]
+    fn projects_ability_picker_uuid_choices_and_keeps_raw_map() {
+        let mut builder = GraphBuilder::new();
+        let uuid_class = builder
+            .add_class(descriptor(
+                "java.util.UUID",
+                &[
+                    ClassField {
+                        name: "mostSigBits".into(),
+                        type_code: b'J',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "leastSigBits".into(),
+                        type_code: b'J',
+                        signature: None,
+                    },
+                ],
+            ))
+            .unwrap();
+        let choice_id = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                choice_id,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: uuid_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Long(0x1234_5678_9abc_def0)),
+                            FieldValue::Primitive(PrimitiveValue::Long(0x0fed_cba9_8765_4321)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+        let choice_label = add_string(&mut builder, "Flying");
+        let mut map_descriptor = descriptor("java.util.HashMap", &[]);
+        map_descriptor.flags = 0x03;
+        let map_class = builder.add_class(map_descriptor).unwrap();
+        let choices = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                choices,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: map_class,
+                        fields: vec![],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 1]),
+                            CustomData::Value(choice_id),
+                            CustomData::Value(choice_label),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let message_text = add_string(&mut builder, "Choose an ability");
+        let ability_class = builder
+            .add_class(descriptor(
+                "mage.view.AbilityPickerView",
+                &[
+                    ClassField {
+                        name: "choices".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/util/Map;".into()),
+                    },
+                    ClassField {
+                        name: "gameView".into(),
+                        type_code: b'L',
+                        signature: Some("Lmage/view/GameView;".into()),
+                    },
+                    ClassField {
+                        name: "message".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
+                ],
+            ))
+            .unwrap();
+        let ability_picker = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                ability_picker,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: ability_class,
+                        fields: vec![
+                            FieldValue::Reference(Some(choices)),
+                            FieldValue::Reference(None),
+                            FieldValue::Reference(Some(message_text)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let graph = builder.finish().unwrap();
+        let view = project_ability_picker(&graph, ability_picker).unwrap();
+        assert_eq!(view.choices, Some(choices));
+        let choice = &view.choices_typed.as_ref().unwrap()[0];
+        assert_eq!(
+            choice.id_uuid.as_deref(),
+            Some("12345678-9abc-def0-0fed-cba987654321")
+        );
+        assert_eq!(choice.label.as_deref(), Some("Flying"));
+    }
+
+    #[test]
+    fn projects_opponent_and_watched_hands_with_player_names() {
+        let mut builder = GraphBuilder::new();
+        let player_name = add_string(&mut builder, "Opponent");
+        let card_number = add_string(&mut builder, "001");
+        let set_code = add_string(&mut builder, "M21");
+
+        let uuid_class = builder
+            .add_class(descriptor(
+                "java.util.UUID",
+                &[
+                    ClassField {
+                        name: "mostSigBits".into(),
+                        type_code: b'J',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "leastSigBits".into(),
+                        type_code: b'J',
+                        signature: None,
+                    },
+                ],
+            ))
+            .unwrap();
+        let card_id = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                card_id,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: uuid_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Long(0x1234_5678_9abc_def0)),
+                            FieldValue::Primitive(PrimitiveValue::Long(0x0fed_cba9_8765_4321)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let simple_card_class = builder
+            .add_class(descriptor(
+                "mage.view.SimpleCardView",
+                &[
+                    ClassField {
+                        name: "gameObject".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "isChoosable".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "isSelected".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "usesVariousArt".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "cardNumber".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
+                    ClassField {
+                        name: "expansionSetCode".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
+                    ClassField {
+                        name: "id".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/util/UUID;".into()),
+                    },
+                    ClassField {
+                        name: "playableStats".into(),
+                        type_code: b'L',
+                        signature: Some("Lmage/players/PlayableObjectStats;".into()),
+                    },
+                ],
+            ))
+            .unwrap();
+        let card = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                card,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: simple_card_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                            FieldValue::Reference(Some(card_number)),
+                            FieldValue::Reference(Some(set_code)),
+                            FieldValue::Reference(Some(card_id)),
+                            FieldValue::Reference(None),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let mut hash_map_descriptor = descriptor("java.util.HashMap", &[]);
+        hash_map_descriptor.flags = 0x03;
+        let hash_map_class = builder.add_class(hash_map_descriptor).unwrap();
+        let mut linked_map_descriptor = descriptor("java.util.LinkedHashMap", &[]);
+        linked_map_descriptor.flags = 0x02;
+        linked_map_descriptor.superclass = Some(hash_map_class);
+        let linked_map_class = builder.add_class(linked_map_descriptor).unwrap();
+        let mut simple_cards_descriptor = descriptor("mage.view.SimpleCardsView", &[]);
+        simple_cards_descriptor.superclass = Some(linked_map_class);
+        let simple_cards_class = builder.add_class(simple_cards_descriptor).unwrap();
+        let simple_cards = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                simple_cards,
+                ValueNode::Object {
+                    class_data: vec![
+                        ClassData {
+                            class: hash_map_class,
+                            fields: vec![],
+                            custom_data: vec![
+                                CustomData::Block(vec![0, 0, 0, 1]),
+                                CustomData::Value(card_id),
+                                CustomData::Value(card),
+                            ],
+                        },
+                        ClassData {
+                            class: linked_map_class,
+                            fields: vec![],
+                            custom_data: vec![],
+                        },
+                        ClassData {
+                            class: simple_cards_class,
+                            fields: vec![],
+                            custom_data: vec![],
+                        },
+                    ],
+                },
+            )
+            .unwrap();
+
+        let named_map = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                named_map,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: hash_map_class,
+                        fields: vec![],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 1]),
+                            CustomData::Value(player_name),
+                            CustomData::Value(simple_cards),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let game_class = builder
+            .add_class(descriptor(
+                "mage.view.GameView",
+                &[
+                    ClassField {
+                        name: "opponentHands".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/util/Map;".into()),
+                    },
+                    ClassField {
+                        name: "watchedHands".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/util/Map;".into()),
+                    },
+                ],
+            ))
+            .unwrap();
+        let game = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                game,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: game_class,
+                        fields: vec![
+                            FieldValue::Reference(Some(named_map)),
+                            FieldValue::Reference(Some(named_map)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let graph = builder.finish().unwrap();
+        let snapshot = project_game_snapshot(&graph, game).unwrap();
+        let opponent = &snapshot.opponent_hands_typed.as_ref().unwrap().entries[0];
+        assert_eq!(opponent.player_name.as_deref(), Some("Opponent"));
+        assert_eq!(
+            opponent.cards.as_ref().unwrap().entries[0]
+                .key_uuid
+                .as_deref(),
+            Some("12345678-9abc-def0-0fed-cba987654321")
+        );
+        assert_eq!(
+            opponent.cards.as_ref().unwrap().entries[0]
+                .card
+                .as_ref()
+                .unwrap()
+                .card_number
+                .as_deref(),
+            Some("001")
+        );
+        let watched = &snapshot.watched_hands_typed.as_ref().unwrap().entries[0];
+        assert_eq!(watched.player_name.as_deref(), Some("Opponent"));
+    }
+
+    #[test]
+    fn projects_game_can_play_objects_with_typed_ability_records() {
+        let mut builder = GraphBuilder::new();
+        let uuid_class = builder
+            .add_class(descriptor(
+                "java.util.UUID",
+                &[
+                    ClassField {
+                        name: "mostSigBits".into(),
+                        type_code: b'J',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "leastSigBits".into(),
+                        type_code: b'J',
+                        signature: None,
+                    },
+                ],
+            ))
+            .unwrap();
+        let card_id = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                card_id,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: uuid_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Long(0x1234_5678_9abc_def0)),
+                            FieldValue::Primitive(PrimitiveValue::Long(0x0fed_cba9_8765_4321)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let ability_value = add_string(&mut builder, "Cast");
+        let record_class = builder
+            .add_class(descriptor(
+                "mage.players.PlayableObjectRecord",
+                &[
+                    ClassField {
+                        name: "id".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/util/UUID;".into()),
+                    },
+                    ClassField {
+                        name: "value".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
+                ],
+            ))
+            .unwrap();
+        let record = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                record,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: record_class,
+                        fields: vec![
+                            FieldValue::Reference(Some(card_id)),
+                            FieldValue::Reference(Some(ability_value)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let list_class = builder
+            .add_class(descriptor("java.util.ArrayList", &[]))
+            .unwrap();
+        let cast_abilities = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                cast_abilities,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: list_class,
+                        fields: vec![],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 1]),
+                            CustomData::Value(record),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let stats_class = builder
+            .add_class(descriptor(
+                "mage.players.PlayableObjectStats",
+                &[
+                    ClassField {
+                        name: "basicCastAbilities".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/util/List;".into()),
+                    },
+                    ClassField {
+                        name: "basicManaAbilities".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/util/List;".into()),
+                    },
+                    ClassField {
+                        name: "basicPlayAbilities".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/util/List;".into()),
+                    },
+                    ClassField {
+                        name: "other".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/util/List;".into()),
+                    },
+                ],
+            ))
+            .unwrap();
+        let stats = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                stats,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: stats_class,
+                        fields: vec![
+                            FieldValue::Reference(Some(cast_abilities)),
+                            FieldValue::Reference(None),
+                            FieldValue::Reference(None),
+                            FieldValue::Reference(None),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let mut map_descriptor = descriptor("java.util.HashMap", &[]);
+        map_descriptor.flags = 0x03;
+        let map_class = builder.add_class(map_descriptor).unwrap();
+        let map = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                map,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: map_class,
+                        fields: vec![],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 1]),
+                            CustomData::Value(card_id),
+                            CustomData::Value(stats),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let objects_class = builder
+            .add_class(descriptor(
+                "mage.players.PlayableObjectsList",
+                &[ClassField {
+                    name: "objects".into(),
+                    type_code: b'L',
+                    signature: Some("Ljava/util/Map;".into()),
+                }],
+            ))
+            .unwrap();
+        let objects = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                objects,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: objects_class,
+                        fields: vec![FieldValue::Reference(Some(map))],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let game_class = builder
+            .add_class(descriptor(
+                "mage.view.GameView",
+                &[ClassField {
+                    name: "canPlayObjects".into(),
+                    type_code: b'L',
+                    signature: Some("Lmage/players/PlayableObjectsList;".into()),
+                }],
+            ))
+            .unwrap();
+        let game = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                game,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: game_class,
+                        fields: vec![FieldValue::Reference(Some(objects))],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let graph = builder.finish().unwrap();
+        let snapshot = project_game_snapshot(&graph, game).unwrap();
+        assert_eq!(snapshot.can_play_objects, Some(objects));
+        let entry = &snapshot.can_play_objects_typed.as_ref().unwrap().entries[0];
+        assert_eq!(
+            entry.key_uuid.as_deref(),
+            Some("12345678-9abc-def0-0fed-cba987654321")
+        );
+        let abilities = entry
+            .stats
+            .as_ref()
+            .unwrap()
+            .basic_cast_abilities
+            .as_ref()
+            .unwrap();
+        assert_eq!(
+            abilities[0].as_ref().unwrap().value.as_deref(),
+            Some("Cast")
+        );
+        assert_eq!(
+            abilities[0].as_ref().unwrap().id_uuid.as_deref(),
+            Some("12345678-9abc-def0-0fed-cba987654321")
+        );
+    }
+
+    #[test]
+    fn projects_player_attachment_uuids_and_designation_names() {
+        let mut builder = GraphBuilder::new();
+        let uuid_class = builder
+            .add_class(descriptor(
+                "java.util.UUID",
+                &[
+                    ClassField {
+                        name: "mostSigBits".into(),
+                        type_code: b'J',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "leastSigBits".into(),
+                        type_code: b'J',
+                        signature: None,
+                    },
+                ],
+            ))
+            .unwrap();
+        let attachment = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                attachment,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: uuid_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Long(0x1234_5678_9abc_def0)),
+                            FieldValue::Primitive(PrimitiveValue::Long(0x0fed_cba9_8765_4321)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let list_class = builder
+            .add_class(descriptor("java.util.ArrayList", &[]))
+            .unwrap();
+        let attachments = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                attachments,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: list_class,
+                        fields: vec![],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 1]),
+                            CustomData::Value(attachment),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let designation = add_string(&mut builder, "Monarch");
+        let designations = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                designations,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: list_class,
+                        fields: vec![],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 1]),
+                            CustomData::Value(designation),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let player_class = builder
+            .add_class(descriptor(
+                "mage.view.PlayerView",
+                &[
+                    ClassField {
+                        name: "attachments".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/util/List;".into()),
+                    },
+                    ClassField {
+                        name: "designationNames".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/util/List;".into()),
+                    },
+                ],
+            ))
+            .unwrap();
+        let player = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                player,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: player_class,
+                        fields: vec![
+                            FieldValue::Reference(Some(attachments)),
+                            FieldValue::Reference(Some(designations)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let graph = builder.finish().unwrap();
+        let view = project_player_view(&graph, player).unwrap();
+        assert_eq!(view.attachments, Some(attachments));
+        assert_eq!(
+            view.attachments_uuids,
+            Some(vec![Some(
+                "12345678-9abc-def0-0fed-cba987654321".to_owned()
+            )])
+        );
+        assert_eq!(view.designation_names, Some(designations));
+        assert_eq!(
+            view.designation_names_typed,
+            Some(vec![Some("Monarch".to_owned())])
+        );
+    }
+
+    #[test]
+    fn projects_nested_user_priority_stop_preferences() {
+        let mut builder = GraphBuilder::new();
+        let skip_class = builder
+            .add_class(descriptor(
+                "mage.players.net.SkipPrioritySteps",
+                &[
+                    ClassField {
+                        name: "beforeCombat".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "draw".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "endOfCombat".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "endOfTurn".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "main1".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "main2".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "upkeep".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                ],
+            ))
+            .unwrap();
+        let make_steps = |builder: &mut GraphBuilder, values: [bool; 7]| {
+            let node = builder.reserve_node().unwrap();
+            builder
+                .define_node(
+                    node,
+                    ValueNode::Object {
+                        class_data: vec![ClassData {
+                            class: skip_class,
+                            fields: values
+                                .into_iter()
+                                .map(|value| FieldValue::Primitive(PrimitiveValue::Boolean(value)))
+                                .collect(),
+                            custom_data: vec![],
+                        }],
+                    },
+                )
+                .unwrap();
+            node
+        };
+        let opponent_steps =
+            make_steps(&mut builder, [true, false, true, false, true, false, true]);
+        let your_steps = make_steps(&mut builder, [false, true, false, true, false, true, false]);
+
+        let user_skip_class = builder
+            .add_class(descriptor(
+                "mage.players.net.UserSkipPrioritySteps",
+                &[
+                    ClassField {
+                        name: "stopOnAllEndPhases".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "stopOnAllMainPhases".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "stopOnDeclareAttackers".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "stopOnDeclareBlockersWithAnyPermanents".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "stopOnDeclareBlockersWithZeroPermanents".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "stopOnStackNewObjects".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "opponentTurn".into(),
+                        type_code: b'L',
+                        signature: Some("Lmage/players/net/SkipPrioritySteps;".into()),
+                    },
+                    ClassField {
+                        name: "yourTurn".into(),
+                        type_code: b'L',
+                        signature: Some("Lmage/players/net/SkipPrioritySteps;".into()),
+                    },
+                ],
+            ))
+            .unwrap();
+        let user_skip = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                user_skip,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: user_skip_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                            FieldValue::Reference(Some(opponent_steps)),
+                            FieldValue::Reference(Some(your_steps)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let user_data_class = builder
+            .add_class(descriptor(
+                "mage.players.net.UserData",
+                &[
+                    ClassField {
+                        name: "allowRequestShowHandCards".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "autoOrderTrigger".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "manaPoolAutomatic".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "manaPoolAutomaticRestricted".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "passPriorityActivation".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "passPriorityCast".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "useFirstManaAbility".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "useSameSettingsForReplacementEffects".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "userSkipPrioritySteps".into(),
+                        type_code: b'L',
+                        signature: Some("Lmage/players/net/UserSkipPrioritySteps;".into()),
+                    },
+                ],
+            ))
+            .unwrap();
+        let user_data = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                user_data,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: user_data_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                            FieldValue::Reference(Some(user_skip)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let graph = builder.finish().unwrap();
+        let view = project_user_data(&graph, user_data).unwrap();
+        assert_eq!(view.allow_request_show_hand_cards, Some(true));
+        assert_eq!(view.auto_order_trigger, Some(false));
+        assert_eq!(view.mana_pool_automatic, Some(true));
+        assert_eq!(view.mana_pool_automatic_restricted, Some(false));
+        assert_eq!(view.pass_priority_activation, Some(true));
+        assert_eq!(view.pass_priority_cast, Some(false));
+        assert_eq!(view.use_first_mana_ability, Some(true));
+        assert_eq!(view.use_same_settings_for_replacement_effects, Some(false));
+        assert_eq!(view.user_skip_priority_steps, Some(user_skip));
+        let user_skip = view.user_skip_priority_steps_typed.as_ref().unwrap();
+        assert_eq!(user_skip.stop_on_all_end_phases, Some(true));
+        let opponent = user_skip.opponent_turn.as_ref().unwrap();
+        assert_eq!(opponent.before_combat, Some(true));
+        assert_eq!(opponent.draw, Some(false));
+        assert_eq!(opponent.upkeep, Some(true));
+        let your_turn = user_skip.your_turn.as_ref().unwrap();
+        assert_eq!(your_turn.draw, Some(true));
+        assert_eq!(your_turn.main2, Some(true));
+    }
+
+    #[test]
+    fn projects_player_mana_counters_and_non_secret_user_preferences() {
+        let mut builder = GraphBuilder::new();
+        let flag_name = add_string(&mut builder, "CA");
+
+        let user_data_class = builder
+            .add_class(descriptor(
+                "mage.players.net.UserData",
+                &[
+                    ClassField {
+                        name: "askMoveToGraveOrder".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "autoTargetLevel".into(),
+                        type_code: b'I',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "avatarId".into(),
+                        type_code: b'I',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "confirmEmptyManaPool".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "flagName".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
+                ],
+            ))
+            .unwrap();
+        let user_data = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                user_data,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: user_data_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Primitive(PrimitiveValue::Int(2)),
+                            FieldValue::Primitive(PrimitiveValue::Int(17)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                            FieldValue::Reference(Some(flag_name)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let mana_pool_class = builder
+            .add_class(descriptor(
+                "mage.view.ManaPoolView",
+                &[
+                    ClassField {
+                        name: "black".into(),
+                        type_code: b'I',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "blue".into(),
+                        type_code: b'I',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "colorless".into(),
+                        type_code: b'I',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "green".into(),
+                        type_code: b'I',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "red".into(),
+                        type_code: b'I',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "white".into(),
+                        type_code: b'I',
+                        signature: None,
+                    },
+                ],
+            ))
+            .unwrap();
+        let mana_pool = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                mana_pool,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: mana_pool_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Int(1)),
+                            FieldValue::Primitive(PrimitiveValue::Int(2)),
+                            FieldValue::Primitive(PrimitiveValue::Int(3)),
+                            FieldValue::Primitive(PrimitiveValue::Int(4)),
+                            FieldValue::Primitive(PrimitiveValue::Int(5)),
+                            FieldValue::Primitive(PrimitiveValue::Int(6)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let counter_name = add_string(&mut builder, "Poison");
+        let counter_class = builder
+            .add_class(descriptor(
+                "mage.view.CounterView",
+                &[
+                    ClassField {
+                        name: "count".into(),
+                        type_code: b'I',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "name".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
+                ],
+            ))
+            .unwrap();
+        let counter = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                counter,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: counter_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Int(3)),
+                            FieldValue::Reference(Some(counter_name)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+        let list_class = builder
+            .add_class(descriptor("java.util.ArrayList", &[]))
+            .unwrap();
+        let counters = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                counters,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: list_class,
+                        fields: vec![],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 1]),
+                            CustomData::Value(counter),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let player_class = builder
+            .add_class(descriptor(
+                "mage.view.PlayerView",
+                &[
+                    ClassField {
+                        name: "counters".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/util/List;".into()),
+                    },
+                    ClassField {
+                        name: "manaPool".into(),
+                        type_code: b'L',
+                        signature: Some("Lmage/view/ManaPoolView;".into()),
+                    },
+                    ClassField {
+                        name: "userData".into(),
+                        type_code: b'L',
+                        signature: Some("Lmage/players/net/UserData;".into()),
+                    },
+                ],
+            ))
+            .unwrap();
+        let player = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                player,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: player_class,
+                        fields: vec![
+                            FieldValue::Reference(Some(counters)),
+                            FieldValue::Reference(Some(mana_pool)),
+                            FieldValue::Reference(Some(user_data)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let graph = builder.finish().unwrap();
+        let view = project_player_view(&graph, player).unwrap();
+        assert_eq!(
+            view.counters_typed.as_ref().unwrap()[0]
+                .as_ref()
+                .unwrap()
+                .name
+                .as_deref(),
+            Some("Poison")
+        );
+        let mana = view.mana_pool_typed.as_ref().unwrap();
+        assert_eq!(mana.black, Some(1));
+        assert_eq!(mana.white, Some(6));
+        let preferences = view.user_data_typed.as_ref().unwrap();
+        assert_eq!(preferences.ask_move_to_grave_order, Some(true));
+        assert_eq!(preferences.auto_target_level, Some(2));
+        assert_eq!(preferences.avatar_id, Some(17));
+        assert_eq!(preferences.confirm_empty_mana_pool, Some(false));
+        assert_eq!(preferences.flag_name.as_deref(), Some("CA"));
+    }
+
+    #[test]
+    fn projects_nested_combat_and_revealed_views_from_game_snapshot() {
+        let mut builder = GraphBuilder::new();
+
+        let defender_name = add_string(&mut builder, "Alice");
+        let revealed_name = add_string(&mut builder, "Known cards");
+
+        let uuid_class = builder
+            .add_class(descriptor(
+                "java.util.UUID",
+                &[
+                    ClassField {
+                        name: "mostSigBits".into(),
+                        type_code: b'J',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "leastSigBits".into(),
+                        type_code: b'J',
+                        signature: None,
+                    },
+                ],
+            ))
+            .unwrap();
+        let defender_id = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                defender_id,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: uuid_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Long(0x1234_5678_9abc_def0)),
+                            FieldValue::Primitive(PrimitiveValue::Long(0x0fed_cba9_8765_4321)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let combat_class = builder
+            .add_class(descriptor(
+                "mage.view.CombatGroupView",
+                &[
+                    ClassField {
+                        name: "isBlocked".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "attackers".into(),
+                        type_code: b'L',
+                        signature: Some("Lmage/view/CardsView;".into()),
+                    },
+                    ClassField {
+                        name: "blockers".into(),
+                        type_code: b'L',
+                        signature: Some("Lmage/view/CardsView;".into()),
+                    },
+                    ClassField {
+                        name: "defenderId".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/util/UUID;".into()),
+                    },
+                    ClassField {
+                        name: "defenderName".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
+                ],
+            ))
+            .unwrap();
+        let combat_group = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                combat_group,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: combat_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Reference(None),
+                            FieldValue::Reference(None),
+                            FieldValue::Reference(Some(defender_id)),
+                            FieldValue::Reference(Some(defender_name)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let revealed_class = builder
+            .add_class(descriptor(
+                "mage.view.RevealedView",
+                &[
+                    ClassField {
+                        name: "cards".into(),
+                        type_code: b'L',
+                        signature: Some("Lmage/view/CardsView;".into()),
+                    },
+                    ClassField {
+                        name: "name".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
+                ],
+            ))
+            .unwrap();
+        let revealed = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                revealed,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: revealed_class,
+                        fields: vec![
+                            FieldValue::Reference(None),
+                            FieldValue::Reference(Some(revealed_name)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let list_class = builder
+            .add_class(descriptor("java.util.ArrayList", &[]))
+            .unwrap();
+        let combat_list = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                combat_list,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: list_class,
+                        fields: vec![],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 1]),
+                            CustomData::Value(combat_group),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+        let revealed_list = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                revealed_list,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: list_class,
+                        fields: vec![],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 1]),
+                            CustomData::Value(revealed),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let game_class = builder
+            .add_class(descriptor(
+                "mage.view.GameView",
+                &[
+                    ClassField {
+                        name: "combat".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/util/List;".into()),
+                    },
+                    ClassField {
+                        name: "revealed".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/util/List;".into()),
+                    },
+                ],
+            ))
+            .unwrap();
+        let game = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                game,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: game_class,
+                        fields: vec![
+                            FieldValue::Reference(Some(combat_list)),
+                            FieldValue::Reference(Some(revealed_list)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let graph = builder.finish().unwrap();
+        let view = project_game_snapshot(&graph, game).unwrap();
+        let combat = view.combat_groups.as_ref().unwrap()[0].as_ref().unwrap();
+        assert_eq!(combat.is_blocked, Some(true));
+        assert_eq!(combat.defender_id, Some(defender_id));
+        assert_eq!(
+            combat.defender_id_uuid.as_deref(),
+            Some("12345678-9abc-def0-0fed-cba987654321")
+        );
+        assert_eq!(combat.defender_name.as_deref(), Some("Alice"));
+        assert_eq!(
+            view.revealed_views.as_ref().unwrap()[0]
+                .as_ref()
+                .unwrap()
+                .name
+                .as_deref(),
+            Some("Known cards")
+        );
+    }
+
+    #[test]
+    fn projects_game_message_target_uuid_set_without_discarding_source_node() {
+        let mut builder = GraphBuilder::new();
+        let uuid_class = builder
+            .add_class(descriptor(
+                "java.util.UUID",
+                &[
+                    ClassField {
+                        name: "mostSigBits".into(),
+                        type_code: b'J',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "leastSigBits".into(),
+                        type_code: b'J',
+                        signature: None,
+                    },
+                ],
+            ))
+            .unwrap();
+
+        let first_uuid = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                first_uuid,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: uuid_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Long(0x1234_5678_9abc_def0)),
+                            FieldValue::Primitive(PrimitiveValue::Long(0x0fed_cba9_8765_4321)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+        let second_uuid = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                second_uuid,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: uuid_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Long(0)),
+                            FieldValue::Primitive(PrimitiveValue::Long(2)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let mut set_descriptor = descriptor("java.util.HashSet", &[]);
+        set_descriptor.flags = 0x03;
+        let set_class = builder.add_class(set_descriptor).unwrap();
+        let targets = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                targets,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: set_class,
+                        fields: vec![],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 2]),
+                            CustomData::Value(first_uuid),
+                            CustomData::Value(second_uuid),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let message_class = builder
+            .add_class(descriptor(
+                "mage.view.GameClientMessage",
+                &[ClassField {
+                    name: "targets".into(),
+                    type_code: b'L',
+                    signature: Some("Ljava/util/Set;".into()),
+                }],
+            ))
+            .unwrap();
+        let message = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                message,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: message_class,
+                        fields: vec![FieldValue::Reference(Some(targets))],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let graph = builder.finish().unwrap();
+        let view = project_game_message(&graph, message).unwrap();
+        assert_eq!(view.targets, Some(targets));
+        assert_eq!(
+            view.target_ids,
+            Some(vec![
+                Some("12345678-9abc-def0-0fed-cba987654321".to_owned()),
+                Some("00000000-0000-0000-0000-000000000002".to_owned()),
+            ])
+        );
+    }
+
+    #[test]
+    fn game_prompt_projection_preserves_choice_and_arbitrary_option_nodes() {
+        let mut builder = GraphBuilder::new();
+        let key = add_string(&mut builder, "mode");
+        let value_class = builder
+            .add_class(descriptor("mage.choices.ServerChoice", &[]))
+            .unwrap();
+        let value = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                value,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: value_class,
+                        fields: vec![],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+        let map_class = builder
+            .add_class(descriptor("java.util.HashMap", &[]))
+            .unwrap();
+        let options = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                options,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: map_class,
+                        fields: vec![],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 1]),
+                            CustomData::Value(key),
+                            CustomData::Value(value),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+        let choice_class = builder
+            .add_class(descriptor("mage.choices.PileChoice", &[]))
+            .unwrap();
+        let choice = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                choice,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: choice_class,
+                        fields: vec![],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+        let message_class = builder
+            .add_class(descriptor(
+                "mage.view.GameClientMessage",
+                &[
+                    ClassField {
+                        name: "choice".into(),
+                        type_code: b'L',
+                        signature: Some("Lmage/choices/Choice;".into()),
+                    },
+                    ClassField {
+                        name: "options".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/util/Map;".into()),
+                    },
+                ],
+            ))
+            .unwrap();
+        let message = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                message,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: message_class,
+                        fields: vec![
+                            FieldValue::Reference(Some(choice)),
+                            FieldValue::Reference(Some(options)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let graph = builder.finish().unwrap();
+        let view = project_game_message(&graph, message).unwrap();
+        assert_eq!(view.choice, Some(choice));
+        assert_eq!(
+            view.choice_class_name.as_deref(),
+            Some("mage.choices.PileChoice")
+        );
+        let entries = view.options_entries.unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].key_text.as_deref(), Some("mode"));
+        assert_eq!(entries[0].value_node, Some(value));
+        assert_eq!(
+            entries[0].value_class_name.as_deref(),
+            Some("mage.choices.ServerChoice")
+        );
+    }
+
+    #[test]
+    fn mismatched_known_payload_is_preserved_as_opaque_not_discarded() {
+        let mut builder = GraphBuilder::new();
+        let node = add_string(&mut builder, "wrong-shape");
+        let event =
+            ClientEvent::from_callback(callback(builder.finish().unwrap(), node, "CHATMESSAGE"));
+        assert!(
+            matches!(event.payload(), TypedCallbackPayload::Opaque { node: id, .. } if *id == node)
+        );
+        assert_eq!(
+            event.callback().envelope.raw_serialized_callback().as_ref(),
+            b"callback-wire"
+        );
+    }
+}
