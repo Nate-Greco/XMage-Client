@@ -101,6 +101,8 @@ jobs:
         run: cargo fmt --manifest-path rust/Cargo.toml --all -- --check
       - name: Clippy
         run: cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings
+      - name: Compile live-acceptance fault-injection hooks
+        run: cargo check --manifest-path rust/Cargo.toml -p xmage-ffi --features live-acceptance-fault-injection
       - name: Tests
         env:
           XMAGE_MATCH_OPTIONS_FIXTURE: ${{ runner.temp }}/xmage-match-options.ser

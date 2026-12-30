@@ -40,6 +40,8 @@ struct XMageLiveAcceptance {
         let checkVersionMismatch = flag("XMAGE_LIVE_CHECK_VERSION_MISMATCH", in: environment)
         let checkInvalidCredentials = flag("XMAGE_LIVE_CHECK_INVALID_CREDENTIALS", in: environment)
         let checkTableJoin = flag("XMAGE_LIVE_CHECK_TABLE_JOIN", in: environment)
+        let checkCallbackRecovery = flag("XMAGE_LIVE_CHECK_CALLBACK_RECOVERY", in: environment)
+        let checkPrimaryReconnect = flag("XMAGE_LIVE_CHECK_PRIMARY_RECONNECT", in: environment)
 
         guard idleSeconds >= 6 else {
             throw AcceptanceFailure(message: "XMAGE_LIVE_IDLE_SECONDS must be at least 6 to cross a lease-renewal deadline.")
@@ -82,9 +84,32 @@ struct XMageLiveAcceptance {
         }
 
         print("XMAGE_LIVE_LOGIN_OK=true")
+        if checkCallbackRecovery {
+            try session.dropCallbackControlForLiveAcceptance()
+            print("XMAGE_LIVE_ACTION2_DISCONNECTED=true")
+            let recoveryDeadline = ProcessInfo.processInfo.systemUptime + 15
+            var recovered = false
+            while ProcessInfo.processInfo.systemUptime < recoveryDeadline {
+                _ = try session.nextEvent()
+                let lifecycle = try session.liveAcceptanceLifecycle()
+                if lifecycle == 0 {
+                    recovered = true
+                    break
+                }
+                guard lifecycle == 1 else {
+                    throw AcceptanceFailure(message: "Callback control recovery entered unexpected lifecycle code \(lifecycle).")
+                }
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+            guard recovered else {
+                throw AcceptanceFailure(message: "Action-2 control loss did not recover and re-register the callback listener within 15 seconds.")
+            }
+            print("XMAGE_LIVE_ACTION2_RECOVERY_OK=true")
+            print("XMAGE_LIVE_CALLBACK_LISTENER_REREGISTERED=true")
+        }
         var callbacks = 0
         var previousMessageID: Int32?
-        if checkTableJoin {
+        if checkTableJoin || checkCallbackRecovery {
             // Keep the runtime's callback/control polling alive while the
             // asynchronous table-create and join RPCs are waiting for replies.
             let eventPump = Task.detached(priority: .userInitiated) {
@@ -140,6 +165,12 @@ struct XMageLiveAcceptance {
             callbacks += pumpResult.count
             previousMessageID = pumpResult.lastMessageID
             print("XMAGE_LIVE_TABLE_POLL_CALLBACKS=\(pumpResult.count)")
+            if checkCallbackRecovery && pumpResult.count == 0 {
+                throw AcceptanceFailure(message: "The listener recovered after action-2 loss, but no real action-4 callback arrived during table create/join.")
+            }
+            if checkCallbackRecovery {
+                print("XMAGE_LIVE_ACTION4_CALLBACK_AFTER_RECOVERY=true")
+            }
         }
         let pollSeconds = requireCallback ? max(idleSeconds, callbackTimeout) : idleSeconds
         let deadline = ProcessInfo.processInfo.systemUptime + Double(pollSeconds)
@@ -174,9 +205,48 @@ struct XMageLiveAcceptance {
         print("XMAGE_LIVE_CALLBACK_COUNT=\(callbacks)")
         print("XMAGE_LIVE_POLL_SECONDS=\(pollSeconds)")
 
-        try session.shutdown()
-        shutdownAttempted = true
-        try session.shutdown() // Shutdown is intentionally idempotent.
+        if checkPrimaryReconnect {
+            try session.dropPrimaryConnectionForLiveAcceptance()
+            print("XMAGE_LIVE_PRIMARY_RPC_DISCONNECTED=true")
+            let reconnectDeadline = ProcessInfo.processInfo.systemUptime + 15
+            var reconnectRequired = false
+            while ProcessInfo.processInfo.systemUptime < reconnectDeadline {
+                do {
+                    _ = try session.nextEvent()
+                } catch {
+                    let lifecycle = try session.liveAcceptanceLifecycle()
+                    guard lifecycle == 2 else {
+                        throw AcceptanceFailure(message: "Primary loss produced lifecycle code \(lifecycle), not ReconnectRequired: \(error.localizedDescription)")
+                    }
+                    reconnectRequired = true
+                    break
+                }
+                if try session.liveAcceptanceLifecycle() == 2 {
+                    reconnectRequired = true
+                    break
+                }
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+            guard reconnectRequired else {
+                throw AcceptanceFailure(message: "Primary RPC loss did not transition to ReconnectRequired after the lease renewal deadline.")
+            }
+            print("XMAGE_LIVE_PRIMARY_RECONNECT_REQUIRED=true")
+            // Remote listener/lease cleanup may fail because this test deliberately
+            // killed the primary socket. Shutdown still consumes the handle and
+            // closes the local callback transport.
+            _ = try? session.shutdown()
+            shutdownAttempted = true
+
+            let replacement = try XMageNativeSession(options: options)
+            _ = try await replacement.listTables()
+            try replacement.shutdown()
+            print("XMAGE_LIVE_FRESH_AUTHENTICATION_OK=true")
+            print("XMAGE_LIVE_FRESH_PRIMARY_RPC_OK=true")
+        } else {
+            try session.shutdown()
+            shutdownAttempted = true
+            try session.shutdown() // Shutdown is intentionally idempotent.
+        }
         print("XMAGE_LIVE_LOGOUT_OK=true")
 
         if checkVersionMismatch {

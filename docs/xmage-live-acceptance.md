@@ -168,3 +168,24 @@ and passed the strict version-mismatch check. This run did not report a server
 build or JVM/JDK version. It verifies basic lobby/table ownership flow, not a
 complete playable game; spectator watch, chat and other table transitions,
 gameplay prompts, and forced transport-recovery remain unverified.
+
+
+## Optional transport fault-injection checks
+
+The manual workflow builds a separate `xmage-ffi` artifact with
+`live-acceptance-fault-injection`. These hooks are feature-gated and are not
+included in the normal macOS application library.
+
+- `check_callback_recovery` abruptly closes the live action-2 control socket,
+  waits for `removeListener` / action-2 reconnect / `addListener` to restore
+  the active lifecycle, then creates and joins a temporary table. It requires
+  at least one real action-4 callback after listener re-registration.
+- `check_primary_reconnect` abruptly closes the primary RPC socket on its
+  owning worker, waits for the negotiated lease renewal to surface
+  `ReconnectRequired`, then starts a fresh authenticated session and verifies
+  a table-list RPC.
+
+These checks are opt-in because they deliberately disrupt a live session. The
+primary-loss check may be selected independently; callback recovery requires
+table creation/join to produce callback traffic. Only use a dedicated test
+account on the public beta.

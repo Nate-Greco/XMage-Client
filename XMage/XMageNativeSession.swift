@@ -3,6 +3,27 @@ import Darwin
 import Foundation
 import XmageFFI
 
+#if XMAGE_LIVE_ACCEPTANCE_TESTING
+@_silgen_name("xmage_session_test_drop_callback_control")
+private func xmageSessionTestDropCallbackControl(
+    _ handle: OpaquePointer,
+    _ errorOut: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>
+) -> Int32
+
+@_silgen_name("xmage_session_test_drop_primary_connection")
+private func xmageSessionTestDropPrimaryConnection(
+    _ handle: OpaquePointer,
+    _ errorOut: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>
+) -> Int32
+
+@_silgen_name("xmage_session_test_lifecycle")
+private func xmageSessionTestLifecycle(
+    _ handle: OpaquePointer,
+    _ lifecycleOut: UnsafeMutablePointer<UInt32>,
+    _ errorOut: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>
+) -> Int32
+#endif
+
 private struct XMageDeckSubmissionPayload: Encodable {
     let name: String
     let author: String
@@ -138,6 +159,51 @@ public final class XMageNativeSession: XMageSessionDriving, @unchecked Sendable 
             rawWireBytes: rawBytes
         )
     }
+
+#if XMAGE_LIVE_ACCEPTANCE_TESTING
+    private typealias LiveAcceptanceHook = (
+        OpaquePointer,
+        UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>
+    ) -> Int32
+
+    private func runLiveAcceptanceHook(_ hook: LiveAcceptanceHook) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let handle else {
+            throw XMageNativeSessionError.rpc("session has already been shut down")
+        }
+        var errorPointer: UnsafeMutablePointer<CChar>?
+        guard hook(handle, &errorPointer) == 0 else {
+            throw XMageNativeSessionError.rpc(
+                takeCString(&errorPointer) ?? "live acceptance fault injection failed"
+            )
+        }
+    }
+
+    func dropCallbackControlForLiveAcceptance() throws {
+        try runLiveAcceptanceHook(xmageSessionTestDropCallbackControl)
+    }
+
+    func dropPrimaryConnectionForLiveAcceptance() throws {
+        try runLiveAcceptanceHook(xmageSessionTestDropPrimaryConnection)
+    }
+
+    func liveAcceptanceLifecycle() throws -> UInt32 {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let handle else {
+            throw XMageNativeSessionError.rpc("session has already been shut down")
+        }
+        var lifecycle: UInt32 = .max
+        var errorPointer: UnsafeMutablePointer<CChar>?
+        guard xmageSessionTestLifecycle(handle, &lifecycle, &errorPointer) == 0 else {
+            throw XMageNativeSessionError.rpc(
+                takeCString(&errorPointer) ?? "could not read live acceptance lifecycle"
+            )
+        }
+        return lifecycle
+    }
+#endif
 
     /// Read the choices returned by ServerState during successful login.
     public func lobbyOptions() throws -> XMageServerLobbyOptions {
