@@ -71,7 +71,8 @@ impl CallbackDispatchErrorKind {
     /// recoverable only when an existing timed gap can make room for it.
     pub fn is_recoverable_backpressure(&self) -> bool {
         match self {
-            Self::QueueFull { .. } | Self::WireByteBudgetExceeded { .. } => true,
+            Self::QueueFull { limit } => *limit > 0,
+            Self::WireByteBudgetExceeded { limit, incoming, .. } => incoming <= limit,
             Self::Reorder(ReorderError::BufferFull { capacity }) => *capacity > 0,
             Self::Reorder(ReorderError::ByteBudgetExceeded {
                 limit,
@@ -387,10 +388,18 @@ mod tests {
     fn retryability_distinguishes_drainable_pressure_from_unrecoverable_reorder_errors() {
         assert!(CallbackDispatchErrorKind::QueueFull { limit: 1 }
             .is_recoverable_backpressure());
+        assert!(!CallbackDispatchErrorKind::QueueFull { limit: 0 }
+            .is_recoverable_backpressure());
         assert!(CallbackDispatchErrorKind::WireByteBudgetExceeded {
             limit: 100,
             retained: 90,
             incoming: 20,
+        }
+        .is_recoverable_backpressure());
+        assert!(!CallbackDispatchErrorKind::WireByteBudgetExceeded {
+            limit: 100,
+            retained: 0,
+            incoming: 101,
         }
         .is_recoverable_backpressure());
 
