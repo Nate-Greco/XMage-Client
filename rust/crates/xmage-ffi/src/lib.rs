@@ -116,6 +116,12 @@ pub unsafe extern "C" fn xmage_session_start(
 /// Start a session and return a stable failure category for safe app retries.
 /// error_code_out is set to 0 on success, 1 for a transient initial transport
 /// failure, or 2 for every other failure. Only category 1 should be retried.
+///
+/// # Safety
+/// options must point to a readable XmageSessionOptions whose non-null string
+/// pointers are valid NUL-terminated UTF-8 strings. error_out must be null or
+/// point to writable storage for one char pointer. error_code_out must point to
+/// writable storage for one i32 value.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn xmage_session_start_with_error_code(
     options: *const XmageSessionOptions,

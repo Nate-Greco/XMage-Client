@@ -52,7 +52,7 @@ jobs:
           @main
           struct Smoke {
               static func main() {
-                  precondition(XMageNativeSession.apiVersion == 1)
+                  precondition(XMageNativeSession.apiVersion == 2)
                   print("XMage native Swift bridge linked successfully.")
               }
           }
