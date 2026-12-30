@@ -92,14 +92,17 @@ The runner:
    (M21 #277), preserving the exact card name/set/collector identity.
 4. Polls the main-room list until the server projects the authenticated username
    into a seat on the created table.
-5. Removes the temporary table with the schema-backed `tableRemove` RPC.
+5. After a successful join, leaves with the stock
+   `PlayerActions.leaveTable` / `roomLeaveTableOrTournament` RPC. If
+   `roomJoinTable` explicitly returns false before the player takes a seat,
+   rolls back the newly created table with `tableRemove`.
 
 A boolean-false response from `roomJoinTable` is an explicit rejection and
-triggers cleanup. A server exception or transport error is ambiguous; the
+triggers rollback. A server exception or transport error is ambiguous; the
 runner reports the table UUID for manual inspection rather than deleting a
 table that may have accepted the player. A seat-verification timeout after a
-successful join response attempts cleanup because the owner join is known to
-have been accepted.
+successful join response uses the normal leave-table operation because the
+server has already accepted the join.
 
 This verifies table creation, Java `MatchOptions` construction, `roomJoinTable`,
 the `DeckCardLists` graph, seat projection and owner cleanup against the
