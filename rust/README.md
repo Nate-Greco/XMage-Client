@@ -123,7 +123,12 @@ as lease_established_at, rather than the later time when user login finishes.
 The runtime does not spawn a separate timer thread; the app drives poll from
 its own event loop.
 login_user_with_callback_transport follows the stock SessionImpl order: register
-the callback listener and wait for the action-4 socket before connectUser.
+the callback listener and wait for the action-4 socket before connectUser. The
+base callback Client session ID must match the XMage player session ID and
+remains the primary RPC and lease identity. JBoss scopes each inbound callback
+InvocationRequest to `baseClientSessionId + "+" + listenerId`; CallbackTransport
+validates that compound ID separately without substituting it for login or lease
+traffic.
 recover_callback_transport removes the stale listener over the independent
 primary RPC connection, reconnects the action-2 control socket, and re-registers
 the callback stream. It retains the ordered dispatcher and its queued callbacks.
