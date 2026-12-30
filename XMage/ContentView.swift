@@ -1600,37 +1600,52 @@ struct CardArtworkPreview: View {
   }
 
   var body: some View {
+    ScrollView {
+      VStack(spacing: 10) {
+        if let printingID, let preferredArtworkURL {
+          RemoteCardArtwork(
+            url: preferredArtworkURL,
+            printingID: printingID,
+            width: 260,
+            height: 365
+          )
+          .clipShape(RoundedRectangle(cornerRadius: 10))
+        } else {
+          artworkUnavailablePreview
+        }
 
-    VStack(spacing: 10) {
+        cardDetailsPreview
 
-      if let printingID, let preferredArtworkURL {
-        RemoteCardArtwork(
-          url: preferredArtworkURL,
-          printingID: printingID,
-          width: 260,
-          height: 365
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-      } else {
-        textCardPreview
+        if let setCode, let cardNumber {
+          Text("\(setCode) • #\(cardNumber)")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
       }
+      .padding(12)
+    }
+    .frame(width: 286, height: 590)
+  }
 
-      if let setCode, let cardNumber {
-        Text("\(setCode) • #\(cardNumber)")
+  private var artworkUnavailablePreview: some View {
+    ZStack {
+      RoundedRectangle(cornerRadius: 10)
+        .fill(Color.gray.opacity(0.12))
+      VStack(spacing: 8) {
+        Image(systemName: "rectangle.portrait")
+          .font(.largeTitle)
+          .foregroundStyle(.tertiary)
+        Text("Artwork unavailable")
           .font(.caption)
           .foregroundStyle(.secondary)
       }
     }
-    .padding(12)
-    .frame(width: 286)
+    .frame(width: 260, height: 365)
   }
 
-  private var textCardPreview: some View {
-
+  private var cardDetailsPreview: some View {
     VStack(alignment: .leading, spacing: 9) {
-
       HStack(alignment: .top, spacing: 8) {
-
         Text(card.name)
           .font(.headline)
           .fixedSize(horizontal: false, vertical: true)
@@ -1653,30 +1668,25 @@ struct CardArtworkPreview: View {
           .fixedSize(horizontal: false, vertical: true)
       }
 
-      ScrollView {
-        Text(
-          card.rulesText.isEmpty
-            ? "No rules text available."
-            : card.rulesText
-        )
-        .font(.system(size: 12))
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .textSelection(.enabled)
-      }
-      .frame(maxHeight: 205)
+      Text(
+        card.rulesText.isEmpty
+          ? "No rules text available."
+          : card.rulesText
+      )
+      .font(.system(size: 12))
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .fixedSize(horizontal: false, vertical: true)
+      .textSelection(.enabled)
 
       if let statsLine = card.statsLine {
         Divider()
-
         Text(statsLine)
           .font(.headline)
           .frame(maxWidth: .infinity, alignment: .trailing)
       }
-
-      Spacer(minLength: 0)
     }
     .padding(12)
-    .frame(width: 260, height: 365)
+    .frame(maxWidth: .infinity, alignment: .leading)
     .background(
       RoundedRectangle(cornerRadius: 12)
         .fill(Color(nsColor: .windowBackgroundColor))
