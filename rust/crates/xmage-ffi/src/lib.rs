@@ -16,13 +16,12 @@ use serde_json::{Value, json};
 use xmage_client_core::jboss_remoting::RemotingConnection;
 use xmage_client_core::{
     AbilityPickerView, CallbackLease, CallbackPollError, CallbackTransportConfig,
-    CallbackTransportError, CardViewProjection, ChatMessageView, ClientEvent,
-    ClientEventKind, ClientMageVersion, DraftClientMessageView, DraftPickView,
-    DraftView, GameClientMessageView, GameEndView, GameSnapshotView,
-    MageServerConnectionConfig, MageServerRpcSession, MageUserData,
+    CallbackTransportError, CardViewProjection, ChatMessageView, ClientEvent, ClientEventKind,
+    ClientMageVersion, DraftClientMessageView, DraftPickView, DraftView, GameClientMessageView,
+    GameEndView, GameSnapshotView, MageServerConnectionConfig, MageServerRpcSession, MageUserData,
     MultiAmountMessageView, PermanentViewProjection, PlayerView, SessionRuntime,
-    SessionRuntimeConfig, SessionRuntimeError, TableClientMessageView,
-    TypedCallbackPayload, UserLoginRequest, UserRequestMessageView,
+    SessionRuntimeConfig, SessionRuntimeError, TableClientMessageView, TypedCallbackPayload,
+    UserLoginRequest, UserRequestMessageView,
 };
 
 const API_VERSION: u32 = 1;
@@ -111,7 +110,10 @@ pub unsafe extern "C" fn xmage_session_start(
             ptr::null_mut()
         }
         Err(_) => {
-            set_error(error_out, "Rust networking core panicked while starting the session");
+            set_error(
+                error_out,
+                "Rust networking core panicked while starting the session",
+            );
             ptr::null_mut()
         }
     }
@@ -148,7 +150,10 @@ pub unsafe extern "C" fn xmage_session_next_event(
             -1
         }
         Err(_) => {
-            set_error(error_out, "Rust networking core panicked while polling the session");
+            set_error(
+                error_out,
+                "Rust networking core panicked while polling the session",
+            );
             -1
         }
     }
@@ -183,7 +188,10 @@ pub unsafe extern "C" fn xmage_session_shutdown(
             -1
         }
         Err(_) => {
-            set_error(error_out, "Rust networking core panicked during session shutdown");
+            set_error(
+                error_out,
+                "Rust networking core panicked during session shutdown",
+            );
             -1
         }
     }
@@ -214,9 +222,7 @@ pub unsafe extern "C" fn xmage_string_free(value: *mut c_char) {
     unsafe { free_c_string(value) };
 }
 
-unsafe fn start_session(
-    options: *const XmageSessionOptions,
-) -> Result<SessionRuntime, String> {
+unsafe fn start_session(options: *const XmageSessionOptions) -> Result<SessionRuntime, String> {
     if options.is_null() {
         return Err("session options must not be null".to_owned());
     }
@@ -228,8 +234,7 @@ unsafe fn start_session(
     let password = required_string(options.password, "password")?;
     let transport_session_id =
         required_string(options.transport_session_id, "transport_session_id")?;
-    let player_session_id =
-        required_string(options.player_session_id, "player_session_id")?;
+    let player_session_id = required_string(options.player_session_id, "player_session_id")?;
     let lease_session_id = required_string(options.lease_session_id, "lease_session_id")?;
     let lease_pinger_id = required_string(options.lease_pinger_id, "lease_pinger_id")?;
     let listener_id = required_string(options.listener_id, "listener_id")?;
@@ -254,8 +259,8 @@ unsafe fn start_session(
     };
 
     let primary_address = resolve_address(&primary_host, options.primary_port)?;
-    let primary_config = MageServerConnectionConfig::new(primary_address)
-        .with_timeouts(connect_timeout, io_timeout);
+    let primary_config =
+        MageServerConnectionConfig::new(primary_address).with_timeouts(connect_timeout, io_timeout);
     let connection = RemotingConnection::connect(
         primary_config.address,
         primary_config.connect_timeout,
@@ -280,15 +285,16 @@ unsafe fn start_session(
     let secondary_port = u16::try_from(locator.port)
         .ok()
         .filter(|port| *port != 0)
-        .ok_or_else(|| format!("XMage secondary locator returned invalid port {}", locator.port))?;
+        .ok_or_else(|| {
+            format!(
+                "XMage secondary locator returned invalid port {}",
+                locator.port
+            )
+        })?;
     let secondary_address = resolve_address(&secondary_host, secondary_port)?;
 
     let lease_bootstrap = session
-        .establish_callback_lease(
-            &lease_session_id,
-            &lease_pinger_id,
-            unix_timestamp_ms(),
-        )
+        .establish_callback_lease(&lease_session_id, &lease_pinger_id, unix_timestamp_ms())
         .map_err(|error| format!("callback lease bootstrap failed: {error}"))?;
     if lease_bootstrap.is_exception() {
         return Err("XMage rejected the callback lease bootstrap".to_owned());
@@ -358,9 +364,7 @@ unsafe fn start_session(
     .map_err(|error| format!("session runtime start failed: {error}"))
 }
 
-unsafe fn next_event(
-    handle: *mut XmageSessionHandle,
-) -> Result<Option<XmageOwnedEvent>, String> {
+unsafe fn next_event(handle: *mut XmageSessionHandle) -> Result<Option<XmageOwnedEvent>, String> {
     if handle.is_null() {
         return Err("session handle must not be null".to_owned());
     }
@@ -389,9 +393,9 @@ unsafe fn next_event(
     } else {
         match state.runtime.poll() {
             Ok(_) => {}
-            Err(SessionRuntimeError::CallbackTransport(
-                CallbackTransportError::CallbackPoll(CallbackPollError::Dispatch(error)),
-            )) => {
+            Err(SessionRuntimeError::CallbackTransport(CallbackTransportError::CallbackPoll(
+                CallbackPollError::Dispatch(error),
+            ))) => {
                 state.retry_callback = Some(*error.callback);
             }
             Err(error) => return Err(format!("session poll failed: {error}")),
@@ -411,7 +415,10 @@ fn owned_event(event: ClientEvent) -> XmageOwnedEvent {
         .object_id()
         .map(|uuid| CString::new(uuid.to_string()).unwrap_or_default())
         .unwrap_or_default();
-    let raw_wire = envelope.raw_serialized_callback().to_vec().into_boxed_slice();
+    let raw_wire = envelope
+        .raw_serialized_callback()
+        .to_vec()
+        .into_boxed_slice();
     let raw_wire_length = raw_wire.len();
     let raw_wire_bytes = Box::into_raw(raw_wire) as *mut u8;
 
