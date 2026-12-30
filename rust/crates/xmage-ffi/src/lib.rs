@@ -36,6 +36,8 @@ const START_ERROR_NONE: i32 = 0;
 const START_ERROR_RETRYABLE_TRANSPORT: i32 = 1;
 const START_ERROR_NON_RETRYABLE: i32 = 2;
 const MAX_PENDING_RPC_CALLS: usize = 64;
+const MAX_DECK_CARDS: i32 = 2_000;
+const STOCK_NEW_TABLE_MATCH_TIME_LIMIT: &str = "MIN__25";
 
 /// C ABI input structure for one session. Required string pointers must refer
 /// to NUL-terminated UTF-8 strings and remain valid for xmage_session_start.
@@ -586,6 +588,29 @@ pub unsafe extern "C" fn xmage_session_join_table(
                 password,
             )
         },
+    )
+}
+
+/// Queue MageServer.tableRemove to roll back a newly created table when
+/// the owner's subsequent join fails. Uses the cached main-room UUID.
+/// Poll the returned call ID with xmage_session_poll_rpc.
+///
+/// # Safety
+/// handle must be live and not concurrently destroyed. Both string pointers
+/// must refer to NUL-terminated UTF-8 strings. call_id_out must be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_remove_table(
+    handle: *mut XmageSessionHandle,
+    player_session_id: *const c_char,
+    table_id: *const c_char,
+    call_id_out: *mut u64,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    queue_prompt_rpc_ffi(
+        call_id_out,
+        error_out,
+        "Rust networking core panicked while queuing tableRemove",
+        || unsafe { enqueue_remove_table_rpc(handle, player_session_id, table_id) },
     )
 }
 
@@ -1310,6 +1335,63 @@ unsafe fn enqueue_watch_table_rpc(
     Ok(call_id)
 }
 
+unsafe fn enqueue_remove_table_rpc(
+    handle: *mut XmageSessionHandle,
+    player_session_id: *const c_char,
+    table_id: *const c_char,
+) -> Result<u64, String> {
+    if handle.is_null() {
+        return Err("session handle must not be null".to_owned());
+    }
+    let player_session_id = required_string(player_session_id, "player_session_id")?;
+    let table_id = parse_uuid_string(&required_string(table_id, "table_id")?, "table_id")?;
+
+    let handle = unsafe { &*handle };
+    let mut state = handle
+        .state
+        .lock()
+        .map_err(|_| "session handle is poisoned".to_owned())?;
+    if state.pending_rpc_calls.len() + state.pending_table_queries.len() >= MAX_PENDING_RPC_CALLS {
+        return Err(format!(
+            "too many outstanding session RPCs (limit {MAX_PENDING_RPC_CALLS})"
+        ));
+    }
+    let room_id = state
+        .main_room_id
+        .ok_or_else(|| "load the main-room table list before removing a table".to_owned())?;
+    let call = state
+        .runtime
+        .call(
+            "tableRemove",
+            vec![
+                RpcArgument::String(player_session_id),
+                RpcArgument::Uuid(room_id),
+                RpcArgument::Uuid(table_id),
+            ],
+        )
+        .map_err(|error| format!("could not queue XMage tableRemove: {error}"))?;
+    let call_id = allocate_pending_call_id(&mut state);
+    state.pending_rpc_calls.insert(call_id, call);
+    Ok(call_id)
+}
+
+fn validate_total_deck_size(
+    cards: &[DeckCardEntry],
+    sideboard: &[DeckCardEntry],
+) -> Result<(), String> {
+    let total_cards = cards
+        .iter()
+        .chain(sideboard.iter())
+        .try_fold(0_i32, |total, card| total.checked_add(card.amount))
+        .ok_or_else(|| "deck card count overflowed".to_owned())?;
+    if total_cards > MAX_DECK_CARDS {
+        return Err(format!(
+            "deck submission exceeds XMage's {MAX_DECK_CARDS}-card server limit"
+        ));
+    }
+    Ok(())
+}
+
 #[derive(serde::Deserialize)]
 struct DeckSubmissionPayload {
     name: String,
@@ -1380,7 +1462,7 @@ unsafe fn enqueue_join_table_rpc(
     if payload.cards.is_empty() {
         return Err("the main deck must contain at least one card".to_owned());
     }
-    if payload.cards.len() + payload.sideboard.len() > 400 {
+    if payload.cards.len() + payload.sideboard.len() > MAX_DECK_CARDS as usize {
         return Err("deck submission contains too many distinct card entries".to_owned());
     }
 
@@ -1394,14 +1476,7 @@ unsafe fn enqueue_join_table_rpc(
         .into_iter()
         .map(DeckCardEntry::try_from)
         .collect::<Result<_, _>>()?;
-    let total_cards = cards
-        .iter()
-        .chain(sideboard.iter())
-        .try_fold(0_i32, |total, card| total.checked_add(card.amount))
-        .ok_or_else(|| "deck card count overflowed".to_owned())?;
-    if total_cards > 500 {
-        return Err("deck submission exceeds the 500-card safety limit".to_owned());
-    }
+    validate_total_deck_size(&cards, &sideboard)?;
 
     let handle = unsafe { &*handle };
     let mut state = handle
@@ -1496,10 +1571,13 @@ unsafe fn enqueue_create_table_rpc(
         .ok_or_else(|| format!("game type '{game_type_name}' was not advertised by this server"))?;
     let use_attack_option = game_type.use_attack_option;
     let use_range = game_type.use_range;
-    let limited = deck_type_name.starts_with("Limited")
-        || deck_type_name.starts_with("Variant Magic - Freeform Unlimited Commander");
+    // Stock NewTableDialog initializes MatchOptions with limited=false.
 
-    let seats = game_type.max_players.max(game_type.min_players).clamp(1, 16) as usize;
+    // Stock NewTableDialog restores its saved player count (default 2), then
+    // clamps it to the server-advertised limits for the selected game type.
+    let minimum = game_type.min_players.clamp(1, 16);
+    let maximum = game_type.max_players.clamp(minimum, 16);
+    let seats = 2_i32.clamp(minimum, maximum) as usize;
     let options = MatchOptionsConfig {
         name: table_name,
         password,
@@ -1507,12 +1585,12 @@ unsafe fn enqueue_create_table_rpc(
         deck_type: deck_type_name,
         player_types: vec!["HUMAN".to_owned(); seats],
         skill_level: "CASUAL".to_owned(),
-        match_time_limit: "NONE".to_owned(),
+        match_time_limit: STOCK_NEW_TABLE_MATCH_TIME_LIMIT.to_owned(),
         match_buffer_time: "NONE".to_owned(),
         mulligan_type: "GAME_DEFAULT".to_owned(),
         rated: false,
         spectators_allowed: true,
-        limited,
+        limited: false,
         multi_player: false,
         wins_needed: 2,
         use_attack_option,
@@ -2447,6 +2525,56 @@ unsafe fn free_c_string(value: *mut c_char) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn table_remove_matches_the_pinned_server_method_signature() {
+        let message = InvocationBuilder::new()
+            .build_mage_server_call_from_catalog(
+                "tableRemove",
+                &[
+                    RpcArgument::String("player-session".into()),
+                    RpcArgument::Uuid(0x1234),
+                    RpcArgument::Uuid(0x5678),
+                ],
+                "transport-session",
+                &[],
+            );
+        assert!(message.is_ok(), "pinned tableRemove signature should accept session and two UUIDs");
+    }
+
+    #[test]
+    fn table_creation_defaults_to_stock_saved_player_count_clamped_to_game_type() {
+        let game_type = |minimum, maximum| GameTypeOption {
+            name: "Test".into(),
+            min_players: minimum,
+            max_players: maximum,
+            num_teams: 0,
+            players_per_team: 0,
+            use_attack_option: true,
+            use_range: true,
+        };
+        let count = |game_type: &GameTypeOption| {
+            let minimum = game_type.min_players.clamp(1, 16);
+            let maximum = game_type.max_players.clamp(minimum, 16);
+            2_i32.clamp(minimum, maximum) as usize
+        };
+        assert_eq!(count(&game_type(2, 10)), 2);
+        assert_eq!(count(&game_type(4, 10)), 4);
+        assert_eq!(count(&game_type(1, 1)), 1);
+    }
+
+    #[test]
+    fn deck_submission_size_matches_server_limit_and_rejects_overflow() {
+        let card = |amount| DeckCardEntry {
+            amount,
+            card_name: "Forest".into(),
+            set_code: "M21".into(),
+            card_number: "277".into(),
+        };
+        assert!(validate_total_deck_size(&[card(MAX_DECK_CARDS)], &[]).is_ok());
+        assert!(validate_total_deck_size(&[card(MAX_DECK_CARDS)], &[card(1)]).is_err());
+        assert!(validate_total_deck_size(&[card(i32::MAX), card(i32::MAX)], &[]).is_err());
+    }
 
     #[test]
     fn c_abi_version_is_explicit() {
