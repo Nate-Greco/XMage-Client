@@ -162,3 +162,23 @@ callback session ID to match the XMage player session ID and adopts that
 Remoting session ID for login RPCs. Failed login attempts clean up the listener
 and local sockets and restore the prior RPC session ID. Lease timer scheduling
 remains application-owned.
+
+## Typed prompt responses
+
+The Swift bridge exposes queued prompt responses through the native session wrapper and
+`XMageSessionController`. The currently supported scalar response types are Boolean,
+Integer, String, UUID, and the schema-pinned `mage.constants.ManaType` enum.
+
+Prompt responses are queued on the runtime's serialized primary-RPC worker. The C ABI
+returns a per-session call ID immediately; callers poll that ID separately while
+`xmage_session_next_event` continues polling and dispatching callbacks. This avoids
+holding the session lock while waiting for a server response. At most 64 prompt RPC
+results may be outstanding per C ABI session.
+
+Cancelling a call ID releases its local pending-result state. It does not retract bytes
+that have already been sent to XMage, and it must not be treated as proof that the
+server did not process the response.
+
+Arbitrary object-valued actions such as `sendPlayerAction` are not yet exposed. They
+require schema-verified Java DTO construction and legal-response modeling; callers
+should not substitute guessed maps, strings, or serialized Java objects.

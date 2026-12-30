@@ -309,3 +309,19 @@ the failed stage and any secondary cleanup error. A successful
 `ConnectedUserSession` returns the callback transport, registration
 responses, and typed login result. Lease renewal timing remains caller-owned;
 this entry point does not spawn a background task.
+
+## Prompt-response RPC boundary
+
+The Swift/C bridge queues supported prompt responses on the same serialized primary-RPC
+worker used by application calls. The queue operation returns a call ID without waiting
+for the network reply. A separate poll operation observes completion, leaving callback
+socket polling, ordered event dispatch, and lease maintenance available while the
+response is in flight.
+
+The currently modeled response values are Boolean, Integer, String, UUID, and the
+pinned XMage `ManaType` enum. The C ABI bounds outstanding completion handles to 64
+per session. Local cancellation drops the completion handle only; it cannot revoke an
+RPC that has already reached the transport.
+
+Object-valued `sendPlayerAction` responses remain outside the public API until their
+Java object payloads and legal value sets are represented by schema-backed DTOs.
