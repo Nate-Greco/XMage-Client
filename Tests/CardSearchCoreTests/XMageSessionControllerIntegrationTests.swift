@@ -31,12 +31,12 @@ final class XMageSessionControllerIntegrationTests: XCTestCase {
 
         try await controller.connect(options: makeConnectionOptions())
 
-        let pollFailureWasPublished = await waitUntil {
+        let pollFailureAndCleanupWerePublished = await waitUntil {
             controller.lastError?.contains("first callback poll failure") == true
+                && driver.shutdownCount == 1
         }
-        XCTAssertTrue(pollFailureWasPublished)
+        XCTAssertTrue(pollFailureAndCleanupWerePublished)
         XCTAssertFalse(controller.isConnected)
-        XCTAssertEqual(driver.shutdownCount, 1)
 
         await controller.disconnect()
         XCTAssertEqual(driver.shutdownCount, 1, "disconnect must not shut down the already-ended poll task twice")
