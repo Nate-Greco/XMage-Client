@@ -81,6 +81,11 @@ Do not mark the client release-ready until every required item is checked.
 - [x] Preserve unknown callback methods and original serialized callback
   bytes alongside the decoded object graph; typed projections are additive and
   never replace the retained source payload.
+- [x] Add a typed Swift session-state reducer for lobby/table lifecycle, draft
+  progress, game snapshots/player summaries, prompts, chat and game-end results;
+  surface this initial overview in the dedicated Network window.
+- [ ] Add a navigable lobby/table list and deck-builder entry point for
+  create/join/watch flows; the current phase summary is not a table browser.
 - [ ] Add a user-facing diagnostic export for unknown fields/methods and raw
   callback bytes.
 - [ ] Model prompt identity and legal user responses without implementing game

@@ -16,7 +16,7 @@ let package = Package(
         .target(
             name: "CardSearchCore",
             path: "XMage",
-            sources: ["CardSearchFilter.swift", "XMageConnectionEndpointSettings.swift"]
+            sources: ["CardSearchFilter.swift", "XMageConnectionEndpointSettings.swift", "XMageSessionClientState.swift"]
         ),
         .target(
             name: "CardImageKit",

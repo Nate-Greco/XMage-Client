@@ -58,6 +58,7 @@ public final class XMageSessionController: ObservableObject {
 
     @Published public private(set) var latestEvent: XMageNativeEvent?
     @Published public private(set) var events: [XMageNativeEvent] = []
+    @Published public private(set) var clientState = XMageSessionClientState()
 
     private let maximumRetainedEventCount = 250
     private let maximumRetainedEventBytes = 8 * 1024 * 1024
@@ -108,6 +109,7 @@ public final class XMageSessionController: ObservableObject {
         latestEvent = nil
         events = []
         retainedEventBytes = 0
+        clientState = XMageSessionClientState()
 
         do {
             let session = try await Task.detached(priority: .userInitiated) {
@@ -136,6 +138,15 @@ public final class XMageSessionController: ObservableObject {
                     switch event {
                     case .callback(let callback):
                         self.latestEvent = callback
+                        self.clientState.consume(
+                            XMageApplicationEvent(
+                                messageID: callback.messageID,
+                                methodName: callback.methodName,
+                                eventKind: callback.eventKind,
+                                objectID: callback.objectID,
+                                payloadJSON: callback.payloadJSON
+                            )
+                        )
                         self.events.append(callback)
                         self.retainedEventBytes += Self.retainedCost(of: callback)
                         while self.events.count > self.maximumRetainedEventCount
