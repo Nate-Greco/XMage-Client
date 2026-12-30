@@ -54,7 +54,7 @@ pub enum RpcError {
     },
     SessionIdMismatch {
         expected: String,
-        actual: String,
+        actual: Option<String>,
     },
 }
 
@@ -104,10 +104,16 @@ impl fmt::Display for RpcError {
                 actual.release,
                 actual.release_info
             ),
-            Self::SessionIdMismatch { expected, actual } => write!(
-                formatter,
-                "XMage response belongs to session {actual}, expected {expected}"
-            ),
+            Self::SessionIdMismatch { expected, actual } => match actual {
+                Some(actual) => write!(
+                    formatter,
+                    "XMage response belongs to session {actual}, expected {expected}"
+                ),
+                None => write!(
+                    formatter,
+                    "XMage response omitted its session ID; expected {expected}"
+                ),
+            },
         }
     }
 }
@@ -1574,13 +1580,12 @@ impl MageServerRpcSession {
                     ExpectedSessionId::Current => Some(self.session_id.as_str()),
                     ExpectedSessionId::Explicit(value) => Some(value),
                 };
-                if let (Some(expected), Some(actual)) =
-                    (expected_session_id, envelope.session_id.as_deref())
-                    && actual != expected
+                if let Some(expected) = expected_session_id
+                    && envelope.session_id.as_deref() != Some(expected)
                 {
                     return Err(RpcError::SessionIdMismatch {
                         expected: expected.to_owned(),
-                        actual: actual.to_owned(),
+                        actual: envelope.session_id.clone(),
                     });
                 }
 
@@ -3931,6 +3936,53 @@ mod tests {
             error,
             RpcError::CallbackRegistrationCleanupFailed { .. }
         ));
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn rejects_response_with_missing_session_id_when_one_is_required() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut connection =
+                RemotingConnection::handshake(stream, Duration::from_secs(2), limits()).unwrap();
+            let _ = connection.receive_record().unwrap();
+
+            let mut builder = InvocationBuilder::new();
+            let result = builder.add_string("pong").unwrap();
+            let response = builder
+                .build_response(None, false, Some(result), None)
+                .unwrap();
+            response.send(&mut connection).unwrap();
+        });
+
+        let connection = RemotingConnection::connect(
+            address,
+            Duration::from_secs(2),
+            Duration::from_secs(2),
+            limits(),
+        )
+        .unwrap();
+        let mut session = MageServerRpcSession::new(connection, "expected-session");
+
+        let error = session
+            .call(
+                "ping",
+                &[
+                    RpcArgument::String("player".into()),
+                    RpcArgument::String("session".into()),
+                ],
+            )
+            .unwrap_err();
+        assert_eq!(
+            error,
+            RpcError::SessionIdMismatch {
+                expected: "expected-session".to_owned(),
+                actual: None,
+            }
+        );
         server.join().unwrap();
     }
 
