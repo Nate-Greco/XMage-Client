@@ -2258,13 +2258,13 @@ mod tests {
             FieldValue::Primitive(PrimitiveValue::Boolean(true))
         ));
         assert!(matches!(
-            options_data.fields[field_index("name")],
+            &options_data.fields[field_index("name")],
             FieldValue::Reference(Some(_))
         ));
 
         let reference_field = |name: &str| -> NodeId {
-            match options_data.fields[field_index(name)] {
-                FieldValue::Reference(Some(node)) => node,
+            match &options_data.fields[field_index(name)] {
+                FieldValue::Reference(Some(node)) => *node,
                 value => panic!("expected {name} reference, got {value:?}"),
             }
         };
@@ -2370,17 +2370,42 @@ mod tests {
         assert!(class_data.iter().any(|data| {
             decoded.graph.class(data.class).unwrap().name == "mage.cards.decks.DeckCardLists"
         }));
-        let card_info = decoded.graph.nodes().iter().enumerate().find_map(|(index, node)| {
-            let ValueNode::Object { class_data } = node else { return None };
-            class_data
-                .iter()
-                .any(|data| {
-                    decoded.graph.class(data.class).unwrap().name
-                        == "mage.cards.decks.DeckCardInfo"
-                })
-                .then_some(NodeId(index))
-        });
-        assert!(card_info.is_some(), "DeckCardInfo should be serialized");
+        let deck_class = class_data
+            .iter()
+            .find(|data| {
+                decoded.graph.class(data.class).unwrap().name == "mage.cards.decks.DeckCardLists"
+            })
+            .unwrap();
+        let deck_descriptor = decoded.graph.class(deck_class.class).unwrap();
+        let cards_index = deck_descriptor
+            .fields
+            .iter()
+            .position(|field| field.name == "cards")
+            .unwrap();
+        let FieldValue::Reference(Some(cards_node)) = &deck_class.fields[cards_index] else {
+            panic!("DeckCardLists.cards should reference an ArrayList");
+        };
+        let ValueNode::Object { class_data: list_data } =
+            decoded.graph.node(*cards_node).unwrap()
+        else {
+            panic!("DeckCardLists.cards should be an ArrayList object");
+        };
+        let list_class = list_data
+            .iter()
+            .find(|data| {
+                decoded.graph.class(data.class).unwrap().name == "java.util.ArrayList"
+            })
+            .unwrap();
+        let CustomData::Value(card_node) = list_class.custom_data[1] else {
+            panic!("ArrayList should contain one DeckCardInfo node");
+        };
+        let ValueNode::Object { class_data: card_data } = decoded.graph.node(card_node).unwrap()
+        else {
+            panic!("DeckCardInfo should be a Java object");
+        };
+        assert!(card_data.iter().any(|data| {
+            decoded.graph.class(data.class).unwrap().name == "mage.cards.decks.DeckCardInfo"
+        }));
     }
 
     #[test]
