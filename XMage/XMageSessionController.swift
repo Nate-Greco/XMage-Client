@@ -29,11 +29,6 @@ public struct XMageReconnectPolicy: Sendable {
     }
 }
 
-/// App-facing asynchronous owner for one native XMage session.
-///
-/// All native socket polling runs on a detached task. UI state is published on
-/// the main actor. The controller does not retain credentials after connect;
-/// XMageNativeSession copies the configuration into Rust during startup.
 /// Low-churn session state observed by navigation and toolbar views.
 ///
 /// Callback delivery updates the event controller, not this object, so an
@@ -45,7 +40,13 @@ public final class XMageSessionStatus: ObservableObject {
     @Published public fileprivate(set) var isConnected = false
     @Published public fileprivate(set) var lastError: String?
 }
-
+ 
+/// App-facing asynchronous owner for one native XMage session.
+///
+/// All native socket polling runs on a detached task. Event state is published
+/// on the main actor, separately from the low-churn connection status. The
+/// controller does not retain credentials after connect; XMageNativeSession
+/// copies the configuration into Rust during startup.
 @MainActor
 public final class XMageSessionController: ObservableObject {
     public let status: XMageSessionStatus
@@ -144,8 +145,8 @@ public final class XMageSessionController: ObservableObject {
                             self.retainedEventBytes -= Self.retainedCost(of: removed)
                         }
                     case .failure(let message):
-                        self.lastError = message
-                        self.isConnected = false
+                        self.status.lastError = message
+                        self.status.isConnected = false
                     }
                 }
             }
