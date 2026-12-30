@@ -681,8 +681,14 @@ unsafe fn start_session(
         .map_err(|error| format!("secondary Bisocket locator discovery failed: {error}"))?;
     if locator.protocol.as_deref() != Some("bisocket") {
         return Err(format!(
-            "XMage returned unsupported callback protocol {:?}",
-            locator.protocol
+            "XMage returned unsupported callback locator: protocol={:?}, host={:?}, port={}, path={:?}, originalURL={:?}, uri={:?}, query={:?}",
+            locator.protocol,
+            locator.host,
+            locator.port,
+            locator.path,
+            locator.original_url,
+            locator.uri,
+            locator.query
         ));
     }
     let secondary_host = locator

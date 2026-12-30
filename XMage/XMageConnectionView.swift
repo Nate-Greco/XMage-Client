@@ -9,10 +9,10 @@ import SwiftUI
 public struct XMageConnectionView: View {
     @StateObject private var controller = XMageSessionController()
 
-    @State private var primaryHost = ""
+    @State private var primaryHost = "beta.xmage.today"
     @State private var primaryPort = "17171"
-    @State private var callbackHost = ""
-    @State private var callbackPort = ""
+    @State private var callbackHost = "beta.xmage.today"
+    @State private var callbackPort = "17172"
     @State private var username = ""
     @State private var password = ""
     @State private var restoreSessionID = ""
