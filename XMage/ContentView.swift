@@ -269,13 +269,15 @@ private enum ScryfallPrintingVerifier {
             resolvedPrinting.setCode.caseInsensitiveCompare(reference.setCode) != .orderedSame
             || resolvedPrinting.cardNumber.caseInsensitiveCompare(reference.cardNumber) != .orderedSame
 
+          let resolvedImageURL = CardPrintingVisibility.imageURL(
+            cardName: selectedCard.card.name,
+            setCode: resolvedPrinting.setCode,
+            cardNumber: resolvedPrinting.cardNumber
+          ) ?? resolvedRecord.normalImageURL ?? resolvedPrinting.scryfallImageURL
+
           verified[selectedCard.id] = VerifiedPrinting(
             printing: resolvedPrinting,
-            imageURL: CardPrintingVisibility.imageURL(
-              cardName: selectedCard.card.name,
-              setCode: resolvedPrinting.setCode,
-              cardNumber: resolvedPrinting.cardNumber
-            ) ?? resolvedRecord.normalImageURL,
+            imageURL: resolvedImageURL,
             correctedReference: changedReference
           )
         }
@@ -4866,6 +4868,7 @@ struct DeckBuilderView: View {
       let correctedPrinting = verification.printing
 
       importedCards[index].verifiedArtworkURL = verification.imageURL
+      importedCards[index].requiresVerifiedArtwork = verification.imageURL == nil
 
       if verification.correctedReference {
         var correctedCard = importedCards[index].card
