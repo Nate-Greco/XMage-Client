@@ -37,6 +37,10 @@ pub enum CallbackDecodeError {
     InvalidCallbackMethod,
     InvalidUuid,
     InvalidByteArray,
+    SessionIdMismatch {
+        expected: String,
+        actual: Option<String>,
+    },
     InvalidCompressedPayload(String),
     DecompressionBudget(DecodeError),
     Serialization(JavaSerError),
@@ -64,6 +68,10 @@ impl std::fmt::Display for CallbackDecodeError {
             Self::InvalidByteArray => {
                 formatter.write_str("ZippedObjectImpl.data is not a Java byte array")
             }
+            Self::SessionIdMismatch { expected, actual } => write!(
+                formatter,
+                "callback InvocationRequest session ID mismatch: expected {expected:?}, got {actual:?}"
+            ),
             Self::InvalidCompressedPayload(message) => {
                 write!(formatter, "invalid GZIP callback payload: {message}")
             }
@@ -252,8 +260,26 @@ pub fn receive_callback(
     socket: &mut CallbackSocket,
     limits: DecodeLimits,
 ) -> Result<DecodedClientCallback, CallbackReceiveError> {
+    receive_callback_inner(socket, limits, None)
+}
+
+/// Receive one callback and require its JBoss InvocationRequest to carry the
+/// callback session ID registered on this transport.
+pub fn receive_callback_for_session(
+    socket: &mut CallbackSocket,
+    limits: DecodeLimits,
+    expected_session_id: &str,
+) -> Result<DecodedClientCallback, CallbackReceiveError> {
+    receive_callback_inner(socket, limits, Some(expected_session_id))
+}
+
+fn receive_callback_inner(
+    socket: &mut CallbackSocket,
+    limits: DecodeLimits,
+    expected_session_id: Option<&str>,
+) -> Result<DecodedClientCallback, CallbackReceiveError> {
     let (record, raw_record_bytes) = socket.receive_record_with_raw_bytes()?;
-    decode_received_callback(socket, record, raw_record_bytes, limits)
+    decode_received_callback(socket, record, raw_record_bytes, limits, expected_session_id)
 }
 
 /// Try to receive and decode one callback without blocking. An incomplete
@@ -262,10 +288,27 @@ pub fn try_receive_callback(
     socket: &mut CallbackSocket,
     limits: DecodeLimits,
 ) -> Result<Option<DecodedClientCallback>, CallbackReceiveError> {
+    try_receive_callback_inner(socket, limits, None)
+}
+
+/// Nonblocking, session-validated counterpart to try_receive_callback.
+pub fn try_receive_callback_for_session(
+    socket: &mut CallbackSocket,
+    limits: DecodeLimits,
+    expected_session_id: &str,
+) -> Result<Option<DecodedClientCallback>, CallbackReceiveError> {
+    try_receive_callback_inner(socket, limits, Some(expected_session_id))
+}
+
+fn try_receive_callback_inner(
+    socket: &mut CallbackSocket,
+    limits: DecodeLimits,
+    expected_session_id: Option<&str>,
+) -> Result<Option<DecodedClientCallback>, CallbackReceiveError> {
     let Some((record, raw_record_bytes)) = socket.try_receive_record_with_raw_bytes()? else {
         return Ok(None);
     };
-    decode_received_callback(socket, record, raw_record_bytes, limits).map(Some)
+    decode_received_callback(socket, record, raw_record_bytes, limits, expected_session_id).map(Some)
 }
 
 fn decode_received_callback(
@@ -273,6 +316,7 @@ fn decode_received_callback(
     record: RemotingRecord,
     raw_record_bytes: Bytes,
     limits: DecodeLimits,
+    expected_session_id: Option<&str>,
 ) -> Result<DecodedClientCallback, CallbackReceiveError> {
     let RemotingRecord::Message {
         payload, decoded, ..
@@ -291,6 +335,7 @@ fn decode_received_callback(
             "sessionId",
         )?,
     )?;
+    validate_callback_session_id(session_id.as_deref(), expected_session_id)?;
     let oneway = request_payload_flag(&decoded.graph, request_class_data, "oneway")?
         .is_some_and(|value| value.eq_ignore_ascii_case("true") || value == "1");
 
@@ -303,6 +348,21 @@ fn decode_received_callback(
     }
 
     Ok(callback)
+}
+
+fn validate_callback_session_id(
+    actual: Option<&str>,
+    expected: Option<&str>,
+) -> Result<(), CallbackDecodeError> {
+    if let Some(expected) = expected
+        && actual != Some(expected)
+    {
+        return Err(CallbackDecodeError::SessionIdMismatch {
+            expected: expected.to_owned(),
+            actual: actual.map(str::to_owned),
+        });
+    }
+    Ok(())
 }
 
 fn string_reference(
@@ -633,6 +693,30 @@ fn decompress_callback_payload(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn callback_session_id_validation_rejects_missing_and_mismatched_sessions() {
+        assert!(validate_callback_session_id(
+            Some("callback-session"),
+            Some("callback-session")
+        )
+        .is_ok());
+
+        assert_eq!(
+            validate_callback_session_id(Some("stale-session"), Some("callback-session")),
+            Err(CallbackDecodeError::SessionIdMismatch {
+                expected: "callback-session".to_owned(),
+                actual: Some("stale-session".to_owned()),
+            })
+        );
+        assert_eq!(
+            validate_callback_session_id(None, Some("callback-session")),
+            Err(CallbackDecodeError::SessionIdMismatch {
+                expected: "callback-session".to_owned(),
+                actual: None,
+            })
+        );
+    }
 
     #[test]
     fn java_byte_array_reader_preserves_unsigned_values_without_a_copy() {

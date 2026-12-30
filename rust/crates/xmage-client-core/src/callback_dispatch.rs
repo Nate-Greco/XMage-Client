@@ -13,7 +13,8 @@ use xmage_java_ser::DecodeLimits;
 use xmage_jboss_remoting::CallbackSocket;
 
 use crate::callback_decode::{
-    CallbackReceiveError, DecodedClientCallback, receive_callback, try_receive_callback,
+    CallbackReceiveError, DecodedClientCallback, receive_callback, receive_callback_for_session,
+    try_receive_callback, try_receive_callback_for_session,
 };
 use crate::callback_order::{CallbackReorderBuffer, GapDisposition, ReorderError, ReorderLimits};
 
@@ -201,6 +202,18 @@ impl CallbackDispatcher {
         self.offer(callback).map_err(CallbackPollError::Dispatch)
     }
 
+    /// Blocking receive that validates the callback's InvocationRequest session.
+    pub fn receive_one_for_session(
+        &mut self,
+        socket: &mut CallbackSocket,
+        decode_limits: DecodeLimits,
+        expected_session_id: &str,
+    ) -> Result<CallbackDispatchResult, CallbackPollError> {
+        let callback = receive_callback_for_session(socket, decode_limits, expected_session_id)
+            .map_err(CallbackPollError::Receive)?;
+        self.offer(callback).map_err(CallbackPollError::Dispatch)
+    }
+
     /// Nonblocking counterpart to receive_one. Returns None when no complete
     /// callback record is currently available.
     pub fn try_receive_one(
@@ -210,6 +223,24 @@ impl CallbackDispatcher {
     ) -> Result<Option<CallbackDispatchResult>, CallbackPollError> {
         let Some(callback) =
             try_receive_callback(socket, decode_limits).map_err(CallbackPollError::Receive)?
+        else {
+            return Ok(None);
+        };
+        self.offer(callback)
+            .map(Some)
+            .map_err(CallbackPollError::Dispatch)
+    }
+
+    /// Nonblocking receive that validates the callback's InvocationRequest session.
+    pub fn try_receive_one_for_session(
+        &mut self,
+        socket: &mut CallbackSocket,
+        decode_limits: DecodeLimits,
+        expected_session_id: &str,
+    ) -> Result<Option<CallbackDispatchResult>, CallbackPollError> {
+        let Some(callback) =
+            try_receive_callback_for_session(socket, decode_limits, expected_session_id)
+                .map_err(CallbackPollError::Receive)?
         else {
             return Ok(None);
         };

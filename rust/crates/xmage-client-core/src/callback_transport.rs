@@ -264,7 +264,11 @@ impl CallbackTransport {
             return Ok(None);
         };
         self.dispatcher
-            .try_receive_one(socket, self.decode_limits)
+            .try_receive_one_for_session(
+                socket,
+                self.decode_limits,
+                &self.callback_session_id,
+            )
             .map_err(CallbackTransportError::CallbackPoll)
     }
 
@@ -291,7 +295,11 @@ impl CallbackTransport {
             .as_mut()
             .ok_or(CallbackTransportError::CallbackSocketNotReady)?;
         self.dispatcher
-            .receive_one(socket, self.decode_limits)
+            .receive_one_for_session(
+                socket,
+                self.decode_limits,
+                &self.callback_session_id,
+            )
             .map_err(CallbackTransportError::CallbackPoll)
     }
 
