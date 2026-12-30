@@ -625,10 +625,10 @@ impl InvocationBuilder {
         options: &MatchOptionsConfig,
     ) -> Result<NodeId, WireError> {
         let name = self.add_string(options.name.clone())?;
-        let password = match &options.password {
-            Some(value) if !value.is_empty() => Some(self.add_string(value.clone())?),
-            _ => None,
-        };
+        // The stock MatchOptions constructor initializes password to the
+        // empty Java String. Java deserialization does not run that constructor,
+        // so encode the same value explicitly rather than leaving a null field.
+        let password = self.add_string(options.password.as_deref().unwrap_or_default())?;
         let game_type = self.add_string(options.game_type.clone())?;
         let deck_type = self.add_string(options.deck_type.clone())?;
 
@@ -684,7 +684,7 @@ impl InvocationBuilder {
             ("matchTimeLimit".to_owned(), FieldValue::Reference(Some(match_time_limit))),
             ("mulliganType".to_owned(), FieldValue::Reference(Some(mulligan_type))),
             ("name".to_owned(), FieldValue::Reference(Some(name))),
-            ("password".to_owned(), FieldValue::Reference(password)),
+            ("password".to_owned(), FieldValue::Reference(Some(password))),
             ("perPlayerEmblemCards".to_owned(), FieldValue::Reference(Some(per_player_emblem_cards))),
             ("playerTypes".to_owned(), FieldValue::Reference(Some(player_types))),
             ("range".to_owned(), FieldValue::Reference(range)),
@@ -2306,6 +2306,12 @@ mod tests {
             panic!("attackOption should be an enum");
         };
         assert_eq!(constant.try_to_string().as_deref(), Some("MULTIPLE"));
+        let ValueNode::String(password) =
+            decoded.graph.node(reference_field("password")).unwrap()
+        else {
+            panic!("password should be a Java String");
+        };
+        assert_eq!(password.try_to_string().as_deref(), Some(""));
         let ValueNode::Enum { constant, .. } =
             decoded.graph.node(reference_field("range")).unwrap()
         else {
