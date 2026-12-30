@@ -60,6 +60,8 @@ public struct XMageConnectionView: View {
                     .textSelection(.enabled)
             }
 
+            XMageSessionOverviewView(state: controller.clientState)
+
             Divider()
 
             HStack {
@@ -206,5 +208,148 @@ public struct XMageConnectionView: View {
             }
         }
     }
+private struct XMageSessionOverviewView: View {
+    let state: XMageSessionClientState
+
+    private var visiblePlayers: [XMageGamePlayerSnapshot] {
+        state.gameSnapshot?.playerViews?.compactMap { $0 } ?? []
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("Session overview", systemImage: "rectangle.stack")
+                    .font(.headline)
+                Spacer()
+                Text(state.phase.title)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.secondary)
+            }
+
+            if let game = state.gameSnapshot {
+                HStack(spacing: 14) {
+                    if let turn = game.turn {
+                        Label("Turn \(turn)", systemImage: "arrow.clockwise")
+                    }
+                    if let phase = game.phase {
+                        Text(phase.replacingOccurrences(of: "_", with: " "))
+                    }
+                    if let step = game.step {
+                        Text(step.replacingOccurrences(of: "_", with: " "))
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+                HStack {
+                    if let active = game.activePlayerName {
+                        Label("Active: \(active)", systemImage: "person.fill")
+                    }
+                    if let priority = game.priorityPlayerName {
+                        Label("Priority: \(priority)", systemImage: "bolt.fill")
+                    }
+                }
+                .font(.caption)
+
+                if !visiblePlayers.isEmpty {
+                    VStack(spacing: 6) {
+                        ForEach(Array(visiblePlayers.enumerated()), id: \.offset) { entry in
+                            let player = entry.element
+                            HStack {
+                                Text(player.name ?? "Unknown player")
+                                    .fontWeight(player.isActive == true ? .semibold : .regular)
+                                Spacer()
+                                if let life = player.life {
+                                    Label("\(life)", systemImage: "heart.fill")
+                                }
+                                if let hand = player.handCount {
+                                    Label("\(hand)", systemImage: "hand.raised.fill")
+                                }
+                                if let library = player.libraryCount {
+                                    Label("\(library)", systemImage: "books.vertical")
+                                }
+                                if player.hasPriority == true {
+                                    Text("Priority")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(.tint)
+                                }
+                            }
+                            .font(.caption)
+                        }
+                    }
+                }
+            } else if let draft = state.draftSnapshot {
+                HStack(spacing: 14) {
+                    if let booster = draft.draftView?.boosterNum {
+                        Text("Booster \(booster)")
+                    }
+                    if let card = draft.draftView?.cardNum {
+                        Text("Pick \(card)")
+                    }
+                    if draft.draftPickView?.picking == true {
+                        Text("Choose a card")
+                            .foregroundStyle(.tint)
+                    }
+                    if let timeout = draft.draftPickView?.timeout {
+                        Text("\(timeout)s")
+                            .monospacedDigit()
+                    }
+                }
+                .font(.subheadline)
+            } else if let result = state.gameResult {
+                Text(result.won == true ? "Victory" : (result.won == false ? "Game complete" : "Game result received"))
+                    .font(.subheadline.weight(.semibold))
+                if let detail = result.additionalInfo, !detail.isEmpty {
+                    Text(detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Text("Waiting for lobby, draft, or game state callbacks.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            if let prompt = state.latestPrompt {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(prompt.title ?? prompt.kind.replacingOccurrences(of: "prompt.", with: "").replacingOccurrences(of: "_", with: " "))
+                        .font(.subheadline.weight(.semibold))
+                    if let message = prompt.message, !message.isEmpty {
+                        Text(message)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    if let minimum = prompt.minimum, let maximum = prompt.maximum {
+                        Text("Allowed range: \(minimum)–\(maximum)")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    if !prompt.buttons.isEmpty {
+                        Text(prompt.buttons.joined(separator: "  •  "))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.top, 4)
+            }
+
+            if let chat = state.latestChat,
+               let message = chat.message, !message.isEmpty {
+                HStack(alignment: .top, spacing: 6) {
+                    Text(chat.username ?? "Chat")
+                        .fontWeight(.semibold)
+                    Text(message)
+                        .lineLimit(2)
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.secondary.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
+    }
+}
+
 }
 #endif
