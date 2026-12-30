@@ -9,7 +9,7 @@ import SwiftUI
 public struct XMageConnectionView: View {
     @ObservedObject private var controller: XMageSessionController
     @ObservedObject private var status: XMageSessionStatus
-    @ObservedObject private var deckModel: DeckAppModel
+    @ObservedObject private var deckSource: XMageDeckJoinSource
 
     @State private var primaryHost = "beta.xmage.today"
     @State private var primaryPort = "17171"
@@ -19,10 +19,10 @@ public struct XMageConnectionView: View {
     @State private var password = ""
     @State private var restoreSessionID = ""
 
-    public init(controller: XMageSessionController, deckModel: DeckAppModel) {
+    public init(controller: XMageSessionController, deckSource: XMageDeckJoinSource) {
         self._controller = ObservedObject(wrappedValue: controller)
         self._status = ObservedObject(wrappedValue: controller.status)
-        self._deckModel = ObservedObject(wrappedValue: deckModel)
+        self._deckSource = ObservedObject(wrappedValue: deckSource)
     }
 
     public var body: some View {
@@ -64,7 +64,7 @@ public struct XMageConnectionView: View {
 
             XMageSessionOverviewView(state: controller.clientState)
 
-            XMageLobbyTablesView(controller: controller, status: status, deckModel: deckModel)
+            XMageLobbyTablesView(controller: controller, status: status, deckSource: deckSource)
 
             Divider()
 
@@ -358,7 +358,7 @@ private struct XMageSessionOverviewView: View {
 private struct XMageLobbyTablesView: View {
     let controller: XMageSessionController
     @ObservedObject var status: XMageSessionStatus
-    @ObservedObject var deckModel: DeckAppModel
+    @ObservedObject var deckSource: XMageDeckJoinSource
 
     @State private var tables: [XMageLobbyTable] = []
     @State private var isLoading = false
@@ -419,9 +419,7 @@ private struct XMageLobbyTablesView: View {
                     SecureField("Password for protected tables", text: $joinPasswordDraft)
                         .textFieldStyle(.roundedBorder)
                 }
-                if !deckModel.selectedCards.contains(where: {
-                    !$0.isSideboard && $0.quantity > 0
-                }) {
+                if !deckSource.snapshot.hasMainDeck {
                     Text("Add at least one main-deck card before joining a table.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -506,9 +504,7 @@ private struct XMageLobbyTablesView: View {
                                     joiningTableID != nil
                                         || !status.isConnected
                                         || table.tableId == nil
-                                        || !deckModel.selectedCards.contains(where: {
-                                            !$0.isSideboard && $0.quantity > 0
-                                        })
+                                        || !deckSource.snapshot.hasMainDeck
                                 )
                                 if table.spectatorsAllowed == true {
                                     Button {
@@ -667,26 +663,9 @@ private struct XMageLobbyTablesView: View {
             return
         }
 
-        let mainDeck = deckModel.selectedCards.filter {
-            !$0.isSideboard && $0.quantity > 0
-        }.map {
-            XMageDeckCardEntry(
-                amount: $0.quantity,
-                cardName: $0.card.name,
-                setCode: $0.selectedSet,
-                cardNumber: $0.selectedCardNumber
-            )
-        }
-        let sideboard = deckModel.selectedCards.filter {
-            $0.isSideboard && $0.quantity > 0
-        }.map {
-            XMageDeckCardEntry(
-                amount: $0.quantity,
-                cardName: $0.card.name,
-                setCode: $0.selectedSet,
-                cardNumber: $0.selectedCardNumber
-            )
-        }
+        let deck = deckSource.snapshot
+        let mainDeck = deck.cards
+        let sideboard = deck.sideboard
 
         joiningTableID = table.id
         joinStatusMessage = nil
@@ -696,7 +675,7 @@ private struct XMageLobbyTablesView: View {
             let payload = try XMageDeckListsPayload(cards: mainDeck, sideboard: sideboard)
             try await controller.joinTable(
                 tableID: tableID,
-                deckName: deckModel.deckName,
+                deckName: deck.deckName,
                 deckJSON: try payload.encodedJSON(),
                 password: table.passworded == true ? joinPasswordDraft : nil
             )
