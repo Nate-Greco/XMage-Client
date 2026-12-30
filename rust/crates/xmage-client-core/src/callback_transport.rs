@@ -6,6 +6,7 @@
 //! deliberately does not spawn a thread or impose an async runtime.
 
 use std::fmt;
+use std::io;
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
@@ -27,6 +28,7 @@ use crate::session::CallbackLease;
 /// endpoint used for both the action-2 control socket and action-4 sockets.
 pub struct CallbackTransportConfig {
     pub secondary_addr: SocketAddr,
+    pub secondary_fallback_addresses: Vec<SocketAddr>,
     pub listener_id: String,
     pub callback_host: String,
     pub callback_port: u16,
@@ -48,6 +50,7 @@ impl CallbackTransportConfig {
     ) -> Self {
         Self {
             secondary_addr,
+            secondary_fallback_addresses: Vec::new(),
             listener_id: listener_id.into(),
             callback_host: callback_host.into(),
             callback_port,
@@ -58,6 +61,22 @@ impl CallbackTransportConfig {
             dispatch_limits: CallbackDispatchLimits::default(),
             first_message_id: 1,
         }
+    }
+
+    /// Add DNS results after the preferred secondary Bisocket address.
+    /// Duplicates and the primary address are ignored.
+    pub fn with_fallback_addresses(
+        mut self,
+        addresses: impl IntoIterator<Item = SocketAddr>,
+    ) -> Self {
+        for address in addresses {
+            if address != self.secondary_addr
+                && !self.secondary_fallback_addresses.contains(&address)
+            {
+                self.secondary_fallback_addresses.push(address);
+            }
+        }
+        self
     }
 
     pub fn with_timeouts(mut self, connect_timeout: Duration, io_timeout: Duration) -> Self {
@@ -131,7 +150,7 @@ pub struct CallbackTransport {
     control: BisocketControl,
     callback_socket: Option<CallbackSocket>,
     dispatcher: CallbackDispatcher,
-    secondary_addr: SocketAddr,
+    secondary_addresses: Vec<SocketAddr>,
     connect_timeout: Duration,
     io_timeout: Duration,
     decode_limits: DecodeLimits,
@@ -142,21 +161,69 @@ pub struct CallbackTransport {
     listener_registered: bool,
 }
 
+fn connect_control(
+    addresses: &[SocketAddr],
+    listener_id: &str,
+    connect_timeout: Duration,
+    io_timeout: Duration,
+    decode_limits: DecodeLimits,
+) -> Result<(SocketAddr, BisocketControl), BisocketError> {
+    let started = Instant::now();
+    let mut last_error = None;
+
+    for address in addresses {
+        let remaining = connect_timeout.saturating_sub(started.elapsed());
+        if remaining.is_zero() {
+            break;
+        }
+        match BisocketControl::connect(
+            *address,
+            listener_id.to_owned(),
+            remaining,
+            io_timeout,
+            decode_limits,
+        ) {
+            Ok(control) => return Ok((*address, control)),
+            Err(error) => last_error = Some(error),
+        }
+    }
+
+    Err(last_error.unwrap_or_else(|| {
+        BisocketError::Io(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "secondary Bisocket connect timeout elapsed before an address could be attempted",
+        ))
+    }))
+}
+
+fn promote_address(addresses: &mut Vec<SocketAddr>, selected: SocketAddr) {
+    if let Some(index) = addresses.iter().position(|address| *address == selected) {
+        addresses.swap(0, index);
+    }
+}
+
 impl CallbackTransport {
     pub(crate) fn connect(config: CallbackTransportConfig) -> Result<Self, BisocketError> {
-        let control = BisocketControl::connect(
-            config.secondary_addr,
-            config.listener_id.clone(),
+        let mut secondary_addresses = Vec::with_capacity(
+            1 + config.secondary_fallback_addresses.len(),
+        );
+        secondary_addresses.push(config.secondary_addr);
+        secondary_addresses.extend(config.secondary_fallback_addresses);
+
+        let (selected, control) = connect_control(
+            &secondary_addresses,
+            &config.listener_id,
             config.connect_timeout,
             config.io_timeout,
             config.decode_limits,
         )?;
+        promote_address(&mut secondary_addresses, selected);
 
         Ok(Self {
             control,
             callback_socket: None,
             dispatcher: CallbackDispatcher::new(config.first_message_id, config.dispatch_limits),
-            secondary_addr: config.secondary_addr,
+            secondary_addresses,
             connect_timeout: config.connect_timeout,
             io_timeout: config.io_timeout,
             decode_limits: config.decode_limits,
@@ -201,13 +268,14 @@ impl CallbackTransport {
         }
         self.control.shutdown();
 
-        let replacement = BisocketControl::connect(
-            self.secondary_addr,
-            self.listener_id.clone(),
+        let (selected, replacement) = connect_control(
+            &self.secondary_addresses,
+            &self.listener_id,
             self.connect_timeout,
             self.io_timeout,
             self.decode_limits,
         )?;
+        promote_address(&mut self.secondary_addresses, selected);
         self.control = replacement;
         Ok(())
     }
@@ -420,6 +488,38 @@ mod tests {
         let mut encoded = vec![0u8; length];
         stream.read_exact(&mut encoded).unwrap();
         (header[0], String::from_utf8(encoded).unwrap())
+    }
+
+    #[test]
+    fn secondary_control_connect_falls_back_to_next_resolved_address() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let fallback_address = listener.local_addr().unwrap();
+        let rejected_address: SocketAddr = "127.0.0.1:0".parse().unwrap();
+
+        let server = thread::spawn(move || {
+            let (mut control, _) = listener.accept().unwrap();
+            assert_eq!(read_action(&mut control), (2, "listener-secondary-fallback".into()));
+            let mut byte = [0u8; 1];
+            // The client closes the action-2 socket when the transport shuts down.
+            assert_eq!(control.read(&mut byte).unwrap(), 0);
+        });
+
+        let mut transport = CallbackTransport::connect(
+            CallbackTransportConfig::new(
+                rejected_address,
+                "listener-secondary-fallback",
+                "127.0.0.1",
+                45678,
+                "callback-session",
+            )
+            .with_fallback_addresses([fallback_address])
+            .with_timeouts(Duration::from_secs(2), Duration::from_secs(2)),
+        )
+        .unwrap();
+
+        assert_eq!(transport.control_peer_addr(), Some(fallback_address));
+        transport.shutdown();
+        server.join().unwrap();
     }
 
     #[test]

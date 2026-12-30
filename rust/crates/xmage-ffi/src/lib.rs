@@ -1034,7 +1034,7 @@ unsafe fn start_session(
                 locator.port
             )
         })?;
-    let secondary_address = resolve_address(&secondary_host, secondary_port)?;
+    let secondary_addresses = resolve_addresses(&secondary_host, secondary_port)?;
 
     let lease_bootstrap = session
         .establish_callback_lease(&lease_session_id, &lease_pinger_id, unix_timestamp_ms())
@@ -1051,6 +1051,7 @@ unsafe fn start_session(
         &lease_bootstrap,
     );
 
+    let secondary_address = secondary_addresses[0];
     let callback_config = CallbackTransportConfig::new(
         secondary_address,
         listener_id,
@@ -1058,6 +1059,7 @@ unsafe fn start_session(
         callback_port,
         player_session_id.clone(),
     )
+    .with_fallback_addresses(secondary_addresses.into_iter().skip(1))
     .with_timeouts(connect_timeout, io_timeout);
 
     let version = ClientMageVersion::new(
