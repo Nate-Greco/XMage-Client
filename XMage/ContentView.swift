@@ -3201,6 +3201,9 @@ struct DeckBuilderView: View {
       .task(id: legalityTaskKey) {
         await refreshLegality()
       }
+      .onDisappear {
+        artworkPreloadTask?.cancel()
+      }
     }
 
   // MARK: Main Content Layout
