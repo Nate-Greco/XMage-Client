@@ -22,6 +22,7 @@ public enum CardImageIdentity {
 /// store, resolver, downloader, and image processor.
 public actor CardImageStorage {
     private let catalog: SQLiteImageMetadataStore
+    private let scheduler: DownloadScheduler
     private let repository: DefaultCardImageRepository
 
     public init(
@@ -44,11 +45,16 @@ public actor CardImageStorage {
         )
 
         self.catalog = catalog
+        let scheduler = DownloadScheduler(maximumConcurrentDownloads: 3)
+        self.scheduler = scheduler
         self.repository = DefaultCardImageRepository(
             resolver: ImageResolver(
                 providers: [ScryfallImageProvider(catalog: catalog)]
             ),
-            downloader: downloader,
+            downloader: ScheduledImageDownloader(
+                base: downloader,
+                scheduler: scheduler
+            ),
             diskStore: diskStore,
             processor: processor,
             maximumConcurrentPrefetches: maximumConcurrentPrefetches
@@ -80,6 +86,11 @@ public actor CardImageStorage {
     }
 
     public func setPolicy(_ policy: ImageNetworkPolicy) async {
+        await scheduler.setPolicy(policy)
         await repository.setPolicy(policy)
+    }
+
+    public func setNetworkActivityMode(_ mode: NetworkActivityMode) async {
+        await scheduler.setMode(mode)
     }
 }

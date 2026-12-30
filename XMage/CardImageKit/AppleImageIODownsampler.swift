@@ -9,7 +9,7 @@ public struct ImageIODownsampler: ImageProcessor {
     private let derivedRoot: URL
     private let processorVersion: Int
 
-    public init(rootURL: URL, processorVersion: Int = 1) throws {
+    public init(rootURL: URL, processorVersion: Int = 2) throws {
         self.derivedRoot = rootURL.appendingPathComponent("Derived/v\(processorVersion)", isDirectory: true)
         self.processorVersion = processorVersion
         try FileManager.default.createDirectory(
@@ -58,14 +58,37 @@ public struct ImageIODownsampler: ImageProcessor {
         }
 
         let outputType = original.format == .png ? "public.png" as CFString : "public.jpeg" as CFString
-        guard let destinationRef = CGImageDestinationCreateWithURL(destination as CFURL, outputType, 1, nil) else {
+        // Preloading and a visible card can request the same derivative at the
+        // same time. Encode to a unique sibling file, then atomically publish it
+        // so two ImageIO writers never target the same cache path.
+        let temporaryDestination = directory.appendingPathComponent(
+            "\(UUID().uuidString).\(ext)"
+        )
+        defer { try? FileManager.default.removeItem(at: temporaryDestination) }
+
+        guard let destinationRef = CGImageDestinationCreateWithURL(
+            temporaryDestination as CFURL,
+            outputType,
+            1,
+            nil
+        ) else {
             throw CardImageError.processing("Could not create derivative image destination.")
         }
         let properties: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: 0.90]
         CGImageDestinationAddImage(destinationRef, thumbnail, properties as CFDictionary)
         guard CGImageDestinationFinalize(destinationRef) else {
-            try? FileManager.default.removeItem(at: destination)
             throw CardImageError.processing("Could not encode derivative image.")
+        }
+
+        do {
+            try FileManager.default.moveItem(at: temporaryDestination, to: destination)
+        } catch {
+            // Another request may have won the race and published this exact
+            // derivative first. Reuse it rather than treating the write as a
+            // failed artwork load.
+            guard FileManager.default.fileExists(atPath: destination.path) else {
+                throw CardImageError.fileSystem(error.localizedDescription)
+            }
         }
 
         let data = try Data(contentsOf: destination, options: .mappedIfSafe)

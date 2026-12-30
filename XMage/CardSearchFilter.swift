@@ -16,7 +16,7 @@ enum CardPrintingVisibility {
     private static let canonicalSetCode = "PMEI"
     private static let canonicalCollectorNumber = "2026-7"
     private static let canonicalImageURL = URL(
-        string: "https://scryfall.com/card/pmei/2026-7/hulking-raptor?format=image&version=normal"
+        string: "https://cards.scryfall.io/normal/front/f/2/f2e5c81f-1c82-4378-bfd0-db35796f7390.jpg"
     )!
 
     static func canonicalReference(
@@ -85,6 +85,55 @@ enum CardPrintingVisibility {
             setCode: setCode,
             cardNumber: cardNumber
         ) ?? verifiedURL ?? fallbackURL
+    }
+}
+
+enum ScryfallPrintingMatcher {
+    static func cardNameMatches(
+        _ requestedName: String,
+        combinedName: String,
+        faceNames: [String]
+    ) -> Bool {
+        if namesMatch(requestedName, combinedName) {
+            return true
+        }
+        if faceNames.contains(where: { namesMatch(requestedName, $0) }) {
+            return true
+        }
+        return combinedName
+            .components(separatedBy: "//")
+            .contains { namesMatch(requestedName, $0) }
+    }
+
+    static func collectorNumbersMatch(_ actual: String, requested: String) -> Bool {
+        func normalized(_ value: String) -> String {
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                .replacingOccurrences(of: "*", with: "★")
+                .lowercased()
+            let digits = trimmed.prefix(while: { $0.isNumber })
+            guard !digits.isEmpty else { return trimmed }
+            let suffix = trimmed.dropFirst(digits.count)
+            let significantDigits = String(digits.drop(while: { $0 == "0" }))
+            return (significantDigits.isEmpty ? "0" : significantDigits) + suffix
+        }
+
+        let actualNumber = normalized(actual)
+        let requestedNumber = normalized(requested)
+        if actualNumber == requestedNumber {
+            return true
+        }
+
+        // XMage's legacy database can omit the "a" suffix on a front face.
+        // Never apply this compatibility rule to the back-face "b" suffix.
+        return actualNumber == requestedNumber + "a"
+    }
+
+    private static func namesMatch(_ lhs: String, _ rhs: String) -> Bool {
+        lhs.trimmingCharacters(in: .whitespacesAndNewlines).compare(
+            rhs.trimmingCharacters(in: .whitespacesAndNewlines),
+            options: [.caseInsensitive, .diacriticInsensitive],
+            locale: Locale(identifier: "en_US_POSIX")
+        ) == .orderedSame
     }
 }
 

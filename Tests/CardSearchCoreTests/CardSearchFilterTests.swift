@@ -57,7 +57,7 @@ final class CardSearchFilterTests: XCTestCase {
                 setCode: "PMEI",
                 cardNumber: "2026-7"
             )?.absoluteString,
-            "https://scryfall.com/card/pmei/2026-7/hulking-raptor?format=image&version=normal"
+            "https://cards.scryfall.io/normal/front/f/2/f2e5c81f-1c82-4378-bfd0-db35796f7390.jpg"
         )
         XCTAssertNil(CardPrintingVisibility.imageURL(
             cardName: "Hulking Raptor",
@@ -80,7 +80,7 @@ final class CardSearchFilterTests: XCTestCase {
 
         XCTAssertEqual(
             preferred?.absoluteString,
-            "https://scryfall.com/card/pmei/2026-7/hulking-raptor?format=image&version=normal"
+            "https://cards.scryfall.io/normal/front/f/2/f2e5c81f-1c82-4378-bfd0-db35796f7390.jpg"
         )
     }
 
@@ -98,6 +98,66 @@ final class CardSearchFilterTests: XCTestCase {
             ),
             verifiedImage
         )
+    }
+
+    func testMatchesBalambGardenFrontFaceOfDoubleFacedPrinting() {
+        XCTAssertTrue(ScryfallPrintingMatcher.cardNameMatches(
+            "Balamb Garden, SeeD Academy",
+            combinedName: "Balamb Garden, SeeD Academy // Balamb Garden, Airborne",
+            faceNames: ["Balamb Garden, SeeD Academy", "Balamb Garden, Airborne"]
+        ))
+        XCTAssertTrue(ScryfallPrintingMatcher.collectorNumbersMatch(
+            "272",
+            requested: "272"
+        ))
+    }
+
+    func testMatchesEtaliFrontFaceWhenLegacyNumberOmitsSuffix() {
+        XCTAssertTrue(ScryfallPrintingMatcher.cardNameMatches(
+            "Etali, Primal Conqueror",
+            combinedName: "Etali, Primal Conqueror // Etali, Primal Sickness",
+            faceNames: ["Etali, Primal Conqueror", "Etali, Primal Sickness"]
+        ))
+        XCTAssertTrue(ScryfallPrintingMatcher.collectorNumbersMatch(
+            "298a",
+            requested: "298"
+        ))
+    }
+
+    func testMatchesRosethornAcolyteAdventurePrinting() {
+        XCTAssertTrue(ScryfallPrintingMatcher.cardNameMatches(
+            "Rosethorn Acolyte",
+            combinedName: "Rosethorn Acolyte // Seasonal Ritual",
+            faceNames: ["Rosethorn Acolyte", "Seasonal Ritual"]
+        ))
+        XCTAssertTrue(ScryfallPrintingMatcher.collectorNumbersMatch(
+            "300a",
+            requested: "300"
+        ))
+    }
+
+    func testMatchesNicolBolasStarCollectorNumber() {
+        XCTAssertTrue(ScryfallPrintingMatcher.cardNameMatches(
+            "Nicol Bolas, Dragon-God",
+            combinedName: "Nicol Bolas, Dragon-God",
+            faceNames: []
+        ))
+        XCTAssertTrue(ScryfallPrintingMatcher.collectorNumbersMatch(
+            "207★",
+            requested: "207*"
+        ))
+    }
+
+    func testDoesNotTreatBackFaceSuffixAsFrontFaceMatch() {
+        XCTAssertFalse(ScryfallPrintingMatcher.collectorNumbersMatch(
+            "298b",
+            requested: "298"
+        ))
+        XCTAssertFalse(ScryfallPrintingMatcher.cardNameMatches(
+            "Etali, Primal Conqueror",
+            combinedName: "Another Dinosaur",
+            faceNames: ["Another Dinosaur"]
+        ))
     }
 
     func testCompatibilityIncludesLegalAndRestrictedCards() {

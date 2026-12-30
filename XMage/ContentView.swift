@@ -89,16 +89,22 @@ struct CardPrinting: Identifiable, Hashable, Sendable {
   let isNightCard: Bool
 
   var scryfallImageURL: URL? {
-    let cleanNumber = cardNumber
-      .replacingOccurrences(of: "*", with: "")
+    // XMage uses an ASCII asterisk for Scryfall's star collector-number
+    // suffix. Preserve that identity instead of collapsing it to another
+    // printing with the same numeric prefix.
+    let collectorNumber = cardNumber
+      .replacingOccurrences(of: "*", with: "★")
       .replacingOccurrences(of: "†", with: "")
       .lowercased()
+    guard let encodedNumber = collectorNumber.addingPercentEncoding(
+      withAllowedCharacters: .urlPathAllowed
+    ) else {
+      return nil
+    }
 
     let face = isNightCard ? "&face=back" : ""
-
     return URL(
-      string:
-        "https://scryfall.com/card/\(setCode.lowercased())/\(cleanNumber)?format=image&version=normal\(face)"
+      string: "https://scryfall.com/card/\(setCode.lowercased())/\(encodedNumber)?format=image&version=normal\(face)"
     )
   }
 }
@@ -138,9 +144,11 @@ private enum ScryfallPrintingVerifier {
   }
 
   private struct CardFace: Decodable {
+    let name: String?
     let imageURIs: ImageURIs?
 
     enum CodingKeys: String, CodingKey {
+      case name
       case imageURIs = "image_uris"
     }
   }
@@ -160,10 +168,6 @@ private enum ScryfallPrintingVerifier {
       case rarity
       case imageURIs = "image_uris"
       case cardFaces = "card_faces"
-    }
-
-    var referenceKey: String {
-      "\(set.lowercased())|\(collectorNumber.lowercased())"
     }
 
     var normalImageURL: URL? {
@@ -206,14 +210,15 @@ private enum ScryfallPrintingVerifier {
       let end = min(start + 75, references.count)
       let batch = Array(references[start..<end])
 
-      guard let records = try? await fetchCollection(batch) else {
+      // If the batch endpoint fails, leave the exact-printing image fallback
+      // to the importer rather than issuing one or two sequential searches for
+      // every card in a large deck.
+      let records: [PrintingRecord]
+      do {
+        records = try await fetchCollection(batch)
+      } catch {
         continue
       }
-
-      let actualByReference = Dictionary(
-        records.map { ($0.referenceKey, $0) },
-        uniquingKeysWith: { first, _ in first }
-      )
 
       for reference in batch {
         let referencedCards = selectedCards.filter {
@@ -225,12 +230,22 @@ private enum ScryfallPrintingVerifier {
           continue
         }
 
-        let actual = actualByReference[reference.key]
-
         for selectedCard in referencedCards {
+          let actual = records.first {
+            $0.set.caseInsensitiveCompare(reference.setCode) == .orderedSame
+              && ScryfallPrintingMatcher.collectorNumbersMatch(
+                $0.collectorNumber,
+                requested: reference.cardNumber
+              )
+              && ScryfallPrintingMatcher.cardNameMatches(
+                selectedCard.card.name,
+                combinedName: $0.name,
+                faceNames: $0.cardFaces?.compactMap(\.name) ?? []
+              )
+          }
           let resolvedRecord: PrintingRecord
 
-          if let actual, namesMatch(selectedCard.card.name, actual.name) {
+          if let actual {
             resolvedRecord = actual
           } else {
             let cacheKey = "\(selectedCard.card.name.lowercased())|\(reference.setCode.lowercased())|\(reference.cardNumber.lowercased())"
@@ -267,13 +282,15 @@ private enum ScryfallPrintingVerifier {
             resolvedPrinting.setCode.caseInsensitiveCompare(reference.setCode) != .orderedSame
             || resolvedPrinting.cardNumber.caseInsensitiveCompare(reference.cardNumber) != .orderedSame
 
+          let resolvedImageURL = CardPrintingVisibility.imageURL(
+            cardName: selectedCard.card.name,
+            setCode: resolvedPrinting.setCode,
+            cardNumber: resolvedPrinting.cardNumber
+          ) ?? resolvedRecord.normalImageURL ?? resolvedPrinting.scryfallImageURL
+
           verified[selectedCard.id] = VerifiedPrinting(
             printing: resolvedPrinting,
-            imageURL: CardPrintingVisibility.imageURL(
-              cardName: selectedCard.card.name,
-              setCode: resolvedPrinting.setCode,
-              cardNumber: resolvedPrinting.cardNumber
-            ) ?? resolvedRecord.normalImageURL,
+            imageURL: resolvedImageURL,
             correctedReference: changedReference
           )
         }
@@ -320,37 +337,58 @@ private enum ScryfallPrintingVerifier {
     preferredSet: String,
     preferredCollectorNumber: String
   ) async -> PrintingRecord? {
-    guard let inSet = try? await search(
+    func matchingRecord(in records: [PrintingRecord]) -> PrintingRecord? {
+      records.first {
+        ScryfallPrintingMatcher.cardNameMatches(
+          cardName,
+          combinedName: $0.name,
+          faceNames: $0.cardFaces?.compactMap(\.name) ?? []
+        )
+          && $0.set.caseInsensitiveCompare(preferredSet) == .orderedSame
+          && ScryfallPrintingMatcher.collectorNumbersMatch(
+            $0.collectorNumber,
+            requested: preferredCollectorNumber
+          )
+      }
+    }
+
+    // Try Scryfall's exact-name query first. A non-empty result is not enough:
+    // it must contain this exact set/collector-number/face combination.
+    if let exactRecords = try? await search(
       cardName: cardName,
-      setCode: preferredSet
+      setCode: preferredSet,
+      exactName: true
+    ), let exactMatch = matchingRecord(in: exactRecords) {
+      return exactMatch
+    }
+
+    // DFC and Adventure searches can omit the face from exact-name results.
+    // Widen to Scryfall's face-aware name query only when the exact query did
+    // not resolve the requested printing.
+    guard let broaderRecords = try? await search(
+      cardName: cardName,
+      setCode: preferredSet,
+      exactName: false
     ) else {
       return nil
     }
-
-    // A name match is insufficient. Only accept the exact set and collector
-    // number requested by the deck, otherwise show a placeholder.
-    return inSet.first {
-      namesMatch($0.name, cardName)
-        && $0.set.caseInsensitiveCompare(preferredSet) == .orderedSame
-        && $0.collectorNumber.caseInsensitiveCompare(preferredCollectorNumber) == .orderedSame
-    }
+    return matchingRecord(in: broaderRecords)
   }
 
   private static func search(
     cardName: String,
-    setCode: String?
+    setCode: String?,
+    exactName: Bool
   ) async throws -> [PrintingRecord] {
-
-    var query = "!" + "\"\(cardName)\""
-    if let setCode {
-      query += " set:\(setCode.lowercased())"
-    }
-
+    let nameQuery = exactName
+      ? "!" + "\"\(cardName)\""
+      : "name:\"\(cardName)\""
+    let setClause = setCode.map { " set:\($0.lowercased())" } ?? ""
     var components = URLComponents(
       string: "https://api.scryfall.com/cards/search"
     )!
     components.queryItems = [
-      URLQueryItem(name: "q", value: query),
+      URLQueryItem(name: "q", value: nameQuery + setClause),
       URLQueryItem(name: "unique", value: "prints"),
       URLQueryItem(name: "order", value: "released"),
       URLQueryItem(name: "dir", value: "desc")
@@ -370,13 +408,6 @@ private enum ScryfallPrintingVerifier {
     return try JSONDecoder().decode(CardsResponse.self, from: data).data
   }
 
-  private static func namesMatch(_ lhs: String, _ rhs: String) -> Bool {
-    lhs.trimmingCharacters(in: .whitespacesAndNewlines).compare(
-      rhs.trimmingCharacters(in: .whitespacesAndNewlines),
-      options: [.caseInsensitive, .diacriticInsensitive],
-      locale: Locale(identifier: "en_US_POSIX")
-    ) == .orderedSame
-  }
 }
 
 struct Card: Identifiable {
@@ -1286,6 +1317,15 @@ private struct BalancedStackColumnsLayout: Layout {
 // MARK: - Managed Card Artwork
 
 private enum AppCardImageStorage {
+  private static let decodedImages = AppleDecodedImageCache(
+    totalCostLimit: 192 * 1_024 * 1_024
+  )
+  private static let visibleImages: NSCache<NSString, NSImage> = {
+    let cache = NSCache<NSString, NSImage>()
+    cache.totalCostLimit = 192 * 1_024 * 1_024
+    return cache
+  }()
+
   static let shared: CardImageStorage? = {
     guard let applicationSupport = FileManager.default.urls(
       for: .applicationSupportDirectory,
@@ -1303,9 +1343,28 @@ private enum AppCardImageStorage {
     return try? CardImageStorage(rootURL: rootURL, processor: processor)
   }()
 
-  private static let decodedImages = AppleDecodedImageCache(
-    totalCostLimit: 192 * 1_024 * 1_024
-  )
+  private static func cacheKey(
+    for printingID: PrintingID,
+    url: URL,
+    targetWidth: Int,
+    targetHeight: Int
+  ) -> NSString {
+    "\(printingID.rawValue)|\(url.absoluteString)|\(targetWidth)x\(targetHeight)" as NSString
+  }
+
+  static func cachedImage(
+    for printingID: PrintingID,
+    url: URL,
+    targetWidth: Int,
+    targetHeight: Int
+  ) -> NSImage? {
+    visibleImages.object(forKey: cacheKey(
+      for: printingID,
+      url: url,
+      targetWidth: targetWidth,
+      targetHeight: targetHeight
+    ))
+  }
 
   static func image(
     for printingID: PrintingID,
@@ -1314,6 +1373,15 @@ private enum AppCardImageStorage {
     targetHeight: Int,
     priority: ImagePriority
   ) async -> NSImage? {
+    let key = cacheKey(
+      for: printingID,
+      url: url,
+      targetWidth: targetWidth,
+      targetHeight: targetHeight
+    )
+    if let cached = visibleImages.object(forKey: key) {
+      return cached
+    }
     guard let shared else { return nil }
 
     do {
@@ -1325,12 +1393,66 @@ private enum AppCardImageStorage {
         priority: priority
       )
       let cgImage = try decodedImages.image(for: stored)
-      return NSImage(
+      let image = NSImage(
         cgImage: cgImage,
         size: NSSize(width: cgImage.width, height: cgImage.height)
       )
+      visibleImages.setObject(image, forKey: key, cost: cgImage.bytesPerRow * cgImage.height)
+      return image
     } catch {
       return nil
+    }
+  }
+
+  static func preload(for cards: [SelectedCard]) async {
+    var seen = Set<String>()
+    let requests: [(PrintingID, URL)] = cards.compactMap { selectedCard in
+      let printing = CardPrinting(
+        setCode: selectedCard.selectedSet,
+        cardNumber: selectedCard.selectedCardNumber,
+        rarity: "rare",
+        isNightCard: false
+      )
+      guard let url = CardPrintingVisibility.preferredImageURL(
+        cardName: selectedCard.card.name,
+        setCode: selectedCard.selectedSet,
+        cardNumber: selectedCard.selectedCardNumber,
+        verifiedURL: selectedCard.verifiedArtworkURL,
+        fallbackURL: printing.scryfallImageURL
+      ) ?? printing.scryfallImageURL else {
+        return nil
+      }
+      let printingID = CardImageIdentity.printingID(
+        cardName: selectedCard.card.name,
+        setCode: selectedCard.selectedSet,
+        collectorNumber: selectedCard.selectedCardNumber
+      )
+      let identity = "\(printingID.rawValue)|\(url.absoluteString)"
+      guard seen.insert(identity).inserted else {
+        return nil
+      }
+      return (printingID, url)
+    }
+
+    // Keep preloading bounded so large decks do not create hundreds of
+    // simultaneous tasks or compete with images currently on screen.
+    for start in stride(from: 0, to: requests.count, by: 4) {
+      guard !Task.isCancelled else { return }
+      let end = min(start + 4, requests.count)
+      let batch = Array(requests[start..<end])
+      await withTaskGroup(of: Void.self) { group in
+        for (printingID, url) in batch {
+          group.addTask {
+            _ = await image(
+              for: printingID,
+              url: url,
+              targetWidth: 300,
+              targetHeight: 420,
+              priority: .prefetch
+            )
+          }
+        }
+      }
     }
   }
 }
@@ -1479,9 +1601,22 @@ private struct RemoteCardArtwork: View {
   @State private var image: NSImage?
   @State private var didLoad = false
 
+  private var targetWidth: Int {
+    max(1, Int(((width ?? 150) * 2).rounded()))
+  }
+
+  private var targetHeight: Int {
+    max(1, Int(((height ?? 210) * 2).rounded()))
+  }
+
   var body: some View {
     Group {
-      if let image {
+      if let image = image ?? AppCardImageStorage.cachedImage(
+        for: printingID,
+        url: url,
+        targetWidth: targetWidth,
+        targetHeight: targetHeight
+      ) {
         Image(nsImage: image)
           .resizable()
           .interpolation(.high)
@@ -1498,11 +1633,9 @@ private struct RemoteCardArtwork: View {
       }
     }
     .frame(width: width, height: height)
-    .task(id: "\(printingID.rawValue)|\(url.absoluteString)") {
+    .task(id: "\(printingID.rawValue)|\(url.absoluteString)|\(targetWidth)x\(targetHeight)") {
       image = nil
       didLoad = false
-      let targetWidth = max(1, Int(((width ?? 150) * 2).rounded()))
-      let targetHeight = max(1, Int(((height ?? 210) * 2).rounded()))
       let loadedImage = await AppCardImageStorage.image(
         for: printingID,
         url: url,
@@ -1600,37 +1733,52 @@ struct CardArtworkPreview: View {
   }
 
   var body: some View {
+    ScrollView {
+      VStack(spacing: 10) {
+        if let printingID, let preferredArtworkURL {
+          RemoteCardArtwork(
+            url: preferredArtworkURL,
+            printingID: printingID,
+            width: 260,
+            height: 365
+          )
+          .clipShape(RoundedRectangle(cornerRadius: 10))
+        } else {
+          artworkUnavailablePreview
+        }
 
-    VStack(spacing: 10) {
+        cardDetailsPreview
 
-      if let printingID, let preferredArtworkURL {
-        RemoteCardArtwork(
-          url: preferredArtworkURL,
-          printingID: printingID,
-          width: 260,
-          height: 365
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-      } else {
-        textCardPreview
+        if let setCode, let cardNumber {
+          Text("\(setCode) • #\(cardNumber)")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
       }
+      .padding(12)
+    }
+    .frame(width: 286, height: 590)
+  }
 
-      if let setCode, let cardNumber {
-        Text("\(setCode) • #\(cardNumber)")
+  private var artworkUnavailablePreview: some View {
+    ZStack {
+      RoundedRectangle(cornerRadius: 10)
+        .fill(Color.gray.opacity(0.12))
+      VStack(spacing: 8) {
+        Image(systemName: "rectangle.portrait")
+          .font(.largeTitle)
+          .foregroundStyle(.tertiary)
+        Text("Artwork unavailable")
           .font(.caption)
           .foregroundStyle(.secondary)
       }
     }
-    .padding(12)
-    .frame(width: 286)
+    .frame(width: 260, height: 365)
   }
 
-  private var textCardPreview: some View {
-
+  private var cardDetailsPreview: some View {
     VStack(alignment: .leading, spacing: 9) {
-
       HStack(alignment: .top, spacing: 8) {
-
         Text(card.name)
           .font(.headline)
           .fixedSize(horizontal: false, vertical: true)
@@ -1653,30 +1801,25 @@ struct CardArtworkPreview: View {
           .fixedSize(horizontal: false, vertical: true)
       }
 
-      ScrollView {
-        Text(
-          card.rulesText.isEmpty
-            ? "No rules text available."
-            : card.rulesText
-        )
-        .font(.system(size: 12))
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .textSelection(.enabled)
-      }
-      .frame(maxHeight: 205)
+      Text(
+        card.rulesText.isEmpty
+          ? "No rules text available."
+          : card.rulesText
+      )
+      .font(.system(size: 12))
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .fixedSize(horizontal: false, vertical: true)
+      .textSelection(.enabled)
 
       if let statsLine = card.statsLine {
         Divider()
-
         Text(statsLine)
           .font(.headline)
           .frame(maxWidth: .infinity, alignment: .trailing)
       }
-
-      Spacer(minLength: 0)
     }
     .padding(12)
-    .frame(width: 260, height: 365)
+    .frame(maxWidth: .infinity, alignment: .leading)
     .background(
       RoundedRectangle(cornerRadius: 12)
         .fill(Color(nsColor: .windowBackgroundColor))
@@ -2913,6 +3056,7 @@ struct DeckBuilderView: View {
   @State private var showingCardSearch = false
   @State private var showingImporter = false
   @State private var showingExporter = false
+  @State private var artworkPreloadTask: Task<Void, Never>?
 
   @State private var fileError: String?
   @State private var importErrorReport: String?
@@ -3189,6 +3333,9 @@ struct DeckBuilderView: View {
       }
       .task(id: legalityTaskKey) {
         await refreshLegality()
+      }
+      .onDisappear {
+        artworkPreloadTask?.cancel()
       }
     }
 
@@ -4841,7 +4988,22 @@ struct DeckBuilderView: View {
       }
 
       guard let verification = printingVerifications[importedCards[index].id] else {
-        artworkVerificationWarnings.append(importedCards[index].card.name)
+        // Scryfall's collection/search API can miss a valid printing because
+        // of transient failures or collector-number formatting. The exact
+        // set + collector-number image endpoint is still a safe fallback,
+        // since it cannot silently substitute another printing by name.
+        let fallbackPrinting = CardPrinting(
+          setCode: importedCards[index].selectedSet,
+          cardNumber: importedCards[index].selectedCardNumber,
+          rarity: "rare",
+          isNightCard: false
+        )
+        if let fallbackURL = fallbackPrinting.scryfallImageURL {
+          importedCards[index].verifiedArtworkURL = fallbackURL
+          importedCards[index].requiresVerifiedArtwork = false
+        } else {
+          artworkVerificationWarnings.append(importedCards[index].card.name)
+        }
         continue
       }
 
@@ -4850,6 +5012,7 @@ struct DeckBuilderView: View {
       let correctedPrinting = verification.printing
 
       importedCards[index].verifiedArtworkURL = verification.imageURL
+      importedCards[index].requiresVerifiedArtwork = verification.imageURL == nil
 
       if verification.correctedReference {
         var correctedCard = importedCards[index].card
@@ -4933,6 +5096,11 @@ struct DeckBuilderView: View {
     }
 
     selectedCards = importedCards
+    artworkPreloadTask?.cancel()
+    let cardsToPreload = importedCards
+    artworkPreloadTask = Task {
+      await AppCardImageStorage.preload(for: cardsToPreload)
+    }
     isAddingToSideboard = false
     quantityDrafts.removeAll()
 
