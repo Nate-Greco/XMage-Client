@@ -439,10 +439,7 @@ impl InvocationBuilder {
                         "port".to_owned(),
                         FieldValue::Primitive(PrimitiveValue::Int(port)),
                     ),
-                    (
-                        "host".to_owned(),
-                        FieldValue::Reference(Some(home_host)),
-                    ),
+                    ("host".to_owned(), FieldValue::Reference(Some(home_host))),
                 ]),
                 custom_data: vec![],
             }],
@@ -474,9 +471,7 @@ impl InvocationBuilder {
                 .join("&");
             format!("?{values}")
         };
-        let uri = format!(
-            "{protocol}://{host}{port_suffix}/{normalized_path}{query_suffix}"
-        );
+        let uri = format!("{protocol}://{host}{port_suffix}/{normalized_path}{query_suffix}");
 
         let protocol_node = self.add_string(protocol)?;
         let host_node = self.add_string(host)?;
