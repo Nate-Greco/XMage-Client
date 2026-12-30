@@ -90,6 +90,17 @@ Do not mark the client release-ready until every required item is checked.
 - [ ] Add player table creation and join flows using validated MatchOptions,
   PlayerType and DeckCardLists Java DTO construction; do not synthesize these
   objects from incomplete or guessed server state.
+  - The pinned `roomJoinTable` signature is eight arguments:
+    session ID, room UUID, table UUID, player name, `PlayerType`, skill
+    integer, `DeckCardLists`, password. The stock XMage
+    `NewTableDialog` call site uses `PlayerType.HUMAN` and skill `1` for
+    the creating player, then supplies the imported deck and table password.
+    See the stock-client call path:
+    https://www.javatips.net/api/mage-master/Mage.Client/src/main/java/mage/client/dialog/NewTableDialog.java
+  - The Rust serialization fixture now uses those stock-client argument
+    semantics instead of the earlier placeholder values. This validates the
+    fixture only; no live player join is claimed until the FFI/UI path and
+    server acceptance are implemented.
 - [ ] Integrate table browsing and create/join into the deck-builder's primary
   navigation rather than keeping it only in the dedicated Network window.
 - [ ] Add a user-facing diagnostic export for unknown fields/methods and raw
