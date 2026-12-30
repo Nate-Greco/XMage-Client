@@ -418,6 +418,23 @@ public final class XMageNativeSession: @unchecked Sendable {
         return try await waitForCreatedTable(callID)
     }
 
+    /// Remove a newly created table if the creator cannot join its human seat.
+    public func removeTable(tableID: String, playerSessionID: String) async throws {
+        try await sendPromptRPC {
+            try self.queueRPC { handle, callIDOut, errorOut in
+                withCStringPointers([playerSessionID, tableID]) { pointers in
+                    xmage_session_remove_table(
+                        handle,
+                        pointers[0],
+                        pointers[1],
+                        callIDOut,
+                        errorOut
+                    )
+                }
+            }
+        }
+    }
+
     /// Join a table with the current deck-builder's exact printing references.
     public func joinTable(
         tableID: String,
