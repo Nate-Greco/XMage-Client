@@ -44,6 +44,37 @@ jobs:
           javac -d "$RUNNER_TEMP/xmage-fixtures" rust/crates/xmage-java-ser/tests/java/Fixtures.java
           java -cp "$RUNNER_TEMP/xmage-fixtures" Fixtures "$RUNNER_TEMP/xmage-fixtures" > "$RUNNER_TEMP/golden.hex"
           diff -u rust/crates/xmage-java-ser/tests/data/golden.hex "$RUNNER_TEMP/golden.hex"
+
+      - name: Download pinned XMage classes for DTO serialization fixtures
+        run: |
+          eval "$(python3 - <<'PY'
+          import shlex
+          import tomllib
+          from pathlib import Path
+
+          pin = tomllib.loads(Path("rust/upstream-xmage.toml").read_text())
+          distribution = pin["distribution"]
+          print("export XMAGE_ASSET_URL=" + shlex.quote(distribution["asset_url"]))
+          print("export XMAGE_ASSET_SHA256=" + shlex.quote(distribution["sha256"]))
+          PY
+          )"
+          curl --fail --location --retry 3 --silent --show-error \
+            "$XMAGE_ASSET_URL" -o "$RUNNER_TEMP/xmage-release.zip"
+          echo "$XMAGE_ASSET_SHA256  $RUNNER_TEMP/xmage-release.zip" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/xmage-release"
+          unzip -q "$RUNNER_TEMP/xmage-release.zip" -d "$RUNNER_TEMP/xmage-release"
+          echo "XMAGE_SERVER_LIB=$RUNNER_TEMP/xmage-release/xmage/mage-server/lib" >> "$GITHUB_ENV"
+          test -d "$RUNNER_TEMP/xmage-release/xmage/mage-server/lib"
+
+      - name: Generate stock MatchOptions JDK fixture
+        run: |
+          mkdir -p "$RUNNER_TEMP/match-options-fixture"
+          javac --release 17 -cp "$XMAGE_SERVER_LIB/*" \
+            -d "$RUNNER_TEMP/match-options-fixture" \
+            tools/schema-extract/src/main/java/xmage/schema/MatchOptionsFixture.java
+          java -cp "$RUNNER_TEMP/match-options-fixture:$XMAGE_SERVER_LIB/*" \
+            xmage.schema.MatchOptionsFixture "$RUNNER_TEMP/xmage-match-options.ser"
+          test -s "$RUNNER_TEMP/xmage-match-options.ser"
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -71,4 +102,6 @@ jobs:
       - name: Clippy
         run: cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings
       - name: Tests
+        env:
+          XMAGE_MATCH_OPTIONS_FIXTURE: ${{ runner.temp }}/xmage-match-options.ser
         run: cargo test --manifest-path rust/Cargo.toml --workspace
