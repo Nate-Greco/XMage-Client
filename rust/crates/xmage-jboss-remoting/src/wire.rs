@@ -394,20 +394,44 @@ impl InvocationBuilder {
         }
     }
 
+    fn class_matches_java_type(&self, class: ClassId, java_type: &str) -> bool {
+        if java_type == "java.lang.Object" {
+            return true;
+        }
+        let mut current = Some(class);
+        while let Some(class_id) = current {
+            let Some(descriptor) = self.graph.class_descriptor(class_id) else {
+                return false;
+            };
+            if descriptor.name == java_type {
+                return true;
+            }
+            current = descriptor.superclass;
+        }
+        false
+    }
+
     fn argument_matches_java_type(&self, argument: &RpcArgument, java_type: &str) -> bool {
         match argument {
             RpcArgument::Existing(node) => match self.graph.node_value(*node) {
-                Some(ValueNode::String(_)) => java_type == "java.lang.String",
-                Some(ValueNode::Enum { class, .. })
-                | Some(ValueNode::Array { class, .. })
-                | Some(ValueNode::Class(class)) => self
-                    .graph
-                    .class_descriptor(*class)
-                    .is_some_and(|descriptor| descriptor.name == java_type),
+                Some(ValueNode::String(_)) => {
+                    matches!(java_type, "java.lang.String" | "java.lang.Object")
+                }
+                Some(ValueNode::Enum { class, .. }) => {
+                    self.class_matches_java_type(*class, java_type)
+                }
+                Some(ValueNode::Array { class, .. }) => {
+                    matches!(
+                        java_type,
+                        "java.lang.Object" | "java.lang.Cloneable" | "java.io.Serializable"
+                    ) || self.class_matches_java_type(*class, java_type)
+                }
+                Some(ValueNode::Class(_)) => {
+                    matches!(java_type, "java.lang.Class" | "java.lang.Object")
+                }
                 Some(ValueNode::Object { class_data }) => class_data
                     .last()
-                    .and_then(|data| self.graph.class_descriptor(data.class))
-                    .is_some_and(|descriptor| descriptor.name == java_type),
+                    .is_some_and(|data| self.class_matches_java_type(data.class, java_type)),
                 None => false,
             },
             _ => argument.matches_java_type(java_type),
@@ -2237,7 +2261,16 @@ mod tests {
         let string = builder.add_string("already built").unwrap();
         let existing = RpcArgument::Existing(string);
         assert!(builder.argument_matches_java_type(&existing, "java.lang.String"));
+        assert!(builder.argument_matches_java_type(&existing, "java.lang.Object"));
         assert!(!builder.argument_matches_java_type(&existing, "java.util.UUID"));
+
+        let linked_set = builder.add_linked_hash_set(&[]).unwrap();
+        let existing_set = RpcArgument::Existing(linked_set);
+        assert!(builder.argument_matches_java_type(&existing_set, "java.util.LinkedHashSet"));
+        assert!(builder.argument_matches_java_type(&existing_set, "java.util.HashSet"));
+        assert!(builder.argument_matches_java_type(&existing_set, "java.lang.Object"));
+        assert!(!builder.argument_matches_java_type(&existing_set, "java.util.UUID"));
+
         assert!(!builder.argument_matches_java_type(
             &RpcArgument::Existing(NodeId(u32::MAX)),
             "java.lang.String"
