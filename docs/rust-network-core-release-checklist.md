@@ -65,13 +65,18 @@ Do not mark the client release-ready until every required item is checked.
 
 ### Swift boundary
 
-- [ ] Create and document a stable C ABI for session configuration, credentials
-  handoff, login/logout, callback event delivery, prompt responses and errors.
-- [ ] Add an xmage-ffi crate and link it into the macOS application.
-- [ ] Keep Java serialization, JBoss and protocol implementation details behind
-  the Rust boundary.
-- [ ] Add Swift integration tests for ownership, cancellation, callback delivery,
-  error propagation and shutdown.
+- [x] Create and document a versioned C ABI for session configuration,
+  callback-first login, typed-event delivery, error reporting and shutdown.
+- [x] Add the xmage-ffi static-library crate, C header and Clang module map.
+- [x] Add the macOS universal arm64/x86_64 build and link phase to the project.
+- [x] Add the Swift XMageNativeSession handle owner and deterministic event/error
+  buffer release.
+- [x] Verify Rust static-library builds and compile/link/run the Swift wrapper
+  in the macOS CI smoke workflow.
+- [ ] Add the user-facing login/connection flow and wire login/logout,
+  cancellation, app backgrounding and process termination to runtime shutdown.
+- [ ] Add app-level Swift integration tests for real callback delivery,
+  reconnection, error propagation and shutdown.
 
 ### Live XMage acceptance
 
@@ -92,8 +97,8 @@ Do not mark the client release-ready until every required item is checked.
 
 ## Release gate
 
-The Rust workspace CI passing is necessary but insufficient. The release gate
-requires all runtime, typed-event and Swift-boundary items above, plus the live
-XMage acceptance suite. If no reachable test server or test account is
+The Rust workspace CI and native Swift link smoke test passing are necessary
+but insufficient. The release gate also requires the remaining app lifecycle
+and UI integration items above, plus the live XMage acceptance suite. If no reachable test server or test account is
 available, mark live acceptance as blocked rather than inferred from loopback
 tests.
