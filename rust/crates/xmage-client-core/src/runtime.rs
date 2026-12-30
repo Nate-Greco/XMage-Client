@@ -439,10 +439,13 @@ enum RpcCommand {
         lease: CallbackLease,
         reply: mpsc::Sender<Result<(), RpcError>>,
     },
+    #[cfg(feature = "live-acceptance-fault-injection")]
+    DisconnectPrimaryForLiveAcceptance {
+        reply: mpsc::Sender<()>,
+    },
     Close {
         reply: mpsc::Sender<Result<(), RpcError>>,
     },
-}
 
 fn server_response_result(operation: &'static str, response: RpcResponse) -> Result<(), RpcError> {
     if response.is_exception() {
@@ -527,6 +530,11 @@ fn execute_rpc_command(session: &mut MageServerRpcSession, command: RpcCommand) 
                         server_response_result("$DISCONNECT$", lease_response)
                     });
             let _ = reply.send(result);
+        }
+        #[cfg(feature = "live-acceptance-fault-injection")]
+        RpcCommand::DisconnectPrimaryForLiveAcceptance { reply } => {
+            session.disconnect_primary_for_live_acceptance();
+            let _ = reply.send(());
         }
         RpcCommand::Close { reply } => {
             let _ = reply.send(session.close());
@@ -667,6 +675,30 @@ impl SessionRuntime {
         self.callback_recovery_retry_at = None;
         self.gap_deadline_expected = None;
         self.gap_deadline = None;
+    }
+
+    /// Inject an abrupt action-2 disconnect in the manual live-acceptance build.
+    #[cfg(feature = "live-acceptance-fault-injection")]
+    pub fn disconnect_callback_control_for_live_acceptance(&mut self) {
+        self.connected
+            .as_mut()
+            .expect("runtime owns connected session")
+            .callback_transport
+            .disconnect_control_for_live_acceptance();
+    }
+
+    /// Close the primary socket on its owning worker so the next lease renewal
+    /// observes a real transport failure and transitions to ReconnectRequired.
+    #[cfg(feature = "live-acceptance-fault-injection")]
+    pub fn disconnect_primary_for_live_acceptance(&mut self) -> Result<(), SessionRuntimeError> {
+        self.ensure_active()?;
+        let (reply, receiver) = mpsc::channel();
+        self.rpc_control_commands
+            .send(RpcCommand::DisconnectPrimaryForLiveAcceptance { reply })
+            .map_err(|_| SessionRuntimeError::RpcWorkerStopped)?;
+        receiver
+            .recv()
+            .map_err(|_| SessionRuntimeError::RpcWorkerStopped)
     }
 
     pub fn lease(&self) -> &CallbackLease {

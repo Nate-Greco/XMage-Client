@@ -2754,6 +2754,116 @@ unsafe fn free_c_string(value: *mut c_char) {
     }
 }
 
+
+/// Fault-injection helpers are exported only by the manual live-acceptance build.
+#[cfg(feature = "live-acceptance-fault-injection")]
+fn run_live_acceptance_hook(
+    handle: *mut XmageSessionHandle,
+    error_out: *mut *mut c_char,
+    operation: impl FnOnce(&mut SessionRuntime) -> Result<(), String>,
+) -> i32 {
+    clear_error(error_out);
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return Err("session handle must not be null".to_owned());
+        }
+        let handle = unsafe { &*handle };
+        let mut state = handle
+            .state
+            .lock()
+            .map_err(|_| "session handle is poisoned".to_owned())?;
+        operation(&mut state.runtime)
+    }));
+    match result {
+        Ok(Ok(())) => 0,
+        Ok(Err(error)) => {
+            set_error(error_out, error);
+            -1
+        }
+        Err(_) => {
+            set_error(error_out, "Rust networking core panicked during live fault injection");
+            -1
+        }
+    }
+}
+
+/// Abruptly close the current action-2 channel. The next event poll should
+/// reconnect the channel and re-register the callback listener over primary RPC.
+#[cfg(feature = "live-acceptance-fault-injection")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_test_drop_callback_control(
+    handle: *mut XmageSessionHandle,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    run_live_acceptance_hook(handle, error_out, |runtime| {
+        runtime.disconnect_callback_control_for_live_acceptance();
+        Ok(())
+    })
+}
+
+/// Abruptly close the primary RPC TCP socket on its owning worker. The next
+/// lease renewal must report ReconnectRequired instead of replaying an RPC.
+#[cfg(feature = "live-acceptance-fault-injection")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_test_drop_primary_connection(
+    handle: *mut XmageSessionHandle,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    run_live_acceptance_hook(handle, error_out, |runtime| {
+        runtime
+            .disconnect_primary_for_live_acceptance()
+            .map_err(|error| error.to_string())
+    })
+}
+
+/// Return lifecycle codes for live acceptance: 0 active, 1 callback recovery,
+/// 2 reconnect required, 3 failed, 4 shutting down, 5 closed.
+#[cfg(feature = "live-acceptance-fault-injection")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_test_lifecycle(
+    handle: *mut XmageSessionHandle,
+    lifecycle_out: *mut u32,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    clear_error(error_out);
+    if lifecycle_out.is_null() {
+        set_error(error_out, "lifecycle_out must not be null");
+        return -1;
+    }
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return Err("session handle must not be null".to_owned());
+        }
+        let handle = unsafe { &*handle };
+        let state = handle
+            .state
+            .lock()
+            .map_err(|_| "session handle is poisoned".to_owned())?;
+        Ok(match state.runtime.lifecycle() {
+            SessionRuntimeLifecycle::Active => 0,
+            SessionRuntimeLifecycle::CallbackNeedsRecovery => 1,
+            SessionRuntimeLifecycle::ReconnectRequired => 2,
+            SessionRuntimeLifecycle::Failed => 3,
+            SessionRuntimeLifecycle::ShuttingDown => 4,
+            SessionRuntimeLifecycle::Closed => 5,
+        })
+    }));
+    match result {
+        Ok(Ok(code)) => {
+            unsafe { *lifecycle_out = code };
+            0
+        }
+        Ok(Err(error)) => {
+            set_error(error_out, error);
+            -1
+        }
+        Err(_) => {
+            set_error(error_out, "Rust networking core panicked while reading test lifecycle");
+            -1
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

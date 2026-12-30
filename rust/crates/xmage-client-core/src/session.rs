@@ -1610,6 +1610,12 @@ impl MageServerRpcSession {
         }
     }
 
+    /// Abruptly close the primary socket for the manual live-acceptance fault test.
+    #[cfg(feature = "live-acceptance-fault-injection")]
+    pub fn disconnect_primary_for_live_acceptance(&mut self) {
+        self.connection.shutdown();
+    }
+
     /// Send the JBoss closing marker and close this one primary RPC socket.
     pub fn close(&mut self) -> Result<(), RpcError> {
         self.connection.send_closing()?;

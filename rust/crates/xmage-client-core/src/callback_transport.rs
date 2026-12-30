@@ -265,6 +265,12 @@ impl CallbackTransport {
         self.listener_registered
     }
 
+    /// Abruptly close action-2 for the manual live-acceptance fault test.
+    #[cfg(feature = "live-acceptance-fault-injection")]
+    pub fn disconnect_control_for_live_acceptance(&mut self) {
+        self.control.shutdown();
+    }
+
     pub(crate) fn set_listener_registered(&mut self, registered: bool) {
         self.listener_registered = registered;
     }
