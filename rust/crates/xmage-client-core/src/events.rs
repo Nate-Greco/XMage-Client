@@ -185,6 +185,37 @@ pub struct TableClientMessageView {
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct LobbySeatSummary {
+    pub player_id: Option<String>,
+    pub player_name: Option<String>,
+    pub player_type: Option<String>,
+    pub flag_name: Option<String>,
+    pub general_rating: Option<i32>,
+    pub limited_rating: Option<i32>,
+    pub constructed_rating: Option<i32>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct LobbyTableSummary {
+    pub table_id: Option<String>,
+    pub table_name: Option<String>,
+    pub table_state: Option<String>,
+    pub table_state_text: Option<String>,
+    pub game_type: Option<String>,
+    pub deck_type: Option<String>,
+    pub controller_name: Option<String>,
+    pub additional_info_short: Option<String>,
+    pub seats_info: Option<String>,
+    pub skill_level: Option<String>,
+    pub is_tournament: Option<bool>,
+    pub limited: Option<bool>,
+    pub passworded: Option<bool>,
+    pub rated: Option<bool>,
+    pub spectators_allowed: Option<bool>,
+    pub seats: Vec<Option<LobbySeatSummary>>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct DraftClientMessageView {
     pub draft_pick_view: Option<NodeId>,
     pub draft_view: Option<NodeId>,
@@ -1761,6 +1792,78 @@ fn project_string_list(graph: &ObjectGraph, node: NodeId) -> Option<Vec<Option<S
         .map(|item| match item {
             None => Some(None),
             Some(node) => string_node(graph, node).map(Some),
+        })
+        .collect()
+}
+
+/// Project the result node returned by MageServer.roomGetAllTables into a
+/// small, schema-pinned lobby summary. Unknown table/seat nodes remain in the
+/// original RpcResponse graph; this view is only a convenient UI projection.
+pub fn project_lobby_table_list(
+    graph: &ObjectGraph,
+    node: NodeId,
+) -> Option<Vec<LobbyTableSummary>> {
+    collection_nodes(graph, node)?
+        .map(|item| match item {
+            None => Some(None),
+            Some(table_node) => project_lobby_table(graph, table_node).map(Some),
+        })
+        .collect::<Option<Vec<_>>>()
+        .map(|tables| tables.into_iter().flatten().collect())
+}
+
+fn project_lobby_table(graph: &ObjectGraph, node: NodeId) -> Option<LobbyTableSummary> {
+    const CLASS: &str = "mage.view.TableView";
+    if !is_class(graph, node, CLASS) {
+        return None;
+    }
+    let seats = reference_field(graph, node, CLASS, "seats")
+        .and_then(|seats| project_lobby_seats(graph, seats))
+        .unwrap_or_default();
+    let table_id = reference_field(graph, node, CLASS, "tableId");
+    Some(LobbyTableSummary {
+        table_id: table_id.and_then(|id| uuid_string_node(graph, id)),
+        table_name: string_field(graph, node, CLASS, "tableName"),
+        table_state: enum_field(graph, node, CLASS, "tableState"),
+        table_state_text: string_field(graph, node, CLASS, "tableStateText"),
+        game_type: string_field(graph, node, CLASS, "gameType"),
+        deck_type: string_field(graph, node, CLASS, "deckType"),
+        controller_name: string_field(graph, node, CLASS, "controllerName"),
+        additional_info_short: string_field(graph, node, CLASS, "additionalInfoShort"),
+        seats_info: string_field(graph, node, CLASS, "seatsInfo"),
+        skill_level: enum_field(graph, node, CLASS, "skillLevel"),
+        is_tournament: bool_field(graph, node, CLASS, "isTournament"),
+        limited: bool_field(graph, node, CLASS, "limited"),
+        passworded: bool_field(graph, node, CLASS, "passworded"),
+        rated: bool_field(graph, node, CLASS, "rated"),
+        spectators_allowed: bool_field(graph, node, CLASS, "spectatorsAllowed"),
+        seats,
+    })
+}
+
+fn project_lobby_seats(
+    graph: &ObjectGraph,
+    node: NodeId,
+) -> Option<Vec<Option<LobbySeatSummary>>> {
+    collection_nodes(graph, node)?
+        .map(|item| match item {
+            None => Some(None),
+            Some(seat_node) => {
+                const CLASS: &str = "mage.view.SeatView";
+                if !is_class(graph, seat_node, CLASS) {
+                    return Some(None);
+                }
+                let player_id = reference_field(graph, seat_node, CLASS, "playerId");
+                Some(Some(LobbySeatSummary {
+                    player_id: player_id.and_then(|id| uuid_string_node(graph, id)),
+                    player_name: string_field(graph, seat_node, CLASS, "playerName"),
+                    player_type: enum_field(graph, seat_node, CLASS, "playerType"),
+                    flag_name: string_field(graph, seat_node, CLASS, "flagName"),
+                    general_rating: int_field(graph, seat_node, CLASS, "generalRating"),
+                    limited_rating: int_field(graph, seat_node, CLASS, "limitedRating"),
+                    constructed_rating: int_field(graph, seat_node, CLASS, "constructedRating"),
+                }))
+            }
         })
         .collect()
 }
