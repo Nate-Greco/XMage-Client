@@ -1,0 +1,88 @@
+name: XMage live acceptance
+
+on:
+  workflow_dispatch:
+    inputs:
+      require_callback:
+        description: Fail unless at least one real server callback is observed during the polling window
+        required: false
+        type: boolean
+        default: false
+      check_version_mismatch:
+        description: Verify that the live server rejects a deliberately mismatched client version
+        required: false
+        type: boolean
+        default: true
+      check_invalid_credentials:
+        description: Also verify rejection of a wrong password (only use with authenticated test accounts)
+        required: false
+        type: boolean
+        default: false
+      idle_seconds:
+        description: Healthy live polling duration; at least 6 seconds to cross lease renewal
+        required: false
+        type: choice
+        options:
+          - "12"
+          - "30"
+          - "60"
+        default: "12"
+      callback_timeout_seconds:
+        description: Maximum callback wait when require_callback is enabled
+        required: false
+        type: choice
+        options:
+          - "15"
+          - "30"
+          - "60"
+          - "120"
+        default: "30"
+
+permissions:
+  contents: read
+
+jobs:
+  live-acceptance:
+    name: Login, callback polling, lease renewal and logout
+    runs-on: macos-latest
+    timeout-minutes: 15
+    env:
+      XMAGE_PRIMARY_HOST: \${{ secrets.XMAGE_LIVE_PRIMARY_HOST }}
+      XMAGE_PRIMARY_PORT: \${{ vars.XMAGE_LIVE_PRIMARY_PORT || '17171' }}
+      XMAGE_CALLBACK_HOST: \${{ secrets.XMAGE_LIVE_CALLBACK_HOST || secrets.XMAGE_LIVE_PRIMARY_HOST }}
+      XMAGE_CALLBACK_PORT: \${{ vars.XMAGE_LIVE_CALLBACK_PORT || '17172' }}
+      XMAGE_USERNAME: \${{ secrets.XMAGE_LIVE_USERNAME }}
+      XMAGE_PASSWORD: \${{ secrets.XMAGE_LIVE_PASSWORD }}
+      XMAGE_LIVE_REQUIRE_CALLBACK: \${{ inputs.require_callback }}
+      XMAGE_LIVE_CHECK_VERSION_MISMATCH: \${{ inputs.check_version_mismatch }}
+      XMAGE_LIVE_CHECK_INVALID_CREDENTIALS: \${{ inputs.check_invalid_credentials }}
+      XMAGE_LIVE_IDLE_SECONDS: \${{ inputs.idle_seconds || '12' }}
+      XMAGE_LIVE_CALLBACK_TIMEOUT_SECONDS: \${{ inputs.callback_timeout_seconds || '30' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Validate live server credentials and endpoint
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$XMAGE_PRIMARY_HOST" || { echo "Missing repository secret XMAGE_LIVE_PRIMARY_HOST"; exit 1; }
+          test -n "$XMAGE_CALLBACK_HOST" || { echo "Set XMAGE_LIVE_CALLBACK_HOST or XMAGE_LIVE_PRIMARY_HOST"; exit 1; }
+          test -n "$XMAGE_USERNAME" || { echo "Missing repository secret XMAGE_LIVE_USERNAME"; exit 1; }
+          test -n "$XMAGE_PASSWORD" || { echo "Missing repository secret XMAGE_LIVE_PASSWORD"; exit 1; }
+
+      - name: Build native XMage library
+        run: cargo build --manifest-path rust/Cargo.toml -p xmage-ffi --release
+
+      - name: Compile live acceptance runner
+        run: |
+          swiftc \
+            -I rust/crates/xmage-ffi/include \
+            -L rust/target/release -lxmage_ffi \
+            XMage/XMageNativeSession.swift \
+            scripts/XMageLiveAcceptance.swift \
+            -o rust/target/release/xmage-live-acceptance
+
+      - name: Run live XMage acceptance
+        run: rust/target/release/xmage-live-acceptance

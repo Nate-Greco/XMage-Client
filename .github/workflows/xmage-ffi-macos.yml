@@ -158,3 +158,12 @@ jobs:
             build/xmage-ffi/Smoke.swift \
             -o build/xmage-ffi/ffi-smoke
           build/xmage-ffi/ffi-smoke
+
+      - name: Compile live acceptance runner
+        run: |
+          swiftc \\
+            -I rust/crates/xmage-ffi/include \\
+            -L build/xmage-ffi -lxmage_ffi \\
+            XMage/XMageNativeSession.swift \\
+            scripts/XMageLiveAcceptance.swift \\
+            -o build/xmage-ffi/live-acceptance
