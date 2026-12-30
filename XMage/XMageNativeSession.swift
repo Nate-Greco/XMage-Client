@@ -94,6 +94,47 @@ public struct XMageNativeEvent: Sendable {
     public let rawWireBytes: Data
 }
 
+public struct XMageLobbySeat: Decodable, Equatable, Sendable, Identifiable {
+    public let playerId: String?
+    public let playerName: String?
+    public let playerType: String?
+    public let flagName: String?
+    public let generalRating: Int?
+    public let limitedRating: Int?
+    public let constructedRating: Int?
+
+    public var id: String {
+        playerId ?? playerName ?? "unknown-seat"
+    }
+}
+
+public struct XMageLobbyTable: Decodable, Equatable, Sendable, Identifiable {
+    public let tableId: String?
+    public let tableName: String?
+    public let tableState: String?
+    public let tableStateText: String?
+    public let gameType: String?
+    public let deckType: String?
+    public let controllerName: String?
+    public let additionalInfoShort: String?
+    public let seatsInfo: String?
+    public let skillLevel: String?
+    public let isTournament: Bool?
+    public let limited: Bool?
+    public let passworded: Bool?
+    public let rated: Bool?
+    public let spectatorsAllowed: Bool?
+    public let seats: [XMageLobbySeat?]?
+
+    public var id: String {
+        tableId ?? tableName ?? "unknown-table"
+    }
+
+    public var occupiedSeats: [XMageLobbySeat] {
+        seats?.compactMap { $0 } ?? []
+    }
+}
+
 public enum XMageNativeStartFailureKind: Int32, Sendable {
     case retryableTransport = 1
     case nonRetryable = 2
@@ -243,6 +284,100 @@ public final class XMageNativeSession: @unchecked Sendable {
             payloadJSON: String(cString: payload),
             rawWireBytes: rawBytes
         )
+    }
+
+    /// Fetch the user's main-room table list through the serialized Rust RPC
+    /// worker. Callback polling continues independently while the RPC is pending.
+    public func listTables() async throws -> [XMageLobbyTable] {
+        let callID = try await Task.detached(priority: .userInitiated) {
+            try self.queueTableList()
+        }.value
+        do {
+            let payload = try await waitForTableList(callID)
+            let decoder = JSONDecoder()
+            decoder.keyDecodingStrategy = .convertFromSnakeCase
+            return try decoder.decode([XMageLobbyTable].self, from: Data(payload.utf8))
+        } catch is CancellationError {
+            _ = try? await Task.detached(priority: .utility) {
+                try self.cancelRPC(callID)
+            }.value
+            throw CancellationError()
+        }
+    }
+
+    private func queueTableList() throws -> UInt64 {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let handle else {
+            throw XMageNativeSessionError.rpc("session has already been shut down")
+        }
+
+        var callID: UInt64 = 0
+        var errorPointer: UnsafeMutablePointer<CChar>?
+        let status = xmage_session_queue_table_list(handle, &callID, &errorPointer)
+        guard status == 0 else {
+            throw XMageNativeSessionError.rpc(
+                takeCString(&errorPointer) ?? "could not queue table-list request"
+            )
+        }
+        guard callID != 0 else {
+            throw XMageNativeSessionError.rpc("Rust returned an invalid table-list call ID")
+        }
+        return callID
+    }
+
+    private func pollTableList(_ callID: UInt64) throws -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let handle else {
+            throw XMageNativeSessionError.rpc("session has already been shut down")
+        }
+
+        var jsonPointer: UnsafeMutablePointer<CChar>?
+        var errorPointer: UnsafeMutablePointer<CChar>?
+        let status = xmage_session_poll_table_list(
+            handle,
+            callID,
+            &jsonPointer,
+            &errorPointer
+        )
+        guard status >= 0 else {
+            throw XMageNativeSessionError.rpc(
+                takeCString(&errorPointer) ?? "table-list request failed"
+            )
+        }
+        guard status == 1 else {
+            return nil
+        }
+        guard let json = takeCString(&jsonPointer) else {
+            throw XMageNativeSessionError.invalidEvent
+        }
+        return json
+    }
+
+    private func waitForTableList(_ callID: UInt64) async throws -> String {
+        let pollingTask = Task.detached(priority: .userInitiated) {
+            while true {
+                try Task.checkCancellation()
+                if let json = try self.pollTableList(callID) {
+                    return json
+                }
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+        }
+
+        do {
+            return try await withTaskCancellationHandler {
+                try await pollingTask.value
+            } onCancel: {
+                pollingTask.cancel()
+            }
+        } catch is CancellationError {
+            _ = try? await Task.detached(priority: .utility) {
+                try self.cancelRPC(callID)
+            }.value
+            throw CancellationError()
+        }
     }
 
     /// Send a Boolean prompt response without blocking callback delivery.
