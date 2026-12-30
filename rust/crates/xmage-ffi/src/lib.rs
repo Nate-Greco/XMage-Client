@@ -827,6 +827,12 @@ fn ability_picker_json(view: &AbilityPickerView) -> Value {
         "type": "ability_picker",
         "message": view.message,
         "choices_node": node_id(view.choices),
+        "choices": view.choices_typed.as_ref().map(|items| items.iter().map(|item| json!({
+            "id_node": node_id(item.id_node),
+            "id": item.id_uuid,
+            "label_node": node_id(item.label_node),
+            "label": item.label,
+        })).collect::<Vec<_>>()),
         "game_view_node": node_id(view.game_view),
     })
 }

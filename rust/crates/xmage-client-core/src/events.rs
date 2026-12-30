@@ -495,8 +495,17 @@ pub struct UserRequestMessageView {
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct AbilityChoiceView {
+    pub id_node: Option<NodeId>,
+    pub id_uuid: Option<String>,
+    pub label_node: Option<NodeId>,
+    pub label: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct AbilityPickerView {
     pub choices: Option<NodeId>,
+    pub choices_typed: Option<Vec<AbilityChoiceView>>,
     pub game_view: Option<NodeId>,
     pub message: Option<String>,
 }
@@ -801,6 +810,51 @@ fn has_class_data(graph: &ObjectGraph, node: NodeId, expected_class: &str) -> bo
             .class(data.class)
             .is_some_and(|descriptor| descriptor.name == expected_class)
     })
+}
+
+fn map_entry_nodes(
+    graph: &ObjectGraph,
+    node: NodeId,
+) -> Option<Vec<(Option<NodeId>, Option<NodeId>)>> {
+    let ValueNode::Object { class_data } = graph.node(node)? else {
+        return None;
+    };
+    let map_data = class_data.iter().find(|data| {
+        graph
+            .class(data.class)
+            .is_some_and(|descriptor| descriptor.name == "java.util.HashMap")
+    })?;
+    let mut entries = Vec::new();
+    let mut key: Option<Option<NodeId>> = None;
+    for item in &map_data.custom_data {
+        let value = match item {
+            CustomData::Block(_) => continue,
+            CustomData::Value(node) => Some(*node),
+            CustomData::Null => None,
+        };
+        match key.take() {
+            None => key = Some(value),
+            Some(key_node) => entries.push((key_node, value)),
+        }
+    }
+    if key.is_some() {
+        return None;
+    }
+    Some(entries)
+}
+
+fn project_uuid_string_map(graph: &ObjectGraph, node: NodeId) -> Option<Vec<AbilityChoiceView>> {
+    map_entry_nodes(graph, node)?
+        .into_iter()
+        .map(|(id_node, label_node)| {
+            Some(AbilityChoiceView {
+                id_uuid: id_node.and_then(|id| uuid_string_node(graph, id)),
+                id_node,
+                label: label_node.and_then(|label| string_node(graph, label)),
+                label_node,
+            })
+        })
+        .collect()
 }
 
 fn project_cards_view(graph: &ObjectGraph, node: NodeId) -> Option<CardsViewProjection> {
@@ -1300,8 +1354,10 @@ fn project_ability_picker(graph: &ObjectGraph, node: NodeId) -> Option<AbilityPi
     if class_name(graph, node).as_deref() != Some(CLASS) {
         return None;
     }
+    let choices = reference_field(graph, node, CLASS, "choices");
     Some(AbilityPickerView {
-        choices: reference_field(graph, node, CLASS, "choices"),
+        choices,
+        choices_typed: choices.and_then(|choices| project_uuid_string_map(graph, choices)),
         game_view: reference_field(graph, node, CLASS, "gameView"),
         message: string_field(graph, node, CLASS, "message"),
     })
@@ -2372,6 +2428,96 @@ mod tests {
         let card = cards.entries[0].card.as_ref().unwrap();
         assert_eq!(card.card_number.as_deref(), Some("010"));
         assert_eq!(card.name.as_deref(), Some("Sample Card"));
+    }
+
+    #[test]
+    fn projects_ability_picker_uuid_choices_and_keeps_raw_map() {
+        let mut builder = GraphBuilder::new();
+        let uuid_class = builder
+            .add_class(descriptor(
+                "java.util.UUID",
+                &[
+                    ClassField { name: "mostSigBits".into(), type_code: b'J', signature: None },
+                    ClassField { name: "leastSigBits".into(), type_code: b'J', signature: None },
+                ],
+            ))
+            .unwrap();
+        let choice_id = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                choice_id,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: uuid_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Long(0x1234_5678_9abc_def0)),
+                            FieldValue::Primitive(PrimitiveValue::Long(0x0fed_cba9_8765_4321)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+        let choice_label = add_string(&mut builder, "Flying");
+        let mut map_descriptor = descriptor("java.util.HashMap", &[]);
+        map_descriptor.flags = 0x03;
+        let map_class = builder.add_class(map_descriptor).unwrap();
+        let choices = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                choices,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: map_class,
+                        fields: vec![],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 1]),
+                            CustomData::Value(choice_id),
+                            CustomData::Value(choice_label),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let message_text = add_string(&mut builder, "Choose an ability");
+        let ability_class = builder
+            .add_class(descriptor(
+                "mage.view.AbilityPickerView",
+                &[
+                    ClassField { name: "choices".into(), type_code: b'L', signature: Some("Ljava/util/Map;".into()) },
+                    ClassField { name: "gameView".into(), type_code: b'L', signature: Some("Lmage/view/GameView;".into()) },
+                    ClassField { name: "message".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                ],
+            ))
+            .unwrap();
+        let ability_picker = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                ability_picker,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: ability_class,
+                        fields: vec![
+                            FieldValue::Reference(Some(choices)),
+                            FieldValue::Reference(None),
+                            FieldValue::Reference(Some(message_text)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let graph = builder.finish().unwrap();
+        let view = project_ability_picker(&graph, ability_picker).unwrap();
+        assert_eq!(view.choices, Some(choices));
+        let choice = &view.choices_typed.as_ref().unwrap()[0];
+        assert_eq!(
+            choice.id_uuid.as_deref(),
+            Some("12345678-9abc-def0-0fed-cba987654321")
+        );
+        assert_eq!(choice.label.as_deref(), Some("Flying"));
     }
 
     #[test]
