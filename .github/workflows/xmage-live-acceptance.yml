@@ -56,7 +56,7 @@ jobs:
       XMAGE_PRIMARY_HOST: ${{ secrets.XMAGE_LIVE_PRIMARY_HOST || 'beta.xmage.today' }}
       XMAGE_PRIMARY_PORT: ${{ vars.XMAGE_LIVE_PRIMARY_PORT || '17171' }}
       XMAGE_CALLBACK_HOST: ${{ secrets.XMAGE_LIVE_CALLBACK_HOST || secrets.XMAGE_LIVE_PRIMARY_HOST || 'beta.xmage.today' }}
-      XMAGE_CALLBACK_PORT: ${{ vars.XMAGE_LIVE_CALLBACK_PORT || '17172' }}
+      XMAGE_CALLBACK_PORT: ${{ vars.XMAGE_LIVE_CALLBACK_PORT || vars.XMAGE_LIVE_PRIMARY_PORT || '17171' }}
       XMAGE_USERNAME: ${{ secrets.XMAGE_LIVE_USERNAME || format('ci{0}', github.run_id) }}
       XMAGE_PASSWORD: ${{ secrets.XMAGE_LIVE_PASSWORD || '' }}
       XMAGE_LIVE_REQUIRE_CALLBACK: ${{ inputs.require_callback }}

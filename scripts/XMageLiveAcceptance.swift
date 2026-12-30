@@ -27,7 +27,7 @@ struct XMageLiveAcceptance {
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .nilIfEmpty ?? primaryHost
         let primaryPort = try port("XMAGE_PRIMARY_PORT", defaultValue: 17_171, in: environment)
-        let callbackPort = try port("XMAGE_CALLBACK_PORT", defaultValue: 17_172, in: environment)
+        let callbackPort = try port("XMAGE_CALLBACK_PORT", defaultValue: primaryPort, in: environment)
         let idleSeconds = try seconds("XMAGE_LIVE_IDLE_SECONDS", defaultValue: 12, in: environment)
         let callbackTimeout = try seconds(
             "XMAGE_LIVE_CALLBACK_TIMEOUT_SECONDS",
