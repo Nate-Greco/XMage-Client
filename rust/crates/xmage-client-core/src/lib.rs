@@ -34,7 +34,8 @@ pub use events::{
     DraftView, ExileView, GameClientMessageView, GameEndView, GameSnapshotView, LookedAtView,
     ManaPoolView, MessageEventKind, MultiAmountMessageView, PermanentViewProjection, PlayerView,
     PromptEventKind, RevealedView, SimpleCardMapEntryView, SimpleCardViewProjection,
-    SimpleCardsViewProjection, TableChangeEventKind, TableClientMessageView, TypedCallbackPayload,
+    SimpleCardsViewProjection, SkipPriorityStepsProjection, TableChangeEventKind,
+    TableClientMessageView, TypedCallbackPayload, UserSkipPriorityStepsProjection,
     UpdateEventKind, UserDataProjection, UserRequestMessageView, classify_callback,
 };
 pub use runtime::{

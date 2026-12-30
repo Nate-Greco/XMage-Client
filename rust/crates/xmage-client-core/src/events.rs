@@ -388,13 +388,45 @@ pub struct ManaPoolView {
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct SkipPriorityStepsProjection {
+    pub before_combat: Option<bool>,
+    pub draw: Option<bool>,
+    pub end_of_combat: Option<bool>,
+    pub end_of_turn: Option<bool>,
+    pub main1: Option<bool>,
+    pub main2: Option<bool>,
+    pub upkeep: Option<bool>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct UserSkipPriorityStepsProjection {
+    pub stop_on_all_end_phases: Option<bool>,
+    pub stop_on_all_main_phases: Option<bool>,
+    pub stop_on_declare_attackers: Option<bool>,
+    pub stop_on_declare_blockers_with_any_permanents: Option<bool>,
+    pub stop_on_declare_blockers_with_zero_permanents: Option<bool>,
+    pub stop_on_stack_new_objects: Option<bool>,
+    pub opponent_turn: Option<SkipPriorityStepsProjection>,
+    pub your_turn: Option<SkipPriorityStepsProjection>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct UserDataProjection {
+    pub allow_request_show_hand_cards: Option<bool>,
     pub ask_move_to_grave_order: Option<bool>,
+    pub auto_order_trigger: Option<bool>,
     pub auto_target_level: Option<i32>,
     pub avatar_id: Option<i32>,
     pub confirm_empty_mana_pool: Option<bool>,
     pub flag_name: Option<String>,
+    pub mana_pool_automatic: Option<bool>,
+    pub mana_pool_automatic_restricted: Option<bool>,
+    pub pass_priority_activation: Option<bool>,
+    pub pass_priority_cast: Option<bool>,
+    pub use_first_mana_ability: Option<bool>,
+    pub use_same_settings_for_replacement_effects: Option<bool>,
     pub user_skip_priority_steps: Option<NodeId>,
+    pub user_skip_priority_steps_typed: Option<UserSkipPriorityStepsProjection>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -1140,18 +1172,77 @@ fn project_mana_pool(graph: &ObjectGraph, node: NodeId) -> Option<ManaPoolView> 
     })
 }
 
+fn project_skip_priority_steps(
+    graph: &ObjectGraph,
+    node: NodeId,
+) -> Option<SkipPriorityStepsProjection> {
+    const CLASS: &str = "mage.players.net.SkipPrioritySteps";
+    if class_name(graph, node).as_deref() != Some(CLASS) {
+        return None;
+    }
+    Some(SkipPriorityStepsProjection {
+        before_combat: bool_field(graph, node, CLASS, "beforeCombat"),
+        draw: bool_field(graph, node, CLASS, "draw"),
+        end_of_combat: bool_field(graph, node, CLASS, "endOfCombat"),
+        end_of_turn: bool_field(graph, node, CLASS, "endOfTurn"),
+        main1: bool_field(graph, node, CLASS, "main1"),
+        main2: bool_field(graph, node, CLASS, "main2"),
+        upkeep: bool_field(graph, node, CLASS, "upkeep"),
+    })
+}
+
+fn project_user_skip_priority_steps(
+    graph: &ObjectGraph,
+    node: NodeId,
+) -> Option<UserSkipPriorityStepsProjection> {
+    const CLASS: &str = "mage.players.net.UserSkipPrioritySteps";
+    if class_name(graph, node).as_deref() != Some(CLASS) {
+        return None;
+    }
+    let opponent_turn = reference_field(graph, node, CLASS, "opponentTurn");
+    let your_turn = reference_field(graph, node, CLASS, "yourTurn");
+    Some(UserSkipPriorityStepsProjection {
+        stop_on_all_end_phases: bool_field(graph, node, CLASS, "stopOnAllEndPhases"),
+        stop_on_all_main_phases: bool_field(graph, node, CLASS, "stopOnAllMainPhases"),
+        stop_on_declare_attackers: bool_field(graph, node, CLASS, "stopOnDeclareAttackers"),
+        stop_on_declare_blockers_with_any_permanents: bool_field(
+            graph, node, CLASS, "stopOnDeclareBlockersWithAnyPermanents"
+        ),
+        stop_on_declare_blockers_with_zero_permanents: bool_field(
+            graph, node, CLASS, "stopOnDeclareBlockersWithZeroPermanents"
+        ),
+        stop_on_stack_new_objects: bool_field(graph, node, CLASS, "stopOnStackNewObjects"),
+        opponent_turn: opponent_turn.and_then(|steps| project_skip_priority_steps(graph, steps)),
+        your_turn: your_turn.and_then(|steps| project_skip_priority_steps(graph, steps)),
+    })
+}
+
 fn project_user_data(graph: &ObjectGraph, node: NodeId) -> Option<UserDataProjection> {
     const CLASS: &str = "mage.players.net.UserData";
     if class_name(graph, node).as_deref() != Some(CLASS) {
         return None;
     }
+    let user_skip_priority_steps =
+        reference_field(graph, node, CLASS, "userSkipPrioritySteps");
     Some(UserDataProjection {
+        allow_request_show_hand_cards: bool_field(graph, node, CLASS, "allowRequestShowHandCards"),
         ask_move_to_grave_order: bool_field(graph, node, CLASS, "askMoveToGraveOrder"),
+        auto_order_trigger: bool_field(graph, node, CLASS, "autoOrderTrigger"),
         auto_target_level: int_field(graph, node, CLASS, "autoTargetLevel"),
         avatar_id: int_field(graph, node, CLASS, "avatarId"),
         confirm_empty_mana_pool: bool_field(graph, node, CLASS, "confirmEmptyManaPool"),
         flag_name: string_field(graph, node, CLASS, "flagName"),
-        user_skip_priority_steps: reference_field(graph, node, CLASS, "userSkipPrioritySteps"),
+        mana_pool_automatic: bool_field(graph, node, CLASS, "manaPoolAutomatic"),
+        mana_pool_automatic_restricted: bool_field(graph, node, CLASS, "manaPoolAutomaticRestricted"),
+        pass_priority_activation: bool_field(graph, node, CLASS, "passPriorityActivation"),
+        pass_priority_cast: bool_field(graph, node, CLASS, "passPriorityCast"),
+        use_first_mana_ability: bool_field(graph, node, CLASS, "useFirstManaAbility"),
+        use_same_settings_for_replacement_effects: bool_field(
+            graph, node, CLASS, "useSameSettingsForReplacementEffects"
+        ),
+        user_skip_priority_steps,
+        user_skip_priority_steps_typed: user_skip_priority_steps
+            .and_then(|steps| project_user_skip_priority_steps(graph, steps)),
     })
 }
 
@@ -2932,6 +3023,138 @@ mod tests {
             Some("12345678-9abc-def0-0fed-cba987654321")
         );
         assert_eq!(choice.label.as_deref(), Some("Flying"));
+    }
+
+    #[test]
+    fn projects_nested_user_priority_stop_preferences() {
+        let mut builder = GraphBuilder::new();
+        let skip_class = builder
+            .add_class(descriptor(
+                "mage.players.net.SkipPrioritySteps",
+                &[
+                    ClassField { name: "beforeCombat".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "draw".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "endOfCombat".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "endOfTurn".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "main1".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "main2".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "upkeep".into(), type_code: b'Z', signature: None },
+                ],
+            ))
+            .unwrap();
+        let make_steps = |builder: &mut GraphBuilder, values: [bool; 7]| {
+            let node = builder.reserve_node().unwrap();
+            builder.define_node(
+                node,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: skip_class,
+                        fields: values.into_iter()
+                            .map(|value| FieldValue::Primitive(PrimitiveValue::Boolean(value)))
+                            .collect(),
+                        custom_data: vec![],
+                    }],
+                },
+            ).unwrap();
+            node
+        };
+        let opponent_steps = make_steps(&mut builder, [true, false, true, false, true, false, true]);
+        let your_steps = make_steps(&mut builder, [false, true, false, true, false, true, false]);
+
+        let user_skip_class = builder
+            .add_class(descriptor(
+                "mage.players.net.UserSkipPrioritySteps",
+                &[
+                    ClassField { name: "stopOnAllEndPhases".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "stopOnAllMainPhases".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "stopOnDeclareAttackers".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "stopOnDeclareBlockersWithAnyPermanents".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "stopOnDeclareBlockersWithZeroPermanents".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "stopOnStackNewObjects".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "opponentTurn".into(), type_code: b'L', signature: Some("Lmage/players/net/SkipPrioritySteps;".into()) },
+                    ClassField { name: "yourTurn".into(), type_code: b'L', signature: Some("Lmage/players/net/SkipPrioritySteps;".into()) },
+                ],
+            ))
+            .unwrap();
+        let user_skip = builder.reserve_node().unwrap();
+        builder.define_node(
+            user_skip,
+            ValueNode::Object {
+                class_data: vec![ClassData {
+                    class: user_skip_class,
+                    fields: vec![
+                        FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                        FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                        FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                        FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                        FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                        FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                        FieldValue::Reference(Some(opponent_steps)),
+                        FieldValue::Reference(Some(your_steps)),
+                    ],
+                    custom_data: vec![],
+                }],
+            },
+        ).unwrap();
+
+        let user_data_class = builder
+            .add_class(descriptor(
+                "mage.players.net.UserData",
+                &[
+                    ClassField { name: "allowRequestShowHandCards".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "autoOrderTrigger".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "manaPoolAutomatic".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "manaPoolAutomaticRestricted".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "passPriorityActivation".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "passPriorityCast".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "useFirstManaAbility".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "useSameSettingsForReplacementEffects".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "userSkipPrioritySteps".into(), type_code: b'L', signature: Some("Lmage/players/net/UserSkipPrioritySteps;".into()) },
+                ],
+            ))
+            .unwrap();
+        let user_data = builder.reserve_node().unwrap();
+        builder.define_node(
+            user_data,
+            ValueNode::Object {
+                class_data: vec![ClassData {
+                    class: user_data_class,
+                    fields: vec![
+                        FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                        FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                        FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                        FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                        FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                        FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                        FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                        FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                        FieldValue::Reference(Some(user_skip)),
+                    ],
+                    custom_data: vec![],
+                }],
+            },
+        ).unwrap();
+
+        let graph = builder.finish().unwrap();
+        let view = project_user_data(&graph, user_data).unwrap();
+        assert_eq!(view.allow_request_show_hand_cards, Some(true));
+        assert_eq!(view.auto_order_trigger, Some(false));
+        assert_eq!(view.mana_pool_automatic, Some(true));
+        assert_eq!(view.mana_pool_automatic_restricted, Some(false));
+        assert_eq!(view.pass_priority_activation, Some(true));
+        assert_eq!(view.pass_priority_cast, Some(false));
+        assert_eq!(view.use_first_mana_ability, Some(true));
+        assert_eq!(view.use_same_settings_for_replacement_effects, Some(false));
+        assert_eq!(view.user_skip_priority_steps, Some(user_skip));
+        let user_skip = view.user_skip_priority_steps_typed.as_ref().unwrap();
+        assert_eq!(user_skip.stop_on_all_end_phases, Some(true));
+        let opponent = user_skip.opponent_turn.as_ref().unwrap();
+        assert_eq!(opponent.before_combat, Some(true));
+        assert_eq!(opponent.draw, Some(false));
+        assert_eq!(opponent.upkeep, Some(true));
+        let your_turn = user_skip.your_turn.as_ref().unwrap();
+        assert_eq!(your_turn.draw, Some(true));
+        assert_eq!(your_turn.main2, Some(true));
     }
 
     #[test]

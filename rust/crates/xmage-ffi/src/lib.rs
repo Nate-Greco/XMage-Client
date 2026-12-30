@@ -1189,12 +1189,46 @@ fn mana_pool_json(view: &xmage_client_core::ManaPoolView) -> Value {
 
 fn user_data_json(view: &xmage_client_core::UserDataProjection) -> Value {
     json!({
+        "allow_request_show_hand_cards": view.allow_request_show_hand_cards,
         "ask_move_to_grave_order": view.ask_move_to_grave_order,
+        "auto_order_trigger": view.auto_order_trigger,
         "auto_target_level": view.auto_target_level,
         "avatar_id": view.avatar_id,
         "confirm_empty_mana_pool": view.confirm_empty_mana_pool,
         "flag_name": view.flag_name,
+        "mana_pool_automatic": view.mana_pool_automatic,
+        "mana_pool_automatic_restricted": view.mana_pool_automatic_restricted,
+        "pass_priority_activation": view.pass_priority_activation,
+        "pass_priority_cast": view.pass_priority_cast,
+        "use_first_mana_ability": view.use_first_mana_ability,
+        "use_same_settings_for_replacement_effects": view.use_same_settings_for_replacement_effects,
         "user_skip_priority_steps_node": node_id(view.user_skip_priority_steps),
+        "user_skip_priority_steps": view.user_skip_priority_steps_typed.as_ref().map(user_skip_priority_steps_json),
+    })
+}
+
+fn skip_priority_steps_json(view: &xmage_client_core::SkipPriorityStepsProjection) -> Value {
+    json!({
+        "before_combat": view.before_combat,
+        "draw": view.draw,
+        "end_of_combat": view.end_of_combat,
+        "end_of_turn": view.end_of_turn,
+        "main1": view.main1,
+        "main2": view.main2,
+        "upkeep": view.upkeep,
+    })
+}
+
+fn user_skip_priority_steps_json(view: &xmage_client_core::UserSkipPriorityStepsProjection) -> Value {
+    json!({
+        "stop_on_all_end_phases": view.stop_on_all_end_phases,
+        "stop_on_all_main_phases": view.stop_on_all_main_phases,
+        "stop_on_declare_attackers": view.stop_on_declare_attackers,
+        "stop_on_declare_blockers_with_any_permanents": view.stop_on_declare_blockers_with_any_permanents,
+        "stop_on_declare_blockers_with_zero_permanents": view.stop_on_declare_blockers_with_zero_permanents,
+        "stop_on_stack_new_objects": view.stop_on_stack_new_objects,
+        "opponent_turn": view.opponent_turn.as_ref().map(skip_priority_steps_json),
+        "your_turn": view.your_turn.as_ref().map(skip_priority_steps_json),
     })
 }
 
