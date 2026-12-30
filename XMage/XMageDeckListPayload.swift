@@ -3,6 +3,7 @@ import Foundation
 public enum XMageDeckListsValidationError: Error, LocalizedError, Equatable {
     case emptyMainDeck
     case tooManyEntries
+    case tooManyCards
     case invalidAmount
     case emptyCardIdentity
 
@@ -12,6 +13,8 @@ public enum XMageDeckListsValidationError: Error, LocalizedError, Equatable {
             return "The main deck must contain at least one card."
         case .tooManyEntries:
             return "The deck contains too many distinct card entries."
+        case .tooManyCards:
+            return "XMage accepts at most 2,000 cards in a deck."
         case .invalidAmount:
             return "Every deck entry must have a quantity between 1 and 10,000."
         case .emptyCardIdentity:
@@ -57,7 +60,7 @@ public struct XMageDeckListsPayload: Codable, Equatable, Sendable {
             throw XMageDeckListsValidationError.tooManyEntries
         }
         for entry in cards + sideboard {
-            guard (1...10_000).contains(entry.amount) else {
+            guard (1...2_000).contains(entry.amount) else {
                 throw XMageDeckListsValidationError.invalidAmount
             }
             guard !entry.cardName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -65,6 +68,10 @@ public struct XMageDeckListsPayload: Codable, Equatable, Sendable {
                   !entry.cardNumber.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw XMageDeckListsValidationError.emptyCardIdentity
             }
+        }
+        let totalCards = (cards + sideboard).reduce(0) { $0 + $1.amount }
+        guard totalCards <= 2_000 else {
+            throw XMageDeckListsValidationError.tooManyCards
         }
         self.cards = cards
         self.sideboard = sideboard
