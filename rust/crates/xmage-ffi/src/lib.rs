@@ -1990,16 +1990,16 @@ impl Default for TournamentOptionsArgumentPayload {
     fn default() -> Self {
         Self {
             minimum_rating: 0,
-            number_rounds: 3,
+            number_rounds: 0,
             plane_chase: false,
-            quit_ratio: 100,
+            quit_ratio: 0,
             watching_allowed: true,
             limited_options: None,
             match_options: MatchOptionsArgumentPayload::default(),
-            name: "Untitled".into(),
+            name: String::new(),
             password: None,
-            player_types: vec!["HUMAN".into(), "HUMAN".into()],
-            tournament_type: "SWISS".into(),
+            player_types: Vec::new(),
+            tournament_type: String::new(),
         }
     }
 }
