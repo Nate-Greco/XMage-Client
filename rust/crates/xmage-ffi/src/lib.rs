@@ -2562,6 +2562,20 @@ fn parse_rpc_arguments_json(value: &str) -> Result<Vec<RpcArgument>, String> {
                         release_info: text("releaseInfo")?,
                     })
                 }
+                "userData" if exact_fields(&["type", "value"]) => {
+                    let payload = object
+                        .get("value")
+                        .cloned()
+                        .ok_or_else(|| format!("RPC argument {index} requires object field 'value'"))?;
+                    let payload: UserDataArgumentPayload =
+                        serde_json::from_value(payload).map_err(|error| {
+                            format!("RPC argument {index} has an invalid UserData payload: {error}")
+                        })?;
+                    if payload.flag_name.len() > 256 || payload.user_id_str.len() > 256 {
+                        return Err(format!("RPC argument {index} UserData string field exceeds 256 bytes"));
+                    }
+                    Ok(RpcArgument::UserData(payload.into()))
+                }
                 "deckCardLists" if exact_fields(&["type", "name", "author", "cards", "sideboard"]) => {
                     let payload: DeckCardListsArgumentPayload =
                         serde_json::from_value(value.clone()).map_err(|error| {
@@ -2606,7 +2620,7 @@ fn parse_rpc_arguments_json(value: &str) -> Result<Vec<RpcArgument>, String> {
                         constant,
                     })
                 }
-                "null" | "string" | "boolean" | "integer" | "long" | "uuid" | "uuidSet" | "mageVersion" | "deckCardLists" | "enum" => {
+                "null" | "string" | "boolean" | "integer" | "long" | "uuid" | "uuidSet" | "mageVersion" | "deckCardLists" | "userData" | "enum" => {
                     Err(format!("RPC argument {index} has missing, invalid, or unexpected fields for type '{kind}'"))
                 }
                 _ => Err(format!("RPC argument {index} has unsupported type '{kind}'")),
