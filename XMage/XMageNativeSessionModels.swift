@@ -175,7 +175,7 @@ public enum XMageNativeStartFailureKind: Int32, Sendable {
 }
 
 /// Stable state reported by the Rust session runtime.
-public enum XMageNativeSessionLifecycle: UInt32, Sendable {
+public enum XMageNativeSessionLifecycle: UInt32, Equatable, Sendable {
     case active = 0
     case callbackNeedsRecovery = 1
     case reconnectRequired = 2
