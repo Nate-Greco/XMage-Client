@@ -31,9 +31,10 @@ use xmage_client_core::{
     UserSkipPriorityStepsSettings,
     MatchViewProjection, MultiAmountMessageView, PermanentViewProjection, PlayerView, RpcCallHandle, ServerStateView,
     SessionRuntime, SessionRuntimeConfig, SessionRuntimeError, SessionRuntimeLifecycle,
-    RoomUserSummary, RoomUsersSummary, TableClientMessageView, TypedCallbackPayload,
+    RoomUserSummary, RoomUsersSummary, TournamentGameSummary, TournamentPlayerSummary,
+    TournamentRoundSummary, TournamentViewSummary, TableClientMessageView, TypedCallbackPayload,
     UserLoginRequest, UserRequestMessageView, project_lobby_table, project_lobby_table_list,
-    project_room_users_list,
+    project_room_users_list, project_tournament_view,
 };
 
 const API_VERSION: u32 = 2;
@@ -1672,12 +1673,24 @@ unsafe fn poll_catalog_rpc_json(
             // not wait behind response projection.
             drop(state);
             let mut projection = project_rpc_response(&response);
-            if method.as_deref() == Some("roomGetUsers") {
-                let rooms = response
-                    .result()
-                    .and_then(|node| project_room_users_list(&response.graph, node));
-                if let Some(object) = projection.as_object_mut() {
-                    object.insert("typedResult".to_owned(), room_users_list_json(rooms.as_deref()));
+            if let Some(object) = projection.as_object_mut() {
+                match method.as_deref() {
+                    Some("roomGetUsers") => {
+                        let rooms = response
+                            .result()
+                            .and_then(|node| project_room_users_list(&response.graph, node));
+                        object.insert("typedResult".to_owned(), room_users_list_json(rooms.as_deref()));
+                    }
+                    Some("tournamentFindById") => {
+                        let tournament = response
+                            .result()
+                            .and_then(|node| project_tournament_view(&response.graph, node));
+                        object.insert(
+                            "typedResult".to_owned(),
+                            tournament.as_ref().map(tournament_view_json).unwrap_or(Value::Null),
+                        );
+                    }
+                    _ => {}
                 }
             }
             let json = serde_json::to_string(&projection)
@@ -3567,6 +3580,65 @@ fn room_users_list_json(rooms: Option<&[Option<RoomUsersSummary>]>) -> Value {
         .unwrap_or(Value::Null)
 }
 
+fn tournament_game_json(game: &TournamentGameSummary) -> Value {
+    json!({
+        "round_num": game.round_num,
+        "game_id": game.game_id,
+        "game_id_node": node_id(game.game_id_node),
+        "match_id": game.match_id,
+        "match_id_node": node_id(game.match_id_node),
+        "players": game.players,
+        "result": game.result,
+        "state": game.state,
+        "table_id": game.table_id,
+        "table_id_node": node_id(game.table_id_node),
+    })
+}
+
+fn tournament_round_json(round: &TournamentRoundSummary) -> Value {
+    json!({
+        "games_node": node_id(round.games_node),
+        "games": round.games.as_ref().map(|games| games.iter()
+            .map(|game| game.as_ref().map(tournament_game_json))
+            .collect::<Vec<_>>()),
+    })
+}
+
+fn tournament_player_json(player: &TournamentPlayerSummary) -> Value {
+    json!({
+        "points": player.points,
+        "quit": player.quit,
+        "flag_name": player.flag_name,
+        "history": player.history,
+        "name": player.name,
+        "results": player.results,
+        "state": player.state,
+    })
+}
+
+fn tournament_view_json(view: &TournamentViewSummary) -> Value {
+    json!({
+        "construction_time": view.construction_time,
+        "watching_allowed": view.watching_allowed,
+        "end_time_node": node_id(view.end_time_node),
+        "players_node": node_id(view.players_node),
+        "players": view.players.as_ref().map(|players| players.iter()
+            .map(|player| player.as_ref().map(tournament_player_json))
+            .collect::<Vec<_>>()),
+        "rounds_node": node_id(view.rounds_node),
+        "rounds": view.rounds.as_ref().map(|rounds| rounds.iter()
+            .map(|round| round.as_ref().map(tournament_round_json))
+            .collect::<Vec<_>>()),
+        "running_info": view.running_info,
+        "server_time_node": node_id(view.server_time_node),
+        "start_time_node": node_id(view.start_time_node),
+        "step_start_time_node": node_id(view.step_start_time_node),
+        "tournament_name": view.tournament_name,
+        "tournament_state": view.tournament_state,
+        "tournament_type": view.tournament_type,
+    })
+}
+
 fn user_data_json(view: &xmage_client_core::UserDataProjection) -> Value {
     json!({
         "allow_request_show_hand_cards": view.allow_request_show_hand_cards,
@@ -4169,6 +4241,62 @@ mod tests {
         assert_eq!(table["seats"][0]["general_rating"], 1650);
     }
 
+
+    #[test]
+    fn tournament_view_json_preserves_nested_players_games_and_source_nodes() {
+        let view = TournamentViewSummary {
+            construction_time: Some(60),
+            watching_allowed: Some(true),
+            end_time_node: Some(xmage_client_core::java_serialization::NodeId(1)),
+            players_node: Some(xmage_client_core::java_serialization::NodeId(2)),
+            players: Some(vec![Some(TournamentPlayerSummary {
+                points: Some(9),
+                quit: Some(false),
+                flag_name: Some("CA".into()),
+                history: Some("Won 3 matches".into()),
+                name: Some("Alice".into()),
+                results: Some("2-0".into()),
+                state: Some("ACTIVE".into()),
+            })]),
+            rounds_node: Some(xmage_client_core::java_serialization::NodeId(3)),
+            rounds: Some(vec![Some(TournamentRoundSummary {
+                games_node: Some(xmage_client_core::java_serialization::NodeId(4)),
+                games: Some(vec![Some(TournamentGameSummary {
+                    round_num: Some(2),
+                    game_id: Some("12345678-9abc-def0-0fed-cba987654321".into()),
+                    game_id_node: Some(xmage_client_core::java_serialization::NodeId(5)),
+                    match_id: Some("11112222-3333-4444-5555-666677778888".into()),
+                    match_id_node: Some(xmage_client_core::java_serialization::NodeId(6)),
+                    players: Some("Alice vs Bob".into()),
+                    result: Some("Alice won".into()),
+                    state: Some("FINISHED".into()),
+                    table_id: Some("aaaabbbb-cccc-dddd-eeee-ffff00001111".into()),
+                    table_id_node: Some(xmage_client_core::java_serialization::NodeId(7)),
+                })]),
+            })]),
+            running_info: Some("Round 2".into()),
+            server_time_node: Some(xmage_client_core::java_serialization::NodeId(8)),
+            start_time_node: Some(xmage_client_core::java_serialization::NodeId(9)),
+            step_start_time_node: Some(xmage_client_core::java_serialization::NodeId(10)),
+            tournament_name: Some("Friday Draft".into()),
+            tournament_state: Some("IN_PROGRESS".into()),
+            tournament_type: Some("SWISS".into()),
+        };
+        let json = tournament_view_json(&view);
+        assert_eq!(json["construction_time"], 60);
+        assert_eq!(json["watching_allowed"], true);
+        assert_eq!(json["end_time_node"], "NodeId(1)");
+        assert_eq!(json["players"][0]["name"], "Alice");
+        assert_eq!(json["players"][0]["points"], 9);
+        assert_eq!(json["rounds_node"], "NodeId(3)");
+        assert_eq!(json["rounds"][0]["games_node"], "NodeId(4)");
+        assert_eq!(json["rounds"][0]["games"][0]["game_id"], "12345678-9abc-def0-0fed-cba987654321");
+        assert_eq!(json["rounds"][0]["games"][0]["game_id_node"], "NodeId(5)");
+        assert_eq!(json["rounds"][0]["games"][0]["match_id"], "11112222-3333-4444-5555-666677778888");
+        assert_eq!(json["rounds"][0]["games"][0]["table_id"], "aaaabbbb-cccc-dddd-eeee-ffff00001111");
+        assert_eq!(json["tournament_name"], "Friday Draft");
+        assert_eq!(json["tournament_state"], "IN_PROGRESS");
+    }
 
     #[test]
     fn room_users_json_preserves_stats_and_nested_user_summaries() {
