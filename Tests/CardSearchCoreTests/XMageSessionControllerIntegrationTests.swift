@@ -168,6 +168,68 @@ final class XMageSessionControllerIntegrationTests: XCTestCase {
         XCTAssertEqual(replacementDriver.shutdownCount, 0)
     }
 
+    func testManualReconnectCancelsAutomaticRecoveryAndTakesOwnership() async throws {
+        let disconnectedDriver = FakeSessionDriver(steps: [
+            .reconnectRequired("primary connection was lost")
+        ])
+        let manualDriver = FakeSessionDriver(steps: [])
+        let factory = FakeSessionFactory(drivers: [disconnectedDriver, manualDriver])
+        let controller = XMageSessionController(sessionFactory: { options in
+            try factory.make(options)
+        })
+
+        var automaticOptionsRequests = 0
+        var automaticProviderStarted = false
+        var automaticProviderCancelled = false
+        let automaticOptionsProvider: @MainActor () async throws -> XMageNativeConnectionOptions = {
+            automaticOptionsRequests += 1
+            if automaticOptionsRequests > 1 {
+                automaticProviderStarted = true
+                do {
+                    try await Task.sleep(nanoseconds: 5_000_000_000)
+                } catch {
+                    automaticProviderCancelled = true
+                    throw error
+                }
+            }
+            return self.makeConnectionOptions(username: "integration-test")
+        }
+
+        try await controller.connectWithRetry(
+            policy: XMageReconnectPolicy(maxAttempts: 2),
+            optionsProvider: automaticOptionsProvider,
+            shouldRetry: XMageNativeSessionError.isRetryableStartupError
+        )
+
+        let automaticRecoveryStarted = await waitUntil {
+            automaticProviderStarted
+        }
+        XCTAssertTrue(automaticRecoveryStarted)
+
+        try await controller.connectWithRetry(
+            policy: XMageReconnectPolicy(maxAttempts: 1),
+            optionsProvider: { self.makeConnectionOptions(username: "manual-reconnect") },
+            shouldRetry: XMageNativeSessionError.isRetryableStartupError
+        )
+
+        let automaticProviderWasCancelled = await waitUntil {
+            automaticProviderCancelled
+        }
+        XCTAssertTrue(automaticProviderWasCancelled)
+        XCTAssertEqual(factory.attemptCount, 2)
+        XCTAssertTrue(controller.isConnected)
+
+        let attempts = factory.optionsHistory
+        XCTAssertEqual(attempts.count, 2)
+        XCTAssertEqual(attempts[1].username, "manual-reconnect")
+        XCTAssertEqual(attempts[1].restoreSessionID, attempts[0].playerSessionID)
+        XCTAssertNotEqual(attempts[1].playerSessionID, attempts[0].playerSessionID)
+        XCTAssertEqual(disconnectedDriver.shutdownCount, 1)
+
+        await controller.disconnect()
+        XCTAssertEqual(manualDriver.shutdownCount, 1)
+    }
+
     func testManualRetryAfterFailedRecoveryUsesSavedRestoreToken() async throws {
         let disconnectedDriver = FakeSessionDriver(steps: [
             .reconnectRequired("primary connection was lost")
