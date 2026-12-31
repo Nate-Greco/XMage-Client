@@ -153,7 +153,7 @@ Do not mark the client release-ready until every required item is checked.
   error propagation and orderly shutdown. These validate the real
   `XMageSessionController` lifecycle without claiming live JBoss transport
   coverage; live server interoperability remains separately gated.
-  [macOS Build and Tests](https://github.com/Nate-Greco/XMage-Client/actions/runs/52864685046)
+  [macOS Build and Tests](https://github.com/Nate-Greco/XMage-Client/actions/runs/52866986867)
   passed all 115 CardSearchCore tests, including all six controller integration
   cases.
 
@@ -195,9 +195,21 @@ Do not mark the client release-ready until every required item is checked.
   timeout, multi-choice and variable-amount prompts.
 - [x] Verify callback lease renewal during a 30-second live polling session;
   run #30 completed the window without callback/lease maintenance errors.
-- [ ] Force action-4 callback socket replacement and action-2 control loss.
-- [ ] Force primary RPC loss and verify fresh authentication and session
-  recovery.
+- [x] Add opt-in manual-only fault-injection inputs to the live acceptance
+  workflow. The separate Rust FFI feature and Swift runner build deliberately
+  expose hooks only in the acceptance artifact; the normal app library remains
+  feature-free. CI feature-checks Rust and builds/links the universal test
+  artifact plus Swift runner:
+  [Swift bridge run](https://github.com/Nate-Greco/XMage-Client/actions/runs/52866986992).
+- [ ] Run `check_callback_recovery` against the beta: abruptly close action-2,
+  verify removeListener/reconnect/addListener restores Active, then create/join
+  a temporary table and require a real action-4 callback after recovery. The
+  harness is compile-verified but this disruptive live scenario has not yet
+  been run.
+- [ ] Run `check_primary_reconnect` against the beta: abruptly close the primary
+  RPC socket, require ReconnectRequired after lease renewal, then authenticate
+  a fresh session and verify a table-list RPC. The harness is compile-verified
+  but this live scenario has not yet been run.
 - [ ] Verify reconnect during an active game and confirm no stale or reordered
   prompts are delivered.
 - [ ] Capture and check in sanitized wire fixtures for any protocol shape not
