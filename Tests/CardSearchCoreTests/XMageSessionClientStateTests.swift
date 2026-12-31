@@ -472,7 +472,25 @@ final class XMageSessionClientStateTests: XCTestCase {
               "won": true,
               "wins": 2,
               "wins_needed": 2,
-              "additional_info": "Match complete"
+              "additional_info": "Match complete",
+              "client_player": {"name": "Alice", "life": 3, "is_human": true},
+              "match_view": {
+                "is_tournament": false,
+                "rated": true,
+                "replay_available": true,
+                "game_type": "Two Player Duel",
+                "deck_type": "Constructed - Freeform",
+                "match_id": "12345678-9abc-def0-0fed-cba987654321",
+                "match_name": "Evening match",
+                "players": "Alice vs Bob",
+                "result": "Alice won",
+                "table_id": "11112222-3333-4444-5555-666677778888",
+                "games": ["aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001"]
+              },
+              "players": [
+                {"name": "Alice", "life": 3, "is_human": true},
+                {"name": "Bob", "life": 0, "has_left": true}
+              ]
             }
             """
         ))
@@ -482,6 +500,13 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertEqual(state.gameResult?.wins, 2)
         XCTAssertEqual(state.gameResult?.winsNeeded, 2)
         XCTAssertEqual(state.gameResult?.additionalInfo, "Match complete")
+        XCTAssertEqual(state.gameResult?.clientPlayer?.name, "Alice")
+        XCTAssertEqual(state.gameResult?.clientPlayer?.life, 3)
+        XCTAssertEqual(state.gameResult?.matchView?.matchName, "Evening match")
+        XCTAssertEqual(state.gameResult?.matchView?.matchId, "12345678-9abc-def0-0fed-cba987654321")
+        XCTAssertEqual(state.gameResult?.matchView?.rated, true)
+        XCTAssertEqual(state.gameResult?.matchView?.games ?? [], ["aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001"])
+        XCTAssertEqual(state.gameResult?.players?.compactMap { $0?.name }, ["Alice", "Bob"])
         XCTAssertNil(state.gameSnapshot)
         XCTAssertNil(state.draftSnapshot)
     }
