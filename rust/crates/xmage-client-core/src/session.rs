@@ -1440,12 +1440,10 @@ impl MageServerRpcSession {
         &mut self,
         transport: &mut CallbackTransport,
     ) -> Result<(), RpcError> {
-        if !transport.listener_registered() {
-            return Err(RpcError::CallbackRegistrationIncomplete {
-                operation: "recover callback control socket",
-                failure: Box::new(RpcError::InvalidSessionState(
-                    "callback listener registration is no longer active".to_owned(),
-                )),
+        if self.session_id() != transport.callback_session_id() {
+            return Err(RpcError::SessionIdMismatch {
+                expected: self.session_id().to_owned(),
+                actual: Some(transport.callback_session_id().to_owned()),
             });
         }
         transport.reconnect_control()?;

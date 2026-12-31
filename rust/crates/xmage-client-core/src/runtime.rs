@@ -428,13 +428,6 @@ enum RpcCommand {
         callback_session_id: String,
         reply: mpsc::Sender<Result<(), RpcError>>,
     },
-    RegisterListener {
-        listener_id: String,
-        callback_host: String,
-        callback_port: u16,
-        callback_session_id: String,
-        reply: mpsc::Sender<Result<CallbackTransportRegistration, RpcError>>,
-    },
     DisconnectLease {
         lease: CallbackLease,
         reply: mpsc::Sender<Result<(), RpcError>>,
@@ -498,28 +491,6 @@ fn execute_rpc_command(session: &mut MageServerRpcSession, command: RpcCommand) 
             let result = session
                 .remove_callback_listener(&listener_id, &callback_session_id)
                 .and_then(|response| server_response_result("removeListener", response));
-            let _ = reply.send(result);
-        }
-        RpcCommand::RegisterListener {
-            listener_id,
-            callback_host,
-            callback_port,
-            callback_session_id,
-            reply,
-        } => {
-            let result = session
-                .register_callback_listener(
-                    &listener_id,
-                    &callback_host,
-                    callback_port,
-                    &callback_session_id,
-                )
-                .map(|(add_listener_response, stream_open_response)| {
-                    CallbackTransportRegistration {
-                        add_listener_response,
-                        stream_open_response,
-                    }
-                });
             let _ = reply.send(result);
         }
         RpcCommand::DisconnectLease { lease, reply } => {
@@ -1603,35 +1574,6 @@ impl SessionRuntime {
         }
     }
 
-    fn request_register_listener(
-        &mut self,
-        listener_id: String,
-        callback_host: String,
-        callback_port: u16,
-        callback_session_id: String,
-    ) -> Result<CallbackTransportRegistration, SessionRuntimeError> {
-        let (reply, receiver) = mpsc::channel();
-        self.rpc_control_commands
-            .send(RpcCommand::RegisterListener {
-                listener_id,
-                callback_host,
-                callback_port,
-                callback_session_id,
-                reply,
-            })
-            .map_err(|_| SessionRuntimeError::RpcWorkerStopped)?;
-        match receiver
-            .recv()
-            .map_err(|_| SessionRuntimeError::RpcWorkerStopped)?
-        {
-            Ok(registration) => Ok(registration),
-            Err(error) => {
-                self.apply_rpc_failure_state(&error);
-                Err(SessionRuntimeError::Rpc(error))
-            }
-        }
-    }
-
     fn wait_application_barrier(&self) -> Result<(), String> {
         let (reply, receiver) = mpsc::channel();
         self.rpc_commands
@@ -1754,6 +1696,7 @@ fn classify_callback_recovery_failure(
     }
 }
 
+#[cfg(test)]
 fn callback_registration_may_be_active(error: &SessionRuntimeError) -> bool {
     matches!(
         error,
