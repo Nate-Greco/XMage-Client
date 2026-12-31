@@ -92,24 +92,27 @@ struct XMageLiveAcceptance {
             let recoveryDeadline = ProcessInfo.processInfo.systemUptime + 15
             var recovered = false
             while ProcessInfo.processInfo.systemUptime < recoveryDeadline {
+                let event: XMageNativeEvent?
                 do {
-                    if let event = try session.nextEvent() {
-                        guard !event.methodName.isEmpty,
-                              !event.eventKind.isEmpty,
-                              !event.rawWireBytes.isEmpty else {
-                            throw AcceptanceFailure(message: "Received an incomplete callback during action-2 recovery.")
-                        }
-                        if let previousMessageID, event.messageID <= previousMessageID {
-                            throw AcceptanceFailure(message: "Callback message IDs were not strictly increasing during action-2 recovery.")
-                        }
-                        previousMessageID = event.messageID
-                        callbacks += 1
-                    }
+                    event = try session.nextEvent()
                 } catch {
                     let lifecycle = try session.liveAcceptanceLifecycle()
                     guard lifecycle == 1 else {
                         throw AcceptanceFailure(message: "Callback control loss produced lifecycle code \(lifecycle), not CallbackNeedsRecovery: \(error.localizedDescription)")
                     }
+                    event = nil
+                }
+                if let event {
+                    guard !event.methodName.isEmpty,
+                          !event.eventKind.isEmpty,
+                          !event.rawWireBytes.isEmpty else {
+                        throw AcceptanceFailure(message: "Received an incomplete callback during action-2 recovery.")
+                    }
+                    if let previousMessageID, event.messageID <= previousMessageID {
+                        throw AcceptanceFailure(message: "Callback message IDs were not strictly increasing during action-2 recovery.")
+                    }
+                    previousMessageID = event.messageID
+                    callbacks += 1
                 }
                 let lifecycle = try session.liveAcceptanceLifecycle()
                 if lifecycle == 0 {
