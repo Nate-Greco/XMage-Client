@@ -217,7 +217,7 @@ public struct XMageConnectionView: View {
             Label("Server settings", systemImage: "server.rack")
                 .font(.headline)
         }
-        .frame(maxWidth: .infinity, minHeight: 250, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: 205, alignment: .topLeading)
     }
 
     private var connectionActions: some View {
