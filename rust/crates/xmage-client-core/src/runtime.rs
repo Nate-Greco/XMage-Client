@@ -389,42 +389,55 @@ fn cleanup_unstarted_session(
     lease: &CallbackLease,
 ) -> Vec<String> {
     let mut errors = Vec::new();
-    match primary_rpc.remove_callback_listener(
+    let listener_removed = match primary_rpc.remove_callback_listener(
         connected.callback_transport.listener_id(),
         connected.callback_transport.callback_session_id(),
     ) {
-        Ok(response) if response.is_exception() => errors.push(format!(
-            "removeListener: {}",
-            response
-                .exception_summary()
-                .unwrap_or_else(|| "server returned an unspecified exception".to_owned())
-        )),
-        Ok(_) => {}
-        Err(error) => errors.push(format!("removeListener: {error}")),
-    }
+        Ok(response) => {
+            if response.is_exception() {
+                errors.push(format!(
+                    "removeListener: {}",
+                    response
+                        .exception_summary()
+                        .unwrap_or_else(|| "server returned an unspecified exception".to_owned())
+                ));
+            }
+            true
+        }
+        Err(error) => {
+            // A failed exchange may leave a late response on the persistent
+            // stream. Do not issue another request that could consume it.
+            errors.push(format!("removeListener: {error}"));
+            false
+        }
+    };
 
     connected.callback_transport.shutdown();
 
-    match primary_rpc.disconnect_callback_lease(lease) {
-        Ok((holder, lease_response)) => {
-            if holder.is_exception() {
-                errors.push(format!(
-                    "detach callback holder: {}",
-                    holder
-                        .exception_summary()
-                        .unwrap_or_else(|| "server returned an unspecified exception".to_owned())
-                ));
+    if listener_removed {
+        match primary_rpc.disconnect_callback_lease(lease) {
+            Ok((holder, lease_response)) => {
+                if holder.is_exception() {
+                    errors.push(format!(
+                        "detach callback holder: {}",
+                        holder
+                            .exception_summary()
+                            .unwrap_or_else(|| "server returned an unspecified exception".to_owned())
+                    ));
+                }
+                if lease_response.is_exception() {
+                    errors.push(format!(
+                        "disconnect callback lease: {}",
+                        lease_response
+                            .exception_summary()
+                            .unwrap_or_else(|| "server returned an unspecified exception".to_owned())
+                    ));
+                }
             }
-            if lease_response.is_exception() {
-                errors.push(format!(
-                    "disconnect callback lease: {}",
-                    lease_response
-                        .exception_summary()
-                        .unwrap_or_else(|| "server returned an unspecified exception".to_owned())
-                ));
-            }
+            Err(error) => errors.push(format!("disconnect callback lease: {error}")),
         }
-        Err(error) => errors.push(format!("disconnect callback lease: {error}")),
+    } else {
+        errors.push("lease disconnect skipped because removeListener response was ambiguous".into());
     }
 
     if let Err(error) = primary_rpc.close() {
