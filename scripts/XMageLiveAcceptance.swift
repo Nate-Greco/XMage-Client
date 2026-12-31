@@ -249,6 +249,12 @@ struct XMageLiveAcceptance {
             _ = try? session.shutdown()
             shutdownAttempted = true
 
+            // The beta's negotiated callback lease is 5 seconds. The dead
+            // primary cannot send $DISCONNECT$, so allow that holder lease to
+            // expire before authenticating the same test user again.
+            try await Task.sleep(nanoseconds: 6_000_000_000)
+            print("XMAGE_LIVE_OLD_LEASE_EXPIRY_WAITED=true")
+
             let replacement = try XMageNativeSession(options: options)
             _ = try await replacement.listTables()
             try replacement.shutdown()
