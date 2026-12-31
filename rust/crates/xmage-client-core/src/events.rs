@@ -4685,7 +4685,8 @@ mod tests {
             )
             .unwrap();
 
-        let set_descriptor = descriptor("java.util.HashSet", &[]);
+        let mut set_descriptor = descriptor("java.util.HashSet", &[]);
+        set_descriptor.flags = 0x03;
         let set_class = builder.add_class(set_descriptor).unwrap();
         let requested_player_ids = builder.reserve_node().unwrap();
         builder
