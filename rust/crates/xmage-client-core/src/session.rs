@@ -1700,7 +1700,7 @@ mod tests {
 
     #[test]
     fn ambiguous_login_response_skips_remove_listener_cleanup_rpc() {
-        use std::io::{Read, Write};
+        use std::io::Read;
         use std::net::TcpStream;
 
         fn read_action(stream: &mut TcpStream) -> (u8, String) {
