@@ -203,6 +203,26 @@ Arbitrary object-valued actions such as `sendPlayerAction` are not yet exposed. 
 require schema-verified Java DTO construction and legal-response modeling; callers
 should not substitute guessed maps, strings, or serialized Java objects.
 
+## Schema-catalogued scalar RPCs
+
+The Rust runtime resolves ordinary MageServer calls against the pinned 1.4.64-V1
+method catalog and validates argument types before serialization. The Swift native
+session now exposes that path through `invoke(method:arguments:)`, so scalar RPCs
+do not need a bespoke C symbol for each server method.
+
+Arguments are explicit tagged values: null, String, Boolean, 32-bit Integer,
+64-bit Long, UUID, and schema-pinned Java enums. The C ABI input is bounded to
+64 KiB and 16 arguments and rejects ambiguous JSON, unknown fields, invalid UUIDs,
+integer overflow and unsupported argument types. The ordinary per-session RPC
+queue, response polling and callback delivery behavior are shared with typed
+prompt operations.
+
+Methods requiring complex values such as MatchOptions, TournamentOptions,
+DeckCardLists, UserData, sets or arbitrary Object parameters remain on explicit
+typed builders. In particular, the generic scalar API does not pretend that
+arbitrary JSON maps are valid Java serialized DTOs. Object-valued prompt actions
+still need schema-verified DTO construction and legal-response modeling.
+
 ## Callback-channel recovery
 
 The Rust runtime retries transient action-2 control-channel and action-4 callback-channel
