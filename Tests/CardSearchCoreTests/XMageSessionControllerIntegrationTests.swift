@@ -186,6 +186,37 @@ final class XMageSessionControllerIntegrationTests: XCTestCase {
         XCTAssertEqual(driver.shutdownCount, 1)
     }
 
+    func testConnectingStateIsPublishedWhileOptionsProviderIsSuspended() async throws {
+        let driver = FakeSessionDriver(steps: [])
+        let controller = XMageSessionController(sessionFactory: { _ in driver })
+        let connectTask = Task { @MainActor in
+            try await controller.connectWithRetry(
+                policy: XMageReconnectPolicy(
+                    maxAttempts: 1,
+                    initialDelayMilliseconds: 1,
+                    maximumDelayMilliseconds: 1
+                ),
+                optionsProvider: {
+                    try await Task.sleep(nanoseconds: 200_000_000)
+                    return self.makeConnectionOptions()
+                },
+                shouldRetry: XMageNativeSessionError.isRetryableStartupError
+            )
+        }
+
+        let connectingWasPublished = await waitUntil {
+            controller.isConnecting
+        }
+        XCTAssertTrue(connectingWasPublished)
+        XCTAssertFalse(controller.isConnected)
+
+        try await connectTask.value
+        XCTAssertTrue(controller.isConnected)
+        XCTAssertFalse(controller.isConnecting)
+
+        await controller.disconnect()
+    }
+
     func testRetryBuildsFreshSessionAndRequestsFreshOptions() async throws {
         let driver = FakeSessionDriver(steps: [.empty])
         let factory = FakeSessionFactory(driver: driver, retryableFailures: 1)
