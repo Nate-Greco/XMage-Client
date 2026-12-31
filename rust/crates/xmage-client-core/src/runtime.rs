@@ -1549,31 +1549,6 @@ impl SessionRuntime {
         Ok(Some(skipped))
     }
 
-    fn request_remove_listener(
-        &mut self,
-        listener_id: &str,
-        callback_session_id: &str,
-    ) -> Result<(), SessionRuntimeError> {
-        let (reply, receiver) = mpsc::channel();
-        self.rpc_control_commands
-            .send(RpcCommand::RemoveListener {
-                listener_id: listener_id.to_owned(),
-                callback_session_id: callback_session_id.to_owned(),
-                reply,
-            })
-            .map_err(|_| SessionRuntimeError::RpcWorkerStopped)?;
-        match receiver
-            .recv()
-            .map_err(|_| SessionRuntimeError::RpcWorkerStopped)?
-        {
-            Ok(()) => Ok(()),
-            Err(error) => {
-                self.apply_rpc_failure_state(&error);
-                Err(SessionRuntimeError::Rpc(error))
-            }
-        }
-    }
-
     fn wait_application_barrier(&self) -> Result<(), String> {
         let (reply, receiver) = mpsc::channel();
         self.rpc_commands
