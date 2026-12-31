@@ -1222,6 +1222,8 @@ struct XMageGamePromptResponseView: View {
 }
 
 struct XMageLobbyTablesView: View {
+    @Environment(\.openWindow) private var openWindow
+
     let controller: XMageSessionController
     @ObservedObject var status: XMageSessionStatus
     @ObservedObject var deckSubmission: XMageDeckSubmissionModel
@@ -1637,7 +1639,8 @@ struct XMageLobbyTablesView: View {
         defer { watchingTableID = nil }
         do {
             try await controller.watchTable(tableID: table.id)
-            watchStatusMessage = "Watch request sent for \(table.tableName ?? "table"). Waiting for game callbacks."
+            watchStatusMessage = "Watch request accepted for \(table.tableName ?? "table"). Opening the Battlefield window."
+            openWindow(id: "battlefield-preview")
         } catch {
             watchStatusMessage = error.localizedDescription
         }
