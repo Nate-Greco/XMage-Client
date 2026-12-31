@@ -223,11 +223,13 @@ channel does not terminate the event poller while it is retaining a callback.
 ## Bounded session reconnect
 
 The macOS session controller provides `connectWithRetry(policy:optionsProvider:shouldRetry:)`
-for bounded session-start retries. The options provider is called for each attempt, so
-applications can obtain fresh credentials or rotated session IDs without the controller
-retaining them. The caller supplies the retry classifier; invalid credentials and
-protocol-version failures should remain terminal.
+for bounded startup retries and automatic restoration after the Rust runtime reports
+`ReconnectRequired`. The options provider is called for each attempt; during restoration,
+the controller supplies the prior player-session ID as `restoreSessionID` and rotates
+the transport, player, lease, pinger and listener IDs. The previous game/draft/chat
+projection remains visible while session-scoped prompts and callback history are reset.
 
-A disconnect, newer connection attempt, system sleep, or task cancellation invalidates
-the retry loop. This is not callback-channel recovery and does not replay prompt RPCs
-whose delivery outcome is ambiguous.
+Only the explicit `ReconnectRequired` lifecycle triggers runtime restoration. Terminal
+poll failures and authentication/protocol failures do not. A disconnect, newer connection
+attempt, system sleep, or task cancellation invalidates recovery. This path does not
+replay prompt RPCs whose delivery outcome is ambiguous.
