@@ -598,4 +598,29 @@ mod tests {
             Ok(RemotingRecord::Closing { bytes_consumed: 4 })
         ));
     }
+    #[test]
+    fn control_socket_sends_client_ping_when_due() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            assert_eq!(read_action(&mut stream), (2, "listener-ping".into()));
+            stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            let mut ping = [0_u8; 1];
+            stream.read_exact(&mut ping).unwrap();
+            assert_eq!(ping, [CLIENT_PING]);
+        });
+
+        let mut control = BisocketControl::connect(
+            address,
+            "listener-ping",
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+            DecodeLimits::default(),
+        ).unwrap();
+        control.last_ping_at = std::time::Instant::now() - CONTROL_PING_INTERVAL;
+        assert_eq!(control.try_receive_command().unwrap(), None);
+        server.join().unwrap();
+    }
+
 }
