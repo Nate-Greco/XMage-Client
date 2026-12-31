@@ -480,6 +480,9 @@ struct XMageLiveAcceptance {
                 let peerSession = try XMageNativeSession(options: peerOptions)
                 defer { try? peerSession.shutdown() }
                 print("XMAGE_LIVE_TABLE_PEER_LOGIN_OK=true")
+                // Each session resolves its own main-room UUID before table RPCs.
+                _ = try await peerSession.listTables()
+                print("XMAGE_LIVE_TABLE_PEER_LOBBY_READY=true")
 
                 do {
                     try await peerSession.joinTable(
