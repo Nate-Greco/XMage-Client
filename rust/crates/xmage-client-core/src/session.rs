@@ -1921,6 +1921,7 @@ mod tests {
 
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let address = listener.local_addr().unwrap();
+        let (release_probe, probe_released) = std::sync::mpsc::channel();
         let server = thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
             let mut header = [0u8; 4];
@@ -1929,14 +1930,13 @@ mod tests {
             stream.write_all(&STREAM_HEADER).unwrap();
             stream.flush().unwrap();
 
-            // The test shuts down only the client's write half to force the
-            // close-marker write to fail. Keep the server's write half alive
-            // so we can detect whether close() also shuts down the client read
-            // half after that failure.
+            // The client first shuts down only its write half. Wait until
+            // close() has attempted the marker write and shut down both halves
+            // before sending probe data on the server write half.
             let mut byte = [0u8; 1];
             assert_eq!(stream.read(&mut byte).unwrap(), 0);
-            stream.write_all(b"probe").unwrap();
-            stream.flush().unwrap();
+            probe_released.recv().unwrap();
+            let _ = stream.write_all(b"probe");
         });
 
         let stream = TcpStream::connect(address).unwrap();
@@ -1947,6 +1947,7 @@ mod tests {
 
         observer.shutdown(Shutdown::Write).unwrap();
         assert!(session.close().is_err());
+        release_probe.send(()).unwrap();
 
         let mut probe = [0u8; 1];
         assert_eq!(
