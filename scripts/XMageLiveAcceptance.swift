@@ -7,6 +7,19 @@ private struct AcceptanceFailure: LocalizedError {
     var errorDescription: String? { message }
 }
 
+private actor StartGameCapture {
+    private var gameID: String?
+
+    func record(_ value: String) {
+        guard gameID == nil else { return }
+        gameID = value
+    }
+
+    func value() -> String? {
+        gameID
+    }
+}
+
 @main
 struct XMageLiveAcceptance {
     static func main() async {
@@ -142,6 +155,7 @@ struct XMageLiveAcceptance {
             // Keep the runtime's callback/control polling alive while the
             // asynchronous table-create and join RPCs are waiting for replies.
             let lastRecoveryMessageID = previousMessageID
+            let startGameCapture = StartGameCapture()
             let eventPump = Task.detached(priority: .userInitiated) {
                 () -> (count: Int, startGameCount: Int, lastMessageID: Int32?, failure: String?) in
                 var count = 0
@@ -162,6 +176,9 @@ struct XMageLiveAcceptance {
                             count += 1
                             if event.methodName == "START_GAME" {
                                 startGameCount += 1
+                                if let gameID = event.objectID, !gameID.isEmpty {
+                                    await startGameCapture.record(gameID)
+                                }
                             }
                         } else {
                             try? await Task.sleep(nanoseconds: 10_000_000)
@@ -180,7 +197,8 @@ struct XMageLiveAcceptance {
                     using: session,
                     options: options,
                     runID: environment["GITHUB_RUN_ID"] ?? "local",
-                    verifyPeerCallback: checkCallbackRecovery
+                    verifyPeerCallback: checkCallbackRecovery,
+                    startGameCapture: startGameCapture
                 )
                 if checkCallbackRecovery {
                     // matchStart above must have provoked a server push before
@@ -337,7 +355,8 @@ struct XMageLiveAcceptance {
         using session: XMageNativeSession,
         options: XMageNativeConnectionOptions,
         runID: String,
-        verifyPeerCallback: Bool
+        verifyPeerCallback: Bool,
+        startGameCapture: StartGameCapture
     ) async throws {
         let lobby = try session.lobbyOptions()
         guard lobby.playerTypes.contains("HUMAN") else {
@@ -550,31 +569,35 @@ struct XMageLiveAcceptance {
                         throw AcceptanceFailure(message: "MageServer.matchStart was accepted, but action-4 was not established within 15 seconds (last table state: \(lastObservedTableState)).")
                     }
 
-                    try await peerSession.leaveTable(
-                        tableID: tableID,
+                    let gameIDDeadline = ProcessInfo.processInfo.systemUptime + 15
+                    var startedGameID = await startGameCapture.value()
+                    while startedGameID == nil,
+                          ProcessInfo.processInfo.systemUptime < gameIDDeadline {
+                        try await Task.sleep(nanoseconds: 10_000_000)
+                        startedGameID = await startGameCapture.value()
+                    }
+                    guard let startedGameID else {
+                        throw AcceptanceFailure(message: "The callback socket opened after matchStart, but no START_GAME event with a game UUID was received.")
+                    }
+                    print("XMAGE_LIVE_START_GAME_ID=\(startedGameID)")
+
+                    // A running match must be left with MageServer.matchQuit;
+                    // roomLeaveTableOrTournament is invalid after match start.
+                    try await peerSession.quitMatch(
+                        gameID: startedGameID,
                         playerSessionID: peerOptions.playerSessionID
                     )
-                    print("XMAGE_LIVE_TABLE_PEER_LEAVE_RPC_OK=true")
-
-                    // A player who quits an active match remains in its historical
-                    // seat record; seat emptiness is only a valid assertion before
-                    // matchStart. The owner leaves next, ending the test match.
-                    print("XMAGE_LIVE_TABLE_PEER_LEAVE_OK=true")
+                    print("XMAGE_LIVE_TABLE_PEER_MATCH_QUIT_OK=true")
+                    try await session.quitMatch(
+                        gameID: startedGameID,
+                        playerSessionID: options.playerSessionID
+                    )
+                    print("XMAGE_LIVE_TABLE_OWNER_MATCH_QUIT_OK=true")
                 } catch {
-                    let peerFailure = error.localizedDescription
-                    do {
-                        try await peerSession.leaveTable(
-                            tableID: tableID,
-                            playerSessionID: peerOptions.playerSessionID
-                        )
-                        print("XMAGE_LIVE_TABLE_PEER_COMPENSATING_LEAVE_RPC_OK=true")
-                    } catch {
-                        throw AcceptanceFailure(
-                            message: "Peer callback probe failed: \(peerFailure). Compensating peer leave also failed: \(error.localizedDescription). Table \(tableID) may need manual cleanup."
-                        )
-                    }
+                    // The owner created this table and owns cleanup. Avoid the
+                    // lobby-only leave RPC after a match-start attempt.
                     throw AcceptanceFailure(
-                        message: "Peer callback probe failed: \(peerFailure). A compensating peer leave was accepted; owner cleanup will end the test match. Table: \(tableID)."
+                        message: "Peer callback probe failed: \(error.localizedDescription). The owner will remove test table \(tableID)."
                     )
                 }
             }
@@ -695,98 +718,27 @@ struct XMageLiveAcceptance {
         tableID: String,
         playerSessionID: String
     ) async throws {
-        // A player that successfully joined must first use the stock
-        // PlayerActions.leaveTable operation. If the server has already
-        // discarded a failed start, or the match is still active, use the
-        // owner-only tableRemove as a test-owned cleanup fallback.
-        do {
-            try await session.leaveTable(
-                tableID: tableID,
-                playerSessionID: playerSessionID
-            )
-            print("XMAGE_LIVE_TABLE_LEAVE_OK=true")
-        } catch {
-            let leaveFailure = error.localizedDescription
-            print("XMAGE_LIVE_TABLE_LEAVE_FAILED=\(leaveFailure)")
-            do {
-                try await session.removeTable(
-                    tableID: tableID,
-                    playerSessionID: playerSessionID
-                )
-                print("XMAGE_LIVE_TABLE_OWNER_REMOVE_FALLBACK=true")
-                let removalDeadline = ProcessInfo.processInfo.systemUptime + 12
-                while ProcessInfo.processInfo.systemUptime < removalDeadline {
-                    let remaining = try await session.listTables()
-                    if !remaining.contains(where: { $0.tableId == tableID }) {
-                        print("XMAGE_LIVE_TABLE_CLEANUP_OK=true")
-                        return
-                    }
-                    try await Task.sleep(nanoseconds: 250_000_000)
-                }
-                throw AcceptanceFailure(
-                    message: "Owner tableRemove succeeded after leaveTable failed (\(leaveFailure)), but table \(tableID) remained in the lobby."
-                )
-            } catch let cleanupError as AcceptanceFailure {
-                throw cleanupError
-            } catch {
-                throw AcceptanceFailure(
-                    message: "leaveTable failed (\(leaveFailure)) and owner tableRemove fallback failed (\(error.localizedDescription)); table \(tableID) may need manual cleanup."
-                )
-            }
-        }
+        // This table was created by this acceptance run and is owned by its
+        // authenticated creator. tableRemove works for waiting and active games.
+        try await session.removeTable(
+            tableID: tableID,
+            playerSessionID: playerSessionID
+        )
+        print("XMAGE_LIVE_TABLE_OWNER_REMOVE_REQUESTED=true")
 
-        let deadline = ProcessInfo.processInfo.systemUptime + 12
+        let deadline = ProcessInfo.processInfo.systemUptime + 15
         while ProcessInfo.processInfo.systemUptime < deadline {
-            let tables = try await session.listTables()
-            guard let table = tables.first(where: { $0.tableId == tableID }) else {
+            let remaining = try await session.listTables()
+            if !remaining.contains(where: { $0.tableId == tableID }) {
                 print("XMAGE_LIVE_TABLE_CLEANUP_OK=true")
                 return
             }
-            if table.tableState?.uppercased().contains("FINISHED") == true {
-                // Completed matches remain in the historical table manager;
-                // tableRemove is safe here and removes only this test-owned table.
-                try await session.removeTable(
-                    tableID: tableID,
-                    playerSessionID: playerSessionID
-                )
-                print("XMAGE_LIVE_FINISHED_TABLE_REMOVE_REQUESTED=true")
-                let removalDeadline = ProcessInfo.processInfo.systemUptime + 12
-                while ProcessInfo.processInfo.systemUptime < removalDeadline {
-                    let remaining = try await session.listTables()
-                    if !remaining.contains(where: { $0.tableId == tableID }) {
-                        print("XMAGE_LIVE_TABLE_CLEANUP_OK=true")
-                        return
-                    }
-                    try await Task.sleep(nanoseconds: 250_000_000)
-                }
-                throw AcceptanceFailure(
-                    message: "The match finished, but the completed test table \(tableID) remained in the lobby after removal."
-                )
-            }
-            if table.occupiedSeats.isEmpty {
-                // Before a match starts, remove only an empty table; never
-                // remove a table whose owner or peer still holds a seat.
-                try await session.removeTable(
-                    tableID: tableID,
-                    playerSessionID: playerSessionID
-                )
-                print("XMAGE_LIVE_TABLE_REMOVE_FALLBACK=true")
-                let remaining = try await session.listTables()
-                guard !remaining.contains(where: { $0.tableId == tableID }) else {
-                    throw AcceptanceFailure(
-                        message: "The owner left successfully, but the empty test table remains in the lobby; remove table \(tableID) manually."
-                    )
-                }
-                print("XMAGE_LIVE_TABLE_CLEANUP_OK=true")
-                return
-            }
-            try await Task.sleep(nanoseconds: 500_000_000)
+            try await Task.sleep(nanoseconds: 250_000_000)
         }
         throw AcceptanceFailure(
-            message: "The owner leave RPC succeeded, but table \(tableID) remained occupied; inspect it manually."
+            message: "The owner removed test table \(tableID), but it remained visible in the main-room table list."
         )
     }
-
     private static func verifyVersionMismatch(
         using baseOptions: XMageNativeConnectionOptions
     ) throws {
