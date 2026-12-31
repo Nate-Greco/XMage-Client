@@ -146,13 +146,23 @@ impl WriterState {
         self.write_u32(handle)
     }
 
-    fn write_utf(&mut self, value: &str) -> Result<(), JavaSerError> {
+    fn write_utf_string(&mut self, value: &str) -> Result<(), JavaSerError> {
+        let byte_len = modified_utf8_len(value.encode_utf16())?;
+        self.budget.charge_string_bytes(byte_len)?;
+        self.write_utf_bytes(value, byte_len)
+    }
+
+    fn write_utf_field_name(&mut self, value: &str) -> Result<(), JavaSerError> {
+        let byte_len = modified_utf8_len(value.encode_utf16())?;
+        self.budget.charge_field_name_bytes(byte_len)?;
+        self.write_utf_bytes(value, byte_len)
+    }
+
+    fn write_utf_bytes(&mut self, value: &str, byte_len: usize) -> Result<(), JavaSerError> {
         // Count first for Java's required length prefix, then encode directly
         // into the final output Vec instead of allocating a byte buffer.
-        let byte_len = modified_utf8_len(value.encode_utf16())?;
         let length =
             u16::try_from(byte_len).map_err(|_| JavaSerError::InvalidLength(byte_len as i64))?;
-        self.budget.charge_field_name_bytes(byte_len)?;
         self.write_u16(length)?;
         self.append_modified_utf8(value.encode_utf16(), byte_len)
     }
@@ -345,11 +355,11 @@ fn write_class_descriptor(
             .charge_collection(descriptor.proxy_interfaces.len())?;
         state.write_i32(count)?;
         for interface in &descriptor.proxy_interfaces {
-            state.write_utf(interface)?;
+            state.write_utf_string(interface)?;
         }
     } else {
         state.write_u8(TC_CLASSDESC)?;
-        state.write_utf(&descriptor.name)?;
+        state.write_utf_string(&descriptor.name)?;
         state.write_i64(descriptor.serial_version_uid)?;
         let handle = state.assign_handle()?;
         state.class_handles.insert(id, handle);
@@ -376,7 +386,7 @@ fn write_class_descriptor(
 
 fn write_class_field(state: &mut WriterState, field: &ClassField) -> Result<(), JavaSerError> {
     state.write_u8(field.type_code)?;
-    state.write_utf(&field.name)?;
+    state.write_utf_field_name(&field.name)?;
     match (field.type_code, field.signature.as_deref()) {
         (b'L' | b'[', Some(signature)) => state.write_metadata_string(signature),
         (b'L' | b'[', None) => Err(JavaSerError::InvalidToken(field.type_code)),
@@ -594,6 +604,55 @@ mod tests {
     fn round_trip(graph: &ObjectGraph) -> ObjectGraph {
         let bytes = encode_objects(graph, DecodeLimits::default()).unwrap();
         crate::decode_objects(&bytes, DecodeLimits::default()).unwrap()
+    }
+
+    fn empty_serializable_object(class_name: &str) -> ObjectGraph {
+        let mut builder = GraphBuilder::new();
+        let class = builder
+            .add_class(descriptor(class_name, &[], SC_SERIALIZABLE))
+            .unwrap();
+        let node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                node,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class,
+                        fields: Vec::new(),
+                        custom_data: Vec::new(),
+                    }],
+                },
+            )
+            .unwrap();
+        builder.add_root(node).unwrap();
+        builder.finish().unwrap()
+    }
+
+    #[test]
+    fn class_names_use_the_general_string_budget() {
+        let graph = empty_serializable_object("example.ClassName");
+        let limits = DecodeLimits {
+            max_total_string_bytes: 4,
+            ..DecodeLimits::default()
+        };
+
+        assert!(matches!(
+            encode_objects(&graph, limits),
+            Err(JavaSerError::Budget(_))
+        ));
+    }
+
+    #[test]
+    fn class_names_do_not_consume_the_field_name_budget() {
+        let graph = empty_serializable_object("example.ClassName");
+        let limits = DecodeLimits {
+            max_total_field_name_bytes: 0,
+            ..DecodeLimits::default()
+        };
+
+        let bytes = encode_objects(&graph, limits).unwrap();
+        let decoded = crate::decode_objects(&bytes, limits).unwrap();
+        assert_eq!(decoded.class(ClassId(0)).unwrap().name, "example.ClassName");
     }
 
     #[test]
