@@ -106,7 +106,9 @@ public struct XMageRPCResult: Sendable {
 
     /// Decode the optional schema-typed view emitted for supported MageServer results.
     public func decodeTypedResult<T: Decodable>(_ type: T.Type) throws -> T? {
-        try JSONDecoder()
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try decoder
             .decode(XMageTypedRPCResultEnvelope<T>.self, from: Data(json.utf8))
             .typedResult
     }
