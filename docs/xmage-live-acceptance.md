@@ -35,8 +35,8 @@ Until then, the same runner can be executed locally on macOS after setting
 needed, `XMAGE_CALLBACK_HOST`):
 
 ```sh
-cargo build --manifest-path rust/Cargo.toml -p xmage-ffi --release
-swiftc \
+cargo build --manifest-path rust/Cargo.toml -p xmage-ffi --release --features live-acceptance-fault-injection
+swiftc -D XMAGE_LIVE_ACCEPTANCE_TESTING \
   -I rust/crates/xmage-ffi/include \
   -L rust/target/release -lxmage_ffi \
   XMage/XMageNativeSession.swift \
