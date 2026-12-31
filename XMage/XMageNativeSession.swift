@@ -658,6 +658,29 @@ public final class XMageNativeSession: XMageSessionDriving, @unchecked Sendable 
         }
     }
 
+    /// Invoke any pinned-catalog MageServer RPC with scalar or enum arguments.
+    /// Complex DTOs remain on the dedicated typed operations below.
+    public func invoke(method: String, arguments: [XMageRPCArgument]) async throws {
+        let encodedArguments = try JSONEncoder().encode(arguments)
+        guard let argumentsJSON = String(data: encodedArguments, encoding: .utf8) else {
+            throw XMageNativeSessionError.rpc("could not encode catalog RPC arguments")
+        }
+
+        try await sendPromptRPC {
+            try self.queueRPC { handle, callIDOut, errorOut in
+                withCStringPointers([method, argumentsJSON]) { pointers in
+                    xmage_session_call_json(
+                        handle,
+                        pointers[0],
+                        pointers[1],
+                        callIDOut,
+                        errorOut
+                    )
+                }
+            }
+        }
+    }
+
     /// Send a Boolean prompt response without blocking callback delivery.
     public func sendPlayerBoolean(
         gameID: String,
