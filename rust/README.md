@@ -215,7 +215,11 @@ Arguments are explicit tagged values: null, String, Boolean, 32-bit Integer,
 64 KiB and 16 arguments and rejects ambiguous JSON, unknown fields, invalid UUIDs,
 integer overflow and unsupported argument types. The ordinary per-session RPC
 queue, response polling and callback delivery behavior are shared with typed
-prompt operations.
+prompt operations. This first bridge is completion-only: it reports transport
+and server exceptions and treats an explicit Boolean false as a rejected
+operation, but it does not yet return arbitrary Java result graphs to Swift.
+Use the existing typed table/lobby query APIs where a decoded result is needed;
+general RPC-result projection is a separate milestone.
 
 Methods requiring complex values such as MatchOptions, TournamentOptions,
 DeckCardLists, UserData, sets or arbitrary Object parameters remain on explicit
