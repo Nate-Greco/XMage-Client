@@ -2589,7 +2589,7 @@ mod tests {
     #[test]
     fn builds_catalogued_room_create_tournament_with_typed_options() {
         let match_options = MatchOptionsConfig {
-            name: "Draft pod".into(),
+            name: String::new(),
             password: None,
             game_type: "Two Player Duel".into(),
             deck_type: "Constructed - Freeform".into(),
