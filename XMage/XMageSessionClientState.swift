@@ -66,6 +66,63 @@ public enum XMageClientActivityPhase: String, Equatable, Sendable {
     }
 }
 
+public struct XMageRequestedHandPlayersSnapshot: Decodable, Equatable, Sendable {
+    public let playerId: String?
+    public let playerIdNode: String?
+    public let requestedPlayerIds: [String?]?
+    public let requestedPlayerIdsNode: String?
+}
+
+public struct XMagePlayerUserDataSnapshot: Decodable, Equatable, Sendable {
+    public let allowRequestShowHandCards: Bool?
+    public let askMoveToGraveOrder: Bool?
+    public let autoOrderTrigger: Bool?
+    public let autoTargetLevel: Int?
+    public let avatarId: Int?
+    public let confirmEmptyManaPool: Bool?
+    public let constructedRating: Int?
+    public let generalRating: Int?
+    public let groupId: Int?
+    public let limitedRating: Int?
+    public let matchQuitRatio: Int?
+    public let tourneyQuitRatio: Int?
+    public let flagName: String?
+    public let matchHistory: String?
+    public let requestedHandPlayersNode: String?
+    public let requestedHandPlayers: [XMageRequestedHandPlayersSnapshot]?
+    public let tourneyHistory: String?
+    public let userIdStr: String?
+    public let manaPoolAutomatic: Bool?
+    public let manaPoolAutomaticRestricted: Bool?
+    public let passPriorityActivation: Bool?
+    public let passPriorityCast: Bool?
+    public let useFirstManaAbility: Bool?
+    public let useSameSettingsForReplacementEffects: Bool?
+    public let userSkipPriorityStepsNode: String?
+    public let userSkipPrioritySteps: XMageUserSkipPriorityStepsSnapshot?
+}
+
+public struct XMageUserSkipPriorityStepsSnapshot: Decodable, Equatable, Sendable {
+    public let stopOnAllEndPhases: Bool?
+    public let stopOnAllMainPhases: Bool?
+    public let stopOnDeclareAttackers: Bool?
+    public let stopOnDeclareBlockersWithAnyPermanents: Bool?
+    public let stopOnDeclareBlockersWithZeroPermanents: Bool?
+    public let stopOnStackNewObjects: Bool?
+    public let opponentTurn: XMageSkipPriorityStepsSnapshot?
+    public let yourTurn: XMageSkipPriorityStepsSnapshot?
+}
+
+public struct XMageSkipPriorityStepsSnapshot: Decodable, Equatable, Sendable {
+    public let beforeCombat: Bool?
+    public let draw: Bool?
+    public let endOfCombat: Bool?
+    public let endOfTurn: Bool?
+    public let main1: Bool?
+    public let main2: Bool?
+    public let upkeep: Bool?
+}
+
 public struct XMageGamePlayerSnapshot: Decodable, Equatable, Sendable, Identifiable {
     public let name: String?
     public let life: Int?
@@ -77,6 +134,7 @@ public struct XMageGamePlayerSnapshot: Decodable, Equatable, Sendable, Identifia
     public let libraryCount: Int?
     public let wins: Int?
     public let winsNeeded: Int?
+    public let userData: XMagePlayerUserDataSnapshot?
 
     public var id: String {
         name ?? "unknown-player"

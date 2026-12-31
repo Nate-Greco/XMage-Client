@@ -481,6 +481,14 @@ pub struct UserSkipPriorityStepsProjection {
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct RequestedHandPlayersEntryView {
+    pub player_id: Option<String>,
+    pub player_id_node: Option<NodeId>,
+    pub requested_player_ids: Option<Vec<Option<String>>>,
+    pub requested_player_ids_node: Option<NodeId>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct UserDataProjection {
     pub allow_request_show_hand_cards: Option<bool>,
     pub ask_move_to_grave_order: Option<bool>,
@@ -488,7 +496,18 @@ pub struct UserDataProjection {
     pub auto_target_level: Option<i32>,
     pub avatar_id: Option<i32>,
     pub confirm_empty_mana_pool: Option<bool>,
+    pub constructed_rating: Option<i32>,
+    pub general_rating: Option<i32>,
+    pub group_id: Option<i32>,
+    pub limited_rating: Option<i32>,
+    pub match_quit_ratio: Option<i32>,
+    pub tourney_quit_ratio: Option<i32>,
     pub flag_name: Option<String>,
+    pub match_history: Option<String>,
+    pub requested_hand_players: Option<NodeId>,
+    pub requested_hand_players_typed: Option<Vec<RequestedHandPlayersEntryView>>,
+    pub tourney_history: Option<String>,
+    pub user_id_str: Option<String>,
     pub mana_pool_automatic: Option<bool>,
     pub mana_pool_automatic_restricted: Option<bool>,
     pub pass_priority_activation: Option<bool>,
@@ -1402,6 +1421,7 @@ fn project_user_data(graph: &ObjectGraph, node: NodeId) -> Option<UserDataProjec
         return None;
     }
     let user_skip_priority_steps = reference_field(graph, node, CLASS, "userSkipPrioritySteps");
+    let requested_hand_players = reference_field(graph, node, CLASS, "requestedHandPlayersList");
     Some(UserDataProjection {
         allow_request_show_hand_cards: bool_field(graph, node, CLASS, "allowRequestShowHandCards"),
         ask_move_to_grave_order: bool_field(graph, node, CLASS, "askMoveToGraveOrder"),
@@ -1409,7 +1429,19 @@ fn project_user_data(graph: &ObjectGraph, node: NodeId) -> Option<UserDataProjec
         auto_target_level: int_field(graph, node, CLASS, "autoTargetLevel"),
         avatar_id: int_field(graph, node, CLASS, "avatarId"),
         confirm_empty_mana_pool: bool_field(graph, node, CLASS, "confirmEmptyManaPool"),
+        constructed_rating: int_field(graph, node, CLASS, "constructedRating"),
+        general_rating: int_field(graph, node, CLASS, "generalRating"),
+        group_id: int_field(graph, node, CLASS, "groupId"),
+        limited_rating: int_field(graph, node, CLASS, "limitedRating"),
+        match_quit_ratio: int_field(graph, node, CLASS, "matchQuitRatio"),
+        tourney_quit_ratio: int_field(graph, node, CLASS, "tourneyQuitRatio"),
         flag_name: string_field(graph, node, CLASS, "flagName"),
+        match_history: string_field(graph, node, CLASS, "matchHistory"),
+        requested_hand_players,
+        requested_hand_players_typed: requested_hand_players
+            .and_then(|items| project_requested_hand_players(graph, items)),
+        tourney_history: string_field(graph, node, CLASS, "tourneyHistory"),
+        user_id_str: string_field(graph, node, CLASS, "userIdStr"),
         mana_pool_automatic: bool_field(graph, node, CLASS, "manaPoolAutomatic"),
         mana_pool_automatic_restricted: bool_field(
             graph,
@@ -1429,6 +1461,21 @@ fn project_user_data(graph: &ObjectGraph, node: NodeId) -> Option<UserDataProjec
         user_skip_priority_steps,
         user_skip_priority_steps_typed: user_skip_priority_steps
             .and_then(|steps| project_user_skip_priority_steps(graph, steps)),
+    })
+}
+
+fn project_requested_hand_players(
+    graph: &ObjectGraph,
+    node: NodeId,
+) -> Option<Vec<RequestedHandPlayersEntryView>> {
+    project_map_entries(graph, node, |player_id_node, requested_player_ids_node| {
+        RequestedHandPlayersEntryView {
+            player_id: player_id_node.and_then(|id| uuid_string_node(graph, id)),
+            player_id_node,
+            requested_player_ids: requested_player_ids_node
+                .and_then(|items| project_uuid_collection(graph, items)),
+            requested_player_ids_node,
+        }
     })
 }
 
@@ -4585,6 +4632,187 @@ mod tests {
         let your_turn = user_skip.your_turn.as_ref().unwrap();
         assert_eq!(your_turn.draw, Some(true));
         assert_eq!(your_turn.main2, Some(true));
+    }
+
+
+    #[test]
+    fn projects_complete_user_data_and_requested_hand_player_uuid_sets() {
+        let mut builder = GraphBuilder::new();
+        let flag_name = add_string(&mut builder, "CA");
+        let match_history = add_string(&mut builder, "Played 10 matches");
+        let tourney_history = add_string(&mut builder, "Joined 4 drafts");
+        let user_id_str = add_string(&mut builder, "alice");
+
+        let uuid_class = builder
+            .add_class(descriptor(
+                "java.util.UUID",
+                &[
+                    ClassField { name: "mostSigBits".into(), type_code: b'J', signature: None },
+                    ClassField { name: "leastSigBits".into(), type_code: b'J', signature: None },
+                ],
+            ))
+            .unwrap();
+        let player_id = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                player_id,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: uuid_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Long(0x1111_2222_3333_4444)),
+                            FieldValue::Primitive(PrimitiveValue::Long(0x5555_6666_7777_8888)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+        let requested_id = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                requested_id,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: uuid_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Long(0xaaaa_bbbb_cccc_dddd_u64 as i64)),
+                            FieldValue::Primitive(PrimitiveValue::Long(0xeeee_ffff_0000_1111_u64 as i64)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let mut set_descriptor = descriptor("java.util.HashSet", &[]);
+        set_descriptor.flags = 0x03;
+        let set_class = builder.add_class(set_descriptor).unwrap();
+        let requested_player_ids = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                requested_player_ids,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: set_class,
+                        fields: vec![],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 1]),
+                            CustomData::Value(requested_id),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let map_class = builder
+            .add_class(descriptor("java.util.HashMap", &[]))
+            .unwrap();
+        let requested_hand_players = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                requested_hand_players,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: map_class,
+                        fields: vec![],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 1]),
+                            CustomData::Value(player_id),
+                            CustomData::Value(requested_player_ids),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let user_data_class = builder
+            .add_class(descriptor(
+                "mage.players.net.UserData",
+                &[
+                    ClassField { name: "allowRequestShowHandCards".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "askMoveToGraveOrder".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "autoOrderTrigger".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "autoTargetLevel".into(), type_code: b'I', signature: None },
+                    ClassField { name: "avatarId".into(), type_code: b'I', signature: None },
+                    ClassField { name: "confirmEmptyManaPool".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "constructedRating".into(), type_code: b'I', signature: None },
+                    ClassField { name: "generalRating".into(), type_code: b'I', signature: None },
+                    ClassField { name: "groupId".into(), type_code: b'I', signature: None },
+                    ClassField { name: "limitedRating".into(), type_code: b'I', signature: None },
+                    ClassField { name: "matchQuitRatio".into(), type_code: b'I', signature: None },
+                    ClassField { name: "manaPoolAutomatic".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "manaPoolAutomaticRestricted".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "passPriorityActivation".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "passPriorityCast".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "tourneyQuitRatio".into(), type_code: b'I', signature: None },
+                    ClassField { name: "useFirstManaAbility".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "useSameSettingsForReplacementEffects".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "flagName".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "matchHistory".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "requestedHandPlayersList".into(), type_code: b'L', signature: Some("Ljava/util/Map;".into()) },
+                    ClassField { name: "tourneyHistory".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "userIdStr".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                ],
+            ))
+            .unwrap();
+        let user_data = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                user_data,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: user_data_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Primitive(PrimitiveValue::Int(2)),
+                            FieldValue::Primitive(PrimitiveValue::Int(17)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                            FieldValue::Primitive(PrimitiveValue::Int(1850)),
+                            FieldValue::Primitive(PrimitiveValue::Int(1750)),
+                            FieldValue::Primitive(PrimitiveValue::Int(2)),
+                            FieldValue::Primitive(PrimitiveValue::Int(1650)),
+                            FieldValue::Primitive(PrimitiveValue::Int(5)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Primitive(PrimitiveValue::Int(3)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                            FieldValue::Reference(Some(flag_name)),
+                            FieldValue::Reference(Some(match_history)),
+                            FieldValue::Reference(Some(requested_hand_players)),
+                            FieldValue::Reference(Some(tourney_history)),
+                            FieldValue::Reference(Some(user_id_str)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let view = project_user_data(&builder.finish().unwrap(), user_data).unwrap();
+        assert_eq!(view.constructed_rating, Some(1850));
+        assert_eq!(view.general_rating, Some(1750));
+        assert_eq!(view.group_id, Some(2));
+        assert_eq!(view.limited_rating, Some(1650));
+        assert_eq!(view.match_quit_ratio, Some(5));
+        assert_eq!(view.tourney_quit_ratio, Some(3));
+        assert_eq!(view.match_history.as_deref(), Some("Played 10 matches"));
+        assert_eq!(view.tourney_history.as_deref(), Some("Joined 4 drafts"));
+        assert_eq!(view.user_id_str.as_deref(), Some("alice"));
+        assert_eq!(view.requested_hand_players, Some(requested_hand_players));
+        let entry = &view.requested_hand_players_typed.as_ref().unwrap()[0];
+        assert_eq!(entry.player_id_node, Some(player_id));
+        assert_eq!(entry.player_id.as_deref(), Some("11112222-3333-4444-5555-666677778888"));
+        assert_eq!(entry.requested_player_ids_node, Some(requested_player_ids));
+        assert_eq!(
+            entry.requested_player_ids.as_deref(),
+            Some(&[Some("aaaabbbb-cccc-dddd-eeee-ffff00001111".to_owned())][..])
+        );
     }
 
     #[test]

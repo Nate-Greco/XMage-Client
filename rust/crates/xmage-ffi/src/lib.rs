@@ -3489,7 +3489,25 @@ fn user_data_json(view: &xmage_client_core::UserDataProjection) -> Value {
         "auto_target_level": view.auto_target_level,
         "avatar_id": view.avatar_id,
         "confirm_empty_mana_pool": view.confirm_empty_mana_pool,
+        "constructed_rating": view.constructed_rating,
+        "general_rating": view.general_rating,
+        "group_id": view.group_id,
+        "limited_rating": view.limited_rating,
+        "match_quit_ratio": view.match_quit_ratio,
+        "tourney_quit_ratio": view.tourney_quit_ratio,
         "flag_name": view.flag_name,
+        "match_history": view.match_history,
+        "requested_hand_players_node": node_id(view.requested_hand_players),
+        "requested_hand_players": view.requested_hand_players_typed.as_ref().map(|items| items.iter().map(|item| {
+            json!({
+                "player_id": item.player_id,
+                "player_id_node": node_id(item.player_id_node),
+                "requested_player_ids": item.requested_player_ids,
+                "requested_player_ids_node": node_id(item.requested_player_ids_node),
+            })
+        }).collect::<Vec<_>>()),
+        "tourney_history": view.tourney_history,
+        "user_id_str": view.user_id_str,
         "mana_pool_automatic": view.mana_pool_automatic,
         "mana_pool_automatic_restricted": view.mana_pool_automatic_restricted,
         "pass_priority_activation": view.pass_priority_activation,
@@ -4063,6 +4081,44 @@ mod tests {
         assert_eq!(table["seats"][0]["history"], "Won 3 of the last 5 matches");
         assert_eq!(table["seats"][0]["player_id"], "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001");
         assert_eq!(table["seats"][0]["general_rating"], 1650);
+    }
+
+
+    #[test]
+    fn user_data_json_includes_all_pinned_fields_and_requested_hand_map() {
+        let view = xmage_client_core::UserDataProjection {
+            constructed_rating: Some(1850),
+            general_rating: Some(1750),
+            group_id: Some(2),
+            limited_rating: Some(1650),
+            match_quit_ratio: Some(5),
+            tourney_quit_ratio: Some(3),
+            match_history: Some("Played 10 matches".into()),
+            requested_hand_players_typed: Some(vec![
+                xmage_client_core::RequestedHandPlayersEntryView {
+                    player_id: Some("11112222-3333-4444-5555-666677778888".into()),
+                    requested_player_ids: Some(vec![Some(
+                        "aaaabbbb-cccc-dddd-eeee-ffff00001111".into(),
+                    )]),
+                    ..Default::default()
+                },
+            ]),
+            tourney_history: Some("Joined 4 drafts".into()),
+            user_id_str: Some("alice".into()),
+            ..Default::default()
+        };
+        let value = user_data_json(&view);
+        assert_eq!(value["constructed_rating"], 1850);
+        assert_eq!(value["general_rating"], 1750);
+        assert_eq!(value["group_id"], 2);
+        assert_eq!(value["limited_rating"], 1650);
+        assert_eq!(value["match_quit_ratio"], 5);
+        assert_eq!(value["tourney_quit_ratio"], 3);
+        assert_eq!(value["match_history"], "Played 10 matches");
+        assert_eq!(value["requested_hand_players"][0]["player_id"], "11112222-3333-4444-5555-666677778888");
+        assert_eq!(value["requested_hand_players"][0]["requested_player_ids"][0], "aaaabbbb-cccc-dddd-eeee-ffff00001111");
+        assert_eq!(value["tourney_history"], "Joined 4 drafts");
+        assert_eq!(value["user_id_str"], "alice");
     }
 
     #[test]
