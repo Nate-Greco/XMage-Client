@@ -3869,6 +3869,21 @@ mod tests {
     }
 
     #[test]
+    fn bounds_deck_card_lists_entry_count_and_total_quantity() {
+        let card = r#"{"amount":1,"card_name":"Island","set_code":"M21","card_number":"265"}"#;
+        let entries = std::iter::repeat_n(card, MAX_DECK_CARDS as usize + 1)
+            .collect::<Vec<_>>()
+            .join(",");
+        let too_many_entries = format!(
+            r#"[{{"type":"deckCardLists","name":"Fixture","author":"Tester","cards":[{entries}],"sideboard":[]}}]"#
+        );
+        assert!(parse_rpc_arguments_json(&too_many_entries).is_err());
+
+        let too_many_copies = r#"[{"type":"deckCardLists","name":"Fixture","author":"Tester","cards":[{"amount":2001,"card_name":"Island","set_code":"M21","card_number":"265"}],"sideboard":[]}]"#;
+        assert!(parse_rpc_arguments_json(too_many_copies).is_err());
+    }
+
+    #[test]
     fn enforces_catalog_rpc_argument_and_json_size_limits() {
         let too_many = format!(
             "[{}]",
