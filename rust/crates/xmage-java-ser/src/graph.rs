@@ -174,6 +174,10 @@ pub enum GraphError {
     InvalidObjectClassDataHierarchy,
     InvalidProxyClassDescriptor,
     CyclicClassDescriptorHierarchy,
+    InvalidClassFieldDescriptor(ClassId),
+    InvalidObjectFieldValue { class: ClassId, field_index: usize },
+    InvalidArrayClassDescriptor(ClassId),
+    InvalidArrayElementValue { class: ClassId, element_index: usize },
 }
 
 /// Builds graphs in two phases: reserve IDs first, then define nodes. This
@@ -282,6 +286,37 @@ impl GraphBuilder {
     }
 }
 
+fn valid_field_descriptor(field: &ClassField) -> bool {
+    match field.type_code {
+        b'B' | b'C' | b'D' | b'F' | b'I' | b'J' | b'S' | b'Z' => {
+            field.signature.is_none()
+        }
+        b'L' | b'[' => field.signature.is_some(),
+        _ => false,
+    }
+}
+
+fn primitive_value_matches(type_code: u8, value: &PrimitiveValue) -> bool {
+    matches!(
+        (type_code, value),
+        (b'B', PrimitiveValue::Byte(_))
+            | (b'C', PrimitiveValue::Char(_))
+            | (b'D', PrimitiveValue::Double(_))
+            | (b'F', PrimitiveValue::Float(_))
+            | (b'I', PrimitiveValue::Int(_))
+            | (b'J', PrimitiveValue::Long(_))
+            | (b'S', PrimitiveValue::Short(_))
+            | (b'Z', PrimitiveValue::Boolean(_))
+    )
+}
+
+fn field_value_matches(type_code: u8, value: &FieldValue) -> bool {
+    match value {
+        FieldValue::Primitive(value) => primitive_value_matches(type_code, value),
+        FieldValue::Reference(_) => matches!(type_code, b'L' | b'['),
+    }
+}
+
 fn validate_graph(graph: &ObjectGraph) -> Result<(), GraphError> {
     let class_exists = |id: ClassId| (id.0 as usize) < graph.classes.len();
     let node_exists = |id: NodeId| (id.0 as usize) < graph.nodes.len();
@@ -292,7 +327,7 @@ fn validate_graph(graph: &ObjectGraph) -> Result<(), GraphError> {
         }
     }
 
-    for descriptor in &graph.classes {
+    for (class_index, descriptor) in graph.classes.iter().enumerate() {
         let is_proxy =
             descriptor.name == "<java-proxy-class>" || !descriptor.proxy_interfaces.is_empty();
         if is_proxy
@@ -304,6 +339,11 @@ fn validate_graph(graph: &ObjectGraph) -> Result<(), GraphError> {
             return Err(GraphError::InvalidProxyClassDescriptor);
         }
 
+        if descriptor.fields.iter().any(|field| !valid_field_descriptor(field)) {
+            return Err(GraphError::InvalidClassFieldDescriptor(
+                ClassId(class_index as u32),
+            ));
+        }
         if let Some(parent) = descriptor.superclass {
             if !class_exists(parent) {
                 return Err(GraphError::InvalidClassId(parent));
@@ -357,15 +397,37 @@ fn validate_graph(graph: &ObjectGraph) -> Result<(), GraphError> {
                 }
             }
             ValueNode::Array { class, elements } => {
-                if !class_exists(*class) {
-                    return Err(GraphError::InvalidClassId(*class));
-                }
-                if let ArrayElements::References(values) = elements {
-                    for id in values.iter().flatten() {
-                        if !node_exists(*id) {
-                            return Err(GraphError::InvalidNodeId(*id));
+                let descriptor = graph
+                    .class(*class)
+                    .ok_or(GraphError::InvalidClassId(*class))?;
+                let name = descriptor.name.as_bytes();
+                let Some(component) = name.get(1).copied().filter(|_| name.first() == Some(&b'['))
+                else {
+                    return Err(GraphError::InvalidArrayClassDescriptor(*class));
+                };
+
+                match (component, elements) {
+                    (
+                        code @ (b'B' | b'C' | b'D' | b'F' | b'I' | b'J' | b'S' | b'Z'),
+                        ArrayElements::Primitive(values),
+                    ) => {
+                        for (element_index, value) in values.iter().enumerate() {
+                            if !primitive_value_matches(code, value) {
+                                return Err(GraphError::InvalidArrayElementValue {
+                                    class: *class,
+                                    element_index,
+                                });
+                            }
                         }
                     }
+                    (b'L' | b'[', ArrayElements::References(values)) => {
+                        for id in values.iter().flatten() {
+                            if !node_exists(*id) {
+                                return Err(GraphError::InvalidNodeId(*id));
+                            }
+                        }
+                    }
+                    _ => return Err(GraphError::InvalidArrayClassDescriptor(*class)),
                 }
             }
             ValueNode::Object { class_data } => {
@@ -395,13 +457,25 @@ fn validate_graph(graph: &ObjectGraph) -> Result<(), GraphError> {
                     if !class_exists(data.class) {
                         return Err(GraphError::InvalidClassId(data.class));
                     }
-                    if let Some(descriptor) = graph.class(data.class) {
-                        if descriptor.fields.len() != data.fields.len() {
-                            return Err(GraphError::InvalidClassId(data.class));
-                        }
+                    let descriptor = graph
+                        .class(data.class)
+                        .ok_or(GraphError::InvalidClassId(data.class))?;
+                    if descriptor.fields.len() != data.fields.len() {
+                        return Err(GraphError::InvalidObjectFieldValue {
+                            class: data.class,
+                            field_index: data.fields.len().min(descriptor.fields.len()),
+                        });
                     }
-                    for field in &data.fields {
-                        if let FieldValue::Reference(Some(id)) = field {
+                    for (field_index, (field, value)) in
+                        descriptor.fields.iter().zip(&data.fields).enumerate()
+                    {
+                        if !field_value_matches(field.type_code, value) {
+                            return Err(GraphError::InvalidObjectFieldValue {
+                                class: data.class,
+                                field_index,
+                            });
+                        }
+                        if let FieldValue::Reference(Some(id)) = value {
                             if !node_exists(*id) {
                                 return Err(GraphError::InvalidNodeId(*id));
                             }
@@ -695,6 +769,142 @@ mod tests {
         assert_eq!(
             builder.finish(),
             Err(GraphError::CyclicClassDescriptorHierarchy)
+        );
+    }
+
+    #[test]
+    fn arrays_require_a_valid_descriptor_and_matching_element_layout() {
+        fn array_graph(
+            name: &str,
+            elements: ArrayElements,
+        ) -> Result<ObjectGraph, GraphError> {
+            let mut builder = GraphBuilder::new();
+            let class = builder.add_class(ClassDescriptor {
+                name: name.into(),
+                serial_version_uid: 0,
+                flags: 0x02,
+                fields: Vec::new(),
+                proxy_interfaces: Vec::new(),
+                annotations: Vec::new(),
+                superclass: None,
+            })?;
+            let node = builder.reserve_node()?;
+            builder.define_node(node, ValueNode::Array { class, elements })?;
+            builder.add_root(node)?;
+            builder.finish()
+        }
+
+        assert_eq!(
+            array_graph("example.NotArray", ArrayElements::References(Vec::new())),
+            Err(GraphError::InvalidArrayClassDescriptor(ClassId(0)))
+        );
+        assert_eq!(
+            array_graph("[I", ArrayElements::References(Vec::new())),
+            Err(GraphError::InvalidArrayClassDescriptor(ClassId(0)))
+        );
+        assert_eq!(
+            array_graph("[Ljava/lang/Object;", ArrayElements::Primitive(Vec::new())),
+            Err(GraphError::InvalidArrayClassDescriptor(ClassId(0)))
+        );
+        assert_eq!(
+            array_graph(
+                "[I",
+                ArrayElements::Primitive(vec![
+                    PrimitiveValue::Int(1),
+                    PrimitiveValue::Byte(2),
+                ]),
+            ),
+            Err(GraphError::InvalidArrayElementValue {
+                class: ClassId(0),
+                element_index: 1,
+            })
+        );
+
+        let graph = array_graph(
+            "[I",
+            ArrayElements::Primitive(vec![PrimitiveValue::Int(1), PrimitiveValue::Int(2)]),
+        )
+        .unwrap();
+        let encoded = crate::encode_objects(&graph, crate::DecodeLimits::default()).unwrap();
+        let decoded = crate::decode_objects(&encoded, crate::DecodeLimits::default()).unwrap();
+        assert!(matches!(
+            decoded.node(decoded.roots()[0]),
+            Some(ValueNode::Array {
+                elements: ArrayElements::Primitive(values),
+                ..
+            }) if values == &[PrimitiveValue::Int(1), PrimitiveValue::Int(2)]
+        ));
+    }
+
+    #[test]
+    fn class_field_descriptors_require_supported_codes_and_matching_signatures() {
+        let invalid_fields = [
+            ClassField {
+                name: "unknown".into(),
+                type_code: b'X',
+                signature: None,
+            },
+            ClassField {
+                name: "missingSignature".into(),
+                type_code: b'L',
+                signature: None,
+            },
+            ClassField {
+                name: "primitiveSignature".into(),
+                type_code: b'I',
+                signature: Some("Ljava/lang/Object;".into()),
+            },
+        ];
+
+        for field in invalid_fields {
+            let mut builder = GraphBuilder::new();
+            builder
+                .add_class(ClassDescriptor {
+                    fields: vec![field],
+                    ..class("example.Invalid", &[])
+                })
+                .unwrap();
+            assert!(matches!(
+                builder.finish(),
+                Err(GraphError::InvalidClassFieldDescriptor(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn object_field_values_must_match_descriptor_type_codes() {
+        let mut builder = GraphBuilder::new();
+        let class_id = builder
+            .add_class(ClassDescriptor {
+                fields: vec![ClassField {
+                    name: "count".into(),
+                    type_code: b'I',
+                    signature: None,
+                }],
+                ..class("example.Value", &[])
+            })
+            .unwrap();
+        let node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                node,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: class_id,
+                        fields: vec![FieldValue::Reference(None)],
+                        custom_data: Vec::new(),
+                    }],
+                },
+            )
+            .unwrap();
+        builder.add_root(node).unwrap();
+
+        assert_eq!(
+            builder.finish(),
+            Err(GraphError::InvalidObjectFieldValue {
+                class: class_id,
+                field_index: 0,
+            })
         );
     }
 
