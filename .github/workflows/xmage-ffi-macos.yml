@@ -7,6 +7,7 @@ on:
       - "rust/**"
       - "XMage/**"
       - "XMage.xcodeproj/**"
+      - "scripts/**"
       - ".github/workflows/xmage-ffi-macos.yml"
   pull_request:
     branches: [main]
