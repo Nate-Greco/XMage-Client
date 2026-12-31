@@ -804,6 +804,24 @@ impl SessionRuntime {
         self.gap_deadline = None;
     }
 
+    /// The serialized RPC worker is the sole owner of the primary stream.
+    /// Once it exits, callers must rebuild the session rather than treating
+    /// its disconnected response channels as callback-dispatch failures.
+    pub fn mark_rpc_worker_stopped(&mut self) {
+        if !matches!(
+            self.lifecycle,
+            SessionRuntimeLifecycle::Failed
+                | SessionRuntimeLifecycle::ShuttingDown
+                | SessionRuntimeLifecycle::Closed
+        ) {
+            self.lifecycle = SessionRuntimeLifecycle::ReconnectRequired;
+        }
+        self.primary_rpc_usable = false;
+        self.callback_recovery_retry_at = None;
+        self.gap_deadline_expected = None;
+        self.gap_deadline = None;
+    }
+
     /// Verify that XMage still recognizes the authenticated player session
     /// after callback-channel recovery. MageServer.ping extends the user
     /// session and is distinct from JBoss's internal ClientHolder lease ping.
@@ -2417,6 +2435,19 @@ mod tests {
         );
         assert_eq!(runtime.lifecycle(), SessionRuntimeLifecycle::ReconnectRequired);
         assert!(!runtime.primary_rpc_usable);
+
+        // Polling another pending call can discover the worker exit before the
+        // failed call's own transport error is polled. Worker-stop handling must
+        // request reconnect even while the lifecycle is still Active.
+        runtime.lifecycle = SessionRuntimeLifecycle::Active;
+        runtime.primary_rpc_usable = true;
+        runtime.mark_rpc_worker_stopped();
+        assert_eq!(runtime.lifecycle(), SessionRuntimeLifecycle::ReconnectRequired);
+        assert!(!runtime.primary_rpc_usable);
+
+        runtime.lifecycle = SessionRuntimeLifecycle::Failed;
+        runtime.mark_rpc_worker_stopped();
+        assert_eq!(runtime.lifecycle(), SessionRuntimeLifecycle::Failed);
 
         let shutdown = runtime.shutdown().unwrap_err();
         assert!(shutdown.issues.iter().any(|issue| {
