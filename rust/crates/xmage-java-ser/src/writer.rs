@@ -295,6 +295,7 @@ fn write_custom_data(
     items: &[CustomData],
     depth: usize,
 ) -> Result<(), JavaSerError> {
+    state.budget.charge_collection(items.len())?;
     for item in items {
         match item {
             CustomData::Block(bytes) => write_block_data(state, bytes)?,
@@ -708,6 +709,42 @@ mod tests {
             panic!("expected object");
         };
         assert_eq!(class_data[0].fields, [FieldValue::Reference(Some(root))]);
+    }
+
+    #[test]
+    fn custom_data_annotations_obey_the_output_collection_budget() {
+        let mut builder = GraphBuilder::new();
+        let class = builder
+            .add_class(descriptor(
+                "example.Annotated",
+                &[],
+                SC_SERIALIZABLE | SC_WRITE_METHOD,
+            ))
+            .unwrap();
+        let node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                node,
+                ValueNode::Object {
+                    class_data: vec![crate::graph::ClassData {
+                        class,
+                        fields: Vec::new(),
+                        custom_data: vec![CustomData::Block(Vec::new()); 3],
+                    }],
+                },
+            )
+            .unwrap();
+        builder.add_root(node).unwrap();
+        let graph = builder.finish().unwrap();
+        let limits = DecodeLimits {
+            max_collection_elements: 2,
+            ..DecodeLimits::default()
+        };
+
+        assert!(matches!(
+            encode_objects(&graph, limits),
+            Err(JavaSerError::Budget(_))
+        ));
     }
 
     #[test]

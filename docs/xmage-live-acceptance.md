@@ -35,11 +35,14 @@ Until then, the same runner can be executed locally on macOS after setting
 needed, `XMAGE_CALLBACK_HOST`):
 
 ```sh
-cargo build --manifest-path rust/Cargo.toml -p xmage-ffi --release
-swiftc \
+cargo build --manifest-path rust/Cargo.toml -p xmage-ffi --release --features live-acceptance-fault-injection
+swiftc -D XMAGE_LIVE_ACCEPTANCE_TESTING \
   -I rust/crates/xmage-ffi/include \
   -L rust/target/release -lxmage_ffi \
   XMage/XMageNativeSession.swift \
+  XMage/XMageNativeSessionModels.swift \
+  XMage/XMageAsyncRPCPolicy.swift \
+  XMage/XMageTableOptionSelection.swift \
   scripts/XMageLiveAcceptance.swift \
   -o rust/target/release/xmage-live-acceptance
 XMAGE_PRIMARY_HOST=... XMAGE_USERNAME=... XMAGE_PASSWORD=... \
@@ -113,9 +116,11 @@ configured server. It does not play a game or test gameplay prompts.
 The default live run remains a transport/session acceptance test. It does not
 create a table unless `check_table_join` is explicitly enabled, send chat,
 start an AI game, exercise gameplay prompts, or force Bisocket/primary-connection
-failure. Do not mark live compatibility complete until the relevant optional
-checks have run successfully against the pinned server and the server/JDK build
-details and run URLs are recorded in the release checklist.
+failure. The opt-in create/join path has passed on the pinned beta, but live
+spectator watch, chat/table transitions, gameplay prompts, and forced-failure
+recovery remain unverified. Do not mark full live compatibility complete until
+those remaining scenarios have run successfully against the pinned server and
+the server/JDK build details and run URLs are recorded in the release checklist.
 
 ## Live beta locator compatibility
 
@@ -149,8 +154,42 @@ classified the rejection as non-retryable.
 The server reported build `2026-12-27 17:28`. The live protocol response does
 not expose the server JVM/JDK version. Invalid-password behavior was not tested:
 the public beta supports anonymous login and this run intentionally used an
-empty password. This recorded run is a live transport/session lifecycle pass, not a
-playable-game acceptance. The optional live table create/join mode described
-above was added later and has not yet been run against the beta; lobby table
-creation/join, gameplay prompts, and forced transport-recovery remain
-unverified by this historical run.
+empty password. This historical run was a transport/session lifecycle pass, not
+a playable-game acceptance.
+
+A later opt-in create/join run passed on December 30, 2026:
+[GitHub Actions run #30](https://github.com/Nate-Greco/XMage-Client/actions/runs/52860285421).
+It connected to the same public beta, which identified itself as XMage
+`1.4.64-V1`, created a `Two Player Duel` / `Constructed - Freeform` table,
+joined as the authenticated HUMAN player with the 60-Forest test deck, verified
+the owner's seat from the refreshed table list, left normally, removed the
+empty table, polled for 30 seconds while receiving three callbacks, logged out,
+and passed the strict version-mismatch check. This run did not report a server
+build or JVM/JDK version. It verifies basic lobby/table ownership flow, not a
+complete playable game; spectator watch, chat and other table transitions,
+gameplay prompts, and forced transport-recovery remain unverified.
+
+
+## Optional transport fault-injection checks
+
+The manual workflow builds a separate `xmage-ffi` artifact with
+`live-acceptance-fault-injection`. These hooks are feature-gated and are not
+included in the normal macOS application library.
+
+- `check_callback_recovery` abruptly closes the live action-2 control socket,
+  reconnects action-2 using the existing listener ID without calling
+  `removeListener` / `addListener`, verifies the authenticated player session
+  remains valid through `MageServer.ping`, then creates and joins a temporary
+  table. It requires at least one real action-4 callback on the recovered
+  listener.
+- `check_primary_reconnect` abruptly closes the primary RPC socket on its
+  owning worker, waits for the negotiated lease renewal to surface
+  `ReconnectRequired`, closes the local callback transport, waits six seconds
+  for the beta's five-second stale ClientHolder lease to expire, then starts a
+  fresh authenticated session with new transport/player/lease/pinger/listener
+  IDs and verifies a table-list RPC.
+
+These checks are opt-in because they deliberately disrupt a live session. The
+primary-loss check may be selected independently; callback recovery requires
+table creation/join to produce callback traffic. Only use a dedicated test
+account on the public beta.

@@ -123,7 +123,12 @@ as lease_established_at, rather than the later time when user login finishes.
 The runtime does not spawn a separate timer thread; the app drives poll from
 its own event loop.
 login_user_with_callback_transport follows the stock SessionImpl order: register
-the callback listener and wait for the action-4 socket before connectUser.
+the callback listener and wait for the action-4 socket before connectUser. The
+base callback Client session ID must match the XMage player session ID and
+remains the primary RPC and lease identity. JBoss scopes each inbound callback
+InvocationRequest to `baseClientSessionId + "+" + listenerId`; CallbackTransport
+validates that compound ID separately without substituting it for login or lease
+traffic.
 recover_callback_transport removes the stale listener over the independent
 primary RPC connection, reconnects the action-2 control socket, and re-registers
 the callback stream. It retains the ordered dispatcher and its queued callbacks.
@@ -134,11 +139,14 @@ caller-supplied UserLoginRequest. The new callback Client session ID becomes
 the primary request identity. Because the old primary path is unavailable,
 the abandoned server-side callback lease is left to expire normally.
 Further nested callback DTO coverage, object-valued prompt responses, admin login,
-connection pools, and integration of the dedicated Network window into the deck-builder remain outstanding. Live beta transport/session acceptance has passed for the pinned 1.4.64-V1 server; this is not a claim of lobby, table, or playable-game compatibility. The
-pinned 1.4.64-V1 schema
-is checked in and validated: 161 serializable classes, 70 MageServer methods,
-43 callback entries and zero extraction errors. Typed live game/prompt models
-and Swift FFI remain outstanding.
+connection pools, spectator acceptance, forced-failure recovery and full playable-game
+UI remain outstanding. Live beta acceptance against the pinned 1.4.64-V1 server
+now includes transport/session lifecycle and a successful two-player table
+create/HUMAN owner-join/seat-verification/leave/cleanup run (#30); this is not a
+claim of playable-game compatibility. The pinned 1.4.64-V1 schema is checked in
+and validated: 161 serializable classes, 70 MageServer methods, 43 callback
+entries and zero extraction errors. App-level Swift integration tests remain
+outstanding.
 
 ## Upstream pin
 

@@ -4,6 +4,7 @@
 //! remains a Java object graph; compressed payloads are inflated under explicit
 //! byte and compression-ratio limits.
 
+use std::collections::{HashSet, VecDeque};
 use std::io::{self, Read};
 
 use bytes::Bytes;
@@ -37,6 +38,10 @@ pub enum CallbackDecodeError {
     InvalidCallbackMethod,
     InvalidUuid,
     InvalidByteArray,
+    SessionIdMismatch {
+        expected: String,
+        actual: Option<String>,
+    },
     InvalidCompressedPayload(String),
     DecompressionBudget(DecodeError),
     Serialization(JavaSerError),
@@ -64,6 +69,10 @@ impl std::fmt::Display for CallbackDecodeError {
             Self::InvalidByteArray => {
                 formatter.write_str("ZippedObjectImpl.data is not a Java byte array")
             }
+            Self::SessionIdMismatch { expected, actual } => write!(
+                formatter,
+                "callback InvocationRequest session ID mismatch: expected {expected:?}, got {actual:?}"
+            ),
             Self::InvalidCompressedPayload(message) => {
                 write!(formatter, "invalid GZIP callback payload: {message}")
             }
@@ -173,8 +182,15 @@ pub fn decode_callback_invocation(
     raw_record_bytes: impl Into<Bytes>,
     limits: DecodeLimits,
 ) -> Result<DecodedClientCallback, CallbackDecodeError> {
-    let callback_node = find_client_callback(&graph, invocation_root, 0, limits.max_depth)?
-        .ok_or(CallbackDecodeError::MissingCallbackObject)?;
+    let mut visited = HashSet::new();
+    let callback_node = find_client_callback(
+        &graph,
+        invocation_root,
+        0,
+        limits.max_depth,
+        &mut visited,
+    )?
+    .ok_or(CallbackDecodeError::MissingCallbackObject)?;
 
     let class_data = require_object_class(&graph, callback_node, CLIENT_CALLBACK)?;
     let message_id = match field_value(&graph, class_data, CLIENT_CALLBACK, "messageId")? {
@@ -252,8 +268,26 @@ pub fn receive_callback(
     socket: &mut CallbackSocket,
     limits: DecodeLimits,
 ) -> Result<DecodedClientCallback, CallbackReceiveError> {
+    receive_callback_inner(socket, limits, None)
+}
+
+/// Receive one callback and require its JBoss InvocationRequest to carry the
+/// callback session ID registered on this transport.
+pub fn receive_callback_for_session(
+    socket: &mut CallbackSocket,
+    limits: DecodeLimits,
+    expected_session_id: &str,
+) -> Result<DecodedClientCallback, CallbackReceiveError> {
+    receive_callback_inner(socket, limits, Some(expected_session_id))
+}
+
+fn receive_callback_inner(
+    socket: &mut CallbackSocket,
+    limits: DecodeLimits,
+    expected_session_id: Option<&str>,
+) -> Result<DecodedClientCallback, CallbackReceiveError> {
     let (record, raw_record_bytes) = socket.receive_record_with_raw_bytes()?;
-    decode_received_callback(socket, record, raw_record_bytes, limits)
+    decode_received_callback(socket, record, raw_record_bytes, limits, expected_session_id)
 }
 
 /// Try to receive and decode one callback without blocking. An incomplete
@@ -262,10 +296,27 @@ pub fn try_receive_callback(
     socket: &mut CallbackSocket,
     limits: DecodeLimits,
 ) -> Result<Option<DecodedClientCallback>, CallbackReceiveError> {
+    try_receive_callback_inner(socket, limits, None)
+}
+
+/// Nonblocking, session-validated counterpart to try_receive_callback.
+pub fn try_receive_callback_for_session(
+    socket: &mut CallbackSocket,
+    limits: DecodeLimits,
+    expected_session_id: &str,
+) -> Result<Option<DecodedClientCallback>, CallbackReceiveError> {
+    try_receive_callback_inner(socket, limits, Some(expected_session_id))
+}
+
+fn try_receive_callback_inner(
+    socket: &mut CallbackSocket,
+    limits: DecodeLimits,
+    expected_session_id: Option<&str>,
+) -> Result<Option<DecodedClientCallback>, CallbackReceiveError> {
     let Some((record, raw_record_bytes)) = socket.try_receive_record_with_raw_bytes()? else {
         return Ok(None);
     };
-    decode_received_callback(socket, record, raw_record_bytes, limits).map(Some)
+    decode_received_callback(socket, record, raw_record_bytes, limits, expected_session_id).map(Some)
 }
 
 fn decode_received_callback(
@@ -273,6 +324,7 @@ fn decode_received_callback(
     record: RemotingRecord,
     raw_record_bytes: Bytes,
     limits: DecodeLimits,
+    expected_session_id: Option<&str>,
 ) -> Result<DecodedClientCallback, CallbackReceiveError> {
     let RemotingRecord::Message {
         payload, decoded, ..
@@ -281,28 +333,59 @@ fn decode_received_callback(
         return Err(CallbackReceiveError::Closed);
     };
 
-    let request_class_data = require_object_class(&decoded.graph, payload, INVOCATION_REQUEST)?;
-    let session_id = string_reference(
-        &decoded.graph,
-        reference_field(
-            &decoded.graph,
-            request_class_data,
-            INVOCATION_REQUEST,
-            "sessionId",
-        )?,
+    let (callback, session_id, oneway) = decode_callback_request(
+        decoded.graph,
+        payload,
+        raw_record_bytes,
+        limits,
+        expected_session_id,
     )?;
-    let oneway = request_payload_flag(&decoded.graph, request_class_data, "oneway")?
-        .is_some_and(|value| value.eq_ignore_ascii_case("true") || value == "1");
-
-    let callback = decode_callback_invocation(decoded.graph, payload, raw_record_bytes, limits)?;
-
     if !oneway {
         let response =
             InvocationBuilder::new().build_response(session_id.as_deref(), false, None, None)?;
         socket.send_message(&response.graph, &response.stream_items())?;
     }
-
     Ok(callback)
+}
+
+fn decode_callback_request(
+    graph: ObjectGraph,
+    invocation_root: NodeId,
+    raw_record_bytes: Bytes,
+    limits: DecodeLimits,
+    expected_session_id: Option<&str>,
+) -> Result<(DecodedClientCallback, Option<String>, bool), CallbackReceiveError> {
+    let request_class_data = require_object_class(&graph, invocation_root, INVOCATION_REQUEST)?;
+    let session_id = string_reference(
+        &graph,
+        reference_field(
+            &graph,
+            request_class_data,
+            INVOCATION_REQUEST,
+            "sessionId",
+        )?,
+    )?;
+    validate_callback_session_id(session_id.as_deref(), expected_session_id)?;
+    let oneway = request_payload_flag(&graph, request_class_data, "oneway")?
+        .is_some_and(|value| value.eq_ignore_ascii_case("true") || value == "1");
+    let callback =
+        decode_callback_invocation(graph, invocation_root, raw_record_bytes, limits)?;
+    Ok((callback, session_id, oneway))
+}
+
+fn validate_callback_session_id(
+    actual: Option<&str>,
+    expected: Option<&str>,
+) -> Result<(), CallbackDecodeError> {
+    if let Some(expected) = expected
+        && actual != Some(expected)
+    {
+        return Err(CallbackDecodeError::SessionIdMismatch {
+            expected: expected.to_owned(),
+            actual: actual.map(str::to_owned),
+        });
+    }
+    Ok(())
 }
 
 fn string_reference(
@@ -380,51 +463,61 @@ fn request_payload_flag(
 
 fn find_client_callback(
     graph: &ObjectGraph,
-    node: NodeId,
-    depth: usize,
+    root: NodeId,
+    root_depth: usize,
     max_depth: usize,
+    visited: &mut HashSet<NodeId>,
 ) -> Result<Option<NodeId>, CallbackDecodeError> {
-    if depth > max_depth {
-        return Err(CallbackDecodeError::MissingCallbackObject);
-    }
-    let Some(ValueNode::Object { class_data }) = graph.node(node) else {
-        return Ok(None);
-    };
-
-    if has_class_data(graph, class_data, CLIENT_CALLBACK) {
-        return Ok(Some(node));
-    }
-
-    if has_class_data(graph, class_data, INVOCATION_REQUEST) {
-        let Some(argument) = reference_field(graph, class_data, INVOCATION_REQUEST, "arg")? else {
-            return Ok(None);
-        };
-        return find_client_callback(graph, argument, depth + 1, max_depth);
-    }
-
-    if has_class_data(graph, class_data, REMOTE_INVOCATION) {
-        let parameters = reference_field(graph, class_data, REMOTE_INVOCATION, "params")?;
-        let Some(parameters) = parameters else {
-            return Ok(None);
-        };
-        let Some(ValueNode::Array {
-            elements: ArrayElements::References(elements),
-            ..
-        }) = graph.node(parameters)
-        else {
-            return Err(CallbackDecodeError::WrongFieldType {
-                class: REMOTE_INVOCATION.into(),
-                field: "params".into(),
-            });
+    // Breadth-first traversal ensures the first visit to a shared node is its
+    // shallowest path. A global DFS visited set can otherwise suppress a valid
+    // shorter path after first reaching the same object near the depth limit.
+    let mut pending = VecDeque::from([(root, root_depth)]);
+    while let Some((node, depth)) = pending.pop_front() {
+        if depth > max_depth || !visited.insert(node) {
+            continue;
+        }
+        let Some(ValueNode::Object { class_data }) = graph.node(node) else {
+            continue;
         };
 
-        for child in elements.iter().flatten() {
-            if let Some(callback) = find_client_callback(graph, *child, depth + 1, max_depth)? {
-                return Ok(Some(callback));
+        if has_class_data(graph, class_data, CLIENT_CALLBACK) {
+            return Ok(Some(node));
+        }
+
+        if has_class_data(graph, class_data, INVOCATION_REQUEST) {
+            if let Some(argument) =
+                reference_field(graph, class_data, INVOCATION_REQUEST, "arg")?
+            {
+                pending.push_back((argument, depth + 1));
             }
+            continue;
+        }
+
+        if has_class_data(graph, class_data, REMOTE_INVOCATION) {
+            let Some(parameters) =
+                reference_field(graph, class_data, REMOTE_INVOCATION, "params")?
+            else {
+                continue;
+            };
+            let Some(ValueNode::Array {
+                elements: ArrayElements::References(elements),
+                ..
+            }) = graph.node(parameters)
+            else {
+                return Err(CallbackDecodeError::WrongFieldType {
+                    class: REMOTE_INVOCATION.into(),
+                    field: "params".into(),
+                });
+            };
+
+            pending.extend(
+                elements
+                    .iter()
+                    .flatten()
+                    .map(|child| (*child, depth + 1)),
+            );
         }
     }
-
     Ok(None)
 }
 
@@ -633,6 +726,263 @@ fn decompress_callback_payload(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn callback_session_id_validation_rejects_missing_and_mismatched_sessions() {
+        assert!(validate_callback_session_id(
+            Some("callback-session"),
+            Some("callback-session")
+        )
+        .is_ok());
+
+        assert_eq!(
+            validate_callback_session_id(Some("stale-session"), Some("callback-session")),
+            Err(CallbackDecodeError::SessionIdMismatch {
+                expected: "callback-session".to_owned(),
+                actual: Some("stale-session".to_owned()),
+            })
+        );
+        assert_eq!(
+            validate_callback_session_id(None, Some("callback-session")),
+            Err(CallbackDecodeError::SessionIdMismatch {
+                expected: "callback-session".to_owned(),
+                actual: None,
+            })
+        );
+    }
+
+    #[test]
+    fn callback_request_decoder_rejects_stale_and_missing_session_ids() {
+        for (actual_session, expected_session) in [
+            (Some("old-session"), "active-session+listener-session"),
+            (Some("active-session"), "active-session+listener-session"),
+            (
+                Some("active-session+other-listener"),
+                "active-session+listener-session",
+            ),
+            (None, "active-session+listener-session"),
+        ] {
+            let mut builder = GraphBuilder::new();
+            let classes = classes(&mut builder);
+            let payload = add_string(&mut builder, "callback payload");
+            let root = add_callback(
+                &mut builder,
+                classes,
+                Some(payload),
+                91,
+                actual_session,
+                None,
+            );
+            let graph = builder.finish().unwrap();
+
+            let error = decode_callback_request(
+                graph,
+                root,
+                Bytes::from_static(b"raw-callback"),
+                DecodeLimits::default(),
+                Some(expected_session),
+            )
+            .unwrap_err();
+
+            assert!(matches!(
+                error,
+                CallbackReceiveError::Decode(CallbackDecodeError::SessionIdMismatch {
+                    expected,
+                    actual,
+                }) if expected == expected_session && actual.as_deref() == actual_session
+            ));
+        }
+    }
+
+    #[test]
+    fn callback_request_decoder_accepts_jboss_listener_scoped_session_id() {
+        let mut builder = GraphBuilder::new();
+        let classes = classes(&mut builder);
+        let payload = add_string(&mut builder, "callback payload");
+        let root = add_callback(
+            &mut builder,
+            classes,
+            Some(payload),
+            92,
+            Some("active-session+listener-session"),
+            None,
+        );
+        let graph = builder.finish().unwrap();
+
+        let (callback, session_id, _oneway) = decode_callback_request(
+            graph,
+            root,
+            Bytes::from_static(b"raw-callback"),
+            DecodeLimits::default(),
+            Some("active-session+listener-session"),
+        )
+        .unwrap();
+
+        assert_eq!(
+            session_id.as_deref(),
+            Some("active-session+listener-session")
+        );
+        assert_eq!(callback.envelope.message_id(), 92);
+    }
+
+    #[test]
+    fn callback_graph_walk_does_not_revisit_shared_remote_invocations() {
+        let mut builder = GraphBuilder::new();
+        let remote_invocation = add_class(
+            &mut builder,
+            REMOTE_INVOCATION,
+            vec![ClassField {
+                name: "params".into(),
+                type_code: b'[',
+                signature: Some("[Ljava/lang/Object;".into()),
+            }],
+            0x02,
+            None,
+        );
+        let object_array = add_class(&mut builder, "[Ljava.lang.Object;", vec![], 0x02, None);
+
+        // A binary DAG with only 32 objects would require billions of visits
+        // under a naive recursive walk that follows both shared references.
+        const DEPTH: usize = 32;
+        let objects: Vec<_> = (0..DEPTH)
+            .map(|_| builder.reserve_node().unwrap())
+            .collect();
+        let arrays: Vec<_> = (0..DEPTH)
+            .map(|_| builder.reserve_node().unwrap())
+            .collect();
+
+        for index in 0..DEPTH {
+            let elements = if index == 0 {
+                Vec::new()
+            } else {
+                vec![Some(objects[index - 1]), Some(objects[index - 1])]
+            };
+            builder
+                .define_node(
+                    arrays[index],
+                    ValueNode::Array {
+                        class: object_array,
+                        elements: ArrayElements::References(elements),
+                    },
+                )
+                .unwrap();
+            builder
+                .define_node(
+                    objects[index],
+                    ValueNode::Object {
+                        class_data: vec![ClassData {
+                            class: remote_invocation,
+                            fields: vec![FieldValue::Reference(Some(arrays[index]))],
+                            custom_data: vec![],
+                        }],
+                    },
+                )
+                .unwrap();
+        }
+
+        let graph = builder.finish().unwrap();
+        let mut visited = HashSet::new();
+        assert_eq!(
+            find_client_callback(
+                &graph,
+                objects[DEPTH - 1],
+                0,
+                DecodeLimits::default().max_depth,
+                &mut visited,
+            )
+            .unwrap(),
+            None
+        );
+        assert_eq!(visited.len(), DEPTH);
+    }
+
+    #[test]
+    fn callback_graph_walk_uses_the_shallowest_shared_path_for_depth_limits() {
+        let mut builder = GraphBuilder::new();
+        let remote_invocation = add_class(
+            &mut builder,
+            REMOTE_INVOCATION,
+            vec![ClassField {
+                name: "params".into(),
+                type_code: b'[',
+                signature: Some("[Ljava/lang/Object;".into()),
+            }],
+            0x02,
+            None,
+        );
+        let callback = add_class(&mut builder, CLIENT_CALLBACK, vec![], 0x02, None);
+        let object_array = add_class(&mut builder, "[Ljava.lang.Object;", vec![], 0x02, None);
+
+        let root = builder.reserve_node().unwrap();
+        let deep = builder.reserve_node().unwrap();
+        let shared = builder.reserve_node().unwrap();
+        let callback_node = builder.reserve_node().unwrap();
+        let root_params = builder.reserve_node().unwrap();
+        let deep_params = builder.reserve_node().unwrap();
+        let shared_params = builder.reserve_node().unwrap();
+
+        builder
+            .define_node(
+                root_params,
+                ValueNode::Array {
+                    class: object_array,
+                    elements: ArrayElements::References(vec![Some(deep), Some(shared)]),
+                },
+            )
+            .unwrap();
+        builder
+            .define_node(
+                deep_params,
+                ValueNode::Array {
+                    class: object_array,
+                    elements: ArrayElements::References(vec![Some(shared)]),
+                },
+            )
+            .unwrap();
+        builder
+            .define_node(
+                shared_params,
+                ValueNode::Array {
+                    class: object_array,
+                    elements: ArrayElements::References(vec![Some(callback_node)]),
+                },
+            )
+            .unwrap();
+
+        for (node, params) in [(root, root_params), (deep, deep_params), (shared, shared_params)] {
+            builder
+                .define_node(
+                    node,
+                    ValueNode::Object {
+                        class_data: vec![ClassData {
+                            class: remote_invocation,
+                            fields: vec![FieldValue::Reference(Some(params))],
+                            custom_data: vec![],
+                        }],
+                    },
+                )
+                .unwrap();
+        }
+        builder
+            .define_node(
+                callback_node,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: callback,
+                        fields: vec![],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let graph = builder.finish().unwrap();
+        let mut visited = HashSet::new();
+        assert_eq!(
+            find_client_callback(&graph, root, 0, 2, &mut visited).unwrap(),
+            Some(callback_node)
+        );
+    }
 
     #[test]
     fn java_byte_array_reader_preserves_unsigned_values_without_a_copy() {

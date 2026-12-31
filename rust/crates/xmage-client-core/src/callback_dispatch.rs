@@ -13,7 +13,8 @@ use xmage_java_ser::DecodeLimits;
 use xmage_jboss_remoting::CallbackSocket;
 
 use crate::callback_decode::{
-    CallbackReceiveError, DecodedClientCallback, receive_callback, try_receive_callback,
+    CallbackReceiveError, DecodedClientCallback, receive_callback, receive_callback_for_session,
+    try_receive_callback, try_receive_callback_for_session,
 };
 use crate::callback_order::{CallbackReorderBuffer, GapDisposition, ReorderError, ReorderLimits};
 
@@ -64,6 +65,26 @@ pub enum CallbackDispatchErrorKind {
         incoming: usize,
     },
     Reorder(ReorderError),
+}
+
+impl CallbackDispatchErrorKind {
+    /// Whether the retained callback can be retried safely. Reorder errors are
+    /// recoverable only when an existing timed gap can make room for it.
+    pub fn is_recoverable_backpressure(&self) -> bool {
+        match self {
+            Self::QueueFull { limit } => *limit > 0,
+            Self::WireByteBudgetExceeded { limit, incoming, .. } => incoming <= limit,
+            Self::Reorder(ReorderError::BufferFull { capacity }) => *capacity > 0,
+            Self::Reorder(ReorderError::ByteBudgetExceeded {
+                limit,
+                pending,
+                incoming,
+            }) => *pending > 0 && *incoming <= *limit,
+            Self::Reorder(
+                ReorderError::InvalidMessageId { .. } | ReorderError::GapTooLarge { .. }
+            ) => false,
+        }
+    }
 }
 
 /// A rejected callback is returned intact so the session can apply backpressure,
@@ -181,6 +202,18 @@ impl CallbackDispatcher {
         self.offer(callback).map_err(CallbackPollError::Dispatch)
     }
 
+    /// Blocking receive that validates the callback's InvocationRequest session.
+    pub fn receive_one_for_session(
+        &mut self,
+        socket: &mut CallbackSocket,
+        decode_limits: DecodeLimits,
+        expected_session_id: &str,
+    ) -> Result<CallbackDispatchResult, CallbackPollError> {
+        let callback = receive_callback_for_session(socket, decode_limits, expected_session_id)
+            .map_err(CallbackPollError::Receive)?;
+        self.offer(callback).map_err(CallbackPollError::Dispatch)
+    }
+
     /// Nonblocking counterpart to receive_one. Returns None when no complete
     /// callback record is currently available.
     pub fn try_receive_one(
@@ -190,6 +223,24 @@ impl CallbackDispatcher {
     ) -> Result<Option<CallbackDispatchResult>, CallbackPollError> {
         let Some(callback) =
             try_receive_callback(socket, decode_limits).map_err(CallbackPollError::Receive)?
+        else {
+            return Ok(None);
+        };
+        self.offer(callback)
+            .map(Some)
+            .map_err(CallbackPollError::Dispatch)
+    }
+
+    /// Nonblocking receive that validates the callback's InvocationRequest session.
+    pub fn try_receive_one_for_session(
+        &mut self,
+        socket: &mut CallbackSocket,
+        decode_limits: DecodeLimits,
+        expected_session_id: &str,
+    ) -> Result<Option<CallbackDispatchResult>, CallbackPollError> {
+        let Some(callback) =
+            try_receive_callback_for_session(socket, decode_limits, expected_session_id)
+                .map_err(CallbackPollError::Receive)?
         else {
             return Ok(None);
         };
@@ -223,12 +274,13 @@ impl CallbackDispatcher {
         }
 
         if will_retain
-            && !releases_gap
-            && incoming_bytes
-                > self
-                    .limits
-                    .max_queued_wire_bytes
-                    .saturating_sub(self.queued_wire_bytes)
+            && (incoming_bytes > self.limits.max_queued_wire_bytes
+                || (!releases_gap
+                    && incoming_bytes
+                        > self
+                            .limits
+                            .max_queued_wire_bytes
+                            .saturating_sub(self.queued_wire_bytes)))
         {
             return Err(CallbackDispatchError {
                 kind: CallbackDispatchErrorKind::WireByteBudgetExceeded {
@@ -276,6 +328,22 @@ impl CallbackDispatcher {
     /// returned for diagnostics; no missing message is silently fabricated.
     pub fn skip_expired_gap(&mut self) -> Result<CallbackGapResult, ReorderError> {
         let gap = self.reorder.skip_expired_gap()?;
+        self.apply_gap_result(gap)
+    }
+
+    /// Skip a timeout gap only up to a callback currently held by the caller.
+    pub fn skip_expired_gap_before(
+        &mut self,
+        protected_message_id: i32,
+    ) -> Result<CallbackGapResult, ReorderError> {
+        let gap = self.reorder.skip_expired_gap_before(protected_message_id)?;
+        self.apply_gap_result(gap)
+    }
+
+    fn apply_gap_result(
+        &mut self,
+        gap: crate::callback_order::GapResult<DecodedClientCallback>,
+    ) -> Result<CallbackGapResult, ReorderError> {
         let released = gap.delivered.len();
         self.ready.extend(gap.delivered);
         Ok(CallbackGapResult {
@@ -367,6 +435,56 @@ mod tests {
     }
 
     #[test]
+    fn retryability_distinguishes_drainable_pressure_from_unrecoverable_reorder_errors() {
+        assert!(CallbackDispatchErrorKind::QueueFull { limit: 1 }
+            .is_recoverable_backpressure());
+        assert!(!CallbackDispatchErrorKind::QueueFull { limit: 0 }
+            .is_recoverable_backpressure());
+        assert!(CallbackDispatchErrorKind::WireByteBudgetExceeded {
+            limit: 100,
+            retained: 90,
+            incoming: 20,
+        }
+        .is_recoverable_backpressure());
+        assert!(!CallbackDispatchErrorKind::WireByteBudgetExceeded {
+            limit: 100,
+            retained: 0,
+            incoming: 101,
+        }
+        .is_recoverable_backpressure());
+
+        assert!(CallbackDispatchErrorKind::Reorder(ReorderError::BufferFull {
+            capacity: 8,
+        })
+        .is_recoverable_backpressure());
+        assert!(!CallbackDispatchErrorKind::Reorder(ReorderError::BufferFull {
+            capacity: 0,
+        })
+        .is_recoverable_backpressure());
+        assert!(CallbackDispatchErrorKind::Reorder(ReorderError::ByteBudgetExceeded {
+            limit: 100,
+            pending: 90,
+            incoming: 10,
+        })
+        .is_recoverable_backpressure());
+        assert!(!CallbackDispatchErrorKind::Reorder(ReorderError::ByteBudgetExceeded {
+            limit: 100,
+            pending: 0,
+            incoming: 101,
+        })
+        .is_recoverable_backpressure());
+        assert!(!CallbackDispatchErrorKind::Reorder(ReorderError::GapTooLarge {
+            expected: 1,
+            received: 10_000,
+        })
+        .is_recoverable_backpressure());
+        assert!(!CallbackDispatchErrorKind::Reorder(ReorderError::InvalidMessageId {
+            received: 0,
+        })
+        .is_recoverable_backpressure());
+    }
+
+    #[test]
     fn callbacks_are_released_in_message_id_order() {
         let mut dispatcher = CallbackDispatcher::new(1, limits(8, 1024));
 
@@ -405,6 +523,58 @@ mod tests {
         assert_eq!(dispatcher.pop_ready().unwrap().envelope.message_id(), 1);
         dispatcher.offer(*error.callback).unwrap();
         assert_eq!(dispatcher.pop_ready().unwrap().envelope.message_id(), 2);
+    }
+
+    #[test]
+    fn held_missing_callback_can_be_retried_after_a_protected_gap_skip() {
+        let mut dispatcher = CallbackDispatcher::new(1, limits(1, 1024));
+        dispatcher.offer(callback(3, b"third")).unwrap();
+
+        let rejected = dispatcher.offer(callback(2, b"second")).unwrap_err();
+        assert_eq!(rejected.callback.envelope.message_id(), 2);
+        assert_eq!(
+            rejected.kind,
+            CallbackDispatchErrorKind::QueueFull { limit: 1 }
+        );
+
+        let gap = dispatcher.skip_expired_gap_before(2).unwrap();
+        assert_eq!(
+            gap.disposition,
+            GapDisposition::Skipped {
+                first_missing: 1,
+                last_missing: 1,
+            }
+        );
+        assert_eq!(dispatcher.expected_message_id(), 2);
+        assert_eq!(dispatcher.pending_len(), 1);
+        assert_eq!(dispatcher.ready_len(), 0);
+
+        let retry = dispatcher.offer(*rejected.callback).unwrap();
+        assert_eq!(retry.disposition, CallbackDispatchDisposition::Ready { released: 2 });
+        assert_eq!(dispatcher.pop_ready().unwrap().envelope.message_id(), 2);
+        assert_eq!(dispatcher.pop_ready().unwrap().envelope.message_id(), 3);
+        assert_eq!(dispatcher.expected_message_id(), 4);
+        assert!(dispatcher.is_empty());
+    }
+
+    #[test]
+    fn missing_gap_callback_cannot_exceed_the_absolute_wire_byte_budget() {
+        let mut dispatcher = CallbackDispatcher::new(1, limits(1, 8));
+        dispatcher.offer(callback(2, b"later")).unwrap();
+
+        let error = dispatcher.offer(callback(1, b"oversized!")).unwrap_err();
+        assert_eq!(
+            error.kind,
+            CallbackDispatchErrorKind::WireByteBudgetExceeded {
+                limit: 8,
+                retained: 5,
+                incoming: 10,
+            }
+        );
+        assert_eq!(error.callback.envelope.message_id(), 1);
+        assert_eq!(dispatcher.expected_message_id(), 1);
+        assert_eq!(dispatcher.pending_len(), 1);
+        assert_eq!(dispatcher.queued_wire_bytes(), 5);
     }
 
     #[test]

@@ -39,6 +39,14 @@ const MAX_PENDING_RPC_CALLS: usize = 64;
 const MAX_DECK_CARDS: i32 = 2_000;
 const STOCK_NEW_TABLE_MATCH_TIME_LIMIT: &str = "MIN__25";
 
+fn callback_wildcard_bind_host(primary_address: SocketAddr) -> &'static str {
+    if primary_address.is_ipv4() {
+        "0.0.0.0"
+    } else {
+        "::"
+    }
+}
+
 /// C ABI input structure for one session. Required string pointers must refer
 /// to NUL-terminated UTF-8 strings and remain valid for xmage_session_start.
 /// restore_session_id and user_id_str may be null. callback_host/port are the
@@ -591,6 +599,51 @@ pub unsafe extern "C" fn xmage_session_join_table(
     )
 }
 
+/// Queue MageServer.matchStart for the owner after all required seats are occupied.
+/// This is the stock client's explicit start action; roomJoinTable does not start a match.
+///
+/// # Safety
+/// handle must be live and not concurrently destroyed. Both string pointers
+/// must refer to NUL-terminated UTF-8 strings. call_id_out must be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_start_match(
+    handle: *mut XmageSessionHandle,
+    player_session_id: *const c_char,
+    table_id: *const c_char,
+    call_id_out: *mut u64,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    queue_prompt_rpc_ffi(
+        call_id_out,
+        error_out,
+        "Rust networking core panicked while queuing matchStart",
+        || unsafe { enqueue_start_match_rpc(handle, player_session_id, table_id) },
+    )
+}
+
+/// Queue MageServer.matchQuit for an authenticated player in a running game.
+/// This is the stock post-start quit operation; roomLeaveTableOrTournament is
+/// rejected once a table has left WAITING/READY_TO_START.
+///
+/// # Safety
+/// handle must be live and not concurrently destroyed. Both string pointers
+/// must refer to NUL-terminated UTF-8 strings. call_id_out must be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_match_quit(
+    handle: *mut XmageSessionHandle,
+    game_id: *const c_char,
+    player_session_id: *const c_char,
+    call_id_out: *mut u64,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    queue_prompt_rpc_ffi(
+        call_id_out,
+        error_out,
+        "Rust networking core panicked while queuing matchQuit",
+        || unsafe { enqueue_match_quit_rpc(handle, game_id, player_session_id) },
+    )
+}
+
 /// Queue the stock PlayerActions.leaveTable operation after a successful
 /// owner join. This calls roomLeaveTableOrTournament; tableRemove is reserved
 /// for rolling back a newly created table whose owner never joined.
@@ -949,11 +1002,25 @@ unsafe fn start_session(
         Duration::from_millis(u64::from(options.io_timeout_ms))
     };
 
-    let primary_address = resolve_address(&primary_host, options.primary_port)?;
-    // JBoss derives callbackServerHost from the local interface selected by
-    // the route to the primary server and chooses an unused local port.
+    let primary_addresses = resolve_addresses(&primary_host, options.primary_port)?;
+    let primary_config = MageServerConnectionConfig::new(primary_addresses[0])
+        .with_timeouts(connect_timeout, io_timeout);
+    let (primary_address, connection) =
+        connect_primary_addresses(&primary_addresses, &primary_config).map_err(
+            |(error, attempted)| {
+                if is_retryable_primary_connect_error(&error) {
+                    set_start_error_code(error_code_out, START_ERROR_RETRYABLE_TRANSPORT);
+                }
+                format!(
+                    "primary connection failed after trying {attempted:?}: {error}"
+                )
+            },
+        )?;
+
+    // Derive callbackServerHost from the route to the address that actually
+    // accepted the Java stream handshake, not merely the first DNS result.
     let callback_host = if callback_host.trim().is_empty() {
-        UdpSocket::bind(("0.0.0.0", 0))
+        UdpSocket::bind((callback_wildcard_bind_host(primary_address), 0))
             .and_then(|socket| {
                 socket.connect(primary_address)?;
                 socket.local_addr()
@@ -966,7 +1033,9 @@ unsafe fn start_session(
     };
     let callback_port = if options.callback_port == 0 {
         let listener = TcpListener::bind((callback_host.as_str(), 0))
-            .or_else(|_| TcpListener::bind(("0.0.0.0", 0)))
+            .or_else(|_| {
+                TcpListener::bind((callback_wildcard_bind_host(primary_address), 0))
+            })
             .map_err(|error| format!("could not choose a local callback locator port: {error}"))?;
         let port = listener
             .local_addr()
@@ -977,20 +1046,6 @@ unsafe fn start_session(
     } else {
         options.callback_port
     };
-    let primary_config =
-        MageServerConnectionConfig::new(primary_address).with_timeouts(connect_timeout, io_timeout);
-    let connection = RemotingConnection::connect(
-        primary_config.address,
-        primary_config.connect_timeout,
-        primary_config.io_timeout,
-        primary_config.decode_limits,
-    )
-    .map_err(|error| {
-        if is_retryable_primary_connect_error(&error) {
-            set_start_error_code(error_code_out, START_ERROR_RETRYABLE_TRANSPORT);
-        }
-        format!("primary connection failed: {error}")
-    })?;
     let mut session = MageServerRpcSession::new(connection, transport_session_id);
 
     let (_locator_response, locator) = session
@@ -1024,7 +1079,7 @@ unsafe fn start_session(
                 locator.port
             )
         })?;
-    let secondary_address = resolve_address(&secondary_host, secondary_port)?;
+    let secondary_addresses = resolve_addresses(&secondary_host, secondary_port)?;
 
     let lease_bootstrap = session
         .establish_callback_lease(&lease_session_id, &lease_pinger_id, unix_timestamp_ms())
@@ -1041,6 +1096,7 @@ unsafe fn start_session(
         &lease_bootstrap,
     );
 
+    let secondary_address = secondary_addresses[0];
     let callback_config = CallbackTransportConfig::new(
         secondary_address,
         listener_id,
@@ -1048,6 +1104,7 @@ unsafe fn start_session(
         callback_port,
         player_session_id.clone(),
     )
+    .with_fallback_addresses(secondary_addresses.into_iter().skip(1))
     .with_timeouts(connect_timeout, io_timeout);
 
     let version = ClientMageVersion::new(
@@ -1144,6 +1201,33 @@ fn lobby_options_json(state: &ServerLobbyOptions) -> String {
     .to_string()
 }
 
+fn is_rpc_worker_stopped(error: &SessionRuntimeError) -> bool {
+    matches!(error, SessionRuntimeError::RpcWorkerStopped)
+}
+
+fn queue_rpc_result(
+    state: &mut SessionState,
+    result: Result<RpcCallHandle, SessionRuntimeError>,
+    context: &str,
+) -> Result<RpcCallHandle, String> {
+    match result {
+        Ok(call) => Ok(call),
+        Err(error) => {
+            if is_rpc_worker_stopped(&error) {
+                state.runtime.mark_failed();
+            }
+            Err(format!("{context}: {error}"))
+        }
+    }
+}
+
+fn poll_rpc_worker_failure(state: &mut SessionState, error: SessionRuntimeError) -> String {
+    if is_rpc_worker_stopped(&error) {
+        state.runtime.mark_failed();
+    }
+    error.to_string()
+}
+
 fn allocate_pending_call_id(state: &mut SessionState) -> u64 {
     let mut call_id = state.next_rpc_call_id.max(1);
     while state.pending_rpc_calls.contains_key(&call_id)
@@ -1172,7 +1256,8 @@ unsafe fn enqueue_prompt_rpc(
             "too many outstanding session RPCs (limit {MAX_PENDING_RPC_CALLS})"
         ));
     }
-    let call = enqueue(&state.runtime).map_err(|error| error.to_string())?;
+    let result = enqueue(&state.runtime);
+    let call = queue_rpc_result(&mut state, result, "could not queue session RPC")?;
     let call_id = allocate_pending_call_id(&mut state);
     state.pending_rpc_calls.insert(call_id, call);
     Ok(call_id)
@@ -1205,7 +1290,11 @@ unsafe fn enqueue_table_list_rpc(
     } else {
         ("serverGetMainRoomId", state.runtime.call("serverGetMainRoomId", vec![]))
     };
-    let call = operation.map_err(|error| format!("could not queue {stage}: {error}"))?;
+    let call = queue_rpc_result(
+        &mut state,
+        operation,
+        &format!("could not queue {stage}"),
+    )?;
     let pending_stage = if stage == "serverGetMainRoomId" {
         PendingTableQueryStage::MainRoomId(call)
     } else {
@@ -1247,11 +1336,12 @@ unsafe fn poll_created_table_rpc(
         Ok(Some(Err(error))) => {
             state.pending_rpc_calls.remove(&call_id);
             state.runtime.report_rpc_failure(&error);
-            Err(error.to_string())
+            Err(format!("roomCreateTable RPC failed: {error}"))
         }
         Err(error) => {
             state.pending_rpc_calls.remove(&call_id);
-            Err(error.to_string())
+            let message = poll_rpc_worker_failure(&mut state, error);
+            Err(format!("roomCreateTable RPC polling failed: {message}"))
         }
         Ok(Some(Ok(response))) => {
             state.pending_rpc_calls.remove(&call_id);
@@ -1261,9 +1351,13 @@ unsafe fn poll_created_table_rpc(
                     .unwrap_or_else(|| "server returned an unspecified exception".to_owned());
                 return Err(format!("XMage roomCreateTable failed: {summary}"));
             }
-            let result = response
-                .result()
-                .ok_or_else(|| "XMage roomCreateTable returned no TableView".to_owned())?;
+            let Some(result) = response.result() else {
+                return Err(format!(
+                    "XMage roomCreateTable returned no TableView (result=null, payload_present={}, response_session_present={})",
+                    response.payload().is_some(),
+                    response.envelope.session_id.is_some()
+                ));
+            };
             let table = project_lobby_table(&response.graph, result)
                 .ok_or_else(|| "XMage roomCreateTable returned an unsupported TableView".to_owned())?;
             let table_id = table
@@ -1317,9 +1411,79 @@ unsafe fn poll_prompt_rpc(
         }
         Err(error) => {
             state.pending_rpc_calls.remove(&call_id);
-            Err(error.to_string())
+            Err(poll_rpc_worker_failure(&mut state, error))
         }
     }
+}
+
+unsafe fn enqueue_start_match_rpc(
+    handle: *mut XmageSessionHandle,
+    player_session_id: *const c_char,
+    table_id: *const c_char,
+) -> Result<u64, String> {
+    if handle.is_null() {
+        return Err("session handle must not be null".to_owned());
+    }
+    let player_session_id = required_string(player_session_id, "player_session_id")?;
+    let table_id = parse_uuid_string(&required_string(table_id, "table_id")?, "table_id")?;
+
+    let handle = unsafe { &*handle };
+    let mut state = handle
+        .state
+        .lock()
+        .map_err(|_| "session handle is poisoned".to_owned())?;
+    if state.pending_rpc_calls.len() + state.pending_table_queries.len() >= MAX_PENDING_RPC_CALLS {
+        return Err(format!(
+            "too many outstanding session RPCs (limit {MAX_PENDING_RPC_CALLS})"
+        ));
+    }
+    let room_id = state
+        .main_room_id
+        .ok_or_else(|| "load the main-room table list before starting a match".to_owned())?;
+    let result = state.runtime.call(
+        "matchStart",
+        vec![
+            RpcArgument::String(player_session_id),
+            RpcArgument::Uuid(room_id),
+            RpcArgument::Uuid(table_id),
+        ],
+    );
+    let call = queue_rpc_result(&mut state, result, "could not queue XMage matchStart")?;
+    let call_id = allocate_pending_call_id(&mut state);
+    state.pending_rpc_calls.insert(call_id, call);
+    Ok(call_id)
+}
+
+unsafe fn enqueue_match_quit_rpc(
+    handle: *mut XmageSessionHandle,
+    game_id: *const c_char,
+    player_session_id: *const c_char,
+) -> Result<u64, String> {
+    if handle.is_null() {
+        return Err("session handle must not be null".to_owned());
+    }
+    let (game_id, player_session_id) = prompt_identity(game_id, player_session_id)?;
+    let handle = unsafe { &*handle };
+    let mut state = handle
+        .state
+        .lock()
+        .map_err(|_| "session handle is poisoned".to_owned())?;
+    if state.pending_rpc_calls.len() + state.pending_table_queries.len() >= MAX_PENDING_RPC_CALLS {
+        return Err(format!(
+            "too many outstanding session RPCs (limit {MAX_PENDING_RPC_CALLS})"
+        ));
+    }
+    let result = state.runtime.call(
+        "matchQuit",
+        vec![
+            RpcArgument::Uuid(game_id),
+            RpcArgument::String(player_session_id),
+        ],
+    );
+    let call = queue_rpc_result(&mut state, result, "could not queue XMage matchQuit")?;
+    let call_id = allocate_pending_call_id(&mut state);
+    state.pending_rpc_calls.insert(call_id, call);
+    Ok(call_id)
 }
 
 unsafe fn enqueue_watch_table_rpc(
@@ -1345,17 +1509,19 @@ unsafe fn enqueue_watch_table_rpc(
     let room_id = state
         .main_room_id
         .ok_or_else(|| "load the main-room table list before watching a table".to_owned())?;
-    let call = state
-        .runtime
-        .call(
-            "roomWatchTable",
-            vec![
-                RpcArgument::String(player_session_id),
-                RpcArgument::Uuid(room_id),
-                RpcArgument::Uuid(table_id),
-            ],
-        )
-        .map_err(|error| format!("could not queue XMage roomWatchTable: {error}"))?;
+    let result = state.runtime.call(
+        "roomWatchTable",
+        vec![
+            RpcArgument::String(player_session_id),
+            RpcArgument::Uuid(room_id),
+            RpcArgument::Uuid(table_id),
+        ],
+    );
+    let call = queue_rpc_result(
+        &mut state,
+        result,
+        "could not queue XMage roomWatchTable",
+    )?;
     let call_id = allocate_pending_call_id(&mut state);
     state.pending_rpc_calls.insert(call_id, call);
     Ok(call_id)
@@ -1385,17 +1551,19 @@ unsafe fn enqueue_leave_table_rpc(
     let room_id = state
         .main_room_id
         .ok_or_else(|| "load the main-room table list before leaving a table".to_owned())?;
-    let call = state
-        .runtime
-        .call(
-            "roomLeaveTableOrTournament",
-            vec![
-                RpcArgument::String(player_session_id),
-                RpcArgument::Uuid(room_id),
-                RpcArgument::Uuid(table_id),
-            ],
-        )
-        .map_err(|error| format!("could not queue XMage roomLeaveTableOrTournament: {error}"))?;
+    let result = state.runtime.call(
+        "roomLeaveTableOrTournament",
+        vec![
+            RpcArgument::String(player_session_id),
+            RpcArgument::Uuid(room_id),
+            RpcArgument::Uuid(table_id),
+        ],
+    );
+    let call = queue_rpc_result(
+        &mut state,
+        result,
+        "could not queue XMage roomLeaveTableOrTournament",
+    )?;
     let call_id = allocate_pending_call_id(&mut state);
     state.pending_rpc_calls.insert(call_id, call);
     Ok(call_id)
@@ -1425,17 +1593,15 @@ unsafe fn enqueue_remove_table_rpc(
     let room_id = state
         .main_room_id
         .ok_or_else(|| "load the main-room table list before removing a table".to_owned())?;
-    let call = state
-        .runtime
-        .call(
-            "tableRemove",
-            vec![
-                RpcArgument::String(player_session_id),
-                RpcArgument::Uuid(room_id),
-                RpcArgument::Uuid(table_id),
-            ],
-        )
-        .map_err(|error| format!("could not queue XMage tableRemove: {error}"))?;
+    let result = state.runtime.call(
+        "tableRemove",
+        vec![
+            RpcArgument::String(player_session_id),
+            RpcArgument::Uuid(room_id),
+            RpcArgument::Uuid(table_id),
+        ],
+    );
+    let call = queue_rpc_result(&mut state, result, "could not queue XMage tableRemove")?;
     let call_id = allocate_pending_call_id(&mut state);
     state.pending_rpc_calls.insert(call_id, call);
     Ok(call_id)
@@ -1578,26 +1744,24 @@ unsafe fn enqueue_join_table_rpc(
     let deck_node = builder
         .add_deck_card_lists(&deck_name, &author, &cards, &sideboard)
         .map_err(|error| format!("could not serialize DeckCardLists: {error}"))?;
-    let call = state
-        .runtime
-        .call_with_builder(
-            builder,
-            "roomJoinTable",
-            vec![
-                RpcArgument::String(player_session_id),
-                RpcArgument::Uuid(room_id),
-                RpcArgument::Uuid(table_id),
-                RpcArgument::String(player_name),
-                RpcArgument::Enum {
-                    class_name: "mage.players.PlayerType".to_owned(),
-                    constant: "HUMAN".to_owned(),
-                },
-                RpcArgument::Integer(1),
-                RpcArgument::Existing(deck_node),
-                RpcArgument::String(password),
-            ],
-        )
-        .map_err(|error| format!("could not queue roomJoinTable: {error}"))?;
+    let result = state.runtime.call_with_builder(
+        builder,
+        "roomJoinTable",
+        vec![
+            RpcArgument::String(player_session_id),
+            RpcArgument::Uuid(room_id),
+            RpcArgument::Uuid(table_id),
+            RpcArgument::String(player_name),
+            RpcArgument::Enum {
+                class_name: "mage.players.PlayerType".to_owned(),
+                constant: "HUMAN".to_owned(),
+            },
+            RpcArgument::Integer(1),
+            RpcArgument::Existing(deck_node),
+            RpcArgument::String(password),
+        ],
+    );
+    let call = queue_rpc_result(&mut state, result, "could not queue roomJoinTable")?;
     let call_id = allocate_pending_call_id(&mut state);
     state.pending_rpc_calls.insert(call_id, call);
     Ok(call_id)
@@ -1671,18 +1835,16 @@ unsafe fn enqueue_create_table_rpc(
     let options_node = builder
         .add_match_options(&options)
         .map_err(|error| format!("could not serialize MatchOptions: {error}"))?;
-    let call = state
-        .runtime
-        .call_with_builder(
-            builder,
-            "roomCreateTable",
-            vec![
-                RpcArgument::String(player_session_id),
-                RpcArgument::Uuid(room_id),
-                RpcArgument::Existing(options_node),
-            ],
-        )
-        .map_err(|error| format!("could not queue roomCreateTable: {error}"))?;
+    let result = state.runtime.call_with_builder(
+        builder,
+        "roomCreateTable",
+        vec![
+            RpcArgument::String(player_session_id),
+            RpcArgument::Uuid(room_id),
+            RpcArgument::Existing(options_node),
+        ],
+    );
+    let call = queue_rpc_result(&mut state, result, "could not queue roomCreateTable")?;
     let call_id = allocate_pending_call_id(&mut state);
     state.pending_rpc_calls.insert(call_id, call);
     Ok(call_id)
@@ -1764,7 +1926,7 @@ unsafe fn poll_table_list_rpc(
         Ok(None) => Ok(None),
         Err(error) => {
             state.pending_table_queries.remove(&call_id);
-            Err(error.to_string())
+            Err(poll_rpc_worker_failure(&mut state, error))
         }
         Ok(Some(Err(error))) => {
             state.pending_table_queries.remove(&call_id);
@@ -1799,7 +1961,8 @@ unsafe fn poll_table_list_rpc(
                     Ok(call) => call,
                     Err(error) => {
                         state.pending_table_queries.remove(&call_id);
-                        return Err(format!("could not queue XMage roomGetAllTables: {error}"));
+                        let message = poll_rpc_worker_failure(&mut state, error);
+                        return Err(format!("could not queue XMage roomGetAllTables: {message}"));
                     }
                 };
                 state.main_room_id = Some(room_id);
@@ -1880,6 +2043,31 @@ fn attempt_callback_recovery(runtime: &mut SessionRuntime) -> Result<bool, Strin
     }
 }
 
+fn terminal_runtime_poll_error(
+    poll: &xmage_client_core::SessionRuntimePoll,
+) -> Option<String> {
+    use xmage_client_core::{LeaseRenewalEvent, SessionRuntimeLifecycle};
+
+    match poll.lifecycle {
+        SessionRuntimeLifecycle::ReconnectRequired => match &poll.lease_renewal {
+            Some(LeaseRenewalEvent::ReconnectRequired { error }) => {
+                Some(format!("session requires reconnection after lease renewal: {error}"))
+            }
+            _ => Some("session runtime requires reconnection".to_owned()),
+        },
+        SessionRuntimeLifecycle::Failed => match &poll.lease_renewal {
+            Some(LeaseRenewalEvent::TerminalFailure { error }) => {
+                Some(format!("session lease renewal failed: {error}"))
+            }
+            Some(LeaseRenewalEvent::RetriesExhausted { attempts, error }) => Some(format!(
+                "session lease renewal exhausted {attempts} retries: {error}"
+            )),
+            _ => Some("session runtime entered the Failed state".to_owned()),
+        },
+        _ => None,
+    }
+}
+
 unsafe fn next_event(handle: *mut XmageSessionHandle) -> Result<Option<XmageOwnedEvent>, String> {
     if handle.is_null() {
         return Err("session handle must not be null".to_owned());
@@ -1902,17 +2090,45 @@ unsafe fn next_event(handle: *mut XmageSessionHandle) -> Result<Option<XmageOwne
     let mut dispatch_backpressure = false;
     if let Some(callback) = state.retry_callback.take() {
         match state.runtime.retry_callback(callback) {
+            Ok(result)
+                if result.disposition
+                    == xmage_client_core::CallbackDispatchDisposition::Stale =>
+            {
+                let message = "a callback retained for retry became stale before dispatch; the XMage callback sequence is incomplete and requires a fresh session".to_owned();
+                state.runtime.mark_failed();
+                return Err(message);
+            }
             Ok(_) => {}
-            Err(error) => {
+            Err(error) if error.kind.is_recoverable_backpressure() => {
                 state.retry_callback = Some(*error.callback);
                 dispatch_backpressure = true;
+            }
+            Err(error) => {
+                let message = format!(
+                    "callback cannot be restored within the configured ordering limits; a fresh XMage session is required: {error}"
+                );
+                state.runtime.mark_failed();
+                return Err(message);
             }
         }
     }
 
     if dispatch_backpressure {
-        match state.runtime.poll_maintenance() {
-            Ok(_) => {}
+        let retained_message_id = state
+            .retry_callback
+            .as_ref()
+            .expect("dispatch backpressure must retain its rejected callback")
+            .envelope
+            .message_id();
+        match state
+            .runtime
+            .poll_maintenance_with_retained_callback(retained_message_id)
+        {
+            Ok(poll) => {
+                if let Some(error) = terminal_runtime_poll_error(&poll) {
+                    return Err(error);
+                }
+            }
             Err(_)
                 if state.runtime.lifecycle() == SessionRuntimeLifecycle::CallbackNeedsRecovery =>
             {
@@ -1925,11 +2141,24 @@ unsafe fn next_event(handle: *mut XmageSessionHandle) -> Result<Option<XmageOwne
         }
     } else {
         match state.runtime.poll() {
-            Ok(_) => {}
+            Ok(poll) => {
+                if let Some(error) = terminal_runtime_poll_error(&poll) {
+                    return Err(error);
+                }
+            }
+            Err(SessionRuntimeError::CallbackTransport(CallbackTransportError::CallbackPoll(
+                CallbackPollError::Dispatch(error),
+            ))) if error.kind.is_recoverable_backpressure() => {
+                state.retry_callback = Some(*error.callback);
+            }
             Err(SessionRuntimeError::CallbackTransport(CallbackTransportError::CallbackPoll(
                 CallbackPollError::Dispatch(error),
             ))) => {
-                state.retry_callback = Some(*error.callback);
+                let message = format!(
+                    "callback cannot be dispatched within the configured ordering limits; a fresh XMage session is required: {error}"
+                );
+                state.runtime.mark_failed();
+                return Err(message);
             }
             Err(_)
                 if state.runtime.lifecycle() == SessionRuntimeLifecycle::CallbackNeedsRecovery =>
@@ -2011,16 +2240,22 @@ fn event_kind_name(kind: ClientEventKind) -> &'static str {
     }
 }
 
+fn optional_c_string(value: Option<String>) -> *mut c_char {
+    match value {
+        Some(value) => CString::new(value)
+            .map(CString::into_raw)
+            .unwrap_or(ptr::null_mut()),
+        None => ptr::null_mut(),
+    }
+}
+
 fn owned_event(event: ClientEvent) -> XmageOwnedEvent {
     let envelope = event.envelope();
     let payload = payload_json(event.payload());
     let payload_json = CString::new(payload.to_string()).unwrap_or_default();
     let method_name = CString::new(envelope.method_name()).unwrap_or_default();
     let event_kind = CString::new(event_kind_name(event.kind())).unwrap_or_default();
-    let object_id = envelope
-        .object_id()
-        .map(|uuid| CString::new(uuid.to_string()).unwrap_or_default())
-        .unwrap_or_default();
+    let object_id = envelope.object_id().map(|uuid| uuid.to_string());
     let raw_wire = envelope
         .raw_serialized_callback()
         .to_vec()
@@ -2032,7 +2267,7 @@ fn owned_event(event: ClientEvent) -> XmageOwnedEvent {
         message_id: event.message_id(),
         method_name: method_name.into_raw(),
         event_kind: event_kind.into_raw(),
-        object_id: object_id.into_raw(),
+        object_id: optional_c_string(object_id),
         payload_json: payload_json.into_raw(),
         raw_wire_bytes,
         raw_wire_length,
@@ -2500,12 +2735,57 @@ fn game_end_json(view: &GameEndView) -> Value {
     })
 }
 
-fn resolve_address(host: &str, port: u16) -> Result<SocketAddr, String> {
-    (host, port)
+fn resolve_addresses(host: &str, port: u16) -> Result<Vec<SocketAddr>, String> {
+    let mut addresses = Vec::new();
+    for address in (host, port)
         .to_socket_addrs()
         .map_err(|error| format!("could not resolve {host}:{port}: {error}"))?
-        .next()
-        .ok_or_else(|| format!("no address resolved for {host}:{port}"))
+    {
+        if !addresses.contains(&address) {
+            addresses.push(address);
+        }
+    }
+    if addresses.is_empty() {
+        return Err(format!("no address resolved for {host}:{port}"));
+    }
+    Ok(addresses)
+}
+
+/// Try every DNS result in order under one shared TCP-connect timeout. A failed
+/// address is local to that endpoint; the final error is retained for startup
+/// retry classification if all candidates fail.
+fn connect_primary_addresses(
+    addresses: &[SocketAddr],
+    config: &MageServerConnectionConfig,
+) -> Result<(SocketAddr, RemotingConnection), (ConnectionError, Vec<SocketAddr>)> {
+    let started = Instant::now();
+    let mut attempted = Vec::with_capacity(addresses.len());
+    let mut last_error = None;
+
+    for address in addresses {
+        let remaining = config.connect_timeout.saturating_sub(started.elapsed());
+        if remaining.is_zero() {
+            break;
+        }
+        attempted.push(*address);
+        match RemotingConnection::connect(
+            *address,
+            remaining,
+            config.io_timeout,
+            config.decode_limits,
+        ) {
+            Ok(connection) => return Ok((*address, connection)),
+            Err(error) => last_error = Some(error),
+        }
+    }
+
+    let error = last_error.unwrap_or_else(|| {
+        ConnectionError::Io(std::io::Error::new(
+            ErrorKind::TimedOut,
+            "primary connection timeout elapsed before an address could be attempted",
+        ))
+    });
+    Err((error, attempted))
 }
 
 fn unix_timestamp_ms() -> u128 {
@@ -2593,9 +2873,314 @@ unsafe fn free_c_string(value: *mut c_char) {
     }
 }
 
+
+/// Fault-injection helpers are exported only by the manual live-acceptance build.
+#[cfg(feature = "live-acceptance-fault-injection")]
+fn run_live_acceptance_hook(
+    handle: *mut XmageSessionHandle,
+    error_out: *mut *mut c_char,
+    operation: impl FnOnce(&mut SessionRuntime) -> Result<(), String>,
+) -> i32 {
+    clear_error(error_out);
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return Err("session handle must not be null".to_owned());
+        }
+        let handle = unsafe { &*handle };
+        let mut state = handle
+            .state
+            .lock()
+            .map_err(|_| "session handle is poisoned".to_owned())?;
+        operation(&mut state.runtime)
+    }));
+    match result {
+        Ok(Ok(())) => 0,
+        Ok(Err(error)) => {
+            set_error(error_out, error);
+            -1
+        }
+        Err(_) => {
+            set_error(error_out, "Rust networking core panicked during live fault injection");
+            -1
+        }
+    }
+}
+
+/// Check the server-side MageServer session after callback-channel recovery.
+#[cfg(feature = "live-acceptance-fault-injection")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_test_player_session_valid(
+    handle: *mut XmageSessionHandle,
+    player_session_id: *const c_char,
+    valid_out: *mut u8,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    clear_error(error_out);
+    if valid_out.is_null() {
+        set_error(error_out, "valid_out must not be null");
+        return -1;
+    }
+    let player_session_id = match required_string(player_session_id, "player_session_id") {
+        Ok(value) => value,
+        Err(error) => {
+            set_error(error_out, error);
+            return -1;
+        }
+    };
+    let mut valid = false;
+    let status = run_live_acceptance_hook(handle, error_out, |runtime| {
+        valid = runtime
+            .validate_player_session_for_live_acceptance(&player_session_id)
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    });
+    if status == 0 {
+        unsafe { *valid_out = u8::from(valid) };
+    }
+    status
+}
+
+/// Report whether the server has completed the action-4 callback socket handshake.
+#[cfg(feature = "live-acceptance-fault-injection")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_test_callback_socket_ready(
+    handle: *mut XmageSessionHandle,
+    ready_out: *mut u8,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    clear_error(error_out);
+    if ready_out.is_null() {
+        set_error(error_out, "ready_out must not be null");
+        return -1;
+    }
+    let mut ready = false;
+    let status = run_live_acceptance_hook(handle, error_out, |runtime| {
+        ready = runtime.callback_transport().has_callback_socket();
+        Ok(())
+    });
+    if status == 0 {
+        unsafe { *ready_out = u8::from(ready) };
+    }
+    status
+}
+
+/// Return successful client-originated keepalive writes on the current control socket.
+#[cfg(feature = "live-acceptance-fault-injection")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_test_control_ping_count(
+    handle: *mut XmageSessionHandle,
+    ping_count_out: *mut u64,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    clear_error(error_out);
+    if ping_count_out.is_null() {
+        set_error(error_out, "ping_count_out must not be null");
+        return -1;
+    }
+    let mut count = 0;
+    let status = run_live_acceptance_hook(handle, error_out, |runtime| {
+        count = runtime.callback_transport().sent_control_ping_count();
+        Ok(())
+    });
+    if status == 0 {
+        unsafe { *ping_count_out = count };
+    }
+    status
+}
+
+/// Abruptly close the current action-2 channel. The next event poll should
+/// reconnect the channel and re-register the callback listener over primary RPC.
+#[cfg(feature = "live-acceptance-fault-injection")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_test_drop_callback_control(
+    handle: *mut XmageSessionHandle,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    run_live_acceptance_hook(handle, error_out, |runtime| {
+        runtime.disconnect_callback_control_for_live_acceptance();
+        Ok(())
+    })
+}
+
+/// Abruptly close the primary RPC TCP socket on its owning worker. The next
+/// lease renewal must report ReconnectRequired instead of replaying an RPC.
+#[cfg(feature = "live-acceptance-fault-injection")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_test_drop_primary_connection(
+    handle: *mut XmageSessionHandle,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    run_live_acceptance_hook(handle, error_out, |runtime| {
+        runtime
+            .disconnect_primary_for_live_acceptance()
+            .map_err(|error| error.to_string())
+    })
+}
+
+/// Return lifecycle codes for live acceptance: 0 active, 1 callback recovery,
+/// 2 reconnect required, 3 failed, 4 shutting down, 5 closed.
+#[cfg(feature = "live-acceptance-fault-injection")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_test_lifecycle(
+    handle: *mut XmageSessionHandle,
+    lifecycle_out: *mut u32,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    clear_error(error_out);
+    if lifecycle_out.is_null() {
+        set_error(error_out, "lifecycle_out must not be null");
+        return -1;
+    }
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return Err("session handle must not be null".to_owned());
+        }
+        let handle = unsafe { &*handle };
+        let state = handle
+            .state
+            .lock()
+            .map_err(|_| "session handle is poisoned".to_owned())?;
+        Ok(match state.runtime.lifecycle() {
+            SessionRuntimeLifecycle::Active => 0,
+            SessionRuntimeLifecycle::CallbackNeedsRecovery => 1,
+            SessionRuntimeLifecycle::ReconnectRequired => 2,
+            SessionRuntimeLifecycle::Failed => 3,
+            SessionRuntimeLifecycle::ShuttingDown => 4,
+            SessionRuntimeLifecycle::Closed => 5,
+        })
+    }));
+    match result {
+        Ok(Ok(code)) => {
+            unsafe { *lifecycle_out = code };
+            0
+        }
+        Ok(Err(error)) => {
+            set_error(error_out, error);
+            -1
+        }
+        Err(_) => {
+            set_error(error_out, "Rust networking core panicked while reading test lifecycle");
+            -1
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn primary_connection_falls_back_to_next_resolved_address() {
+        use std::io::{Read, Write};
+        use std::thread;
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let fallback_address = listener.local_addr().unwrap();
+        let rejected_address: SocketAddr = "127.0.0.1:0".parse().unwrap();
+
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut header = [0u8; 4];
+            stream.read_exact(&mut header).unwrap();
+            assert_eq!(header, [0xac, 0xed, 0x00, 0x05]);
+            stream.write_all(&header).unwrap();
+            stream.flush().unwrap();
+        });
+
+        let config = MageServerConnectionConfig::new(rejected_address)
+            .with_timeouts(Duration::from_secs(2), Duration::from_secs(2));
+        let (selected, connection) =
+            connect_primary_addresses(&[rejected_address, fallback_address], &config).unwrap();
+
+        assert_eq!(selected, fallback_address);
+        assert_eq!(connection.peer_addr(), Some(fallback_address));
+        connection.shutdown();
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn terminal_lease_renewal_failure_is_preserved_for_the_application() {
+        let poll = xmage_client_core::SessionRuntimePoll {
+            lifecycle: SessionRuntimeLifecycle::Failed,
+            lease_renewal: Some(xmage_client_core::LeaseRenewalEvent::TerminalFailure {
+                error: "server rejected lease holder".into(),
+            }),
+            ..Default::default()
+        };
+        assert_eq!(
+            terminal_runtime_poll_error(&poll).as_deref(),
+            Some("session lease renewal failed: server rejected lease holder")
+        );
+    }
+
+    #[test]
+    fn exhausted_lease_retries_report_the_attempt_count() {
+        let poll = xmage_client_core::SessionRuntimePoll {
+            lifecycle: SessionRuntimeLifecycle::Failed,
+            lease_renewal: Some(xmage_client_core::LeaseRenewalEvent::RetriesExhausted {
+                attempts: 3,
+                error: "connection reset".into(),
+            }),
+            ..Default::default()
+        };
+        assert_eq!(
+            terminal_runtime_poll_error(&poll).as_deref(),
+            Some("session lease renewal exhausted 3 retries: connection reset")
+        );
+    }
+
+    #[test]
+    fn transient_lease_retry_does_not_fail_the_event_pump() {
+        let poll = xmage_client_core::SessionRuntimePoll {
+            lifecycle: SessionRuntimeLifecycle::Active,
+            lease_renewal: Some(xmage_client_core::LeaseRenewalEvent::RetryScheduled {
+                attempt: 1,
+                retry_at: Instant::now(),
+                error: "temporary timeout".into(),
+            }),
+            ..Default::default()
+        };
+        assert_eq!(terminal_runtime_poll_error(&poll), None);
+    }
+
+    #[test]
+    fn reconnect_required_lease_failure_is_not_reported_as_terminal_failure() {
+        let poll = xmage_client_core::SessionRuntimePoll {
+            lifecycle: SessionRuntimeLifecycle::ReconnectRequired,
+            lease_renewal: Some(xmage_client_core::LeaseRenewalEvent::ReconnectRequired {
+                error: "primary connection became ambiguous".into(),
+            }),
+            ..Default::default()
+        };
+        assert_eq!(
+            terminal_runtime_poll_error(&poll).as_deref(),
+            Some("session requires reconnection after lease renewal: primary connection became ambiguous")
+        );
+    }
+
+    #[test]
+    fn rpc_worker_stopped_is_terminal_but_queue_pressure_is_not() {
+        assert!(is_rpc_worker_stopped(&SessionRuntimeError::RpcWorkerStopped));
+        assert!(!is_rpc_worker_stopped(&SessionRuntimeError::RpcQueueFull));
+    }
+
+    #[test]
+    fn callback_wildcard_bind_host_matches_the_primary_address_family() {
+        let ipv4: SocketAddr = "127.0.0.1:17171".parse().unwrap();
+        let ipv6: SocketAddr = "[2001:db8::1]:17171".parse().unwrap();
+        assert_eq!(callback_wildcard_bind_host(ipv4), "0.0.0.0");
+        assert_eq!(callback_wildcard_bind_host(ipv6), "::");
+    }
+
+    #[test]
+    fn optional_callback_object_id_uses_a_null_pointer_when_absent() {
+        assert!(optional_c_string(None).is_null());
+
+        let value = optional_c_string(Some("object-id".to_owned()));
+        assert!(!value.is_null());
+        assert_eq!(unsafe { CStr::from_ptr(value) }.to_str().unwrap(), "object-id");
+        unsafe { free_c_string(value) };
+    }
 
     #[test]
     fn leave_table_matches_the_pinned_server_method_signature() {

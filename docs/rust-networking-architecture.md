@@ -4,16 +4,17 @@ Status: isolated Rust workspace, bounded Java Serialization v5 graph reader/writ
 pinned schema extraction/validation/codegen, persistent TCP and Bisocket
 control/callback primitives, schema-driven JBoss invocation envelopes, an
 established-session MageServer RPC client, callback-first stock user startup,
-coordinated action-2/addListener/action-4 callback bootstrap and recovery,
+coordinated action-2/addListener/action-4 callback bootstrap and listener-preserving action-2 recovery,
 primary RPC reconnection primitives, bounded ordered callback dispatch,
 nonblocking single-owner polling of both callback channels, and a
-SessionRuntime with a serialized priority RPC worker, lease renewal scheduling,
-gap deadlines, backpressure handling and orderly shutdown are implemented and
-CI-tested. The caller drives SessionRuntime::poll from its event loop; a
+SessionRuntime with a serialized priority RPC worker, negotiated lease renewal
+during normal polling and callback-recovery backoff, earliest lease/recovery
+deadlines, gap deadlines, backpressure handling and orderly shutdown are
+implemented and CI-tested. The caller drives SessionRuntime::poll from its event loop; a
 server-requested action-4 connection still uses a bounded synchronous connect
 and ObjectStream handshake. This is not yet a release-ready playable client:
 complete nested game/prompt/lobby DTO coverage, prompt-response types beyond stock Boolean yes/no and bounded integer amount prompts, remaining object-valued prompt-response RPCs,
-and a full playable lobby/game experience in the deck-builder remain outstanding. The dedicated SwiftUI Network window, shared session controller, low-churn connection-status model, typed Swift session-state reducer, main-room table browser, spectator watch request, server-driven table creation, owner auto-seat and human table join using the active deck's exact printings, stock NewTableDialog MatchOptions defaults, explicit-rejection-only owner table rollback, and macOS lifecycle cleanup are implemented. The Network window presents lobby/table rows from the pinned TableView/SeatView schema, server-advertised game/deck choices, the current activity phase, draft progress, game turn/phase/player summaries, latest prompt, chat line, and game result. The selected deck is shared into the Network window through a small deck-submission snapshot so the native FFI smoke target does not depend on the full deck editor. The Network window and Deck Builder lobby sheet support stock GAME_ASK yes/no Boolean responses and GAME_GET_AMOUNT integer responses with Boolean-false cancellation. Both are keyed by the callback game UUID; numeric values are bounded by the server's min/max values. Other prompt families remain informational until their legal response sets are modeled. A fully playable game surface remains outstanding. The Deck Builder toolbar now opens an in-window lobby sheet that reuses the same table browser and create/join/watch actions from the Network window. The Swift UI retains at most 250 diagnostic events and caps their estimated payload history at 8 MiB; the latest event is kept separately for immediate inspection. The Network window can export a versioned JSON diagnostics archive containing retained event metadata, decoded callback JSON and original wire bytes (base64), with an explicit notice that chat and raw payload data may be sensitive. The xmage-ffi C ABI, universal macOS static library and Swift session owner wrapper are implemented; their arm64/x86_64 build and Swift link/run smoke test pass in CI. Live beta transport/session acceptance passed on December 30, 2026, including real callback delivery and lease renewal; lobby/table/gameplay acceptance and forced-failure recovery remain outstanding. Track release acceptance in
+and a full playable lobby/game experience in the deck-builder remain outstanding. The dedicated SwiftUI Network window, shared session controller, low-churn connection-status model, typed Swift session-state reducer, main-room table browser, spectator watch request, server-driven table creation, owner auto-seat and human table join using the active deck's exact printings, stock NewTableDialog MatchOptions defaults, explicit-rejection-only owner table rollback, and macOS lifecycle cleanup are implemented. The Network window presents lobby/table rows from the pinned TableView/SeatView schema, server-advertised game/deck choices, the current activity phase, draft progress, game turn/phase/player summaries, latest prompt, chat line, and game result. The selected deck is shared into the Network window through a small deck-submission snapshot so the native FFI smoke target does not depend on the full deck editor. The Network window and Deck Builder lobby sheet support stock GAME_ASK yes/no Boolean responses and GAME_GET_AMOUNT integer responses with Boolean-false cancellation. Both are keyed by the callback game UUID; numeric values are bounded by the server's min/max values. Other prompt families remain informational until their legal response sets are modeled. A fully playable game surface remains outstanding. The Deck Builder toolbar now opens an in-window lobby sheet that reuses the same table browser and create/join/watch actions from the Network window. The Swift UI retains at most 250 diagnostic events and caps their estimated payload history at 8 MiB; the latest event is kept separately for immediate inspection. The Network window can export a versioned JSON diagnostics archive containing retained event metadata, decoded callback JSON and original wire bytes (base64), with an explicit notice that chat and raw payload data may be sensitive. The xmage-ffi C ABI, universal macOS static library and Swift session owner wrapper are implemented; their arm64/x86_64 build and Swift link/run smoke test pass in CI. Live beta acceptance on December 30, 2026 verified callback delivery and lease renewal, then passed the optional two-player table create/HUMAN owner-join/seat-verification/leave/cleanup flow against `beta.xmage.today:17171` (run #30). Spectator watch, chat/table transitions and playable-game prompts remain outstanding. The manual-only, feature-gated acceptance workflow now includes disruptive action-2 callback-control recovery (reconnect the existing listener without removeListener/addListener, verify the authenticated player session with MageServer.ping, and receive a real post-recovery action-4 event) and primary-RPC loss (ReconnectRequired plus fresh authentication/table-list verification). CI compiles and links the feature-enabled Rust/Swift runner, but these live fault-injection checks have not yet been executed against beta. Track release acceptance in
 docs/rust-network-core-release-checklist.md.
 
 ## Runtime shape
@@ -26,7 +27,8 @@ SwiftUI
        - coordinated Bisocket listener/control/callback bootstrap and recovery
        - lossless callback decode and ordered bounded dispatch
        - nonblocking single-owner poll of action-2 and action-4 channels
-       - negotiated lease state, renewal retries and monotonic deadlines
+       - negotiated lease state, renewal retries and monotonic deadlines, including
+  renewal servicing during callback-recovery backoff
        - serialized priority RPC worker for app and control operations
        - callback queue/backpressure and gap-deadline scheduling
        - primary RPC reconnect with fresh callback-first authentication
@@ -51,8 +53,12 @@ events on the main actor, and requests orderly shutdown on disconnect.
 Connection status and navigation to the Network window are available from both
 the home screen and deck-builder toolbar. The macOS project builds a universal
 arm64/x86_64 static library, and CI compiles/links both Swift wrappers and runs
-an ABI smoke test. App-level lobby/game navigation and Swift integration tests
-remain outstanding.
+an ABI smoke test. Controller-level Swift integration tests now cover callback publication/state
+reduction, startup retry policy, error propagation, shutdown and sleep/wake
+lifecycle. The opt-in live fault-injection runner is feature-gated so its hooks
+are absent from the normal app build; CI compiles and links both build modes.
+Its action-2 callback-recovery and primary-RPC-loss scenarios still require an
+actual beta run, as does the remaining playable-game experience.
 
 ## Boundaries and ownership
 
@@ -175,15 +181,15 @@ login decision. login_user_with_callback_transport follows the pinned
 SessionImpl order: identify the action-2 Bisocket control socket, register
 addListener, open the empty CALLBACK stream, wait for action-4 callback-socket
 creation, then perform connectUser, getServerState and connectSetUserData.
-It requires the callback Client session ID to match the session ID passed to
-MageServer login methods. CallbackTransport consumes PING/CREATE_CALLBACK_SOCKET
-commands, opens or replaces action-4 callback sockets, and feeds records to
-CallbackDispatcher. close_callback_transport removes the listener before
-closing local sockets. recover_callback_transport removes a stale listener over
-the still-live primary RPC path, reconnects action-2, re-registers the listener,
-and preserves the callback dispatch queue/order cursor. This recovers the
-callback channel only; loss of the primary RPC session still requires a fresh
-user-session startup. Admin login remains future work. receive_callback extracts
+It requires the base callback Client session ID to match the session ID
+passed to MageServer login methods; this unadorned ID remains the primary RPC
+and lease identity. JBoss Remoting scopes inbound callback InvocationRequest
+IDs as `baseClientSessionId + "+" + listenerId`, so CallbackTransport stores
+and validates a separate listener-scoped callback invocation ID. It never
+substitutes that compound ID for login or lease traffic. CallbackTransport
+consumes PING/CREATE_CALLBACK_SOCKET commands, opens or replaces action-4
+callback sockets, and feeds records to CallbackDispatcher.
+close_callback_transport removes the listener before closing local sockets during orderly logout. By contrast, recover_callback_transport reconnects only the action-2 control socket using the existing listener ID and callback session ID. It must not call removeListener/addListener: on the pinned server, removeListener deletes the SessionManager record backing the authenticated player, while addListener creates a new empty record under the same transport ID. The existing listener remains registered and issues a fresh PING/CREATE_CALLBACK_SOCKET sequence; the client accepts the replacement action-4 socket while retaining its callback dispatcher, queue and message-order cursor. The runtime refuses recovery if the listener is no longer known to be registered; that case requires a fresh authenticated user-session startup rather than silently replacing the server session. Loss of the primary RPC session also requires fresh authentication. Admin login remains future work. receive_callback extracts
 the nested ClientCallback value, preserves its exact raw JBoss record, decodes
 plain or bounded GZIP-wrapped payloads, and sends the required InvocationResponse
 for non-oneway requests. CallbackDispatcher restores messageId order and bounds
@@ -202,15 +208,14 @@ classified as safe to retry; I/O timeouts and ambiguous stream failures require
 reconnection rather than request replay. The application must drive poll and
 report failures from ordinary RPC call handles. Reopening an
 action-4 callback socket on CREATE_CALLBACK_SOCKET is handled by
-CallbackTransport. Re-establishing a broken action-2 control connection and
-listener registration is supported while the primary RPC session remains
-healthy. reconnect_user_session_after_primary_loss replaces a dead primary
+CallbackTransport. Re-establishing a broken action-2 control connection to the already-registered listener is supported while the primary RPC session remains healthy, without removing/recreating the authenticated server Session. reconnect_user_session_after_primary_loss replaces a dead primary
 socket, shuts down the stale local callback transport, and re-runs the
 callback-first login sequence with fresh caller-supplied credentials. Since the
 old primary is unavailable, its server-side callback lease cannot be explicitly
 removed and is left to expire. Connection pools and forced-failure/active-game
 compatibility scenarios remain outstanding. The public beta transport/session
-acceptance passed on December 30, 2026; see the release checklist for the run.
+and basic table create/join/leave acceptance passed on December 30, 2026; see
+the release checklist for run #30 and remaining live scenarios.
 
 Use one writer owner per socket. Each request/response connection is serialized
 through its owner; do not concurrently write Java serialization records to one

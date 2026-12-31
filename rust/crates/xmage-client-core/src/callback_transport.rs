@@ -6,6 +6,7 @@
 //! deliberately does not spawn a thread or impose an async runtime.
 
 use std::fmt;
+use std::io;
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
@@ -27,6 +28,7 @@ use crate::session::CallbackLease;
 /// endpoint used for both the action-2 control socket and action-4 sockets.
 pub struct CallbackTransportConfig {
     pub secondary_addr: SocketAddr,
+    pub secondary_fallback_addresses: Vec<SocketAddr>,
     pub listener_id: String,
     pub callback_host: String,
     pub callback_port: u16,
@@ -48,6 +50,7 @@ impl CallbackTransportConfig {
     ) -> Self {
         Self {
             secondary_addr,
+            secondary_fallback_addresses: Vec::new(),
             listener_id: listener_id.into(),
             callback_host: callback_host.into(),
             callback_port,
@@ -58,6 +61,22 @@ impl CallbackTransportConfig {
             dispatch_limits: CallbackDispatchLimits::default(),
             first_message_id: 1,
         }
+    }
+
+    /// Add DNS results after the preferred secondary Bisocket address.
+    /// Duplicates and the primary address are ignored.
+    pub fn with_fallback_addresses(
+        mut self,
+        addresses: impl IntoIterator<Item = SocketAddr>,
+    ) -> Self {
+        for address in addresses {
+            if address != self.secondary_addr
+                && !self.secondary_fallback_addresses.contains(&address)
+            {
+                self.secondary_fallback_addresses.push(address);
+            }
+        }
+        self
     }
 
     pub fn with_timeouts(mut self, connect_timeout: Duration, io_timeout: Duration) -> Self {
@@ -131,32 +150,102 @@ pub struct CallbackTransport {
     control: BisocketControl,
     callback_socket: Option<CallbackSocket>,
     dispatcher: CallbackDispatcher,
-    secondary_addr: SocketAddr,
+    secondary_addresses: Vec<SocketAddr>,
     connect_timeout: Duration,
     io_timeout: Duration,
     decode_limits: DecodeLimits,
     listener_id: String,
     callback_host: String,
     callback_port: u16,
+    /// Base JBoss Client session ID used by MageServer RPCs and lease identity.
     callback_session_id: String,
+    /// JBoss 2.x scopes inbound callback requests as clientSessionId + "+" + listenerId.
+    callback_invocation_session_id: String,
     listener_registered: bool,
+}
+
+fn connect_control(
+    addresses: &[SocketAddr],
+    listener_id: &str,
+    connect_timeout: Duration,
+    io_timeout: Duration,
+    decode_limits: DecodeLimits,
+    recreate: bool,
+) -> Result<(SocketAddr, BisocketControl), BisocketError> {
+    let started = Instant::now();
+    let mut last_error = None;
+
+    for address in addresses {
+        let remaining = connect_timeout.saturating_sub(started.elapsed());
+        if remaining.is_zero() {
+            break;
+        }
+        let connect = if recreate {
+            BisocketControl::reconnect(
+                *address,
+                listener_id.to_owned(),
+                remaining,
+                io_timeout,
+                decode_limits,
+            )
+        } else {
+            BisocketControl::connect(
+                *address,
+                listener_id.to_owned(),
+                remaining,
+                io_timeout,
+                decode_limits,
+            )
+        };
+        match connect {
+            Ok(control) => return Ok((*address, control)),
+            Err(error) => last_error = Some(error),
+        }
+    }
+
+    Err(last_error.unwrap_or_else(|| {
+        BisocketError::Io(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "secondary Bisocket connect timeout elapsed before an address could be attempted",
+        ))
+    }))
+}
+
+fn promote_address(addresses: &mut [SocketAddr], selected: SocketAddr) {
+    if let Some(index) = addresses.iter().position(|address| *address == selected) {
+        addresses.swap(0, index);
+    }
 }
 
 impl CallbackTransport {
     pub(crate) fn connect(config: CallbackTransportConfig) -> Result<Self, BisocketError> {
-        let control = BisocketControl::connect(
-            config.secondary_addr,
-            config.listener_id.clone(),
+        let mut secondary_addresses = Vec::with_capacity(
+            1 + config.secondary_fallback_addresses.len(),
+        );
+        secondary_addresses.push(config.secondary_addr);
+        secondary_addresses.extend(config.secondary_fallback_addresses);
+
+        let (selected, control) = connect_control(
+            &secondary_addresses,
+            &config.listener_id,
             config.connect_timeout,
             config.io_timeout,
             config.decode_limits,
+            false,
         )?;
+        promote_address(&mut secondary_addresses, selected);
+
+        // ServerInvokerCallbackHandler sets its callback Client session ID to
+        // clientSessionId + "+" + listenerId. Keep this distinct from the base
+        // client session ID used for MageServer RPCs and ClientHolderKey leases.
+        let callback_invocation_session_id =
+            format!("{}+{}", config.callback_session_id, config.listener_id);
 
         Ok(Self {
             control,
             callback_socket: None,
             dispatcher: CallbackDispatcher::new(config.first_message_id, config.dispatch_limits),
-            secondary_addr: config.secondary_addr,
+            secondary_addresses,
             connect_timeout: config.connect_timeout,
             io_timeout: config.io_timeout,
             decode_limits: config.decode_limits,
@@ -164,6 +253,7 @@ impl CallbackTransport {
             callback_host: config.callback_host,
             callback_port: config.callback_port,
             callback_session_id: config.callback_session_id,
+            callback_invocation_session_id,
             listener_registered: false,
         })
     }
@@ -188,12 +278,18 @@ impl CallbackTransport {
         self.listener_registered
     }
 
+    /// Abruptly close action-2 for the manual live-acceptance fault test.
+    #[cfg(feature = "live-acceptance-fault-injection")]
+    pub fn disconnect_control_for_live_acceptance(&mut self) {
+        self.control.shutdown();
+    }
+
     pub(crate) fn set_listener_registered(&mut self, registered: bool) {
         self.listener_registered = registered;
     }
 
-    /// Rebuild the action-2 control connection using its original endpoint and
-    /// timeouts. The action-4 socket is closed first, but the callback dispatcher
+    /// Recreate the action-2 control connection with JBoss action 3 using its
+    /// original endpoint and timeouts. The action-4 socket is closed first, but the callback dispatcher
     /// is retained so queued messages and the ordering cursor survive recovery.
     pub(crate) fn reconnect_control(&mut self) -> Result<(), BisocketError> {
         if let Some(callback) = self.callback_socket.take() {
@@ -201,13 +297,15 @@ impl CallbackTransport {
         }
         self.control.shutdown();
 
-        let replacement = BisocketControl::connect(
-            self.secondary_addr,
-            self.listener_id.clone(),
+        let (selected, replacement) = connect_control(
+            &self.secondary_addresses,
+            &self.listener_id,
             self.connect_timeout,
             self.io_timeout,
             self.decode_limits,
+            true,
         )?;
+        promote_address(&mut self.secondary_addresses, selected);
         self.control = replacement;
         Ok(())
     }
@@ -224,6 +322,11 @@ impl CallbackTransport {
 
     pub fn has_callback_socket(&self) -> bool {
         self.callback_socket.is_some()
+    }
+
+    /// Number of successful client-originated keepalive writes on this control socket.
+    pub fn sent_control_ping_count(&self) -> u64 {
+        self.control.sent_ping_count()
     }
 
     /// Block for one server control command. PING is reported to the caller.
@@ -264,7 +367,11 @@ impl CallbackTransport {
             return Ok(None);
         };
         self.dispatcher
-            .try_receive_one(socket, self.decode_limits)
+            .try_receive_one_for_session(
+                socket,
+                self.decode_limits,
+                &self.callback_invocation_session_id,
+            )
             .map_err(CallbackTransportError::CallbackPoll)
     }
 
@@ -291,7 +398,11 @@ impl CallbackTransport {
             .as_mut()
             .ok_or(CallbackTransportError::CallbackSocketNotReady)?;
         self.dispatcher
-            .receive_one(socket, self.decode_limits)
+            .receive_one_for_session(
+                socket,
+                self.decode_limits,
+                &self.callback_invocation_session_id,
+            )
             .map_err(CallbackTransportError::CallbackPoll)
     }
 
@@ -309,6 +420,14 @@ impl CallbackTransport {
 
     pub fn skip_expired_gap(&mut self) -> Result<CallbackGapResult, ReorderError> {
         self.dispatcher.skip_expired_gap()
+    }
+
+    pub fn skip_expired_gap_before(
+        &mut self,
+        protected_message_id: i32,
+    ) -> Result<CallbackGapResult, ReorderError> {
+        self.dispatcher
+            .skip_expired_gap_before(protected_message_id)
     }
 
     pub fn ready_len(&self) -> usize {
@@ -412,6 +531,72 @@ mod tests {
         let mut encoded = vec![0u8; length];
         stream.read_exact(&mut encoded).unwrap();
         (header[0], String::from_utf8(encoded).unwrap())
+    }
+
+    #[test]
+    fn secondary_control_connect_falls_back_to_next_resolved_address() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let fallback_address = listener.local_addr().unwrap();
+        let rejected_address: SocketAddr = "127.0.0.1:0".parse().unwrap();
+
+        let server = thread::spawn(move || {
+            let (mut control, _) = listener.accept().unwrap();
+            assert_eq!(read_action(&mut control), (2, "listener-secondary-fallback".into()));
+            let mut byte = [0u8; 1];
+            // The client closes the action-2 socket when the transport shuts down.
+            assert_eq!(control.read(&mut byte).unwrap(), 0);
+        });
+
+        let mut transport = CallbackTransport::connect(
+            CallbackTransportConfig::new(
+                rejected_address,
+                "listener-secondary-fallback",
+                "127.0.0.1",
+                45678,
+                "callback-session",
+            )
+            .with_fallback_addresses([fallback_address])
+            .with_timeouts(Duration::from_secs(2), Duration::from_secs(2)),
+        )
+        .unwrap();
+
+        assert_eq!(transport.control_peer_addr(), Some(fallback_address));
+        transport.shutdown();
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn callback_invocation_session_id_includes_listener_id() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+
+        let server = thread::spawn(move || {
+            let (mut control, _) = listener.accept().unwrap();
+            assert_eq!(read_action(&mut control), (2, "listener-scoped-id".into()));
+            let mut byte = [0u8; 1];
+            assert_eq!(control.read(&mut byte).unwrap(), 0);
+        });
+
+        let mut transport = CallbackTransport::connect(
+            CallbackTransportConfig::new(
+                address,
+                "listener-scoped-id",
+                "127.0.0.1",
+                45678,
+                "client-session",
+            )
+            .with_timeouts(Duration::from_secs(2), Duration::from_secs(2)),
+        )
+        .unwrap();
+
+        assert_eq!(transport.callback_session_id(), "client-session");
+        assert_eq!(
+            transport.callback_invocation_session_id,
+            "client-session+listener-scoped-id"
+        );
+
+        transport.shutdown();
+        server.join().unwrap();
     }
 
     #[test]
@@ -537,7 +722,7 @@ mod tests {
             assert_eq!(first.read(&mut byte).unwrap(), 0);
 
             let (mut second, _) = listener.accept().unwrap();
-            assert_eq!(read_action(&mut second), (2, "listener-reconnect".into()));
+            assert_eq!(read_action(&mut second), (3, "listener-reconnect".into()));
             second.write_all(&[1]).unwrap();
             second.flush().unwrap();
             assert_eq!(second.read(&mut byte).unwrap(), 0);
@@ -562,6 +747,130 @@ mod tests {
             transport.receive_control_command().unwrap(),
             BisocketCommand::Ping
         );
+
+        transport.shutdown();
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn server_requested_callback_socket_replacement_preserves_dispatcher_order() {
+        use crate::callback::CallbackEnvelope;
+        use crate::callback_dispatch::CallbackDispatchDisposition;
+        use bytes::Bytes;
+        use xmage_java_ser::ObjectGraph;
+
+        fn callback(message_id: i32) -> DecodedClientCallback {
+            DecodedClientCallback {
+                envelope: CallbackEnvelope::new(
+                    "GAME_SELECT",
+                    message_id,
+                    None,
+                    Bytes::from_static(b"callback"),
+                    None,
+                ),
+                payload_graph: ObjectGraph::default(),
+                payload_node: None,
+                payload_was_compressed: false,
+                decompressed_payload_bytes: 0,
+            }
+        }
+
+        fn accept_callback_socket(listener: &TcpListener) -> TcpStream {
+            let (mut callback, _) = listener.accept().unwrap();
+            assert_eq!(read_action(&mut callback), (4, "listener-replace".into()));
+            let mut header = [0u8; 4];
+            callback.read_exact(&mut header).unwrap();
+            assert_eq!(header, [0xac, 0xed, 0x00, 0x05]);
+            callback.write_all(&header).unwrap();
+            callback.flush().unwrap();
+            callback
+        }
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let (first_ready_tx, first_ready_rx) = mpsc::channel();
+        let (replace_tx, replace_rx) = mpsc::channel();
+        let (replacement_seen_tx, replacement_seen_rx) = mpsc::channel();
+
+        let server = thread::spawn(move || {
+            let (mut control, _) = listener.accept().unwrap();
+            assert_eq!(read_action(&mut control), (2, "listener-replace".into()));
+
+            control.write_all(&[4]).unwrap();
+            control.flush().unwrap();
+            let mut first_callback = accept_callback_socket(&listener);
+            first_ready_tx.send(()).unwrap();
+
+            replace_rx.recv().unwrap();
+            control.write_all(&[4]).unwrap();
+            control.flush().unwrap();
+            let mut second_callback = accept_callback_socket(&listener);
+
+            let mut byte = [0u8; 1];
+            assert_eq!(first_callback.read(&mut byte).unwrap(), 0);
+            replacement_seen_tx.send(()).unwrap();
+
+            // The replacement remains live until the owner shuts down the
+            // transport; the control peer is closed after its callback socket.
+            assert_eq!(second_callback.read(&mut byte).unwrap(), 0);
+            assert_eq!(control.read(&mut byte).unwrap(), 0);
+        });
+
+        let mut transport = CallbackTransport::connect(
+            CallbackTransportConfig::new(
+                address,
+                "listener-replace",
+                "127.0.0.1",
+                45678,
+                "callback-session",
+            )
+            .with_timeouts(Duration::from_secs(2), Duration::from_secs(2)),
+        )
+        .unwrap();
+
+        assert_eq!(
+            transport.receive_control_command().unwrap(),
+            BisocketCommand::CreateCallbackSocket
+        );
+        first_ready_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("first callback socket was not established");
+
+        // Buffer message 2 while message 1 is missing. Socket replacement must
+        // not discard either the retained callback or its ordering cursor.
+        assert!(matches!(
+            transport.dispatcher.offer(callback(2)).unwrap().disposition,
+            CallbackDispatchDisposition::Buffered { missing_id: 1 }
+        ));
+        assert_eq!(transport.expected_message_id(), 1);
+        assert_eq!(transport.pending_len(), 1);
+
+        replace_tx.send(()).unwrap();
+        assert_eq!(
+            transport.receive_control_command().unwrap(),
+            BisocketCommand::CreateCallbackSocket
+        );
+        replacement_seen_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("old callback socket was not closed after replacement");
+        assert!(transport.has_callback_socket());
+        assert_eq!(transport.pending_len(), 1);
+        assert_eq!(transport.expected_message_id(), 1);
+
+        let released = transport.dispatcher.offer(callback(1)).unwrap();
+        assert_eq!(
+            released.disposition,
+            CallbackDispatchDisposition::Ready { released: 2 }
+        );
+        assert_eq!(
+            transport.pop_ready().unwrap().envelope.message_id(),
+            1
+        );
+        assert_eq!(
+            transport.pop_ready().unwrap().envelope.message_id(),
+            2
+        );
+        assert_eq!(transport.expected_message_id(), 3);
 
         transport.shutdown();
         server.join().unwrap();

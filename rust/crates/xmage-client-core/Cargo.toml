@@ -12,5 +12,8 @@ xmage-java-ser.workspace = true
 xmage-jboss-remoting.workspace = true
 xmage-protocol.workspace = true
 
+[features]
+live-acceptance-fault-injection = []
+
 [lib]
 path = "src/lib.rs"

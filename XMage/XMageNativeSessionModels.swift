@@ -1,0 +1,316 @@
+#if os(macOS)
+import Foundation
+
+/// Swift-owned connection settings. Session credentials are copied into Rust
+/// at start and should not be retained longer than the app requires.
+public struct XMageNativeConnectionOptions: Sendable {
+    public var primaryHost: String
+    public var primaryPort: UInt16
+    public var callbackHost: String
+    public var callbackPort: UInt16
+    public var username: String
+    public var password: String
+    public var transportSessionID: String
+    public var playerSessionID: String
+    public var restoreSessionID: String?
+    public var leaseSessionID: String
+    public var leasePingerID: String
+    public var listenerID: String
+    public var userID: String?
+    public var clientMajor: Int32
+    public var clientMinor: Int32
+    public var clientRelease: Int32
+    public var clientBuildTime: String
+    public var clientReleaseInfo: String
+    public var connectTimeoutMilliseconds: UInt32
+    public var ioTimeoutMilliseconds: UInt32
+    public var callbackGapTimeoutMilliseconds: UInt32
+
+    public init(
+        primaryHost: String,
+        primaryPort: UInt16,
+        callbackHost: String,
+        callbackPort: UInt16,
+        username: String,
+        password: String,
+        transportSessionID: String = UUID().uuidString,
+        playerSessionID: String = UUID().uuidString,
+        restoreSessionID: String? = nil,
+        leaseSessionID: String = UUID().uuidString,
+        leasePingerID: String = UUID().uuidString,
+        listenerID: String = UUID().uuidString,
+        userID: String? = nil,
+        clientMajor: Int32,
+        clientMinor: Int32,
+        clientRelease: Int32,
+        clientBuildTime: String,
+        clientReleaseInfo: String,
+        connectTimeoutMilliseconds: UInt32 = 10_000,
+        ioTimeoutMilliseconds: UInt32 = 30_000,
+        callbackGapTimeoutMilliseconds: UInt32 = 2_000
+    ) {
+        self.primaryHost = primaryHost
+        self.primaryPort = primaryPort
+        self.callbackHost = callbackHost
+        self.callbackPort = callbackPort
+        self.username = username
+        self.password = password
+        self.transportSessionID = transportSessionID
+        self.playerSessionID = playerSessionID
+        self.restoreSessionID = restoreSessionID
+        self.leaseSessionID = leaseSessionID
+        self.leasePingerID = leasePingerID
+        self.listenerID = listenerID
+        self.userID = userID
+        self.clientMajor = clientMajor
+        self.clientMinor = clientMinor
+        self.clientRelease = clientRelease
+        self.clientBuildTime = clientBuildTime
+        self.clientReleaseInfo = clientReleaseInfo
+        self.connectTimeoutMilliseconds = connectTimeoutMilliseconds
+        self.ioTimeoutMilliseconds = ioTimeoutMilliseconds
+        self.callbackGapTimeoutMilliseconds = callbackGapTimeoutMilliseconds
+    }
+}
+
+public enum XMageManaType: String, CaseIterable, Sendable {
+    case black = "BLACK"
+    case blue = "BLUE"
+    case green = "GREEN"
+    case red = "RED"
+    case white = "WHITE"
+    case generic = "GENERIC"
+    case colorless = "COLORLESS"
+}
+
+public struct XMageNativeEvent: Sendable {
+    public let messageID: Int32
+    public let methodName: String
+    public let eventKind: String
+    public let objectID: String?
+    public let payloadJSON: String
+    public let rawWireBytes: Data
+}
+
+public struct XMageDeckCardEntry: Encodable, Equatable, Sendable {
+    public let amount: Int
+    public let cardName: String
+    public let setCode: String
+    public let cardNumber: String
+
+    public init(amount: Int, cardName: String, setCode: String, cardNumber: String) {
+        self.amount = amount
+        self.cardName = cardName
+        self.setCode = setCode
+        self.cardNumber = cardNumber
+    }
+}
+
+public struct XMageServerGameType: Decodable, Equatable, Sendable, Identifiable {
+    public let name: String
+    public let minPlayers: Int
+    public let maxPlayers: Int
+    public let numTeams: Int
+    public let playersPerTeam: Int
+    public let useAttackOption: Bool
+    public let useRange: Bool
+
+    public var id: String { name }
+}
+
+public struct XMageServerLobbyOptions: Decodable, Equatable, Sendable {
+    public let deckTypes: [String]
+    public let draftCubes: [String]
+    public let gameTypes: [XMageServerGameType]
+    public let playerTypes: [String]
+    public let testMode: Bool
+}
+
+public struct XMageLobbySeat: Decodable, Equatable, Sendable, Identifiable {
+    public let playerId: String?
+    public let playerName: String?
+    public let playerType: String?
+    public let flagName: String?
+    public let generalRating: Int?
+    public let limitedRating: Int?
+    public let constructedRating: Int?
+
+    public var id: String {
+        playerId ?? playerName ?? "unknown-seat"
+    }
+}
+
+public struct XMageLobbyTable: Decodable, Equatable, Sendable, Identifiable {
+    public let tableId: String?
+    public let tableName: String?
+    public let tableState: String?
+    public let tableStateText: String?
+    public let gameType: String?
+    public let deckType: String?
+    public let controllerName: String?
+    public let additionalInfoShort: String?
+    public let seatsInfo: String?
+    public let skillLevel: String?
+    public let isTournament: Bool?
+    public let limited: Bool?
+    public let passworded: Bool?
+    public let rated: Bool?
+    public let spectatorsAllowed: Bool?
+    public let seats: [XMageLobbySeat?]?
+
+    public var id: String {
+        tableId ?? tableName ?? "unknown-table"
+    }
+
+    public var occupiedSeats: [XMageLobbySeat] {
+        seats?.compactMap { $0 } ?? []
+    }
+}
+
+public enum XMageNativeStartFailureKind: Int32, Sendable {
+    case retryableTransport = 1
+    case nonRetryable = 2
+}
+
+public enum XMageNativeSessionError: Error, LocalizedError {
+    case start(String)
+    case classifiedStart(String, XMageNativeStartFailureKind)
+    case poll(String)
+    case shutdown(String)
+    case rpc(String)
+    case rpcRejected(String)
+    case invalidEvent
+
+    public var errorDescription: String? {
+        switch self {
+        case .start(let message), .classifiedStart(let message, _):
+            return "XMage session start failed: \(message)"
+        case .poll(let message): return "XMage session poll failed: \(message)"
+        case .shutdown(let message): return "XMage session shutdown failed: \(message)"
+        case .rpc(let message): return "XMage RPC failed: \(message)"
+        case .rpcRejected(let message): return "XMage rejected the requested operation: \(message)"
+        case .invalidEvent: return "The Rust networking core returned an invalid event."
+        }
+    }
+
+    public static func isRetryableStartupError(_ error: Error) -> Bool {
+        guard let sessionError = error as? XMageNativeSessionError,
+              case .classifiedStart(_, .retryableTransport) = sessionError else {
+            return false
+        }
+        return true
+    }
+}
+
+/// App-facing session contract. The app controller depends on this boundary,
+/// allowing its callback/lifecycle integration to be tested without a server.
+public protocol XMageSessionDriving: Sendable {
+    func nextEvent() throws -> XMageNativeEvent?
+    func lobbyOptions() throws -> XMageServerLobbyOptions
+    func shutdown() throws
+    func listTables() async throws -> [XMageLobbyTable]
+    func watchTable(tableID: String, playerSessionID: String) async throws
+    func startMatch(tableID: String, playerSessionID: String) async throws
+    func quitMatch(gameID: String, playerSessionID: String) async throws
+    func createTable(
+        tableName: String,
+        gameType: String,
+        deckType: String,
+        password: String?,
+        playerSessionID: String
+    ) async throws -> String
+    func removeTable(tableID: String, playerSessionID: String) async throws
+    func joinTable(
+        tableID: String,
+        playerName: String,
+        deckName: String,
+        author: String,
+        cards: [XMageDeckCardEntry],
+        sideboard: [XMageDeckCardEntry],
+        password: String,
+        playerSessionID: String
+    ) async throws
+    func sendPlayerBoolean(gameID: String, playerSessionID: String, value: Bool) async throws
+    func sendPlayerInteger(gameID: String, playerSessionID: String, value: Int32) async throws
+    func sendPlayerString(gameID: String, playerSessionID: String, value: String) async throws
+    func sendPlayerManaType(
+        firstUUID: String,
+        secondUUID: String,
+        playerSessionID: String,
+        manaType: XMageManaType
+    ) async throws
+    func sendPlayerUUID(gameID: String, playerSessionID: String, valueUUID: String) async throws
+}
+
+public extension XMageSessionDriving {
+    func listTables() async throws -> [XMageLobbyTable] {
+        throw XMageNativeSessionError.rpc("table listing is unavailable on this session driver")
+    }
+
+    func watchTable(tableID: String, playerSessionID: String) async throws {
+        throw XMageNativeSessionError.rpc("table watching is unavailable on this session driver")
+    }
+
+    func startMatch(tableID: String, playerSessionID: String) async throws {
+        throw XMageNativeSessionError.rpc("match starting is unavailable on this session driver")
+    }
+
+    func quitMatch(gameID: String, playerSessionID: String) async throws {
+        throw XMageNativeSessionError.rpc("match quitting is unavailable on this session driver")
+    }
+
+    func createTable(
+        tableName: String,
+        gameType: String,
+        deckType: String,
+        password: String?,
+        playerSessionID: String
+    ) async throws -> String {
+        throw XMageNativeSessionError.rpc("table creation is unavailable on this session driver")
+    }
+
+    func removeTable(tableID: String, playerSessionID: String) async throws {
+        throw XMageNativeSessionError.rpc("table removal is unavailable on this session driver")
+    }
+
+    func joinTable(
+        tableID: String,
+        playerName: String,
+        deckName: String,
+        author: String,
+        cards: [XMageDeckCardEntry],
+        sideboard: [XMageDeckCardEntry],
+        password: String,
+        playerSessionID: String
+    ) async throws {
+        throw XMageNativeSessionError.rpc("table joining is unavailable on this session driver")
+    }
+
+    func sendPlayerBoolean(gameID: String, playerSessionID: String, value: Bool) async throws {
+        throw XMageNativeSessionError.rpc("Boolean prompt responses are unavailable on this session driver")
+    }
+
+    func sendPlayerInteger(gameID: String, playerSessionID: String, value: Int32) async throws {
+        throw XMageNativeSessionError.rpc("Integer prompt responses are unavailable on this session driver")
+    }
+
+    func sendPlayerString(gameID: String, playerSessionID: String, value: String) async throws {
+        throw XMageNativeSessionError.rpc("String prompt responses are unavailable on this session driver")
+    }
+
+    func sendPlayerManaType(
+        firstUUID: String,
+        secondUUID: String,
+        playerSessionID: String,
+        manaType: XMageManaType
+    ) async throws {
+        throw XMageNativeSessionError.rpc("Mana prompt responses are unavailable on this session driver")
+    }
+
+    func sendPlayerUUID(gameID: String, playerSessionID: String, valueUUID: String) async throws {
+        throw XMageNativeSessionError.rpc("UUID prompt responses are unavailable on this session driver")
+    }
+}
+
+public typealias XMageSessionFactory = @Sendable (XMageNativeConnectionOptions) throws -> any XMageSessionDriving
+#endif

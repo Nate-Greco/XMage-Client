@@ -1,15 +1,15 @@
 //! Client side of the JBoss Remoting 2 Bisocket callback transport.
 //!
-//! The secondary control connection is a raw TCP stream. The client identifies
-//! it with action byte 2 and Java writeUTF(listenerId). The server sends raw
-//! command bytes on that stream; command 4 asks the client to open a fresh
-//! callback socket, identified with action byte 4 before the Java stream
-//! handshake. Callback messages then use the normal Remoting record codec plus
-//! the callback transport-ACK exchange.
+//! The secondary control connection is a raw TCP stream. Initial registration
+//! uses action byte 2; recovery replaces the server's existing control socket
+//! with action byte 3. Both carry Java writeUTF(listenerId). Server command 4
+//! asks the client to open a fresh callback socket, identified with action byte
+//! 4 before the Java stream handshake. Callback messages then use the normal
+//! Remoting record codec plus the callback transport-ACK exchange.
 
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpStream};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use xmage_java_ser::{DecodeLimits, ObjectGraph, StreamItem};
@@ -17,15 +17,17 @@ use xmage_java_ser::{DecodeLimits, ObjectGraph, StreamItem};
 use crate::connection::{ConnectionError, RemotingConnection};
 use crate::frame::{CallbackRecord, RemotingRecord};
 
-const ACTION_CONTROL_SOCKET: u8 = 2;
-const ACTION_CALLBACK_SOCKET: u8 = 4;
+const ACTION_CONTROL_SOCKET: u8 = 2; // JBoss CREATE_CONTROL_SOCKET
+const ACTION_RECREATE_CONTROL_SOCKET: u8 = 3; // JBoss RECREATE_CONTROL_SOCKET
+const ACTION_CALLBACK_SOCKET: u8 = 4; // JBoss CREATE_ORDINARY_SOCKET
 
-const SERVER_PING: u8 = 1;
+const CONTROL_PING: u8 = 1;
+const CONTROL_PING_INTERVAL: Duration = Duration::from_millis(5_000);
 const SERVER_CREATE_CALLBACK_SOCKET: u8 = 4;
 
 fn decode_command(command: u8) -> Result<BisocketCommand, BisocketError> {
     match command {
-        SERVER_PING => Ok(BisocketCommand::Ping),
+        CONTROL_PING => Ok(BisocketCommand::Ping),
         SERVER_CREATE_CALLBACK_SOCKET => Ok(BisocketCommand::CreateCallbackSocket),
         other => Err(BisocketError::UnexpectedCommand(other)),
     }
@@ -87,6 +89,8 @@ pub struct BisocketControl {
     connect_timeout: Duration,
     io_timeout: Duration,
     limits: DecodeLimits,
+    last_ping_at: Instant,
+    sent_ping_count: u64,
 }
 
 impl BisocketControl {
@@ -102,9 +106,46 @@ impl BisocketControl {
         io_timeout: Duration,
         limits: DecodeLimits,
     ) -> Result<Self, BisocketError> {
-        let listener_id = listener_id.into();
-        let identify = action_frame(ACTION_CONTROL_SOCKET, &listener_id)?;
+        Self::connect_with_action(
+            secondary_addr,
+            listener_id.into(),
+            connect_timeout,
+            io_timeout,
+            limits,
+            ACTION_CONTROL_SOCKET,
+        )
+    }
 
+    /// Replace an existing server-side callback control socket for this listener.
+    ///
+    /// JBoss action 3 is not equivalent to action 2: the server uses it to
+    /// replace the control stream held by the active callback ClientInvoker.
+    pub fn reconnect(
+        secondary_addr: SocketAddr,
+        listener_id: impl Into<String>,
+        connect_timeout: Duration,
+        io_timeout: Duration,
+        limits: DecodeLimits,
+    ) -> Result<Self, BisocketError> {
+        Self::connect_with_action(
+            secondary_addr,
+            listener_id.into(),
+            connect_timeout,
+            io_timeout,
+            limits,
+            ACTION_RECREATE_CONTROL_SOCKET,
+        )
+    }
+
+    fn connect_with_action(
+        secondary_addr: SocketAddr,
+        listener_id: String,
+        connect_timeout: Duration,
+        io_timeout: Duration,
+        limits: DecodeLimits,
+        action: u8,
+    ) -> Result<Self, BisocketError> {
+        let identify = action_frame(action, &listener_id)?;
         let mut stream = TcpStream::connect_timeout(&secondary_addr, connect_timeout)?;
         stream.set_nodelay(true)?;
         stream.set_read_timeout(Some(io_timeout))?;
@@ -119,6 +160,8 @@ impl BisocketControl {
             connect_timeout,
             io_timeout,
             limits,
+            last_ping_at: Instant::now(),
+            sent_ping_count: 0,
         })
     }
 
@@ -126,16 +169,60 @@ impl BisocketControl {
         self.stream.peer_addr().ok()
     }
 
-    /// Read one raw command from the long-lived control socket. PING is a
-    /// liveness event; CREATE_CALLBACK_SOCKET requires open_callback_socket.
+    /// Send a client-originated keepalive when the JBoss control-ping interval expires.
+    /// The server updates its liveness deadline whenever it reads this byte.
+    fn send_ping_if_due(&mut self) -> Result<(), BisocketError> {
+        if self.last_ping_at.elapsed() < CONTROL_PING_INTERVAL {
+            return Ok(());
+        }
+        self.stream.write_all(&[CONTROL_PING])?;
+        self.stream.flush()?;
+        self.last_ping_at = Instant::now();
+        self.sent_ping_count = self.sent_ping_count.saturating_add(1);
+        Ok(())
+    }
+
+    /// Number of successful client-originated control keepalives on this socket.
+    pub fn sent_ping_count(&self) -> u64 {
+        self.sent_ping_count
+    }
+
+    /// Read one raw command while keeping the control socket alive during idle waits.
+    /// The timeout wakes this blocking path at each ping deadline.
     pub fn receive_command(&mut self) -> Result<BisocketCommand, BisocketError> {
-        let mut command = [0u8; 1];
-        self.stream.read_exact(&mut command)?;
-        decode_command(command[0])
+        loop {
+            self.send_ping_if_due()?;
+            let until_ping = CONTROL_PING_INTERVAL.saturating_sub(self.last_ping_at.elapsed());
+            let read_timeout = self.io_timeout.min(until_ping.max(Duration::from_millis(1)));
+            self.stream.set_read_timeout(Some(read_timeout))?;
+
+            let mut command = [0u8; 1];
+            match self.stream.read(&mut command) {
+                Ok(0) => {
+                    return Err(BisocketError::Io(io::Error::from(
+                        io::ErrorKind::UnexpectedEof,
+                    )));
+                }
+                Ok(_) => {
+                    self.stream.set_read_timeout(Some(self.io_timeout))?;
+                    return decode_command(command[0]);
+                }
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
+                    ) =>
+                {
+                    continue;
+                }
+                Err(error) => return Err(BisocketError::Io(error)),
+            }
+        }
     }
 
     /// Try to read one server control command without blocking.
     pub fn try_receive_command(&mut self) -> Result<Option<BisocketCommand>, BisocketError> {
+        self.send_ping_if_due()?;
         self.stream.set_nonblocking(true)?;
         let result = (|| {
             let mut command = [0u8; 1];
@@ -402,7 +489,7 @@ mod tests {
             );
 
             control
-                .write_all(&[SERVER_PING, SERVER_CREATE_CALLBACK_SOCKET])
+                .write_all(&[CONTROL_PING, SERVER_CREATE_CALLBACK_SOCKET])
                 .unwrap();
             control.flush().unwrap();
 
@@ -559,5 +646,62 @@ mod tests {
             decode_next_remoting_record(&bytes, limits()),
             Ok(RemotingRecord::Closing { bytes_consumed: 4 })
         ));
+    }
+    #[test]
+    fn control_socket_sends_client_ping_when_due() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            assert_eq!(read_action(&mut stream), (2, "listener-ping".into()));
+            stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            let mut ping = [0_u8; 1];
+            stream.read_exact(&mut ping).unwrap();
+            assert_eq!(ping, [CONTROL_PING]);
+        });
+
+        let mut control = BisocketControl::connect(
+            address,
+            "listener-ping",
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+            DecodeLimits::default(),
+        ).unwrap();
+        control.last_ping_at = std::time::Instant::now() - CONTROL_PING_INTERVAL;
+        assert_eq!(control.try_receive_command().unwrap(), None);
+        assert_eq!(control.sent_ping_count(), 1);
+        server.join().unwrap();
+    }
+
+
+    #[test]
+    fn blocking_control_read_sends_due_ping_before_waiting_for_command() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            assert_eq!(read_action(&mut stream), (2, "listener-blocking-ping".into()));
+            stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            let mut ping = [0_u8; 1];
+            stream.read_exact(&mut ping).unwrap();
+            assert_eq!(ping, [CONTROL_PING]);
+            stream.write_all(&[SERVER_CREATE_CALLBACK_SOCKET]).unwrap();
+            stream.flush().unwrap();
+        });
+
+        let mut control = BisocketControl::connect(
+            address,
+            "listener-blocking-ping",
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+            DecodeLimits::default(),
+        ).unwrap();
+        control.last_ping_at = Instant::now() - CONTROL_PING_INTERVAL;
+        assert_eq!(
+            control.receive_command().unwrap(),
+            BisocketCommand::CreateCallbackSocket
+        );
+        assert_eq!(control.sent_ping_count(), 1);
+        server.join().unwrap();
     }
 }

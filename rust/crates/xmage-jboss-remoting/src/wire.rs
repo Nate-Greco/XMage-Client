@@ -25,6 +25,14 @@ const CLIENT_HOLDER: &str = "org.jboss.remoting.ClientHolder";
 const OBJECT_ARRAY: &str = "[Ljava.lang.Object;";
 const STRING_ARRAY: &str = "[Ljava.lang.String;";
 
+fn locator_uri_host(host: &str) -> String {
+    if host.contains(':') && !(host.starts_with('[') && host.ends_with(']')) {
+        format!("[{host}]")
+    } else {
+        host.to_owned()
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum WireError {
     UnknownClass(String),
@@ -268,7 +276,11 @@ pub enum RpcArgument {
 impl RpcArgument {
     fn matches_java_type(&self, java_type: &str) -> bool {
         match self {
-            Self::Null | Self::Existing(_) => true,
+            Self::Null => !matches!(
+                java_type,
+                "boolean" | "byte" | "char" | "short" | "int" | "long" | "float" | "double"
+            ),
+            Self::Existing(_) => false,
             Self::String(_) => java_type == "java.lang.String",
             Self::Boolean(_) => matches!(java_type, "boolean" | "java.lang.Boolean"),
             Self::Integer(_) => matches!(java_type, "int" | "java.lang.Integer"),
@@ -372,6 +384,7 @@ struct ClassValues {
 pub struct InvocationBuilder {
     graph: GraphBuilder,
     class_ids: HashMap<String, ClassId>,
+    enum_ids: HashMap<(String, String), NodeId>,
 }
 
 impl Default for InvocationBuilder {
@@ -385,6 +398,51 @@ impl InvocationBuilder {
         Self {
             graph: GraphBuilder::new(),
             class_ids: HashMap::new(),
+            enum_ids: HashMap::new(),
+        }
+    }
+
+    fn class_matches_java_type(&self, class: ClassId, java_type: &str) -> bool {
+        if java_type == "java.lang.Object" {
+            return true;
+        }
+        let mut current = Some(class);
+        while let Some(class_id) = current {
+            let Some(descriptor) = self.graph.class_descriptor(class_id) else {
+                return false;
+            };
+            if descriptor.name == java_type {
+                return true;
+            }
+            current = descriptor.superclass;
+        }
+        false
+    }
+
+    fn argument_matches_java_type(&self, argument: &RpcArgument, java_type: &str) -> bool {
+        match argument {
+            RpcArgument::Existing(node) => match self.graph.node_value(*node) {
+                Some(ValueNode::String(_)) => {
+                    matches!(java_type, "java.lang.String" | "java.lang.Object")
+                }
+                Some(ValueNode::Enum { class, .. }) => {
+                    self.class_matches_java_type(*class, java_type)
+                }
+                Some(ValueNode::Array { class, .. }) => {
+                    matches!(
+                        java_type,
+                        "java.lang.Object" | "java.lang.Cloneable" | "java.io.Serializable"
+                    ) || self.class_matches_java_type(*class, java_type)
+                }
+                Some(ValueNode::Class(_)) => {
+                    matches!(java_type, "java.lang.Class" | "java.lang.Object")
+                }
+                Some(ValueNode::Object { class_data }) => class_data
+                    .last()
+                    .is_some_and(|data| self.class_matches_java_type(data.class, java_type)),
+                None => false,
+            },
+            _ => argument.matches_java_type(java_type),
         }
     }
 
@@ -499,7 +557,10 @@ impl InvocationBuilder {
                 .join("&");
             format!("?{values}")
         };
-        let uri = format!("{protocol}://{host}{port_suffix}/{normalized_path}{query_suffix}");
+        let uri = format!(
+            "{protocol}://{}{port_suffix}/{normalized_path}{query_suffix}",
+            locator_uri_host(host)
+        );
 
         let protocol_node = self.add_string(protocol)?;
         let host_node = self.add_string(host)?;
@@ -565,10 +626,10 @@ impl InvocationBuilder {
         )
     }
 
-    fn add_hash_set(&mut self, elements: &[NodeId]) -> Result<NodeId, WireError> {
+    fn add_linked_hash_set(&mut self, elements: &[NodeId]) -> Result<NodeId, WireError> {
         let size = i32::try_from(elements.len()).unwrap_or(i32::MAX);
-        // HashSet.writeObject writes capacity, load factor and size before
-        // element objects; the empty default is capacity 16 at load factor .75.
+        // Match NewTableDialog's IgnoreList.getIgnoredUsers(), which returns
+        // LinkedHashSet even when the per-server ignore list is empty.
         let mut block = Vec::with_capacity(12);
         block.extend_from_slice(&16_i32.to_be_bytes());
         block.extend_from_slice(&0.75_f32.to_bits().to_be_bytes());
@@ -576,11 +637,31 @@ impl InvocationBuilder {
         let mut custom_data = vec![CustomData::Block(block)];
         custom_data.extend(elements.iter().copied().map(CustomData::Value));
         self.add_object(
-            "java.util.HashSet",
+            "java.util.LinkedHashSet",
+            vec![
+                ClassValues {
+                    name: "java.util.HashSet".into(),
+                    fields: HashMap::new(),
+                    custom_data,
+                },
+                ClassValues {
+                    name: "java.util.LinkedHashSet".into(),
+                    fields: HashMap::new(),
+                    custom_data: vec![],
+                },
+            ],
+        )
+    }
+
+    fn add_empty_set(&mut self) -> Result<NodeId, WireError> {
+        // Match Collections.emptySet(), used by both empty emblem-card fields
+        // in the stock MatchOptions constructor and NewTableDialog defaults.
+        self.add_object(
+            "java.util.Collections$EmptySet",
             vec![ClassValues {
-                name: "java.util.HashSet".into(),
+                name: "java.util.Collections$EmptySet".into(),
                 fields: HashMap::new(),
-                custom_data,
+                custom_data: vec![],
             }],
         )
     }
@@ -636,9 +717,13 @@ impl InvocationBuilder {
         }
         let player_types = self.add_array_list(&player_types)?;
 
-        let banned_users = self.add_hash_set(&[])?;
-        let global_emblem_cards = self.add_array_list(&[])?;
-        let per_player_emblem_cards = self.add_array_list(&[])?;
+        let banned_users = self.add_linked_hash_set(&[])?;
+        // Collections.emptySet() is a shared singleton in the stock Java
+        // client. Reuse its NodeId so ObjectOutputStream emits TC_REFERENCE
+        // for both fields rather than serializing two distinct empty sets.
+        let empty_emblem_cards = self.add_empty_set()?;
+        let global_emblem_cards = empty_emblem_cards;
+        let per_player_emblem_cards = empty_emblem_cards;
         let skill_level = self.add_enum("mage.constants.SkillLevel", &options.skill_level)?;
         let match_time_limit =
             self.add_enum("mage.constants.MatchTimeLimit", &options.match_time_limit)?;
@@ -1013,6 +1098,13 @@ impl InvocationBuilder {
                 constant: constant.to_owned(),
             });
         }
+        // Java enum constants are singleton instances. Reuse one graph node
+        // so repeated values are encoded as TC_REFERENCE, like ObjectOutputStream.
+        let key = (class_name.to_owned(), constant.to_owned());
+        if let Some(node) = self.enum_ids.get(&key) {
+            return Ok(*node);
+        }
+
         let class = self.ensure_class(class_name)?;
         let node = self.graph.reserve_node()?;
         self.graph.define_node(
@@ -1022,6 +1114,7 @@ impl InvocationBuilder {
                 constant: JavaString::from(constant.to_owned()),
             },
         )?;
+        self.enum_ids.insert(key, node);
         Ok(node)
     }
 
@@ -1052,28 +1145,15 @@ impl InvocationBuilder {
         argument: &RpcArgument,
         index: usize,
     ) -> Result<Option<NodeId>, WireError> {
-        if matches!(argument, RpcArgument::Null) {
-            return Ok(None);
-        }
-
-        let valid = matches!(
-            (signature, argument),
-            ("java.lang.String", RpcArgument::String(_))
-                | ("boolean" | "java.lang.Boolean", RpcArgument::Boolean(_))
-                | ("int" | "java.lang.Integer", RpcArgument::Integer(_))
-                | ("long" | "java.lang.Long", RpcArgument::Long(_))
-                | ("java.util.UUID", RpcArgument::Uuid(_))
-                | (_, RpcArgument::Existing(_))
-        ) || matches!(
-            argument,
-            RpcArgument::Enum { class_name, .. } if signature == class_name
-        );
-        if !valid {
+        if !self.argument_matches_java_type(argument, signature) {
             return Err(WireError::ArgumentTypeMismatch {
                 index,
                 expected: signature.to_owned(),
                 actual: argument.kind(),
             });
+        }
+        if matches!(argument, RpcArgument::Null) {
+            return Ok(None);
         }
 
         match argument {
@@ -1372,7 +1452,7 @@ impl InvocationBuilder {
             if parameters
                 .iter()
                 .zip(method.params)
-                .all(|(argument, parameter)| argument.matches_java_type(parameter.java_type))
+                .all(|(argument, parameter)| self.argument_matches_java_type(argument, parameter.java_type))
             {
                 selected = Some(method);
                 selected_count += 1;
@@ -1393,7 +1473,9 @@ impl InvocationBuilder {
             let method = first_same_arity.expect("same-arity method was recorded");
             if let Some((index, (argument, parameter))) =
                 parameters.iter().zip(method.params).enumerate().find(
-                    |(_, (argument, parameter))| !argument.matches_java_type(parameter.java_type),
+                    |(_, (argument, parameter))| {
+                        !self.argument_matches_java_type(argument, parameter.java_type)
+                    },
                 )
             {
                 return Err(WireError::ArgumentTypeMismatch {
@@ -2181,6 +2263,81 @@ mod tests {
     }
 
     #[test]
+    fn locator_uris_bracket_ipv6_hosts_but_leave_ipv4_hosts_unchanged() {
+        assert_eq!(locator_uri_host("127.0.0.1"), "127.0.0.1");
+        assert_eq!(locator_uri_host("2001:db8::1"), "[2001:db8::1]");
+        assert_eq!(locator_uri_host("[2001:db8::1]"), "[2001:db8::1]");
+    }
+
+    #[test]
+    fn rpc_arguments_reject_null_primitives_and_wrong_existing_node_classes() {
+        let mut builder = InvocationBuilder::new();
+        assert!(!builder.argument_matches_java_type(&RpcArgument::Null, "boolean"));
+        assert!(!builder.argument_matches_java_type(&RpcArgument::Null, "int"));
+        assert!(builder.argument_matches_java_type(&RpcArgument::Null, "java.lang.String"));
+
+        let string = builder.add_string("already built").unwrap();
+        let existing = RpcArgument::Existing(string);
+        assert!(builder.argument_matches_java_type(&existing, "java.lang.String"));
+        assert!(builder.argument_matches_java_type(&existing, "java.lang.Object"));
+        assert!(!builder.argument_matches_java_type(&existing, "java.util.UUID"));
+
+        let linked_set = builder.add_linked_hash_set(&[]).unwrap();
+        let existing_set = RpcArgument::Existing(linked_set);
+        assert!(builder.argument_matches_java_type(&existing_set, "java.util.LinkedHashSet"));
+        assert!(builder.argument_matches_java_type(&existing_set, "java.util.HashSet"));
+        assert!(builder.argument_matches_java_type(&existing_set, "java.lang.Object"));
+        assert!(!builder.argument_matches_java_type(&existing_set, "java.util.UUID"));
+
+        assert!(!builder.argument_matches_java_type(
+            &RpcArgument::Existing(NodeId(u32::MAX)),
+            "java.lang.String"
+        ));
+    }
+
+    #[test]
+    fn match_options_bytes_match_the_stock_jdk_fixture_when_available() {
+        let Ok(fixture_path) = std::env::var("XMAGE_MATCH_OPTIONS_FIXTURE") else {
+            return;
+        };
+        let expected = std::fs::read(&fixture_path)
+            .unwrap_or_else(|error| panic!("could not read {fixture_path}: {error}"));
+
+        let mut builder = InvocationBuilder::new();
+        let options = builder
+            .add_match_options(&MatchOptionsConfig {
+                name: "CI MatchOptions Fixture".into(),
+                password: Some(String::new()),
+                game_type: "Two Player Duel".into(),
+                deck_type: "Constructed - Freeform".into(),
+                player_types: vec!["HUMAN".into(); 2],
+                skill_level: "CASUAL".into(),
+                match_time_limit: "MIN__25".into(),
+                match_buffer_time: "NONE".into(),
+                mulligan_type: "GAME_DEFAULT".into(),
+                rated: false,
+                spectators_allowed: true,
+                limited: false,
+                multi_player: false,
+                wins_needed: 2,
+            })
+            .unwrap();
+        builder.graph.add_root(options).unwrap();
+        let graph = builder.graph.finish().unwrap();
+        let actual = encode_stream(
+            &graph,
+            &[StreamItem::Object(options)],
+            DecodeLimits::default(),
+        )
+        .unwrap();
+
+        assert_eq!(
+            actual, expected,
+            "Rust MatchOptions serialization differs from the stock XMage/JDK object stream"
+        );
+    }
+
+    #[test]
     fn builds_match_options_with_pinned_enums_and_collection_types() {
         let mut builder = InvocationBuilder::new();
         let options = builder
@@ -2267,19 +2424,43 @@ mod tests {
             };
             class_data
                 .iter()
+                .rev()
                 .find_map(|data| decoded.graph.class(data.class).map(|class| class.name.clone()))
                 .unwrap()
         };
-        assert_eq!(collection_class(reference_field("bannedUsers")), "java.util.HashSet");
+        assert_eq!(collection_class(reference_field("bannedUsers")), "java.util.LinkedHashSet");
+        assert_eq!(
+            reference_field("globalEmblemCards"),
+            reference_field("perPlayerEmblemCards"),
+            "Collections.emptySet() fields must preserve the shared singleton object identity"
+        );
         assert_eq!(
             collection_class(reference_field("globalEmblemCards")),
-            "java.util.ArrayList"
+            "java.util.Collections$EmptySet"
         );
         assert_eq!(
             collection_class(reference_field("perPlayerEmblemCards")),
-            "java.util.ArrayList"
+            "java.util.Collections$EmptySet"
         );
         assert_eq!(collection_class(reference_field("playerTypes")), "java.util.ArrayList");
+        let ValueNode::Object { class_data: player_types_data } =
+            decoded.graph.node(reference_field("playerTypes")).unwrap()
+        else {
+            panic!("playerTypes should be an ArrayList");
+        };
+        let players = player_types_data
+            .iter()
+            .flat_map(|data| data.custom_data.iter())
+            .filter_map(|item| match item {
+                CustomData::Value(node) => Some(*node),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(players.len(), 4);
+        assert!(
+            players.iter().all(|node| *node == players[0]),
+            "HUMAN entries must share the Java enum singleton"
+        );
 
         let ValueNode::Enum { constant, .. } =
             decoded.graph.node(reference_field("skillLevel")).unwrap()
@@ -3022,6 +3203,73 @@ mod tests {
             names,
             ["java.lang.Boolean", "java.lang.Integer", "java.lang.Long"]
         );
+    }
+
+    #[test]
+    fn builds_match_start_with_the_generated_mageserver_signature() {
+        let message = InvocationBuilder::new()
+            .build_mage_server_call_from_catalog(
+                "matchStart",
+                &[
+                    RpcArgument::String("player-session".into()),
+                    RpcArgument::Uuid(0x1234),
+                    RpcArgument::Uuid(0x5678),
+                ],
+                "transport-session",
+                &[],
+            )
+            .unwrap();
+        let decoded = xmage_java_ser::decode_stream(
+            &message.encode(DecodeLimits::default()).unwrap(),
+            DecodeLimits::default(),
+        )
+        .unwrap();
+        let request = decode_invocation_request(&decoded.graph, decoded.graph.roots()[0]).unwrap();
+        let invocation = decode_name_based_invocation(
+            &decoded.graph,
+            request.argument.expect("matchStart argument"),
+        )
+        .unwrap();
+
+        assert_eq!(invocation.method_name, "matchStart");
+        assert_eq!(
+            invocation.signature,
+            ["java.lang.String", "java.util.UUID", "java.util.UUID"]
+        );
+        assert_eq!(invocation.parameters.len(), 3);
+    }
+
+    #[test]
+    fn builds_match_quit_with_the_generated_mageserver_signature() {
+        let message = InvocationBuilder::new()
+            .build_mage_server_call_from_catalog(
+                "matchQuit",
+                &[
+                    RpcArgument::Uuid(0x1234),
+                    RpcArgument::String("player-session".into()),
+                ],
+                "transport-session",
+                &[],
+            )
+            .unwrap();
+        let decoded = xmage_java_ser::decode_stream(
+            &message.encode(DecodeLimits::default()).unwrap(),
+            DecodeLimits::default(),
+        )
+        .unwrap();
+        let request = decode_invocation_request(&decoded.graph, decoded.graph.roots()[0]).unwrap();
+        let invocation = decode_name_based_invocation(
+            &decoded.graph,
+            request.argument.expect("matchQuit argument"),
+        )
+        .unwrap();
+
+        assert_eq!(invocation.method_name, "matchQuit");
+        assert_eq!(
+            invocation.signature,
+            ["java.util.UUID", "java.lang.String"]
+        );
+        assert_eq!(invocation.parameters.len(), 2);
     }
 
     #[test]

@@ -43,13 +43,22 @@ pub enum RpcError {
         operation: &'static str,
         response: Box<RpcResponse>,
     },
+    CallbackRegistrationIncomplete {
+        operation: &'static str,
+        failure: Box<RpcError>,
+    },
+    CallbackRegistrationCleanupFailed {
+        operation: &'static str,
+        failure: Box<RpcError>,
+        cleanup: Box<RpcError>,
+    },
     VersionMismatch {
         expected: Box<ClientMageVersion>,
         actual: Box<ClientMageVersion>,
     },
     SessionIdMismatch {
         expected: String,
-        actual: String,
+        actual: Option<String>,
     },
 }
 
@@ -79,6 +88,18 @@ impl fmt::Display for RpcError {
                 }
                 Ok(())
             }
+            Self::CallbackRegistrationIncomplete { operation, failure } => write!(
+                formatter,
+                "XMage {operation} failed after addListener succeeded; the server may still have the callback listener registered: {failure}"
+            ),
+            Self::CallbackRegistrationCleanupFailed {
+                operation,
+                failure,
+                cleanup,
+            } => write!(
+                formatter,
+                "XMage {operation} failed: {failure}; removing the partially registered callback listener also failed: {cleanup}"
+            ),
             Self::VersionMismatch { expected, actual } => write!(
                 formatter,
                 "XMage version mismatch: client {}.{}.{}-{}, server {}.{}.{}-{}",
@@ -91,10 +112,16 @@ impl fmt::Display for RpcError {
                 actual.release,
                 actual.release_info
             ),
-            Self::SessionIdMismatch { expected, actual } => write!(
-                formatter,
-                "XMage response belongs to session {actual}, expected {expected}"
-            ),
+            Self::SessionIdMismatch { expected, actual } => match actual {
+                Some(actual) => write!(
+                    formatter,
+                    "XMage response belongs to session {actual}, expected {expected}"
+                ),
+                None => write!(
+                    formatter,
+                    "XMage response omitted its session ID; expected {expected}"
+                ),
+            },
         }
     }
 }
@@ -253,6 +280,17 @@ pub struct UserLoginRequest<'a> {
     pub user_data: &'a MageUserData,
 }
 
+fn truncate_utf8(value: &mut String, max_bytes: usize) {
+    if value.len() <= max_bytes {
+        return;
+    }
+    let mut boundary = max_bytes;
+    while !value.is_char_boundary(boundary) {
+        boundary -= 1;
+    }
+    value.truncate(boundary);
+}
+
 impl RpcResponse {
     pub fn is_exception(&self) -> bool {
         self.envelope.is_exception
@@ -304,7 +342,7 @@ impl RpcResponse {
             }
 
             if let Some(message) = message.as_mut() {
-                message.truncate(512);
+                truncate_utf8(message, 512);
             }
             let head = match (exception_class, message) {
                 (Some(class), Some(message)) => format!("{class}: {message}"),
@@ -1389,45 +1427,28 @@ impl MageServerRpcSession {
     }
 
     /// Recover an established callback transport after its action-2 control
-    /// socket is no longer usable. The server listener is removed over the
-    /// independent primary RPC connection, the action-2 socket is reconnected,
-    /// and addListener plus CALLBACK stream-open are repeated.
+    /// socket is no longer usable. Reconnect the control socket using the
+    /// existing listener identity; the server will request a replacement
+    /// action-4 callback socket on that listener.
     ///
-    /// The transport keeps its bounded dispatcher and expected message ID, so
-    /// callbacks already queued before the outage are not discarded. If the
-    /// removeListener step succeeds but a later step fails, the registration
-    /// flag is retained as false and this method can be retried safely.
+    /// Do not call removeListener/addListener here: XMage's server removes the
+    /// authenticated player session from SessionManager on removeListener, and
+    /// addListener recreates only an empty transport Session. Reusing that flow
+    /// would make subsequent room/game RPCs run as an unauthenticated session.
+    /// The dispatcher and message cursor remain owned by the same transport.
     pub fn recover_callback_transport(
         &mut self,
         transport: &mut CallbackTransport,
-    ) -> Result<CallbackTransportRegistration, RpcError> {
-        if transport.listener_registered() {
-            let response = self.remove_callback_listener(
-                transport.listener_id(),
-                transport.callback_session_id(),
-            )?;
-            if response.is_exception() {
-                return Err(RpcError::ServerException {
-                    operation: "removeListener before callback recovery",
-                    response: Box::new(response),
-                });
-            }
-            transport.set_listener_registered(false);
+    ) -> Result<(), RpcError> {
+        if self.session_id() != transport.callback_session_id() {
+            return Err(RpcError::SessionIdMismatch {
+                expected: self.session_id().to_owned(),
+                actual: Some(transport.callback_session_id().to_owned()),
+            });
         }
-
         transport.reconnect_control()?;
-
-        let registration = self.register_callback_listener(
-            transport.listener_id(),
-            transport.callback_host(),
-            transport.callback_port(),
-            transport.callback_session_id(),
-        )?;
-        transport.set_listener_registered(true);
-        Ok(CallbackTransportRegistration {
-            add_listener_response: registration.0,
-            stream_open_response: registration.1,
-        })
+        self.open_callback_stream(transport.callback_session_id())?;
+        Ok(())
     }
 
     /// Remove a registered callback listener before closing its control and
@@ -1444,6 +1465,35 @@ impl MageServerRpcSession {
         if response.is_exception() {
             return Err(RpcError::ServerException {
                 operation: "removeListener",
+                response: Box::new(response),
+            });
+        }
+        Ok(response)
+    }
+
+    /// Re-open the empty CALLBACK stream for an already-registered listener.
+    /// This is required after reconnecting the action-2 control socket so XMage
+    /// creates a fresh action-4 callback socket. It deliberately does not call
+    /// addListener: the existing server SessionManager entry owns the login.
+    pub fn open_callback_stream(
+        &mut self,
+        callback_session_id: &str,
+    ) -> Result<RpcResponse, RpcError> {
+        if self.session_id() != callback_session_id {
+            return Err(RpcError::SessionIdMismatch {
+                expected: self.session_id().to_owned(),
+                actual: Some(callback_session_id.to_owned()),
+            });
+        }
+        let request =
+            InvocationBuilder::new().build_callback_stream_open_request(callback_session_id)?;
+        let response = self.exchange(
+            request,
+            ExpectedSessionId::Explicit(callback_session_id),
+        )?;
+        if response.is_exception() {
+            return Err(RpcError::ServerException {
+                operation: "reopen callback stream",
                 response: Box::new(response),
             });
         }
@@ -1482,16 +1532,39 @@ impl MageServerRpcSession {
 
         let open_stream =
             InvocationBuilder::new().build_callback_stream_open_request(callback_session_id)?;
-        let stream_open_response = self.exchange(
-            open_stream,
-            ExpectedSessionId::Explicit(callback_session_id),
-        )?;
+        // A transport error here leaves the primary request/response stream
+        // ambiguous; do not issue another RPC that could consume a late response
+        // as though it belonged to removeListener.
+        let stream_open_response = self
+            .exchange(
+                open_stream,
+                ExpectedSessionId::Explicit(callback_session_id),
+            )
+            .map_err(|failure| RpcError::CallbackRegistrationIncomplete {
+                operation: "open callback stream",
+                failure: Box::new(failure),
+            })?;
         if stream_open_response.is_exception() {
-            let _ = self.remove_callback_listener(listener_id, callback_session_id);
-            return Err(RpcError::ServerException {
+            let failure = RpcError::ServerException {
                 operation: "open callback stream",
                 response: Box::new(stream_open_response),
-            });
+            };
+            let cleanup = match self.remove_callback_listener(listener_id, callback_session_id) {
+                Ok(response) if response.is_exception() => Some(RpcError::ServerException {
+                    operation: "removeListener after callback stream-open failure",
+                    response: Box::new(response),
+                }),
+                Ok(_) => None,
+                Err(error) => Some(error),
+            };
+            if let Some(cleanup) = cleanup {
+                return Err(RpcError::CallbackRegistrationCleanupFailed {
+                    operation: "open callback stream",
+                    failure: Box::new(failure),
+                    cleanup: Box::new(cleanup),
+                });
+            }
+            return Err(failure);
         }
 
         Ok((add_listener_response, stream_open_response))
@@ -1532,13 +1605,12 @@ impl MageServerRpcSession {
                     ExpectedSessionId::Current => Some(self.session_id.as_str()),
                     ExpectedSessionId::Explicit(value) => Some(value),
                 };
-                if let (Some(expected), Some(actual)) =
-                    (expected_session_id, envelope.session_id.as_deref())
-                    && actual != expected
+                if let Some(expected) = expected_session_id
+                    && envelope.session_id.as_deref() != Some(expected)
                 {
                     return Err(RpcError::SessionIdMismatch {
                         expected: expected.to_owned(),
-                        actual: actual.to_owned(),
+                        actual: envelope.session_id.clone(),
                     });
                 }
 
@@ -1548,6 +1620,12 @@ impl MageServerRpcSession {
                 })
             }
         }
+    }
+
+    /// Abruptly close the primary socket for the manual live-acceptance fault test.
+    #[cfg(feature = "live-acceptance-fault-injection")]
+    pub fn disconnect_primary_for_live_acceptance(&mut self) {
+        self.connection.shutdown();
     }
 
     /// Send the JBoss closing marker and close this one primary RPC socket.
@@ -1567,6 +1645,18 @@ mod tests {
 
     fn limits() -> xmage_java_ser::DecodeLimits {
         xmage_java_ser::DecodeLimits::default()
+    }
+
+    #[test]
+    fn exception_message_truncation_never_splits_a_utf8_character() {
+        let mut message = format!("{}é", "a".repeat(511));
+        assert_eq!(message.len(), 513);
+
+        truncate_utf8(&mut message, 512);
+
+        assert_eq!(message, "a".repeat(511));
+        assert!(message.is_char_boundary(message.len()));
+        assert!(message.len() <= 512);
     }
 
     #[test]
@@ -3488,7 +3578,7 @@ mod tests {
     }
 
     #[test]
-    fn recovers_callback_transport_after_control_socket_disconnect() {
+    fn recovers_callback_control_without_removing_authenticated_listener() {
         use std::io::{Read, Write};
         use std::net::TcpStream;
         use std::sync::mpsc;
@@ -3504,17 +3594,11 @@ mod tests {
             let mut connection =
                 RemotingConnection::handshake(stream, Duration::from_secs(2), limits()).unwrap();
 
-            let calls = [
-                "addListener",
-                "open-stream",
-                "removeListener",
-                "addListener",
-                "open-stream",
-                "removeListener",
-            ];
-            let mut registration_count = 0usize;
-
-            for expected in calls {
+            // The sole addListener is the initial login. Recovery sends
+            // another empty CALLBACK stream-open but never removes/re-adds
+            // the listener; the only removal is final orderly logout.
+            let mut stream_open_count = 0usize;
+            for expected in ["addListener", "open-stream", "open-stream", "removeListener"] {
                 let record = connection.receive_record().unwrap();
                 let RemotingRecord::Message {
                     payload, decoded, ..
@@ -3546,8 +3630,8 @@ mod tests {
                 response.send(&mut connection).unwrap();
 
                 if expected == "open-stream" {
-                    registration_count += 1;
-                    registered_tx.send(registration_count).unwrap();
+                    stream_open_count += 1;
+                    registered_tx.send(stream_open_count).unwrap();
                 }
             }
         });
@@ -3588,8 +3672,8 @@ mod tests {
             first_control.flush().unwrap();
             let first_callback = open_callback(&secondary_listener);
 
-            // Recovery removes the old server listener over the primary
-            // connection, then closes the old action-2 control socket.
+            // The client closes the old action-4 and action-2 sockets, then
+            // replaces the server's control socket with JBoss action 3.
             let mut byte = [0u8; 1];
             assert_eq!(first_control.read(&mut byte).unwrap(), 0);
             drop(first_callback);
@@ -3597,18 +3681,19 @@ mod tests {
             let (mut second_control, _) = secondary_listener.accept().unwrap();
             assert_eq!(
                 read_action(&mut second_control),
-                (2, b"listener-recover".to_vec())
+                (3, b"listener-recover".to_vec())
             );
+            // Wait until the client re-opens the CALLBACK stream on the
+            // primary RPC. This triggers action-4 creation for the existing
+            // listener without a second addListener registration.
             assert_eq!(
                 registered_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
                 2
             );
-            second_control.write_all(&[4]).unwrap();
+            second_control.write_all(&[1, 4]).unwrap();
             second_control.flush().unwrap();
             let second_callback = open_callback(&secondary_listener);
 
-            // Orderly close removes the re-registered listener before dropping
-            // the recovered local sockets.
             assert_eq!(second_control.read(&mut byte).unwrap(), 0);
             drop(second_callback);
         });
@@ -3620,7 +3705,9 @@ mod tests {
             limits(),
         )
         .unwrap();
-        let mut session = MageServerRpcSession::new(primary, "transport-session");
+        // After callback-first login, the primary MageServer client and
+        // callback listener share the authenticated player session ID.
+        let mut session = MageServerRpcSession::new(primary, "callback-session");
         let config = crate::callback_transport::CallbackTransportConfig::new(
             secondary_address,
             "listener-recover",
@@ -3646,13 +3733,15 @@ mod tests {
         assert!(transport.has_callback_socket());
 
         let expected_message_id = transport.expected_message_id();
-        let recovered_registration = session.recover_callback_transport(&mut transport).unwrap();
-        assert!(!recovered_registration.add_listener_response.is_exception());
-        assert!(!recovered_registration.stream_open_response.is_exception());
+        session.recover_callback_transport(&mut transport).unwrap();
         assert!(transport.listener_registered());
         assert_eq!(transport.expected_message_id(), expected_message_id);
         assert!(!transport.has_callback_socket());
 
+        assert_eq!(
+            transport.receive_control_command().unwrap(),
+            xmage_jboss_remoting::BisocketCommand::Ping
+        );
         assert_eq!(
             transport.receive_control_command().unwrap(),
             xmage_jboss_remoting::BisocketCommand::CreateCallbackSocket
@@ -3793,6 +3882,201 @@ mod tests {
             .unwrap();
         assert!(!removed.is_exception());
 
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn reports_uncertain_listener_state_when_callback_stream_open_loses_transport() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut connection =
+                RemotingConnection::handshake(stream, Duration::from_secs(2), limits()).unwrap();
+
+            let add_listener = connection.receive_record().unwrap();
+            let RemotingRecord::Message { payload, decoded, .. } = add_listener else {
+                panic!("expected addListener request");
+            };
+            let request =
+                xmage_jboss_remoting::decode_invocation_request(&decoded.graph, payload).unwrap();
+            assert_eq!(request.session_id.as_deref(), Some("callback-session"));
+            InvocationBuilder::new()
+                .build_response(Some("callback-session"), false, None, None)
+                .unwrap()
+                .send(&mut connection)
+                .unwrap();
+
+            let open_stream = connection.receive_record().unwrap();
+            let RemotingRecord::Message { payload, decoded, .. } = open_stream else {
+                panic!("expected callback stream-open request");
+            };
+            let request =
+                xmage_jboss_remoting::decode_invocation_request(&decoded.graph, payload).unwrap();
+            assert_eq!(request.session_id.as_deref(), Some("callback-session"));
+            assert!(request.argument.is_none());
+
+            // The listener is already registered. Lose the stream-open response
+            // transport before returning an acknowledgement.
+            connection.shutdown();
+        });
+
+        let connection = RemotingConnection::connect(
+            address,
+            Duration::from_secs(2),
+            Duration::from_secs(2),
+            limits(),
+        )
+        .unwrap();
+        let mut session = MageServerRpcSession::new(connection, "transport-session");
+        let error = session
+            .register_callback_listener(
+                "listener-incomplete",
+                "127.0.0.1",
+                45678,
+                "callback-session",
+            )
+            .unwrap_err();
+
+        assert!(matches!(
+            error,
+            RpcError::CallbackRegistrationIncomplete {
+                operation: "open callback stream",
+                failure,
+            } if matches!(*failure, RpcError::Connection(ConnectionError::Closed))
+        ));
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn reports_failed_listener_rollback_after_callback_stream_rejection() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut connection =
+                RemotingConnection::handshake(stream, Duration::from_secs(2), limits()).unwrap();
+
+            let add_listener = connection.receive_record().unwrap();
+            let RemotingRecord::Message { payload, decoded, .. } = add_listener else {
+                panic!("expected addListener request");
+            };
+            let request =
+                xmage_jboss_remoting::decode_invocation_request(&decoded.graph, payload).unwrap();
+            let invocation = xmage_jboss_remoting::decode_internal_invocation(
+                &decoded.graph,
+                request.argument.unwrap(),
+            )
+            .unwrap();
+            assert_eq!(invocation.method_name, "addListener");
+            InvocationBuilder::new()
+                .build_response(Some("callback-session"), false, None, None)
+                .unwrap()
+                .send(&mut connection)
+                .unwrap();
+
+            let stream_open = connection.receive_record().unwrap();
+            let RemotingRecord::Message { payload, decoded, .. } = stream_open else {
+                panic!("expected callback stream-open request");
+            };
+            let request =
+                xmage_jboss_remoting::decode_invocation_request(&decoded.graph, payload).unwrap();
+            assert!(request.argument.is_none());
+            InvocationBuilder::new()
+                .build_response(Some("callback-session"), true, None, None)
+                .unwrap()
+                .send(&mut connection)
+                .unwrap();
+
+            let remove_listener = connection.receive_record().unwrap();
+            let RemotingRecord::Message { payload, decoded, .. } = remove_listener else {
+                panic!("expected removeListener rollback request");
+            };
+            let request =
+                xmage_jboss_remoting::decode_invocation_request(&decoded.graph, payload).unwrap();
+            let invocation = xmage_jboss_remoting::decode_internal_invocation(
+                &decoded.graph,
+                request.argument.unwrap(),
+            )
+            .unwrap();
+            assert_eq!(invocation.method_name, "removeListener");
+            InvocationBuilder::new()
+                .build_response(Some("callback-session"), true, None, None)
+                .unwrap()
+                .send(&mut connection)
+                .unwrap();
+        });
+
+        let connection = RemotingConnection::connect(
+            address,
+            Duration::from_secs(2),
+            Duration::from_secs(2),
+            limits(),
+        )
+        .unwrap();
+        let mut session = MageServerRpcSession::new(connection, "transport-session");
+        let error = session
+            .register_callback_listener(
+                "listener-rollback",
+                "127.0.0.1",
+                45678,
+                "callback-session",
+            )
+            .unwrap_err();
+
+        assert!(matches!(
+            error,
+            RpcError::CallbackRegistrationCleanupFailed { .. }
+        ));
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn rejects_response_with_missing_session_id_when_one_is_required() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut connection =
+                RemotingConnection::handshake(stream, Duration::from_secs(2), limits()).unwrap();
+            let _ = connection.receive_record().unwrap();
+
+            let mut builder = InvocationBuilder::new();
+            let result = builder.add_string("pong").unwrap();
+            let response = builder
+                .build_response(None, false, Some(result), None)
+                .unwrap();
+            response.send(&mut connection).unwrap();
+        });
+
+        let connection = RemotingConnection::connect(
+            address,
+            Duration::from_secs(2),
+            Duration::from_secs(2),
+            limits(),
+        )
+        .unwrap();
+        let mut session = MageServerRpcSession::new(connection, "expected-session");
+
+        let error = session
+            .call(
+                "ping",
+                &[
+                    RpcArgument::String("player".into()),
+                    RpcArgument::String("session".into()),
+                ],
+            )
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            RpcError::SessionIdMismatch {
+                expected,
+                actual: None,
+            } if expected == "expected-session"
+        ));
         server.join().unwrap();
     }
 

@@ -21,11 +21,14 @@ Do not mark the client release-ready until every required item is checked.
 - [x] Nonblocking single-owner poll_once API for the action-2 control and
   action-4 callback channels; callback socket creation uses bounded synchronous
   connect/handshake timeouts.
-- [x] Loopback coverage for startup, callback socket replacement, nonblocking
-  dual-channel polling, partial callback records, recovery and primary reconnect.
+- [x] Loopback coverage for startup, server-requested action-4 callback socket
+  replacement while preserving a pending out-of-order dispatcher queue,
+  nonblocking dual-channel polling, partial callback records, action-2 recovery
+  and primary reconnect.
 - [x] SessionRuntime with a serialized primary-RPC worker, separate bounded
-  app/control queues, lease renewal scheduling, callback gap deadlines,
-  callback backpressure retry, recovery, and orderly shutdown.
+  app/control queues, lease renewal scheduling during normal polling and
+  callback-recovery backoff, earliest lease/recovery deadlines, callback gap
+  deadlines, callback backpressure retry, recovery, and orderly shutdown.
 - [x] Priority worker test proving queued runtime control work is serviced ahead
   of queued application RPCs after the current in-flight request completes.
 - [x] CI validation for schema extraction, JDK fixtures, formatting, Clippy and
@@ -46,6 +49,10 @@ Do not mark the client release-ready until every required item is checked.
   require reconnect rather than unsafe replay.
 - [x] Anchor the first renewal deadline to the initial lease-bootstrap time and
   later deadlines to the actual successful renewal-completion time.
+- [x] Continue negotiated callback-lease renewal while callback transport
+  recovery is in backoff; service overdue renewals over the primary RPC worker
+  and wake on the earlier lease/recovery deadline. The deterministic regression
+  test passed in [Rust core run](https://github.com/Nate-Greco/XMage-Client/actions/runs/52868273619).
 - [x] Add deterministic gap-deadline tests and loopback worker-priority tests.
 - [x] Wire cancellation and orderly shutdown into Swift login, logout,
   explicit disconnect, connection-window close, system sleep and process
@@ -141,8 +148,14 @@ Do not mark the client release-ready until every required item is checked.
   minimized or in the background; the detached poll owner continues while the
   process remains running. Explicit disconnect, Network window close, system
   sleep and process termination stop the session; wake requires a fresh login.
-- [ ] Add app-level Swift integration tests for real callback delivery,
-  reconnection, error propagation and shutdown.
+- [x] Add controller-level Swift integration tests using an injectable fake
+  session driver for callback event delivery/state reduction, retry behavior,
+  error propagation and orderly shutdown. These validate the real
+  `XMageSessionController` lifecycle without claiming live JBoss transport
+  coverage; live server interoperability remains separately gated.
+  [macOS Build and Tests](https://github.com/Nate-Greco/XMage-Client/actions/runs/52868273625)
+  passed all 115 CardSearchCore tests, including all six controller integration
+  cases.
 
 ### Live XMage acceptance
 
@@ -168,20 +181,38 @@ Do not mark the client release-ready until every required item is checked.
   this version rejection as non-retryable.
 - [ ] Verify invalid credentials against a password-protected test account.
   This was intentionally not enabled against the public anonymous beta.
-- [ ] Run the opt-in `check_table_join` live acceptance mode against
-  `beta.xmage.today:17171` with approval for temporary test tables. Verify
-  server-advertised lobby selection, table creation, HUMAN owner join with the
-  known basic-land deck, seat projection, normal `roomLeaveTableOrTournament`
-  leave, and empty-table cleanup fallback; record the run URL and server build.
+- [x] Run the opt-in `check_table_join` live acceptance mode against
+  `beta.xmage.today:17171` with a temporary test table. [Run #30](https://github.com/Nate-Greco/XMage-Client/actions/runs/52860285421)
+  passed on December 30, 2026. It selected the advertised `Two Player Duel`
+  / `Constructed - Freeform` pair, created the table, joined as the authenticated
+  HUMAN player with the known 60-Forest deck, verified the owner's seat from the
+  refreshed room list, left with `roomLeaveTableOrTournament`, and cleaned up
+  the empty table. The run identified the server as XMage `1.4.64-V1`; its
+  output did not report a server build or JVM/JDK version.
 - [ ] Verify live spectator watch, chat and other table transitions against
   XMage 1.4.64-V1. Code and CI coverage do not substitute for live acceptance.
 - [ ] Play a game vs AI and exercise each prompt family, including cancel,
   timeout, multi-choice and variable-amount prompts.
-- [x] Verify callback lease renewal during a 30-second live polling session; no
-  callback/lease maintenance error occurred across the renewal window.
-- [ ] Force action-4 callback socket replacement and action-2 control loss.
-- [ ] Force primary RPC loss and verify fresh authentication and session
-  recovery.
+- [x] Verify callback lease renewal during a 30-second live polling session;
+  run #30 completed the window without callback/lease maintenance errors.
+- [x] Add opt-in manual-only fault-injection inputs to the live acceptance
+  workflow. The separate Rust FFI feature and Swift runner build deliberately
+  expose hooks only in the acceptance artifact; the normal app library remains
+  feature-free. CI feature-checks Rust and builds/links the universal test
+  artifact plus Swift runner:
+  [Swift bridge run](https://github.com/Nate-Greco/XMage-Client/actions/runs/52868273622).
+- [ ] Run `check_callback_recovery` against the beta: abruptly close action-2,
+  reconnect the same listener without removeListener/addListener, verify
+  `MageServer.ping` still recognizes the authenticated player session, then
+  create/join a temporary table and require a real action-4 callback after
+  recovery. The harness is compile-verified but this disruptive live scenario
+  has not yet been run.
+- [ ] Run `check_primary_reconnect` against the beta: abruptly close the primary
+  RPC socket, require ReconnectRequired after lease renewal, allow the 5-second
+  stale ClientHolder lease to expire, then authenticate a fresh session with
+  newly generated transport/player/lease/pinger/listener IDs and verify a
+  table-list RPC. The harness is compile-verified but this live scenario has
+  not yet been run.
 - [ ] Verify reconnect during an active game and confirm no stale or reordered
   prompts are delivered.
 - [ ] Capture and check in sanitized wire fixtures for any protocol shape not

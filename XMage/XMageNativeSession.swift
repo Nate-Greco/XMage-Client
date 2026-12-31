@@ -3,110 +3,48 @@ import Darwin
 import Foundation
 import XmageFFI
 
-/// Swift-owned connection settings. Session credentials are copied into Rust
-/// at start and should not be retained longer than the app requires.
-public struct XMageNativeConnectionOptions: Sendable {
-    public var primaryHost: String
-    public var primaryPort: UInt16
-    public var callbackHost: String
-    public var callbackPort: UInt16
-    public var username: String
-    public var password: String
-    public var transportSessionID: String
-    public var playerSessionID: String
-    public var restoreSessionID: String?
-    public var leaseSessionID: String
-    public var leasePingerID: String
-    public var listenerID: String
-    public var userID: String?
-    public var clientMajor: Int32
-    public var clientMinor: Int32
-    public var clientRelease: Int32
-    public var clientBuildTime: String
-    public var clientReleaseInfo: String
-    public var connectTimeoutMilliseconds: UInt32
-    public var ioTimeoutMilliseconds: UInt32
-    public var callbackGapTimeoutMilliseconds: UInt32
+#if XMAGE_LIVE_ACCEPTANCE_TESTING
+@_silgen_name("xmage_session_test_drop_callback_control")
+private func xmageSessionTestDropCallbackControl(
+    _ handle: OpaquePointer,
+    _ errorOut: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>
+) -> Int32
 
-    public init(
-        primaryHost: String,
-        primaryPort: UInt16,
-        callbackHost: String,
-        callbackPort: UInt16,
-        username: String,
-        password: String,
-        transportSessionID: String = UUID().uuidString,
-        playerSessionID: String = UUID().uuidString,
-        restoreSessionID: String? = nil,
-        leaseSessionID: String = UUID().uuidString,
-        leasePingerID: String = UUID().uuidString,
-        listenerID: String = UUID().uuidString,
-        userID: String? = nil,
-        clientMajor: Int32,
-        clientMinor: Int32,
-        clientRelease: Int32,
-        clientBuildTime: String,
-        clientReleaseInfo: String,
-        connectTimeoutMilliseconds: UInt32 = 10_000,
-        ioTimeoutMilliseconds: UInt32 = 30_000,
-        callbackGapTimeoutMilliseconds: UInt32 = 2_000
-    ) {
-        self.primaryHost = primaryHost
-        self.primaryPort = primaryPort
-        self.callbackHost = callbackHost
-        self.callbackPort = callbackPort
-        self.username = username
-        self.password = password
-        self.transportSessionID = transportSessionID
-        self.playerSessionID = playerSessionID
-        self.restoreSessionID = restoreSessionID
-        self.leaseSessionID = leaseSessionID
-        self.leasePingerID = leasePingerID
-        self.listenerID = listenerID
-        self.userID = userID
-        self.clientMajor = clientMajor
-        self.clientMinor = clientMinor
-        self.clientRelease = clientRelease
-        self.clientBuildTime = clientBuildTime
-        self.clientReleaseInfo = clientReleaseInfo
-        self.connectTimeoutMilliseconds = connectTimeoutMilliseconds
-        self.ioTimeoutMilliseconds = ioTimeoutMilliseconds
-        self.callbackGapTimeoutMilliseconds = callbackGapTimeoutMilliseconds
-    }
-}
+@_silgen_name("xmage_session_test_drop_primary_connection")
+private func xmageSessionTestDropPrimaryConnection(
+    _ handle: OpaquePointer,
+    _ errorOut: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>
+) -> Int32
 
-public enum XMageManaType: String, CaseIterable, Sendable {
-    case black = "BLACK"
-    case blue = "BLUE"
-    case green = "GREEN"
-    case red = "RED"
-    case white = "WHITE"
-    case generic = "GENERIC"
-    case colorless = "COLORLESS"
-}
+@_silgen_name("xmage_session_test_player_session_valid")
+private func xmageSessionTestPlayerSessionValid(
+    _ handle: OpaquePointer,
+    _ playerSessionID: UnsafePointer<CChar>,
+    _ validOut: UnsafeMutablePointer<UInt8>,
+    _ errorOut: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>
+) -> Int32
 
-public struct XMageNativeEvent: Sendable {
-    public let messageID: Int32
-    public let methodName: String
-    public let eventKind: String
-    public let objectID: String?
-    public let payloadJSON: String
-    public let rawWireBytes: Data
-}
+@_silgen_name("xmage_session_test_callback_socket_ready")
+private func xmageSessionTestCallbackSocketReady(
+    _ handle: OpaquePointer,
+    _ readyOut: UnsafeMutablePointer<UInt8>,
+    _ errorOut: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>
+) -> Int32
 
-public struct XMageDeckCardEntry: Encodable, Equatable, Sendable {
-    public let amount: Int
-    public let cardName: String
-    public let setCode: String
-    public let cardNumber: String
+@_silgen_name("xmage_session_test_control_ping_count")
+private func xmageSessionTestControlPingCount(
+    _ handle: OpaquePointer,
+    _ pingCountOut: UnsafeMutablePointer<UInt64>,
+    _ errorOut: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>
+) -> Int32
 
-    public init(amount: Int, cardName: String, setCode: String, cardNumber: String) {
-        self.amount = amount
-        self.cardName = cardName
-        self.setCode = setCode
-        self.cardNumber = cardNumber
-    }
-}
+@_silgen_name("xmage_session_test_lifecycle")
+private func xmageSessionTestLifecycle(
+    _ handle: OpaquePointer,
+    _ lifecycleOut: UnsafeMutablePointer<UInt32>,
+    _ errorOut: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>
+) -> Int32
+#endif
 
 private struct XMageDeckSubmissionPayload: Encodable {
     let name: String
@@ -115,107 +53,12 @@ private struct XMageDeckSubmissionPayload: Encodable {
     let sideboard: [XMageDeckCardEntry]
 }
 
-public struct XMageServerGameType: Decodable, Equatable, Sendable, Identifiable {
-    public let name: String
-    public let minPlayers: Int
-    public let maxPlayers: Int
-    public let numTeams: Int
-    public let playersPerTeam: Int
-    public let useAttackOption: Bool
-    public let useRange: Bool
-
-    public var id: String { name }
-}
-
-public struct XMageServerLobbyOptions: Decodable, Equatable, Sendable {
-    public let deckTypes: [String]
-    public let draftCubes: [String]
-    public let gameTypes: [XMageServerGameType]
-    public let playerTypes: [String]
-    public let testMode: Bool
-}
-
-public struct XMageLobbySeat: Decodable, Equatable, Sendable, Identifiable {
-    public let playerId: String?
-    public let playerName: String?
-    public let playerType: String?
-    public let flagName: String?
-    public let generalRating: Int?
-    public let limitedRating: Int?
-    public let constructedRating: Int?
-
-    public var id: String {
-        playerId ?? playerName ?? "unknown-seat"
-    }
-}
-
-public struct XMageLobbyTable: Decodable, Equatable, Sendable, Identifiable {
-    public let tableId: String?
-    public let tableName: String?
-    public let tableState: String?
-    public let tableStateText: String?
-    public let gameType: String?
-    public let deckType: String?
-    public let controllerName: String?
-    public let additionalInfoShort: String?
-    public let seatsInfo: String?
-    public let skillLevel: String?
-    public let isTournament: Bool?
-    public let limited: Bool?
-    public let passworded: Bool?
-    public let rated: Bool?
-    public let spectatorsAllowed: Bool?
-    public let seats: [XMageLobbySeat?]?
-
-    public var id: String {
-        tableId ?? tableName ?? "unknown-table"
-    }
-
-    public var occupiedSeats: [XMageLobbySeat] {
-        seats?.compactMap { $0 } ?? []
-    }
-}
-
-public enum XMageNativeStartFailureKind: Int32, Sendable {
-    case retryableTransport = 1
-    case nonRetryable = 2
-}
-
-public enum XMageNativeSessionError: Error, LocalizedError {
-    case start(String)
-    case classifiedStart(String, XMageNativeStartFailureKind)
-    case poll(String)
-    case shutdown(String)
-    case rpc(String)
-    case rpcRejected(String)
-    case invalidEvent
-
-    public var errorDescription: String? {
-        switch self {
-        case .start(let message), .classifiedStart(let message, _):
-            return "XMage session start failed: \(message)"
-        case .poll(let message): return "XMage session poll failed: \(message)"
-        case .shutdown(let message): return "XMage session shutdown failed: \(message)"
-        case .rpc(let message): return "XMage prompt response failed: \(message)"
-        case .rpcRejected(let message): return "XMage rejected the requested operation: \(message)"
-        case .invalidEvent: return "The Rust networking core returned an invalid event."
-        }
-    }
-
-    public static func isRetryableStartupError(_ error: Error) -> Bool {
-        guard let sessionError = error as? XMageNativeSessionError,
-              case .classifiedStart(_, .retryableTransport) = sessionError else {
-            return false
-        }
-        return true
-    }
-}
-
 /// Owns one Rust session handle. Call nextEvent from a background task; the
 /// underlying transport is polled synchronously and may perform a bounded
 /// action-4 socket handshake. Always call shutdown on logout when possible.
-public final class XMageNativeSession: @unchecked Sendable {
+public final class XMageNativeSession: XMageSessionDriving, @unchecked Sendable {
     private let lock = NSLock()
+    private let operationGate = XMageSessionOperationGate()
     private var handle: OpaquePointer?
 
     public static var apiVersion: UInt32 {
@@ -281,6 +124,16 @@ public final class XMageNativeSession: @unchecked Sendable {
     }
 
     /// Returns nil when no callback is ready. Invoke off the main UI thread.
+    private func beginAsyncOperation() throws {
+        guard operationGate.enter() else {
+            throw XMageNativeSessionError.rpc("session is shutting down")
+        }
+    }
+
+    private func endAsyncOperation() {
+        operationGate.leave()
+    }
+
     public func nextEvent() throws -> XMageNativeEvent? {
         lock.lock()
         defer { lock.unlock() }
@@ -329,6 +182,104 @@ public final class XMageNativeSession: @unchecked Sendable {
         )
     }
 
+#if XMAGE_LIVE_ACCEPTANCE_TESTING
+    private typealias LiveAcceptanceHook = (
+        OpaquePointer,
+        UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>
+    ) -> Int32
+
+    private func runLiveAcceptanceHook(_ hook: LiveAcceptanceHook) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let handle else {
+            throw XMageNativeSessionError.rpc("session has already been shut down")
+        }
+        var errorPointer: UnsafeMutablePointer<CChar>?
+        guard hook(handle, &errorPointer) == 0 else {
+            throw XMageNativeSessionError.rpc(
+                takeCString(&errorPointer) ?? "live acceptance fault injection failed"
+            )
+        }
+    }
+
+    func dropCallbackControlForLiveAcceptance() throws {
+        try runLiveAcceptanceHook(xmageSessionTestDropCallbackControl)
+    }
+
+    func dropPrimaryConnectionForLiveAcceptance() throws {
+        try runLiveAcceptanceHook(xmageSessionTestDropPrimaryConnection)
+    }
+
+    func liveAcceptancePlayerSessionValid(playerSessionID: String) throws -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let handle else {
+            throw XMageNativeSessionError.rpc("session has already been shut down")
+        }
+        var valid: UInt8 = 0
+        var errorPointer: UnsafeMutablePointer<CChar>?
+        let status = playerSessionID.withCString {
+            xmageSessionTestPlayerSessionValid(handle, $0, &valid, &errorPointer)
+        }
+        guard status == 0 else {
+            throw XMageNativeSessionError.rpc(
+                takeCString(&errorPointer) ?? "could not validate live XMage player session"
+            )
+        }
+        return valid != 0
+    }
+
+    func liveAcceptanceCallbackSocketReady() throws -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let handle else {
+            throw XMageNativeSessionError.rpc("session has already been shut down")
+        }
+        var ready: UInt8 = 0
+        var errorPointer: UnsafeMutablePointer<CChar>?
+        let status = xmageSessionTestCallbackSocketReady(handle, &ready, &errorPointer)
+        guard status == 0 else {
+            throw XMageNativeSessionError.rpc(
+                takeCString(&errorPointer) ?? "could not inspect live action-4 callback socket"
+            )
+        }
+        return ready != 0
+    }
+
+    func liveAcceptanceControlPingCount() throws -> UInt64 {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let handle else {
+            throw XMageNativeSessionError.rpc("session has already been shut down")
+        }
+        var pingCount: UInt64 = 0
+        var errorPointer: UnsafeMutablePointer<CChar>?
+        let status = xmageSessionTestControlPingCount(handle, &pingCount, &errorPointer)
+        guard status == 0 else {
+            throw XMageNativeSessionError.rpc(
+                takeCString(&errorPointer) ?? "could not read Bisocket control keepalive count"
+            )
+        }
+        return pingCount
+    }
+
+    func liveAcceptanceLifecycle() throws -> UInt32 {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let handle else {
+            throw XMageNativeSessionError.rpc("session has already been shut down")
+        }
+        var lifecycle: UInt32 = .max
+        var errorPointer: UnsafeMutablePointer<CChar>?
+        guard xmageSessionTestLifecycle(handle, &lifecycle, &errorPointer) == 0 else {
+            throw XMageNativeSessionError.rpc(
+                takeCString(&errorPointer) ?? "could not read live acceptance lifecycle"
+            )
+        }
+        return lifecycle
+    }
+#endif
+
     /// Read the choices returned by ServerState during successful login.
     public func lobbyOptions() throws -> XMageServerLobbyOptions {
         lock.lock()
@@ -360,13 +311,50 @@ public final class XMageNativeSession: @unchecked Sendable {
     /// Fetch the user's main-room table list through the serialized Rust RPC
     /// worker. Callback polling continues independently while the RPC is pending.
     public func listTables() async throws -> [XMageLobbyTable] {
-        let callID = try await Task.detached(priority: .userInitiated) {
-            try self.queueTableList()
-        }.value
+        try beginAsyncOperation()
+        defer { endAsyncOperation() }
+        try Task.checkCancellation()
+        let callID = try queueTableList()
         let payload = try await waitForTableList(callID)
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         return try decoder.decode([XMageLobbyTable].self, from: Data(payload.utf8))
+    }
+
+    /// Start a full table after all required player seats have been filled.
+    /// XMage does not start a match as a side effect of roomJoinTable.
+    public func startMatch(tableID: String, playerSessionID: String) async throws {
+        try await sendPromptRPC {
+            try self.queueRPC { handle, callIDOut, errorOut in
+                withCStringPointers([playerSessionID, tableID]) { pointers in
+                    xmage_session_start_match(
+                        handle,
+                        pointers[0],
+                        pointers[1],
+                        callIDOut,
+                        errorOut
+                    )
+                }
+            }
+        }
+    }
+
+    /// Quit a running match through MageServer.matchQuit. Lobby leaveTable
+    /// is invalid once the server has moved the table to STARTING/DUELING.
+    public func quitMatch(gameID: String, playerSessionID: String) async throws {
+        try await sendPromptRPC {
+            try self.queueRPC { handle, callIDOut, errorOut in
+                withCStringPointers([gameID, playerSessionID]) { pointers in
+                    xmage_session_match_quit(
+                        handle,
+                        pointers[0],
+                        pointers[1],
+                        callIDOut,
+                        errorOut
+                    )
+                }
+            }
+        }
     }
 
     /// Ask the server to watch a table in the resolved main room.
@@ -388,6 +376,9 @@ public final class XMageNativeSession: @unchecked Sendable {
 
     /// Create a main-room table and return the table UUID from the server's
     /// TableView response so the owner can immediately take the human seat.
+    /// Once queued, creation cannot be retracted over JBoss Remoting. Always
+    /// consume the server's response and return its UUID so cancellation cannot
+    /// leave an untracked table behind.
     public func createTable(
         tableName: String,
         gameType: String,
@@ -395,29 +386,30 @@ public final class XMageNativeSession: @unchecked Sendable {
         password: String?,
         playerSessionID: String
     ) async throws -> String {
-        let callID = try await Task.detached(priority: .userInitiated) {
-            try self.queueRPC { handle, callIDOut, errorOut in
-                withCStringPointers([
-                    playerSessionID,
-                    tableName,
-                    gameType,
-                    deckType,
-                    password ?? ""
-                ]) { pointers in
-                    xmage_session_create_table(
-                        handle,
-                        pointers[0],
-                        pointers[1],
-                        pointers[2],
-                        pointers[3],
-                        pointers[4],
-                        callIDOut,
-                        errorOut
-                    )
-                }
+        try beginAsyncOperation()
+        defer { endAsyncOperation() }
+        try Task.checkCancellation()
+        let callID = try queueRPC { handle, callIDOut, errorOut in
+            withCStringPointers([
+                playerSessionID,
+                tableName,
+                gameType,
+                deckType,
+                password ?? ""
+            ]) { pointers in
+                xmage_session_create_table(
+                    handle,
+                    pointers[0],
+                    pointers[1],
+                    pointers[2],
+                    pointers[3],
+                    pointers[4],
+                    callIDOut,
+                    errorOut
+                )
             }
-        }.value
-        return try await waitForCreatedTable(callID)
+        }
+        return try await waitForCreatedTable(callID, playerSessionID: playerSessionID)
     }
 
     /// Remove a newly created table if the creator cannot join its human seat.
@@ -550,28 +542,48 @@ public final class XMageNativeSession: @unchecked Sendable {
         return tableID
     }
 
-    private func waitForCreatedTable(_ callID: UInt64) async throws -> String {
+    private func waitForCreatedTable(
+        _ callID: UInt64,
+        playerSessionID: String
+    ) async throws -> String {
         let pollingTask = Task.detached(priority: .userInitiated) {
             while true {
-                try Task.checkCancellation()
                 if let tableID = try self.pollCreatedTable(callID) {
                     return tableID
                 }
                 try await Task.sleep(nanoseconds: 10_000_000)
             }
         }
-        do {
-            return try await withTaskCancellationHandler {
-                try await pollingTask.value
-            } onCancel: {
-                pollingTask.cancel()
+        return try await XMageAsyncRPCPolicy.awaitCompletion(
+            of: pollingTask,
+            cleanupIfCancelled: { tableID in
+                try await self.removeCreatedTableAfterCancellation(
+                    tableID: tableID,
+                    playerSessionID: playerSessionID
+                )
             }
-        } catch is CancellationError {
-            _ = try? await Task.detached(priority: .utility) {
-                try self.cancelRPC(callID)
-            }.value
-            throw CancellationError()
+        )
+    }
+
+    /// Compensate for a createTable that completed after its caller cancelled.
+    /// This bypasses the normal pre-submit cancellation check because this
+    /// cleanup is itself required to avoid leaving an untracked empty table.
+    private func removeCreatedTableAfterCancellation(
+        tableID: String,
+        playerSessionID: String
+    ) async throws {
+        let callID = try queueRPC { handle, callIDOut, errorOut in
+            withCStringPointers([playerSessionID, tableID]) { pointers in
+                xmage_session_remove_table(
+                    handle,
+                    pointers[0],
+                    pointers[1],
+                    callIDOut,
+                    errorOut
+                )
+            }
         }
+        try await waitForRPC(callID)
     }
 
     private func pollTableList(_ callID: UInt64) throws -> String? {
@@ -746,13 +758,15 @@ public final class XMageNativeSession: @unchecked Sendable {
         UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>
     ) -> Int32
 
+    /// Honor cancellation before submission. Once queued, consume the RPC's
+    /// definitive response instead of abandoning a possibly completed side effect.
     private func sendPromptRPC(
         _ enqueue: @escaping @Sendable () throws -> UInt64
     ) async throws {
-        let callID = try await Task.detached(
-            priority: .userInitiated,
-            operation: enqueue
-        ).value
+        try beginAsyncOperation()
+        defer { endAsyncOperation() }
+        try Task.checkCancellation()
+        let callID = try enqueue()
         try await waitForRPC(callID)
     }
 
@@ -815,31 +829,19 @@ public final class XMageNativeSession: @unchecked Sendable {
     private func waitForRPC(_ callID: UInt64) async throws {
         let pollingTask = Task.detached(priority: .userInitiated) {
             while true {
-                try Task.checkCancellation()
                 if try self.pollRPC(callID) == 1 {
                     return
                 }
                 try await Task.sleep(nanoseconds: 10_000_000)
             }
         }
-
-        do {
-            try await withTaskCancellationHandler {
-                try await pollingTask.value
-            } onCancel: {
-                pollingTask.cancel()
-            }
-        } catch is CancellationError {
-            _ = try? await Task.detached(priority: .utility) {
-                try self.cancelRPC(callID)
-            }.value
-            throw CancellationError()
-        }
+        try await XMageAsyncRPCPolicy.awaitCompletion(of: pollingTask)
     }
 
     /// Consumes the native handle and attempts removeListener, lease release,
     /// callback socket shutdown, and primary RPC close.
     public func shutdown() throws {
+        operationGate.closeAndWait()
         lock.lock()
         defer { lock.unlock() }
         guard let handle else { return }

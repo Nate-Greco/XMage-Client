@@ -210,7 +210,11 @@ impl RemotingConnection {
             }
 
             let mut chunk = [0u8; READ_CHUNK_SIZE];
-            let read = self.stream.read(&mut chunk)?;
+            let read = match self.stream.read(&mut chunk) {
+                Ok(read) => read,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error.into()),
+            };
             if read == 0 {
                 return Err(ConnectionError::Closed);
             }

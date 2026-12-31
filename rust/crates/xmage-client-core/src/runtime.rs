@@ -194,6 +194,12 @@ pub fn classify_rpc_failure(error: &RpcError) -> RuntimeRpcFailureClass {
         RpcError::AuthenticationRejected | RpcError::VersionMismatch { .. } => {
             RuntimeRpcFailureClass::Terminal
         }
+        RpcError::CallbackRegistrationCleanupFailed { cleanup, .. } => {
+            classify_rpc_failure(cleanup)
+        }
+        RpcError::CallbackRegistrationIncomplete { failure, .. } => {
+            classify_rpc_failure(failure)
+        }
         RpcError::ServerException { .. }
         | RpcError::InvalidServerState
         | RpcError::InvalidBooleanResult { .. }
@@ -409,6 +415,9 @@ enum RpcCommand {
         arguments: Vec<RpcArgument>,
         reply: mpsc::Sender<Result<RpcResponse, RpcError>>,
     },
+    ApplicationBarrier {
+        reply: mpsc::Sender<()>,
+    },
     RenewLease {
         lease: CallbackLease,
         timestamp_ms: u128,
@@ -419,16 +428,17 @@ enum RpcCommand {
         callback_session_id: String,
         reply: mpsc::Sender<Result<(), RpcError>>,
     },
-    RegisterListener {
-        listener_id: String,
-        callback_host: String,
-        callback_port: u16,
+    OpenCallbackStream {
         callback_session_id: String,
-        reply: mpsc::Sender<Result<CallbackTransportRegistration, RpcError>>,
+        reply: mpsc::Sender<Result<RpcResponse, RpcError>>,
     },
     DisconnectLease {
         lease: CallbackLease,
         reply: mpsc::Sender<Result<(), RpcError>>,
+    },
+    #[cfg(feature = "live-acceptance-fault-injection")]
+    DisconnectPrimaryForLiveAcceptance {
+        reply: mpsc::Sender<()>,
     },
     Close {
         reply: mpsc::Sender<Result<(), RpcError>>,
@@ -463,6 +473,9 @@ fn execute_rpc_command(session: &mut MageServerRpcSession, command: RpcCommand) 
         } => {
             let _ = reply.send(session.call_with_builder(builder, &method, &arguments));
         }
+        RpcCommand::ApplicationBarrier { reply } => {
+            let _ = reply.send(());
+        }
         RpcCommand::RenewLease {
             lease,
             timestamp_ms,
@@ -484,27 +497,11 @@ fn execute_rpc_command(session: &mut MageServerRpcSession, command: RpcCommand) 
                 .and_then(|response| server_response_result("removeListener", response));
             let _ = reply.send(result);
         }
-        RpcCommand::RegisterListener {
-            listener_id,
-            callback_host,
-            callback_port,
+        RpcCommand::OpenCallbackStream {
             callback_session_id,
             reply,
         } => {
-            let result = session
-                .register_callback_listener(
-                    &listener_id,
-                    &callback_host,
-                    callback_port,
-                    &callback_session_id,
-                )
-                .map(|(add_listener_response, stream_open_response)| {
-                    CallbackTransportRegistration {
-                        add_listener_response,
-                        stream_open_response,
-                    }
-                });
-            let _ = reply.send(result);
+            let _ = reply.send(session.open_callback_stream(&callback_session_id));
         }
         RpcCommand::DisconnectLease { lease, reply } => {
             let result =
@@ -515,6 +512,11 @@ fn execute_rpc_command(session: &mut MageServerRpcSession, command: RpcCommand) 
                         server_response_result("$DISCONNECT$", lease_response)
                     });
             let _ = reply.send(result);
+        }
+        #[cfg(feature = "live-acceptance-fault-injection")]
+        RpcCommand::DisconnectPrimaryForLiveAcceptance { reply } => {
+            session.disconnect_primary_for_live_acceptance();
+            let _ = reply.send(());
         }
         RpcCommand::Close { reply } => {
             let _ = reply.send(session.close());
@@ -645,6 +647,60 @@ impl SessionRuntime {
 
     pub fn lifecycle(&self) -> SessionRuntimeLifecycle {
         self.lifecycle
+    }
+
+    /// Stop normal callback polling after an unrecoverable dispatch failure.
+    /// The application must rebuild the authenticated session; continuing would
+    /// silently move past a callback that could not be placed in message order.
+    pub fn mark_failed(&mut self) {
+        self.lifecycle = SessionRuntimeLifecycle::Failed;
+        self.callback_recovery_retry_at = None;
+        self.gap_deadline_expected = None;
+        self.gap_deadline = None;
+    }
+
+    /// Verify that XMage still recognizes the authenticated player session
+    /// after callback-channel recovery. MageServer.ping extends the user
+    /// session and is distinct from JBoss's internal ClientHolder lease ping.
+    #[cfg(feature = "live-acceptance-fault-injection")]
+    pub fn validate_player_session_for_live_acceptance(
+        &self,
+        player_session_id: &str,
+    ) -> Result<bool, SessionRuntimeError> {
+        let response = self
+            .call(
+                "ping",
+                vec![
+                    RpcArgument::String(player_session_id.to_owned()),
+                    RpcArgument::String("xmage-live-acceptance-recovery-check".to_owned()),
+                ],
+            )?
+            .wait()?;
+        Ok(response.result_boolean() == Some(true))
+    }
+
+    /// Inject an abrupt action-2 disconnect in the manual live-acceptance build.
+    #[cfg(feature = "live-acceptance-fault-injection")]
+    pub fn disconnect_callback_control_for_live_acceptance(&mut self) {
+        self.connected
+            .as_mut()
+            .expect("runtime owns connected session")
+            .callback_transport
+            .disconnect_control_for_live_acceptance();
+    }
+
+    /// Close the primary socket on its owning worker so the next lease renewal
+    /// observes a real transport failure and transitions to ReconnectRequired.
+    #[cfg(feature = "live-acceptance-fault-injection")]
+    pub fn disconnect_primary_for_live_acceptance(&mut self) -> Result<(), SessionRuntimeError> {
+        self.ensure_active()?;
+        let (reply, receiver) = mpsc::channel();
+        self.rpc_control_commands
+            .send(RpcCommand::DisconnectPrimaryForLiveAcceptance { reply })
+            .map_err(|_| SessionRuntimeError::RpcWorkerStopped)?;
+        receiver
+            .recv()
+            .map_err(|_| SessionRuntimeError::RpcWorkerStopped)
     }
 
     pub fn lease(&self) -> &CallbackLease {
@@ -934,7 +990,7 @@ impl SessionRuntime {
             }
         }
 
-        result.skipped_gap = self.advance_gap_deadline(now)?;
+        result.skipped_gap = self.advance_gap_deadline(now, None)?;
         if result.lease_renewal.is_none() {
             result.lease_renewal = self.schedule_renewal(now, unix_timestamp_ms)?;
         }
@@ -943,9 +999,7 @@ impl SessionRuntime {
     }
 
     /// Poll only the action-2 control channel and advance lease/gap timers.
-    /// Use this while the application is holding a callback returned intact by
-    /// dispatch backpressure: it keeps PING/CREATE_CALLBACK_SOCKET and lease
-    /// maintenance alive without reading another action-4 callback.
+    /// Use when no decoded callback is being held outside the dispatcher.
     pub fn poll_maintenance(&mut self) -> Result<SessionRuntimePoll, SessionRuntimeError> {
         let now = Instant::now();
         let unix_ms = SystemTime::now()
@@ -955,11 +1009,49 @@ impl SessionRuntime {
         self.poll_maintenance_at(now, unix_ms)
     }
 
+    /// Poll PING/CREATE_CALLBACK_SOCKET and lease maintenance while protecting
+    /// a callback held outside the dispatcher after backpressure. The gap timer
+    /// may advance only up to, never across, this retained callback's ID.
+    pub fn poll_maintenance_with_retained_callback(
+        &mut self,
+        retained_message_id: i32,
+    ) -> Result<SessionRuntimePoll, SessionRuntimeError> {
+        let now = Instant::now();
+        let unix_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis();
+        self.poll_maintenance_with_retained_callback_at(now, unix_ms, retained_message_id)
+    }
+
+    /// Deterministic-clock variant of retained-callback maintenance.
+    pub fn poll_maintenance_with_retained_callback_at(
+        &mut self,
+        now: Instant,
+        unix_timestamp_ms: u128,
+        retained_message_id: i32,
+    ) -> Result<SessionRuntimePoll, SessionRuntimeError> {
+        self.poll_maintenance_at_with_gap_policy(
+            now,
+            unix_timestamp_ms,
+            Some(retained_message_id),
+        )
+    }
+
     /// Deterministic-clock variant of poll_maintenance.
     pub fn poll_maintenance_at(
         &mut self,
         now: Instant,
         unix_timestamp_ms: u128,
+    ) -> Result<SessionRuntimePoll, SessionRuntimeError> {
+        self.poll_maintenance_at_with_gap_policy(now, unix_timestamp_ms, None)
+    }
+
+    fn poll_maintenance_at_with_gap_policy(
+        &mut self,
+        now: Instant,
+        unix_timestamp_ms: u128,
+        protected_callback_id: Option<i32>,
     ) -> Result<SessionRuntimePoll, SessionRuntimeError> {
         self.ensure_active()?;
         let mut result = SessionRuntimePoll {
@@ -991,7 +1083,7 @@ impl SessionRuntime {
             }
         }
 
-        result.skipped_gap = self.advance_gap_deadline(now)?;
+        result.skipped_gap = self.advance_gap_deadline(now, protected_callback_id)?;
         if result.lease_renewal.is_none() {
             result.lease_renewal = self.schedule_renewal(now, unix_timestamp_ms)?;
         }
@@ -1002,17 +1094,23 @@ impl SessionRuntime {
     /// Earliest timer deadline the app should include in its event loop.
     /// Returns None while the lease RPC is in flight or the runtime is inactive.
     pub fn next_deadline(&self) -> Option<Instant> {
-        if self.lifecycle == SessionRuntimeLifecycle::CallbackNeedsRecovery {
-            return self.callback_recovery_retry_at;
-        }
-        if self.lifecycle != SessionRuntimeLifecycle::Active {
-            return None;
-        }
         let lease_deadline = if self.renewal_in_flight.is_none() {
             Some(self.lease_schedule.deadline())
         } else {
             None
         };
+
+        if self.lifecycle == SessionRuntimeLifecycle::CallbackNeedsRecovery {
+            return match (lease_deadline, self.callback_recovery_retry_at) {
+                (Some(lease), Some(recovery)) => Some(lease.min(recovery)),
+                (Some(deadline), None) | (None, Some(deadline)) => Some(deadline),
+                (None, None) => None,
+            };
+        }
+        if self.lifecycle != SessionRuntimeLifecycle::Active {
+            return None;
+        }
+
         match (lease_deadline, self.gap_deadline) {
             (Some(lease), Some(gap)) => Some(lease.min(gap)),
             (Some(deadline), None) | (None, Some(deadline)) => Some(deadline),
@@ -1028,9 +1126,45 @@ impl SessionRuntime {
         &mut self,
         now: Instant,
     ) -> Result<CallbackRecoveryEvent, SessionRuntimeError> {
+        let unix_timestamp_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis();
+        self.recover_callback_transport_at_with_time(now, unix_timestamp_ms)
+    }
+
+    /// Deterministic-clock variant that also services the primary callback
+    /// lease while the action-2/action-4 callback channel is being recovered.
+    pub fn recover_callback_transport_at_with_time(
+        &mut self,
+        now: Instant,
+        unix_timestamp_ms: u128,
+    ) -> Result<CallbackRecoveryEvent, SessionRuntimeError> {
         if self.lifecycle != SessionRuntimeLifecycle::CallbackNeedsRecovery {
             return Err(SessionRuntimeError::InvalidLifecycle(self.lifecycle));
         }
+
+        // The callback transport may be unavailable for several seconds, but
+        // its lease is maintained independently over the primary RPC channel.
+        // Complete an outstanding renewal first, then enqueue one if its
+        // negotiated deadline elapsed during the recovery backoff.
+        if let Some(event) = self.complete_renewal_if_ready(now)? {
+            match event {
+                LeaseRenewalEvent::ReconnectRequired { error } => {
+                    return Ok(CallbackRecoveryEvent::ReconnectRequired { error });
+                }
+                LeaseRenewalEvent::TerminalFailure { error } => {
+                    return Ok(CallbackRecoveryEvent::TerminalFailure { error });
+                }
+                LeaseRenewalEvent::RetriesExhausted { attempts, error } => {
+                    return Ok(CallbackRecoveryEvent::RetriesExhausted { attempts, error });
+                }
+                LeaseRenewalEvent::Started
+                | LeaseRenewalEvent::Succeeded
+                | LeaseRenewalEvent::RetryScheduled { .. } => {}
+            }
+        }
+        self.schedule_renewal(now, unix_timestamp_ms)?;
 
         let retry_at = self.callback_recovery_retry_at.unwrap_or(now);
         if now < retry_at {
@@ -1135,49 +1269,34 @@ impl SessionRuntime {
     fn recover_callback_transport_once(&mut self) -> Result<(), SessionRuntimeError> {
         self.wait_for_renewal_during_recovery()?;
 
-        let (listener_id, callback_session_id, callback_host, callback_port, registered) = {
-            let transport = &self
+        let callback_session_id = {
+            let connected = self
                 .connected
-                .as_ref()
-                .expect("runtime owns connected session")
-                .callback_transport;
-            (
-                transport.listener_id().to_owned(),
-                transport.callback_session_id().to_owned(),
-                transport.callback_host().to_owned(),
-                transport.callback_port(),
-                transport.listener_registered(),
-            )
+                .as_mut()
+                .expect("runtime owns connected session");
+            if !connected.callback_transport.listener_registered() {
+                return Err(SessionRuntimeError::CallbackRecoveryStopped(
+                    "callback listener is no longer registered; a fresh authenticated session is required"
+                        .to_owned(),
+                ));
+            }
+
+            // Reattach the action-2 control socket to the existing listener.
+            // Do not call removeListener/addListener: that pair destroys the
+            // server-side authenticated player SessionManager entry.
+            connected.callback_transport.reconnect_control()?;
+            connected.callback_transport.callback_session_id().to_owned()
         };
 
-        if registered {
-            self.request_remove_listener(&listener_id, &callback_session_id)?;
-            self.connected
-                .as_mut()
-                .expect("runtime owns connected session")
-                .callback_transport
-                .set_listener_registered(false);
-        }
-
+        // Re-open only the empty CALLBACK stream. The existing listener remains
+        // registered, but JBoss needs this stream-open invocation to establish a
+        // replacement action-4 callback socket on the reconnected control peer.
+        let stream_open_response = self.request_open_callback_stream(callback_session_id)?;
         self.connected
             .as_mut()
             .expect("runtime owns connected session")
-            .callback_transport
-            .reconnect_control()?;
-
-        let registration = self.request_register_listener(
-            listener_id,
-            callback_host,
-            callback_port,
-            callback_session_id,
-        )?;
-
-        let connected = self
-            .connected
-            .as_mut()
-            .expect("runtime owns connected session");
-        connected.callback_transport.set_listener_registered(true);
-        connected.callback_registration = registration;
+            .callback_registration
+            .stream_open_response = stream_open_response;
         Ok(())
     }
 
@@ -1200,6 +1319,16 @@ impl SessionRuntime {
                     message: "RPC worker stopped before returning a result".to_owned(),
                 }),
             }
+        }
+
+        // The worker gives control commands priority. Place a barrier in the
+        // application FIFO before cleanup so every previously accepted side
+        // effect completes before listener removal, lease disconnect, and close.
+        if let Err(message) = self.wait_application_barrier() {
+            issues.push(SessionRuntimeShutdownIssue {
+                operation: "drain queued application RPCs",
+                message,
+            });
         }
 
         let listener_to_remove = self.connected.as_ref().and_then(|connected| {
@@ -1394,6 +1523,7 @@ impl SessionRuntime {
     fn advance_gap_deadline(
         &mut self,
         now: Instant,
+        protected_callback_id: Option<i32>,
     ) -> Result<Option<CallbackGapResult>, SessionRuntimeError> {
         let pending = self.callback_transport().pending_len();
         let expected_message_id = self.callback_transport().expected_message_id();
@@ -1410,13 +1540,16 @@ impl SessionRuntime {
             return Ok(None);
         }
 
-        let skipped = self
+        let transport = &mut self
             .connected
             .as_mut()
             .expect("runtime owns connected session")
-            .callback_transport
-            .skip_expired_gap()
-            .map_err(SessionRuntimeError::Reorder)?;
+            .callback_transport;
+        let skipped = match protected_callback_id {
+            Some(message_id) => transport.skip_expired_gap_before(message_id),
+            None => transport.skip_expired_gap(),
+        }
+        .map_err(SessionRuntimeError::Reorder)?;
 
         // A gap skip advances the ordering cursor. Any remaining pending
         // callbacks are now waiting behind a different expected ID and receive
@@ -1436,44 +1569,23 @@ impl SessionRuntime {
         Ok(Some(skipped))
     }
 
-    fn request_remove_listener(
-        &mut self,
-        listener_id: &str,
-        callback_session_id: &str,
-    ) -> Result<(), SessionRuntimeError> {
+    fn wait_application_barrier(&self) -> Result<(), String> {
         let (reply, receiver) = mpsc::channel();
-        self.rpc_control_commands
-            .send(RpcCommand::RemoveListener {
-                listener_id: listener_id.to_owned(),
-                callback_session_id: callback_session_id.to_owned(),
-                reply,
-            })
-            .map_err(|_| SessionRuntimeError::RpcWorkerStopped)?;
-        match receiver
+        self.rpc_commands
+            .send(RpcCommand::ApplicationBarrier { reply })
+            .map_err(|_| "RPC worker stopped before accepting application barrier".to_owned())?;
+        receiver
             .recv()
-            .map_err(|_| SessionRuntimeError::RpcWorkerStopped)?
-        {
-            Ok(()) => Ok(()),
-            Err(error) => {
-                self.apply_rpc_failure_state(&error);
-                Err(SessionRuntimeError::Rpc(error))
-            }
-        }
+            .map_err(|_| "RPC worker stopped before draining queued application RPCs".to_owned())
     }
 
-    fn request_register_listener(
+    fn request_open_callback_stream(
         &mut self,
-        listener_id: String,
-        callback_host: String,
-        callback_port: u16,
         callback_session_id: String,
-    ) -> Result<CallbackTransportRegistration, SessionRuntimeError> {
+    ) -> Result<RpcResponse, SessionRuntimeError> {
         let (reply, receiver) = mpsc::channel();
         self.rpc_control_commands
-            .send(RpcCommand::RegisterListener {
-                listener_id,
-                callback_host,
-                callback_port,
+            .send(RpcCommand::OpenCallbackStream {
                 callback_session_id,
                 reply,
             })
@@ -1482,7 +1594,7 @@ impl SessionRuntime {
             .recv()
             .map_err(|_| SessionRuntimeError::RpcWorkerStopped)?
         {
-            Ok(registration) => Ok(registration),
+            Ok(response) => Ok(response),
             Err(error) => {
                 self.apply_rpc_failure_state(&error);
                 Err(SessionRuntimeError::Rpc(error))
@@ -1602,11 +1714,24 @@ fn classify_callback_recovery_failure(
     }
 }
 
-fn callback_error_is_backpressure(error: &CallbackTransportError) -> bool {
+#[cfg(test)]
+fn callback_registration_may_be_active(error: &SessionRuntimeError) -> bool {
     matches!(
         error,
-        CallbackTransportError::CallbackPoll(CallbackPollError::Dispatch(_))
+        SessionRuntimeError::Rpc(
+            RpcError::CallbackRegistrationCleanupFailed { .. }
+                | RpcError::CallbackRegistrationIncomplete { .. }
+        )
     )
+}
+
+fn callback_error_is_backpressure(error: &CallbackTransportError) -> bool {
+    match error {
+        CallbackTransportError::CallbackPoll(CallbackPollError::Dispatch(error)) => {
+            error.kind.is_recoverable_backpressure()
+        }
+        _ => false,
+    }
 }
 
 fn callback_error_needs_recovery(error: &CallbackTransportError) -> bool {
@@ -1727,6 +1852,90 @@ mod tests {
             .build_response(Some("worker-session"), false, Some(ack), None)
             .unwrap();
         response.send(connection).unwrap();
+    }
+
+    #[test]
+    fn rpc_worker_application_barrier_waits_for_queued_calls() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let (first_seen_tx, first_seen_rx) = mpsc::channel();
+        let (release_first_tx, release_first_rx) = mpsc::channel();
+
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut connection = xmage_jboss_remoting::RemotingConnection::handshake(
+                stream,
+                Duration::from_secs(2),
+                xmage_java_ser::DecodeLimits::default(),
+            )
+            .unwrap();
+            assert_eq!(read_rpc_method_and_first_string(&mut connection), "first");
+            first_seen_tx.send(()).unwrap();
+            release_first_rx.recv().unwrap();
+            send_rpc_ack(&mut connection);
+            assert_eq!(read_rpc_method_and_first_string(&mut connection), "second");
+            send_rpc_ack(&mut connection);
+        });
+
+        let connection = xmage_jboss_remoting::RemotingConnection::connect(
+            address,
+            Duration::from_secs(2),
+            Duration::from_secs(2),
+            xmage_java_ser::DecodeLimits::default(),
+        )
+        .unwrap();
+        let session = MageServerRpcSession::new(connection, "worker-session");
+        let (app_tx, app_rx) = mpsc::sync_channel(RPC_QUEUE_CAPACITY);
+        let (_control_tx, control_rx) = mpsc::sync_channel(RPC_CONTROL_QUEUE_CAPACITY);
+        let worker = thread::spawn(move || run_rpc_worker(session, control_rx, app_rx));
+
+        let (first_reply, first_result) = mpsc::channel();
+        app_tx.send(RpcCommand::Call {
+            method: "ping".to_owned(),
+            arguments: vec![
+                RpcArgument::String("first".to_owned()),
+                RpcArgument::String("session".to_owned()),
+            ],
+            reply: first_reply,
+        }).unwrap();
+        first_seen_rx
+            .recv_timeout(Duration::from_secs(3))
+            .expect("worker did not start the first app RPC");
+
+        let (second_reply, second_result) = mpsc::channel();
+        app_tx.send(RpcCommand::Call {
+            method: "ping".to_owned(),
+            arguments: vec![
+                RpcArgument::String("second".to_owned()),
+                RpcArgument::String("session".to_owned()),
+            ],
+            reply: second_reply,
+        }).unwrap();
+
+        // Release the in-flight first call before sending the barrier: the
+        // application queue has capacity one, so enqueueing the barrier while
+        // the second call occupies it would block this test thread.
+        release_first_tx.send(()).unwrap();
+
+        let (barrier_reply, barrier_result) = mpsc::channel();
+        app_tx.send(RpcCommand::ApplicationBarrier { reply: barrier_reply }).unwrap();
+
+        let first_response = first_result
+            .recv_timeout(Duration::from_secs(3))
+            .expect("first queued app RPC did not complete");
+        assert!(first_response.is_ok(), "first queued app RPC failed: {first_response:?}");
+        let second_response = second_result
+            .recv_timeout(Duration::from_secs(3))
+            .expect("second queued app RPC did not complete");
+        assert!(second_response.is_ok(), "second queued app RPC failed: {second_response:?}");
+        barrier_result
+            .recv_timeout(Duration::from_secs(3))
+            .expect("application barrier did not run after queued RPCs");
+
+        drop(app_tx);
+        drop(_control_tx);
+        worker.join().unwrap();
+        server.join().unwrap();
     }
 
     #[test]
@@ -1892,6 +2101,31 @@ mod tests {
     }
 
     #[test]
+    fn failed_callback_registration_rollback_keeps_listener_cleanup_eligible() {
+        let error = SessionRuntimeError::Rpc(RpcError::CallbackRegistrationCleanupFailed {
+            operation: "open callback stream",
+            failure: Box::new(RpcError::InvalidServerState),
+            cleanup: Box::new(RpcError::InvalidServerState),
+        });
+        assert!(callback_registration_may_be_active(&error));
+        let incomplete = SessionRuntimeError::Rpc(RpcError::CallbackRegistrationIncomplete {
+            operation: "open callback stream",
+            failure: Box::new(RpcError::Connection(ConnectionError::Closed)),
+        });
+        assert!(callback_registration_may_be_active(&incomplete));
+        assert_eq!(
+            classify_rpc_failure(match &incomplete {
+                SessionRuntimeError::Rpc(error) => error,
+                _ => unreachable!(),
+            }),
+            RuntimeRpcFailureClass::ReconnectRequired
+        );
+        assert!(!callback_registration_may_be_active(
+            &SessionRuntimeError::Rpc(RpcError::InvalidServerState)
+        ));
+    }
+
+    #[test]
     fn callback_dispatch_backpressure_does_not_require_session_recovery() {
         let error = CallbackTransportError::CallbackPoll(CallbackPollError::Dispatch(
             CallbackDispatchError {
@@ -1902,6 +2136,18 @@ mod tests {
 
         assert!(callback_error_is_backpressure(&error));
         assert!(!callback_error_needs_recovery(&error));
+
+        let unrecoverable = CallbackTransportError::CallbackPoll(CallbackPollError::Dispatch(
+            CallbackDispatchError {
+                kind: CallbackDispatchErrorKind::Reorder(ReorderError::GapTooLarge {
+                    expected: 2,
+                    received: 10_000,
+                }),
+                callback: Box::new(test_callback(10_000)),
+            },
+        ));
+        assert!(!callback_error_is_backpressure(&unrecoverable));
+        assert!(!callback_error_needs_recovery(&unrecoverable));
     }
 
     #[test]
@@ -2040,6 +2286,85 @@ mod tests {
             custom.callback_recovery_retry_delay(3),
             Duration::from_millis(300)
         );
+    }
+
+    #[test]
+    fn callback_recovery_renews_due_lease_during_backoff() {
+        let now = Instant::now();
+        let retry_at = now + Duration::from_secs(2);
+        let lease = CallbackLease::new("lease-session", "lease-pinger", "callback-session", 5_000);
+        let lease_established_at = now - Duration::from_secs(6);
+        let (application_tx, _application_rx) = mpsc::sync_channel(RPC_QUEUE_CAPACITY);
+        let (control_tx, control_rx) = mpsc::sync_channel(RPC_CONTROL_QUEUE_CAPACITY);
+        let (observed_tx, observed_rx) = mpsc::channel();
+
+        let worker = thread::spawn(move || {
+            let command = control_rx
+                .recv_timeout(Duration::from_secs(2))
+                .expect("recovery did not schedule the overdue lease renewal");
+            let RpcCommand::RenewLease {
+                lease,
+                timestamp_ms,
+                reply,
+            } = command
+            else {
+                panic!("expected a lease-renewal command during callback recovery");
+            };
+            observed_tx
+                .send((lease.lease_session_id().to_owned(), timestamp_ms))
+                .unwrap();
+            reply.send(Ok(Instant::now())).unwrap();
+        });
+
+        let mut runtime = SessionRuntime {
+            connected: None,
+            lease: lease.clone(),
+            lease_schedule: CallbackLeaseSchedule::new(&lease, lease_established_at),
+            config: SessionRuntimeConfig::default(),
+            lifecycle: SessionRuntimeLifecycle::CallbackNeedsRecovery,
+            rpc_commands: application_tx,
+            rpc_control_commands: control_tx,
+            rpc_worker: None,
+            renewal_in_flight: None,
+            renewal_attempts: 0,
+            callback_recovery_attempts: 1,
+            callback_recovery_retry_at: Some(retry_at),
+            gap_deadline_expected: None,
+            gap_deadline: None,
+        };
+
+        assert_eq!(
+            runtime.next_deadline(),
+            Some(runtime.lease_schedule.deadline()),
+            "lease renewal must wake the caller before the later callback retry"
+        );
+        assert!(runtime.next_deadline().unwrap() < retry_at);
+
+        assert_eq!(
+            runtime
+                .recover_callback_transport_at_with_time(now, 123_456)
+                .unwrap(),
+            CallbackRecoveryEvent::NotDue { retry_at }
+        );
+        assert_eq!(
+            observed_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+            ("lease-session".to_owned(), 123_456)
+        );
+        worker.join().unwrap();
+
+        let completion_check = Instant::now() + Duration::from_millis(1);
+        assert_eq!(
+            runtime
+                .recover_callback_transport_at_with_time(completion_check, 123_457)
+                .unwrap(),
+            CallbackRecoveryEvent::NotDue { retry_at }
+        );
+        assert!(runtime.renewal_in_flight.is_none());
+        assert!(
+            runtime.lease_schedule.deadline() > completion_check,
+            "successful renewal must reset the negotiated lease deadline"
+        );
+        assert_eq!(runtime.next_deadline(), Some(retry_at));
     }
 
     #[test]

@@ -65,7 +65,7 @@ public final class XMageSessionController: ObservableObject {
     private let maximumRetainedEventBytes = 8 * 1024 * 1024
     private var retainedEventBytes = 0
 
-    private var nativeSession: XMageNativeSession?
+    private var nativeSession: (any XMageSessionDriving)?
     private var playerSessionID: String?
     private var playerName: String?
     private var pollTask: Task<Void, Never>?
@@ -74,9 +74,11 @@ public final class XMageSessionController: ObservableObject {
     private var connectionGeneration: UInt64 = 0
     private var reconnectGeneration: UInt64 = 0
     private var disconnectedForSleep = false
+    private let sessionFactory: XMageSessionFactory
 
-    public init() {
+    public init(sessionFactory: @escaping XMageSessionFactory) {
         self.status = XMageSessionStatus()
+        self.sessionFactory = sessionFactory
     }
 
     private static func retainedCost(of event: XMageNativeEvent) -> Int {
@@ -115,8 +117,9 @@ public final class XMageSessionController: ObservableObject {
         clientState = XMageSessionClientState()
 
         do {
+            let factory = sessionFactory
             let session = try await Task.detached(priority: .userInitiated) {
-                try XMageNativeSession(options: options)
+                try factory(options)
             }.value
 
             // Native startup is synchronous and cannot be interrupted while
@@ -127,15 +130,28 @@ public final class XMageSessionController: ObservableObject {
                 throw CancellationError()
             }
 
+            // Lobby options are read asynchronously before publishing the
+            // session as controller-owned. Logout or a newer connect can win
+            // during this await; in that case close this late native session
+            // instead of resurrecting it after stopCurrentSession() returned.
+            let lobbyOptions = try? await Task.detached(priority: .utility) {
+                try session.lobbyOptions()
+            }.value
+            guard generation == connectionGeneration, !Task.isCancelled else {
+                try? session.shutdown()
+                throw CancellationError()
+            }
+
             let stream = AsyncStream<XMageSessionStreamEvent>.makeStream(
-                bufferingPolicy: .bufferingNewest(256)
+                // Keep the handoff bounded. If the main-actor consumer falls
+                // behind far enough to lose a callback, fail the session rather
+                // than silently continue with a potentially stale game state.
+                bufferingPolicy: .bufferingNewest(16)
             )
             nativeSession = session
             playerSessionID = options.playerSessionID
             playerName = options.username
-            status.lobbyOptions = try? await Task.detached(priority: .utility) {
-                try session.lobbyOptions()
-            }.value
+            status.lobbyOptions = lobbyOptions
             streamContinuation = stream.continuation
             status.isConnecting = false
             status.isConnected = true
@@ -171,11 +187,24 @@ public final class XMageSessionController: ObservableObject {
             }
 
             pollTask = Task.detached(priority: .userInitiated) {
-                defer { stream.continuation.finish() }
+                // Every exit path must release the native callback listener and
+                // lease, including the early return after a dropped stream event.
+                defer {
+                    stream.continuation.finish()
+                    try? session.shutdown()
+                }
                 do {
                     while !Task.isCancelled {
                         if let event = try session.nextEvent() {
-                            stream.continuation.yield(.callback(event))
+                            let yieldResult = stream.continuation.yield(.callback(event))
+                            guard XMageAsyncRPCPolicy.isLosslessStreamYield(yieldResult) else {
+                                if case .dropped = yieldResult {
+                                    _ = stream.continuation.yield(.failure(
+                                        "The XMage event consumer fell behind and callbacks were dropped. The session was closed to avoid continuing with incomplete game state."
+                                    ))
+                                }
+                                return
+                            }
                         } else {
                             // poll() is nonblocking when no network data is
                             // ready. A short sleep prevents a busy-spin while
@@ -192,8 +221,6 @@ public final class XMageSessionController: ObservableObject {
                         stream.continuation.yield(.failure(error.localizedDescription))
                     }
                 }
-
-                try? session.shutdown()
             }
         } catch {
             if generation == connectionGeneration {
@@ -554,7 +581,7 @@ public final class XMageSessionController: ObservableObject {
     }
 
     private func sendPrompt(
-        _ operation: (XMageNativeSession) async throws -> Void
+        _ operation: (any XMageSessionDriving) async throws -> Void
     ) async throws {
         guard isConnected, let nativeSession else {
             throw XMageNativeSessionError.rpc("not connected")

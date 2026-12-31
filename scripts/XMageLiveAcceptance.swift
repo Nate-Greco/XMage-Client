@@ -7,6 +7,19 @@ private struct AcceptanceFailure: LocalizedError {
     var errorDescription: String? { message }
 }
 
+private actor StartGameCapture {
+    private var gameID: String?
+
+    func record(_ value: String) {
+        guard gameID == nil else { return }
+        gameID = value
+    }
+
+    func value() -> String? {
+        gameID
+    }
+}
+
 @main
 struct XMageLiveAcceptance {
     static func main() async {
@@ -40,12 +53,17 @@ struct XMageLiveAcceptance {
         let checkVersionMismatch = flag("XMAGE_LIVE_CHECK_VERSION_MISMATCH", in: environment)
         let checkInvalidCredentials = flag("XMAGE_LIVE_CHECK_INVALID_CREDENTIALS", in: environment)
         let checkTableJoin = flag("XMAGE_LIVE_CHECK_TABLE_JOIN", in: environment)
+        let checkCallbackRecovery = flag("XMAGE_LIVE_CHECK_CALLBACK_RECOVERY", in: environment)
+        let checkPrimaryReconnect = flag("XMAGE_LIVE_CHECK_PRIMARY_RECONNECT", in: environment)
 
         guard idleSeconds >= 6 else {
             throw AcceptanceFailure(message: "XMAGE_LIVE_IDLE_SECONDS must be at least 6 to cross a lease-renewal deadline.")
         }
         guard callbackTimeout > 0, callbackTimeout <= 180 else {
             throw AcceptanceFailure(message: "XMAGE_LIVE_CALLBACK_TIMEOUT_SECONDS must be between 1 and 180.")
+        }
+        guard !checkCallbackRecovery || callbackTimeout >= 12 else {
+            throw AcceptanceFailure(message: "XMAGE_LIVE_CALLBACK_TIMEOUT_SECONDS must be at least 12 for two Bisocket keepalive intervals.")
         }
 
         let options = XMageNativeConnectionOptions(
@@ -84,45 +102,122 @@ struct XMageLiveAcceptance {
         print("XMAGE_LIVE_LOGIN_OK=true")
         var callbacks = 0
         var previousMessageID: Int32?
-        if checkTableJoin {
+        if checkCallbackRecovery {
+            try session.dropCallbackControlForLiveAcceptance()
+            print("XMAGE_LIVE_ACTION2_DISCONNECTED=true")
+            let recoveryDeadline = ProcessInfo.processInfo.systemUptime + 15
+            var recovered = false
+            while ProcessInfo.processInfo.systemUptime < recoveryDeadline {
+                let event: XMageNativeEvent?
+                do {
+                    event = try session.nextEvent()
+                } catch {
+                    let lifecycle = try session.liveAcceptanceLifecycle()
+                    guard lifecycle == 1 else {
+                        throw AcceptanceFailure(message: "Callback control loss produced lifecycle code \(lifecycle), not CallbackNeedsRecovery: \(error.localizedDescription)")
+                    }
+                    event = nil
+                }
+                if let event {
+                    guard !event.methodName.isEmpty,
+                          !event.eventKind.isEmpty,
+                          !event.rawWireBytes.isEmpty else {
+                        throw AcceptanceFailure(message: "Received an incomplete callback during action-2 recovery.")
+                    }
+                    if let previousMessageID, event.messageID <= previousMessageID {
+                        throw AcceptanceFailure(message: "Callback message IDs were not strictly increasing during action-2 recovery.")
+                    }
+                    previousMessageID = event.messageID
+                    callbacks += 1
+                }
+                let lifecycle = try session.liveAcceptanceLifecycle()
+                if lifecycle == 0 {
+                    recovered = true
+                    break
+                }
+                guard lifecycle == 1 else {
+                    throw AcceptanceFailure(message: "Callback control recovery entered unexpected lifecycle code \(lifecycle).")
+                }
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+            guard recovered else {
+                throw AcceptanceFailure(message: "Action-2 control loss did not recover and reopen the callback stream within 15 seconds.")
+            }
+            print("XMAGE_LIVE_ACTION2_RECOVERY_OK=true")
+            print("XMAGE_LIVE_CALLBACK_LISTENER_REATTACHED=true")
+            print("XMAGE_LIVE_CALLBACK_STREAM_REOPENED=true")
+            let playerSessionValid = try session.liveAcceptancePlayerSessionValid(
+                playerSessionID: options.playerSessionID
+            )
+            print("XMAGE_LIVE_PLAYER_SESSION_AFTER_ACTION2_RECOVERY=\(playerSessionValid)")
+            guard playerSessionValid else {
+                throw AcceptanceFailure(message: "Action-2 callback recovery completed, but MageServer.ping no longer recognizes the authenticated player session.")
+            }
+        }
+        if checkTableJoin || checkCallbackRecovery {
             // Keep the runtime's callback/control polling alive while the
             // asynchronous table-create and join RPCs are waiting for replies.
+            let lastRecoveryMessageID = previousMessageID
+            let startGameCapture = StartGameCapture()
             let eventPump = Task.detached(priority: .userInitiated) {
-                () -> (count: Int, lastMessageID: Int32?, failure: String?) in
+                () -> (count: Int, startGameCount: Int, lastMessageID: Int32?, failure: String?) in
                 var count = 0
-                var previous: Int32?
+                var startGameCount = 0
+                var previous: Int32? = lastRecoveryMessageID
                 while !Task.isCancelled {
                     do {
                         if let event = try session.nextEvent() {
                             guard !event.methodName.isEmpty,
                                   !event.eventKind.isEmpty,
                                   !event.rawWireBytes.isEmpty else {
-                                return (count, previous, "Received an incomplete callback during table acceptance.")
+                                return (count, startGameCount, previous, "Received an incomplete callback during table acceptance.")
                             }
                             if let previous, event.messageID <= previous {
-                                return (count, previous, "Callback message IDs were not strictly increasing during table acceptance.")
+                                return (count, startGameCount, previous, "Callback message IDs were not strictly increasing during table acceptance.")
                             }
                             previous = event.messageID
                             count += 1
+                            if event.methodName == "START_GAME" {
+                                startGameCount += 1
+                                if let gameID = event.objectID, !gameID.isEmpty {
+                                    await startGameCapture.record(gameID)
+                                }
+                            }
                         } else {
-                            Thread.sleep(forTimeInterval: 0.01)
+                            try? await Task.sleep(nanoseconds: 10_000_000)
                         }
                     } catch {
-                        if Task.isCancelled { break }
-                        return (count, previous, error.localizedDescription)
+                        // nextEvent() is synchronous, so cancellation cannot
+                        // explain a thrown polling error. Preserve it even when
+                        // the table workflow is concurrently stopping this task.
+                        return (count, startGameCount, previous, error.localizedDescription)
                     }
                 }
-                return (count, previous, nil)
+                return (count, startGameCount, previous, nil)
             }
             do {
                 try await verifyTableCreateAndJoin(
                     using: session,
                     options: options,
-                    runID: environment["GITHUB_RUN_ID"] ?? "local"
+                    runID: environment["GITHUB_RUN_ID"] ?? "local",
+                    verifyPeerCallback: checkCallbackRecovery,
+                    startGameCapture: startGameCapture
                 )
+                if checkCallbackRecovery {
+                    // matchStart above must have provoked a server push before
+                    // player cleanup; keep polling briefly for the event payload.
+                    try await Task.sleep(
+                        nanoseconds: UInt64(callbackTimeout) * 1_000_000_000
+                    )
+                }
             } catch {
                 eventPump.cancel()
-                _ = await eventPump.value
+                let pumpResult = await eventPump.value
+                if let failure = pumpResult.failure {
+                    throw AcceptanceFailure(
+                        message: "Callback polling failed during live table acceptance: \(failure). Table workflow also failed: \(error.localizedDescription)"
+                    )
+                }
                 throw error
             }
             eventPump.cancel()
@@ -131,8 +226,25 @@ struct XMageLiveAcceptance {
                 throw AcceptanceFailure(message: "Callback polling failed during live table acceptance: \(failure)")
             }
             callbacks += pumpResult.count
-            previousMessageID = pumpResult.lastMessageID
+            if let lastMessageID = pumpResult.lastMessageID {
+                previousMessageID = lastMessageID
+            }
             print("XMAGE_LIVE_TABLE_POLL_CALLBACKS=\(pumpResult.count)")
+            print("XMAGE_LIVE_START_GAME_CALLBACKS=\(pumpResult.startGameCount)")
+            if checkCallbackRecovery && pumpResult.startGameCount == 0 {
+                throw AcceptanceFailure(message: "The listener recovered and MageServer.matchStart completed, but no START_GAME callback enum arrived over action-4.")
+            }
+            if checkCallbackRecovery {
+                print("XMAGE_LIVE_ACTION4_CALLBACK_AFTER_RECOVERY=true")
+                let controlPings = try session.liveAcceptanceControlPingCount()
+                print("XMAGE_LIVE_CONTROL_PINGS_SENT=\(controlPings)")
+                guard controlPings >= 2 else {
+                    throw AcceptanceFailure(
+                        message: "The recovered Bisocket control socket sent \(controlPings) keepalive PINGs during the idle poll window; expected at least two."
+                    )
+                }
+                print("XMAGE_LIVE_CONTROL_KEEPALIVE_OK=true")
+            }
         }
         let pollSeconds = requireCallback ? max(idleSeconds, callbackTimeout) : idleSeconds
         let deadline = ProcessInfo.processInfo.systemUptime + Double(pollSeconds)
@@ -167,9 +279,77 @@ struct XMageLiveAcceptance {
         print("XMAGE_LIVE_CALLBACK_COUNT=\(callbacks)")
         print("XMAGE_LIVE_POLL_SECONDS=\(pollSeconds)")
 
-        try session.shutdown()
-        shutdownAttempted = true
-        try session.shutdown() // Shutdown is intentionally idempotent.
+        if checkPrimaryReconnect {
+            try session.dropPrimaryConnectionForLiveAcceptance()
+            print("XMAGE_LIVE_PRIMARY_RPC_DISCONNECTED=true")
+            let reconnectDeadline = ProcessInfo.processInfo.systemUptime + 15
+            var reconnectRequired = false
+            while ProcessInfo.processInfo.systemUptime < reconnectDeadline {
+                do {
+                    _ = try session.nextEvent()
+                } catch {
+                    let lifecycle = try session.liveAcceptanceLifecycle()
+                    guard lifecycle == 2 else {
+                        throw AcceptanceFailure(message: "Primary loss produced lifecycle code \(lifecycle), not ReconnectRequired: \(error.localizedDescription)")
+                    }
+                    reconnectRequired = true
+                    break
+                }
+                if try session.liveAcceptanceLifecycle() == 2 {
+                    reconnectRequired = true
+                    break
+                }
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+            guard reconnectRequired else {
+                throw AcceptanceFailure(message: "Primary RPC loss did not transition to ReconnectRequired after the lease renewal deadline.")
+            }
+            print("XMAGE_LIVE_PRIMARY_RECONNECT_REQUIRED=true")
+            // Remote listener/lease cleanup may fail because this test deliberately
+            // killed the primary socket. Shutdown still consumes the handle and
+            // closes the local callback transport.
+            _ = try? session.shutdown()
+            shutdownAttempted = true
+
+            // The beta's negotiated callback lease is 5 seconds. The dead
+            // primary cannot send $DISCONNECT$, so allow that holder lease to
+            // expire before authenticating the same test user again.
+            try await Task.sleep(nanoseconds: 6_000_000_000)
+            print("XMAGE_LIVE_OLD_LEASE_EXPIRY_WAITED=true")
+
+            let replacementOptions = XMageNativeConnectionOptions(
+                primaryHost: options.primaryHost,
+                primaryPort: options.primaryPort,
+                callbackHost: options.callbackHost,
+                callbackPort: options.callbackPort,
+                username: options.username,
+                password: options.password,
+                clientMajor: options.clientMajor,
+                clientMinor: options.clientMinor,
+                clientRelease: options.clientRelease,
+                clientBuildTime: options.clientBuildTime,
+                clientReleaseInfo: options.clientReleaseInfo,
+                connectTimeoutMilliseconds: options.connectTimeoutMilliseconds,
+                ioTimeoutMilliseconds: options.ioTimeoutMilliseconds,
+                callbackGapTimeoutMilliseconds: options.callbackGapTimeoutMilliseconds
+            )
+            guard replacementOptions.transportSessionID != options.transportSessionID,
+                  replacementOptions.playerSessionID != options.playerSessionID,
+                  replacementOptions.leaseSessionID != options.leaseSessionID,
+                  replacementOptions.leasePingerID != options.leasePingerID,
+                  replacementOptions.listenerID != options.listenerID else {
+                throw AcceptanceFailure(message: "Fresh primary reconnect options reused an identifier from the disconnected session.")
+            }
+            let replacement = try XMageNativeSession(options: replacementOptions)
+            _ = try await replacement.listTables()
+            try replacement.shutdown()
+            print("XMAGE_LIVE_FRESH_AUTHENTICATION_OK=true")
+            print("XMAGE_LIVE_FRESH_PRIMARY_RPC_OK=true")
+        } else {
+            try session.shutdown()
+            shutdownAttempted = true
+            try session.shutdown() // Shutdown is intentionally idempotent.
+        }
         print("XMAGE_LIVE_LOGOUT_OK=true")
 
         if checkVersionMismatch {
@@ -185,50 +365,44 @@ struct XMageLiveAcceptance {
     private static func verifyTableCreateAndJoin(
         using session: XMageNativeSession,
         options: XMageNativeConnectionOptions,
-        runID: String
+        runID: String,
+        verifyPeerCallback: Bool,
+        startGameCapture: StartGameCapture
     ) async throws {
         let lobby = try session.lobbyOptions()
         guard lobby.playerTypes.contains("HUMAN") else {
             throw AcceptanceFailure(message: "The live server did not advertise the HUMAN player type.")
         }
 
-        let compatibleGames = lobby.gameTypes.filter {
-            $0.minPlayers <= 2 && $0.maxPlayers >= 2
+        let gameOptions = lobby.gameTypes.map {
+            XMageTableGameType(name: $0.name, minPlayers: $0.minPlayers, maxPlayers: $0.maxPlayers)
         }
-        let nonLimitedDeckTypes = lobby.deckTypes.filter {
-            !$0.hasPrefix("Limited")
-                && !$0.hasPrefix("Variant Magic - Freeform Unlimited Commander")
+        let requiredPlayerCount = 2
+        // A real game-start callback is generated only after the owner explicitly
+        // starts a fully seated match. Restrict the peer probe to formats that
+        // accept two players, then issue MageServer.matchStart after both joins.
+        let eligibleGameOptions = verifyPeerCallback
+            ? gameOptions.filter { $0.minPlayers <= requiredPlayerCount && $0.maxPlayers >= requiredPlayerCount }
+            : gameOptions
+        let advertisedPeerFormats = gameOptions
+            .filter { $0.minPlayers <= requiredPlayerCount && $0.maxPlayers >= requiredPlayerCount }
+            .map { "\($0.name) [\($0.minPlayers)-\($0.maxPlayers)]" }
+            .joined(separator: "; ")
+        if verifyPeerCallback {
+            print("XMAGE_LIVE_TABLE_PEER_TEST_FORMATS=\(advertisedPeerFormats)")
         }
-        let standardDeckType = nonLimitedDeckTypes.first(where: {
-            $0.localizedCaseInsensitiveCompare("standard") == .orderedSame
-        })
-        let freeformDeckType = nonLimitedDeckTypes.first(where: {
-            $0.localizedCaseInsensitiveContains("freeform")
-        })
-
-        // Prefer a coherent Constructed/Standard or Freeform/Freeform pair.
-        let standardGameType = compatibleGames.first(where: {
-            let name = $0.name.lowercased()
-            return name.contains("standard") || name.contains("constructed")
-        })
-        let freeformGameType = compatibleGames.first(where: {
-            $0.name.localizedCaseInsensitiveContains("freeform")
-        })
-        let selection: (XMageServerGameType, String)?
-        if let freeformGameType, let freeformDeckType {
-            selection = (freeformGameType, freeformDeckType)
-        } else if let standardGameType, let standardDeckType {
-            selection = (standardGameType, standardDeckType)
-        } else if let fallbackGame = compatibleGames.first(where: { $0.maxPlayers == 2 })
-                    ?? compatibleGames.first,
-                  let fallbackDeck = standardDeckType ?? freeformDeckType ?? nonLimitedDeckTypes.first {
-            selection = (fallbackGame, fallbackDeck)
-        } else {
-            selection = nil
+        guard let selection = XMageTableOptionSelection.selectBasicLandTestPair(
+            gameTypes: eligibleGameOptions,
+            deckTypes: lobby.deckTypes,
+            playerCount: requiredPlayerCount
+        ) else {
+            let reason = verifyPeerCallback
+                ? "The live server does not advertise a two-player non-variant game compatible with Constructed - Freeform (available: \(advertisedPeerFormats))."
+                : "The live server does not advertise a non-variant two-player game compatible with Constructed - Freeform."
+            throw AcceptanceFailure(message: reason + " Refusing to send an invalid table request.")
         }
-        guard let (gameType, deckType) = selection else {
-            throw AcceptanceFailure(message: "The live server did not advertise a compatible two-player game/deck-type pair.")
-        }
+        let gameType = selection.gameType
+        let deckType = selection.deckType
 
         // Resolve and cache the real main-room UUID before issuing create/join RPCs.
         _ = try await session.listTables()
@@ -246,15 +420,27 @@ struct XMageLiveAcceptance {
 
         print("XMAGE_LIVE_TABLE_GAME_TYPE=\(gameType.name)")
         print("XMAGE_LIVE_TABLE_DECK_TYPE=\(deckType)")
-        print("XMAGE_LIVE_TABLE_CREATE=true")
+        print("XMAGE_LIVE_TABLE_CREATE_REQUESTED=true")
 
-        let tableID = try await session.createTable(
-            tableName: tableName,
-            gameType: gameType.name,
-            deckType: deckType,
-            password: nil,
-            playerSessionID: options.playerSessionID
-        )
+        let tableID: String
+        do {
+            tableID = try await session.createTable(
+                tableName: tableName,
+                gameType: gameType.name,
+                deckType: deckType,
+                password: nil,
+                playerSessionID: options.playerSessionID
+            )
+        } catch {
+            print("XMAGE_LIVE_TABLE_CREATE_RPC_FAILED=true")
+            await inspectAndCleanupUnreportedTable(
+                using: session,
+                tableName: tableName,
+                controllerName: options.username,
+                playerSessionID: options.playerSessionID
+            )
+            throw error
+        }
         guard !tableID.isEmpty else {
             throw AcceptanceFailure(message: "The server returned an empty UUID for the live acceptance table.")
         }
@@ -295,11 +481,177 @@ struct XMageLiveAcceptance {
                 )
             }
             print("XMAGE_LIVE_TABLE_OWNER_SEAT_VERIFIED=true")
+
+            if verifyPeerCallback {
+                // A second player fills the duel. The owner then invokes the
+                // stock matchStart RPC, which sends START_GAME to both users.
+                var peerOptions = options
+                let peerSuffix = String(runID.filter { $0.isNumber }.suffix(8))
+                let peerIdentifier = peerSuffix.isEmpty
+                    ? String(UUID().uuidString.prefix(8))
+                    : peerSuffix
+                peerOptions.username = "peer" + peerIdentifier
+                peerOptions.transportSessionID = UUID().uuidString
+                peerOptions.playerSessionID = UUID().uuidString
+                peerOptions.restoreSessionID = nil
+                peerOptions.leaseSessionID = UUID().uuidString
+                peerOptions.leasePingerID = UUID().uuidString
+                peerOptions.listenerID = UUID().uuidString
+                peerOptions.userID = nil
+
+                let peerSession = try XMageNativeSession(options: peerOptions)
+                defer { try? peerSession.shutdown() }
+                print("XMAGE_LIVE_TABLE_PEER_LOGIN_OK=true")
+                // Each session resolves its own main-room UUID before table RPCs.
+                _ = try await peerSession.listTables()
+                print("XMAGE_LIVE_TABLE_PEER_LOBBY_READY=true")
+
+                do {
+                    try await peerSession.joinTable(
+                        tableID: tableID,
+                        playerName: peerOptions.username,
+                        deckName: deckName + " Peer",
+                        author: peerOptions.username,
+                        cards: deck,
+                        sideboard: [],
+                        password: "",
+                        playerSessionID: peerOptions.playerSessionID
+                    )
+                    print("XMAGE_LIVE_TABLE_PEER_JOIN_RPC_ACCEPTED=true")
+
+                    let peerDeadline = ProcessInfo.processInfo.systemUptime + 12
+                    var observedPeerSeat = false
+                    while ProcessInfo.processInfo.systemUptime < peerDeadline {
+                        let tables = try await peerSession.listTables()
+                        if let table = tables.first(where: { $0.tableId == tableID }),
+                           table.occupiedSeats.contains(where: {
+                               $0.playerName?.caseInsensitiveCompare(peerOptions.username) == .orderedSame
+                           }) {
+                            observedPeerSeat = true
+                            break
+                        }
+                        try await Task.sleep(nanoseconds: 500_000_000)
+                    }
+                    guard observedPeerSeat else {
+                        throw AcceptanceFailure(
+                            message: "The peer join RPC was accepted, but the second player did not appear in a seat within 12 seconds (table \(tableID))."
+                        )
+                    }
+                    print("XMAGE_LIVE_TABLE_PEER_SEAT_VERIFIED=true")
+
+                    // Joining fills the seats but does not start an XMage match.
+                    // The stock client sends MageServer.matchStart explicitly;
+                    // startGame emits START_GAME and creates the real push
+                    // callback needed to exercise the recovered action-4 socket.
+                    try await session.startMatch(
+                        tableID: tableID,
+                        playerSessionID: options.playerSessionID
+                    )
+                    print("XMAGE_LIVE_TABLE_MATCH_START_ACCEPTED=true")
+
+                    let callbackSocketDeadline = ProcessInfo.processInfo.systemUptime + 15
+                    var callbackSocketReady = try session.liveAcceptanceCallbackSocketReady()
+                    var lastObservedTableState = "NOT_OBSERVED"
+                    var nextTableStatePoll = ProcessInfo.processInfo.systemUptime
+                    while !callbackSocketReady,
+                          ProcessInfo.processInfo.systemUptime < callbackSocketDeadline {
+                        let now = ProcessInfo.processInfo.systemUptime
+                        if now >= nextTableStatePoll {
+                            do {
+                                let tables = try await session.listTables()
+                                if let liveTable = tables.first(where: { $0.tableId == tableID }) {
+                                    lastObservedTableState = liveTable.tableState ?? "UNKNOWN"
+                                } else {
+                                    lastObservedTableState = "NOT_IN_MAIN_ROOM"
+                                }
+                                print("XMAGE_LIVE_TABLE_STATE_AFTER_MATCH_START=\(lastObservedTableState)")
+                            } catch {
+                                lastObservedTableState = "LIST_ERROR: \(error.localizedDescription)"
+                                print("XMAGE_LIVE_TABLE_STATE_POLL_ERROR=\(error.localizedDescription)")
+                            }
+                            nextTableStatePoll = now + 0.5
+                        }
+                        try await Task.sleep(nanoseconds: 10_000_000)
+                        callbackSocketReady = try session.liveAcceptanceCallbackSocketReady()
+                    }
+                    print("XMAGE_LIVE_TABLE_FINAL_STATE_AFTER_MATCH_START=\(lastObservedTableState)")
+                    print("XMAGE_LIVE_ACTION4_SOCKET_READY=\(callbackSocketReady)")
+                    guard callbackSocketReady else {
+                        throw AcceptanceFailure(message: "MageServer.matchStart was accepted, but action-4 was not established within 15 seconds (last table state: \(lastObservedTableState)).")
+                    }
+
+                    let gameIDDeadline = ProcessInfo.processInfo.systemUptime + 15
+                    var startedGameID = await startGameCapture.value()
+                    while startedGameID == nil,
+                          ProcessInfo.processInfo.systemUptime < gameIDDeadline {
+                        try await Task.sleep(nanoseconds: 10_000_000)
+                        startedGameID = await startGameCapture.value()
+                    }
+                    guard let startedGameID else {
+                        throw AcceptanceFailure(message: "The callback socket opened after matchStart, but no START_GAME event with a game UUID was received.")
+                    }
+                    print("XMAGE_LIVE_START_GAME_ID=\(startedGameID)")
+
+                    // A running match must be left with MageServer.matchQuit;
+                    // roomLeaveTableOrTournament is invalid after match start.
+                    try await peerSession.quitMatch(
+                        gameID: startedGameID,
+                        playerSessionID: peerOptions.playerSessionID
+                    )
+                    print("XMAGE_LIVE_TABLE_PEER_MATCH_QUIT_OK=true")
+                    try await session.quitMatch(
+                        gameID: startedGameID,
+                        playerSessionID: options.playerSessionID
+                    )
+                    print("XMAGE_LIVE_TABLE_OWNER_MATCH_QUIT_OK=true")
+
+                    let gameEndDeadline = ProcessInfo.processInfo.systemUptime + 15
+                    var gameEnded = false
+                    while ProcessInfo.processInfo.systemUptime < gameEndDeadline {
+                        let tables = try await session.listTables()
+                        if let table = tables.first(where: { $0.tableId == tableID }) {
+                            let state = (table.tableState ?? "UNKNOWN").uppercased()
+                            print("XMAGE_LIVE_TABLE_STATE_AFTER_MATCH_QUIT=\(state)")
+                            // XMage moves a best-of match into SIDEBOARDING
+                            // after both players quit its current game. This is a
+                            // valid completed-game state, not a failed quit.
+                            if state == "FINISHED" || state == "SIDEBOARDING" {
+                                gameEnded = true
+                                break
+                            }
+                        } else {
+                            print("XMAGE_LIVE_TABLE_STATE_AFTER_MATCH_QUIT=NOT_IN_MAIN_ROOM")
+                            gameEnded = true
+                            break
+                        }
+                        try await Task.sleep(nanoseconds: 250_000_000)
+                    }
+                    guard gameEnded else {
+                        throw AcceptanceFailure(
+                            message: "Both matchQuit RPCs returned, but table \(tableID) did not reach SIDEBOARDING, FINISHED, or leave the main-room list."
+                        )
+                    }
+                    print("XMAGE_LIVE_MATCH_QUIT_STATE_VERIFIED=true")
+                } catch {
+                    // The owner created this table and owns cleanup. Avoid the
+                    // lobby-only leave RPC after a match-start attempt.
+                    throw AcceptanceFailure(
+                        message: "Peer callback probe failed: \(error.localizedDescription). The owner will remove test table \(tableID)."
+                    )
+                }
+            }
         } catch let error as XMageNativeSessionError {
+            let primaryFailure = error.localizedDescription
+            var cleanupFailure: String?
             if joinAccepted {
-                // Once the join RPC succeeds, never use tableRemove: leave the
-                // occupied seat through the stock PlayerActions path.
-                try await cleanupAcceptedTable(session, tableID: tableID, playerSessionID: options.playerSessionID)
+                // This is the table created by this acceptance run. Use the
+                // authenticated owner's tableRemove to clean up its waiting or
+                // active state; the lobby-only leave RPC is invalid after start.
+                do {
+                    try await cleanupAcceptedTable(session, tableID: tableID, playerSessionID: options.playerSessionID)
+                } catch {
+                    cleanupFailure = error.localizedDescription
+                }
             } else if case .rpcRejected = error {
                 do {
                     try await session.removeTable(
@@ -308,9 +660,7 @@ struct XMageLiveAcceptance {
                     )
                     print("XMAGE_LIVE_TABLE_REJECTED_CLEANUP_OK=true")
                 } catch {
-                    throw AcceptanceFailure(
-                        message: "The server rejected the owner join and table cleanup also failed; remove temporary table \(tableID) manually: \(error.localizedDescription)"
-                    )
+                    cleanupFailure = error.localizedDescription
                 }
             } else {
                 // Transport/server exceptions are ambiguous. Do not remove a
@@ -318,12 +668,28 @@ struct XMageLiveAcceptance {
                 print("XMAGE_LIVE_TABLE_JOIN_OUTCOME_AMBIGUOUS=true")
                 print("XMAGE_LIVE_TABLE_REQUIRES_MANUAL_CLEANUP=\(tableID)")
             }
+            if let cleanupFailure {
+                throw AcceptanceFailure(
+                    message: "Table workflow failed: \(primaryFailure). Cleanup also failed: \(cleanupFailure). Table \(tableID) may need manual cleanup."
+                )
+            }
             throw error
         } catch {
+            let primaryFailure = error.localizedDescription
+            var cleanupFailure: String?
             if joinAccepted {
-                try await cleanupAcceptedTable(session, tableID: tableID, playerSessionID: options.playerSessionID)
+                do {
+                    try await cleanupAcceptedTable(session, tableID: tableID, playerSessionID: options.playerSessionID)
+                } catch {
+                    cleanupFailure = error.localizedDescription
+                }
             } else {
                 print("XMAGE_LIVE_TABLE_REQUIRES_MANUAL_CLEANUP=\(tableID)")
+            }
+            if let cleanupFailure {
+                throw AcceptanceFailure(
+                    message: "Table workflow failed: \(primaryFailure). Cleanup also failed: \(cleanupFailure). Table \(tableID) may need manual cleanup."
+                )
             }
             throw error
         }
@@ -336,51 +702,89 @@ struct XMageLiveAcceptance {
         print("XMAGE_LIVE_TABLE_ACCEPTANCE_PASSED=true")
     }
 
+    private static func inspectAndCleanupUnreportedTable(
+        using session: XMageNativeSession,
+        tableName: String,
+        controllerName: String,
+        playerSessionID: String
+    ) async {
+        let deadline = ProcessInfo.processInfo.systemUptime + 8
+        var matchingTable: XMageLobbyTable?
+        while ProcessInfo.processInfo.systemUptime < deadline {
+            do {
+                let tables = try await session.listTables()
+                matchingTable = tables.first { $0.tableName == tableName }
+                if matchingTable != nil {
+                    break
+                }
+            } catch {
+                print("XMAGE_LIVE_UNREPORTED_TABLE_INSPECTION_FAILED=\(error.localizedDescription)")
+                return
+            }
+            try? await Task.sleep(nanoseconds: 250_000_000)
+        }
+
+        guard let table = matchingTable else {
+            print("XMAGE_LIVE_UNREPORTED_TABLE_FOUND=false")
+            return
+        }
+        guard let tableID = table.tableId, !tableID.isEmpty else {
+            print("XMAGE_LIVE_UNREPORTED_TABLE_FOUND=true")
+            print("XMAGE_LIVE_UNREPORTED_TABLE_ID_MISSING=true")
+            return
+        }
+
+        print("XMAGE_LIVE_UNREPORTED_TABLE_FOUND=true")
+        print("XMAGE_LIVE_UNREPORTED_TABLE_ID=\(tableID)")
+        let isController = table.controllerName?.caseInsensitiveCompare(controllerName) == .orderedSame
+        guard isController, table.occupiedSeats.isEmpty else {
+            print("XMAGE_LIVE_UNREPORTED_TABLE_AUTO_CLEANUP=skipped")
+            print("XMAGE_LIVE_UNREPORTED_TABLE_REQUIRES_MANUAL_CLEANUP=\(tableID)")
+            return
+        }
+
+        do {
+            try await session.removeTable(tableID: tableID, playerSessionID: playerSessionID)
+            print("XMAGE_LIVE_UNREPORTED_TABLE_AUTO_CLEANUP=passed")
+        } catch {
+            print("XMAGE_LIVE_UNREPORTED_TABLE_AUTO_CLEANUP=failed")
+            print("XMAGE_LIVE_UNREPORTED_TABLE_REQUIRES_MANUAL_CLEANUP=\(tableID)")
+            print("XMAGE_LIVE_UNREPORTED_TABLE_CLEANUP_ERROR=\(error.localizedDescription)")
+        }
+    }
+
     private static func cleanupAcceptedTable(
         _ session: XMageNativeSession,
         tableID: String,
         playerSessionID: String
     ) async throws {
-        // A player that successfully joined must first use the stock
-        // PlayerActions.leaveTable operation.
-        try await session.leaveTable(
+        // This table was created by this acceptance run and is owned by its
+        // authenticated creator. A finished table may already have disappeared
+        // from the main room, in which case there is nothing left to remove.
+        let beforeRemoval = try await session.listTables()
+        guard beforeRemoval.contains(where: { $0.tableId == tableID }) else {
+            print("XMAGE_LIVE_TABLE_CLEANUP_ALREADY_ABSENT=true")
+            return
+        }
+        try await session.removeTable(
             tableID: tableID,
             playerSessionID: playerSessionID
         )
-        print("XMAGE_LIVE_TABLE_LEAVE_OK=true")
+        print("XMAGE_LIVE_TABLE_OWNER_REMOVE_REQUESTED=true")
 
-        let deadline = ProcessInfo.processInfo.systemUptime + 12
+        let deadline = ProcessInfo.processInfo.systemUptime + 15
         while ProcessInfo.processInfo.systemUptime < deadline {
-            let tables = try await session.listTables()
-            guard let table = tables.first(where: { $0.tableId == tableID }) else {
+            let remaining = try await session.listTables()
+            if !remaining.contains(where: { $0.tableId == tableID }) {
                 print("XMAGE_LIVE_TABLE_CLEANUP_OK=true")
                 return
             }
-            if table.occupiedSeats.isEmpty {
-                // Some server configurations retain an empty room after the
-                // owner leaves. Only then use tableRemove as an empty-table
-                // cleanup fallback; never remove a table with occupied seats.
-                try await session.removeTable(
-                    tableID: tableID,
-                    playerSessionID: playerSessionID
-                )
-                print("XMAGE_LIVE_TABLE_REMOVE_FALLBACK=true")
-                let remaining = try await session.listTables()
-                guard !remaining.contains(where: { $0.tableId == tableID }) else {
-                    throw AcceptanceFailure(
-                        message: "The owner left successfully, but the empty test table remains in the lobby; remove table \(tableID) manually."
-                    )
-                }
-                print("XMAGE_LIVE_TABLE_CLEANUP_OK=true")
-                return
-            }
-            try await Task.sleep(nanoseconds: 500_000_000)
+            try await Task.sleep(nanoseconds: 250_000_000)
         }
         throw AcceptanceFailure(
-            message: "The owner leave RPC succeeded, but table \(tableID) remained occupied; inspect it manually."
+            message: "The owner removed test table \(tableID), but it remained visible in the main-room table list."
         )
     }
-
     private static func verifyVersionMismatch(
         using baseOptions: XMageNativeConnectionOptions
     ) throws {

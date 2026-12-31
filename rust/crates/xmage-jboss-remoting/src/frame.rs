@@ -6,7 +6,7 @@
 //! peers may use versions 1 or 2. A closing record starts with 254.
 
 use xmage_java_ser::{
-    DecodeLimits, DecodedPrefix, DecodedStream, JavaSerError, NodeId, StreamItem,
+    DecodeError, DecodeLimits, DecodedPrefix, DecodedStream, JavaSerError, NodeId, StreamItem,
     decode_prefix_items, decode_stream,
 };
 
@@ -118,6 +118,18 @@ pub fn decode_remoting_stream(
     Ok(DecodedFrame::Message { version, stream })
 }
 
+fn check_record_size(bytes_consumed: usize, limits: DecodeLimits) -> Result<(), FrameError> {
+    if bytes_consumed > limits.max_message_bytes {
+        return Err(FrameError::Serialization(JavaSerError::Budget(
+            DecodeError::MessageTooLarge {
+                limit: limits.max_message_bytes,
+                actual: bytes_consumed,
+            },
+        )));
+    }
+    Ok(())
+}
+
 /// Decode one record from a persistent ObjectInputStream body. The stream
 /// header is not part of this buffer; it is exchanged once when the socket is
 /// initialized. The returned byte count lets the caller retain subsequent
@@ -136,6 +148,7 @@ pub fn decode_next_remoting_record(
 
     if version == REMOTING_CLOSING {
         if version_block == &[REMOTING_CLOSING, REMOTING_CLOSING] {
+            check_record_size(first.bytes_consumed, limits)?;
             return Ok(RemotingRecord::Closing {
                 bytes_consumed: first.bytes_consumed,
             });
@@ -157,6 +170,7 @@ pub fn decode_next_remoting_record(
     let Some(StreamItem::Object(payload)) = decoded.items.get(2) else {
         return Err(FrameError::MissingPayload);
     };
+    check_record_size(decoded.bytes_consumed, limits)?;
 
     Ok(RemotingRecord::Message {
         version,
@@ -165,18 +179,32 @@ pub fn decode_next_remoting_record(
     })
 }
 
-/// Decode one record from a callback socket. A one-byte transport version
-/// block containing ACK (1) is a standalone acknowledgement, not an RPC
-/// message; the callback socket owner must send the matching ACK reply.
+/// Decode one record from a callback socket using this client's negotiated
+/// Remoting 2.2 stream version. The standalone Bisocket ACK block is [1], which
+/// would collide with a legacy Remoting-v1 version block if the negotiated
+/// version were not considered explicitly.
 pub fn decode_next_callback_record(
     bytes: &[u8],
     limits: DecodeLimits,
+) -> Result<CallbackRecord, FrameError> {
+    decode_next_callback_record_for_version(bytes, limits, REMOTING_VERSION_2_2)
+}
+
+/// Version-aware callback decoder. When the negotiated stream version is 1,
+/// [1] is a valid message prefix and must not be consumed as a standalone ACK.
+/// The current XMage client sends Remoting 2.2, so its default entry point above
+/// reserves [1] for Bisocket transport acknowledgements.
+pub fn decode_next_callback_record_for_version(
+    bytes: &[u8],
+    limits: DecodeLimits,
+    remoting_version: u8,
 ) -> Result<CallbackRecord, FrameError> {
     let first = decode_prefix_items(bytes, limits, 1)?;
     let Some(StreamItem::BlockData(version_block)) = first.items.first() else {
         return Err(FrameError::MissingVersionBlock);
     };
-    if version_block.as_slice() == [1] {
+    if remoting_version != 1 && version_block.as_slice() == [1] {
+        check_record_size(first.bytes_consumed, limits)?;
         return Ok(CallbackRecord::TransportAck {
             bytes_consumed: first.bytes_consumed,
         });
@@ -239,6 +267,25 @@ mod tests {
     }
 
     #[test]
+    fn version_one_callback_messages_are_not_consumed_as_transport_acks() {
+        let legacy_message = [0x77, 0x01, 0x01, 0x79, 0x74, 0x00, 0x01, b'x'];
+
+        assert!(matches!(
+            decode_next_callback_record_for_version(&legacy_message, limits(), 1),
+            Ok(CallbackRecord::Message {
+                version: 1,
+                decoded,
+                ..
+            }) if decoded.bytes_consumed == legacy_message.len()
+        ));
+
+        assert_eq!(
+            decode_next_callback_record(&legacy_message, limits()),
+            Ok(CallbackRecord::TransportAck { bytes_consumed: 3 })
+        );
+    }
+
+    #[test]
     fn decodes_xmage_remoting_2_2_message_prefix() {
         let bytes = [
             0xac, 0xed, 0x00, 0x05, // ObjectOutputStream header
@@ -291,6 +338,51 @@ mod tests {
         };
         assert_eq!(decoded_second.bytes_consumed, 8);
         assert_eq!(decoded_second.graph.roots(), &[second]);
+    }
+
+    #[test]
+    fn persistent_decoder_applies_message_limit_to_each_record_not_the_coalesced_buffer() {
+        let mut bytes = vec![
+            0x77, 0x01, 0x16, 0x79, 0x74, 0x00, 0x01, b'x',
+            0x77, 0x01, 0x16, 0x79, 0x74, 0x00, 0x01, b'y',
+        ];
+        let constrained = DecodeLimits {
+            max_message_bytes: 8,
+            ..limits()
+        };
+
+        let first = decode_next_remoting_record(&bytes, constrained).unwrap();
+        let RemotingRecord::Message { decoded, .. } = first else {
+            panic!("expected first remoting message");
+        };
+        assert_eq!(decoded.bytes_consumed, 8);
+        bytes.drain(..decoded.bytes_consumed);
+
+        let second = decode_next_remoting_record(&bytes, constrained).unwrap();
+        let RemotingRecord::Message { decoded, .. } = second else {
+            panic!("expected second remoting message");
+        };
+        assert_eq!(decoded.bytes_consumed, 8);
+    }
+
+    #[test]
+    fn persistent_decoder_rejects_one_record_larger_than_the_message_budget() {
+        let mut bytes = vec![0x77, 0x01, 0x16, 0x79, 0x74, 0x00, 0x0a];
+        bytes.extend_from_slice(b"0123456789");
+        let constrained = DecodeLimits {
+            max_message_bytes: 16,
+            ..limits()
+        };
+
+        assert_eq!(
+            decode_next_remoting_record(&bytes, constrained),
+            Err(FrameError::Serialization(JavaSerError::Budget(
+                DecodeError::MessageTooLarge {
+                    limit: 16,
+                    actual: 17,
+                }
+            )))
+        );
     }
 
     #[test]

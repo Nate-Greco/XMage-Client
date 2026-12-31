@@ -521,8 +521,11 @@ impl<'a> ObjectStreamReader<'a> {
         let mut annotations = Vec::new();
         loop {
             let token = self.read_u8()?;
+            if token == TC_ENDBLOCKDATA {
+                return Ok(annotations);
+            }
+            self.budget.charge_collection(1)?;
             match token {
-                TC_ENDBLOCKDATA => return Ok(annotations),
                 TC_BLOCKDATA => {
                     let length = usize::from(self.read_u8()?);
                     annotations.push(CustomData::Block(self.read_vec(length)?));
@@ -734,6 +737,35 @@ mod tests {
         assert_eq!(prefix.items.len(), 3);
         assert_eq!(prefix.graph.roots(), &[NodeId(0)]);
         assert_eq!(&bytes[prefix.bytes_consumed..], &[0x77, 0x01, 0x16]);
+    }
+
+    #[test]
+    fn custom_data_annotations_obey_the_collection_budget() {
+        let mut bytes = vec![0xac, 0xed, 0x00, 0x05, TC_OBJECT, TC_CLASSDESC];
+        let name = b"fixture.Annotated";
+        bytes.extend_from_slice(&(name.len() as u16).to_be_bytes());
+        bytes.extend_from_slice(name);
+        bytes.extend_from_slice(&1_i64.to_be_bytes());
+        bytes.push(SC_SERIALIZABLE | SC_WRITE_METHOD);
+        bytes.extend_from_slice(&0_u16.to_be_bytes());
+        bytes.push(TC_ENDBLOCKDATA);
+        bytes.push(TC_NULL);
+        for _ in 0..3 {
+            bytes.extend_from_slice(&[TC_BLOCKDATA, 0]);
+        }
+        bytes.push(TC_ENDBLOCKDATA);
+
+        let limits = DecodeLimits {
+            max_collection_elements: 2,
+            ..DecodeLimits::default()
+        };
+        assert_eq!(
+            decode_stream(&bytes, limits),
+            Err(JavaSerError::Budget(DecodeError::CollectionLimitExceeded {
+                limit: 2,
+                actual: 3,
+            }))
+        );
     }
 
     #[test]
