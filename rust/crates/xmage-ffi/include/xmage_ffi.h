@@ -149,7 +149,9 @@ int32_t xmage_session_send_player_mana_type(
  * {"type":"long","value":1}, {"type":"uuid","value":"..."},
  * {"type":"enum","class":"mage.players.PlayerType","value":"HUMAN"},
  * or {"type":"null"}. Complex DTOs use dedicated typed builders.
- * Poll call_id_out through xmage_session_poll_catalog_rpc.
+ * Poll call_id_out through xmage_session_poll_catalog_rpc_json to receive the
+ * bounded Java result projection; use xmage_session_poll_catalog_rpc for
+ * completion-only polling.
  */
 int32_t xmage_session_call_json(
     XmageSessionHandle *handle,
