@@ -384,7 +384,7 @@ fn truncated(reason: &str) -> Value {
 mod tests {
     use super::*;
     use xmage_client_core::java_serialization::{
-        ClassDescriptor, ClassField, ClassId, GraphBuilder,
+        ArrayElements, ClassDescriptor, ClassField, GraphBuilder,
     };
     use xmage_client_core::jboss_remoting::InvocationResponseView;
 
@@ -523,14 +523,62 @@ mod tests {
         let projected = project_rpc_response(&response);
         assert_eq!(projected["sessionId"], "server-session");
         assert_eq!(
-            projected["result"]["classes"][0]["fields"][0]["value"],
+            projected["result"]["classes"][0]["fields"][0]["value"]["type"],
+            "boolean"
+        );
+        assert_eq!(
+            projected["result"]["classes"][0]["fields"][0]["value"]["value"],
             false
         );
         assert!(projected["payload"].is_null());
     }
 
     #[test]
-    fn class_ids_remain_distinct_from_node_ids() {
-        assert_ne!(ClassId(1).0, NodeId(2).0);
+    fn primitive_arrays_stop_at_the_item_budget() {
+        let mut builder = GraphBuilder::new();
+        let array_class = builder
+            .add_class(ClassDescriptor {
+                name: "[I".to_owned(),
+                serial_version_uid: 0,
+                flags: 0,
+                fields: Vec::new(),
+                proxy_interfaces: Vec::new(),
+                annotations: Vec::new(),
+                superclass: None,
+            })
+            .unwrap();
+        let node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                node,
+                ValueNode::Array {
+                    class: array_class,
+                    elements: ArrayElements::Primitive(
+                        (0..32).map(PrimitiveValue::Int).collect(),
+                    ),
+                },
+            )
+            .unwrap();
+        builder.add_root(node).unwrap();
+        let graph = builder.finish().unwrap();
+        let mut state = ProjectionState {
+            items: MAX_ITEMS - 3,
+            ..ProjectionState::default()
+        };
+
+        let projected = project_node(&graph, node, &mut state, 0);
+        assert_eq!(projected["values"].as_array().unwrap().len(), 2);
+        assert_eq!(projected["truncated"], "max_items");
+        assert_eq!(state.items, MAX_ITEMS);
+    }
+
+    #[test]
+    fn invalid_utf16_strings_preserve_the_original_code_units() {
+        let value = JavaString::from(vec![0xd800, 0x0041]);
+        let mut state = ProjectionState::default();
+        assert_eq!(
+            project_java_string(&value, &mut state)["utf16Hex"],
+            "d8000041"
+        );
     }
 }
