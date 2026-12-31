@@ -5599,6 +5599,48 @@ mod tests {
             )
             .unwrap();
 
+        let uuid_class = builder
+            .add_class(descriptor(
+                "java.util.UUID",
+                &[
+                    ClassField { name: "mostSigBits".into(), type_code: b'J', signature: None },
+                    ClassField { name: "leastSigBits".into(), type_code: b'J', signature: None },
+                ],
+            ))
+            .unwrap();
+        let game_uuid = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                game_uuid,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: uuid_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Long(0x1234_5678_9abc_def0)),
+                            FieldValue::Primitive(PrimitiveValue::Long(0x0fed_cba9_8765_4321)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+        let games = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                games,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: list_class,
+                        fields: vec![],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 1]),
+                            CustomData::Value(game_uuid),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+
         let match_class = builder
             .add_class(descriptor(
                 "mage.view.MatchView",
@@ -5606,8 +5648,11 @@ mod tests {
                     ClassField { name: "isTournament".into(), type_code: b'Z', signature: None },
                     ClassField { name: "rated".into(), type_code: b'Z', signature: None },
                     ClassField { name: "replayAvailable".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "matchId".into(), type_code: b'L', signature: Some("Ljava/util/UUID;".into()) },
                     ClassField { name: "matchName".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
                     ClassField { name: "result".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "tableId".into(), type_code: b'L', signature: Some("Ljava/util/UUID;".into()) },
+                    ClassField { name: "games".into(), type_code: b'L', signature: Some("Ljava/util/List;".into()) },
                 ],
             ))
             .unwrap();
@@ -5622,8 +5667,11 @@ mod tests {
                             FieldValue::Primitive(PrimitiveValue::Boolean(false)),
                             FieldValue::Primitive(PrimitiveValue::Boolean(true)),
                             FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Reference(Some(game_uuid)),
                             FieldValue::Reference(Some(match_name)),
                             FieldValue::Reference(Some(match_result)),
+                            FieldValue::Reference(Some(game_uuid)),
+                            FieldValue::Reference(Some(games)),
                         ],
                         custom_data: vec![],
                     }],
@@ -5677,6 +5725,14 @@ mod tests {
             Some("Alice won")
         );
         assert_eq!(view.match_view_typed.as_ref().and_then(|item| item.rated), Some(true));
+        assert_eq!(
+            view.match_view_typed.as_ref().and_then(|item| item.match_id_uuid.as_deref()),
+            Some("12345678-9abc-def0-0fed-cba987654321")
+        );
+        assert_eq!(
+            view.match_view_typed.as_ref().and_then(|item| item.games_uuids.as_ref()),
+            Some(&vec![Some("12345678-9abc-def0-0fed-cba987654321".to_owned())])
+        );
         assert_eq!(view.players, Some(players));
         assert_eq!(
             view.players_typed
