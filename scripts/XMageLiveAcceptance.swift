@@ -160,7 +160,8 @@ struct XMageLiveAcceptance {
                 try await verifyTableCreateAndJoin(
                     using: session,
                     options: options,
-                    runID: environment["GITHUB_RUN_ID"] ?? "local"
+                    runID: environment["GITHUB_RUN_ID"] ?? "local",
+                    verifyPeerCallback: checkCallbackRecovery
                 )
                 if checkCallbackRecovery {
                     try await Task.sleep(
@@ -311,7 +312,8 @@ struct XMageLiveAcceptance {
     private static func verifyTableCreateAndJoin(
         using session: XMageNativeSession,
         options: XMageNativeConnectionOptions,
-        runID: String
+        runID: String,
+        verifyPeerCallback: Bool
     ) async throws {
         let lobby = try session.lobbyOptions()
         guard lobby.playerTypes.contains("HUMAN") else {
@@ -409,6 +411,73 @@ struct XMageLiveAcceptance {
                 )
             }
             print("XMAGE_LIVE_TABLE_OWNER_SEAT_VERIFIED=true")
+
+            if verifyPeerCallback {
+                // A second player is required to provoke a table notification
+                // back to the recovered owner. A solo owner joining their own
+                // table is not a reliable source of server callbacks.
+                var peerOptions = options
+                peerOptions.username += "peer"
+                peerOptions.transportSessionID = UUID().uuidString
+                peerOptions.playerSessionID = UUID().uuidString
+                peerOptions.restoreSessionID = nil
+                peerOptions.leaseSessionID = UUID().uuidString
+                peerOptions.leasePingerID = UUID().uuidString
+                peerOptions.listenerID = UUID().uuidString
+                peerOptions.userID = nil
+
+                let peerSession = try XMageNativeSession(options: peerOptions)
+                defer { try? peerSession.shutdown() }
+
+                do {
+                    try await peerSession.joinTable(
+                        tableID: tableID,
+                        playerName: peerOptions.username,
+                        deckName: deckName + " Peer",
+                        author: peerOptions.username,
+                        cards: deck,
+                        sideboard: [],
+                        password: "",
+                        playerSessionID: peerOptions.playerSessionID
+                    )
+                    print("XMAGE_LIVE_TABLE_PEER_JOIN_RPC_ACCEPTED=true")
+
+                    let peerDeadline = ProcessInfo.processInfo.systemUptime + 12
+                    var observedPeerSeat = false
+                    while ProcessInfo.processInfo.systemUptime < peerDeadline {
+                        let tables = try await peerSession.listTables()
+                        if let table = tables.first(where: { $0.tableId == tableID }),
+                           table.occupiedSeats.contains(where: {
+                               $0.playerName?.caseInsensitiveCompare(peerOptions.username) == .orderedSame
+                           }) {
+                            observedPeerSeat = true
+                            break
+                        }
+                        try await Task.sleep(nanoseconds: 500_000_000)
+                    }
+                    guard observedPeerSeat else {
+                        throw AcceptanceFailure(
+                            message: "The peer join RPC was accepted, but the second player did not appear in a seat within 12 seconds (table \(tableID))."
+                        )
+                    }
+                    print("XMAGE_LIVE_TABLE_PEER_SEAT_VERIFIED=true")
+
+                    try await peerSession.leaveTable(
+                        tableID: tableID,
+                        playerSessionID: peerOptions.playerSessionID
+                    )
+                    print("XMAGE_LIVE_TABLE_PEER_LEAVE_OK=true")
+                } catch {
+                    // The join result can be ambiguous after a transport error.
+                    // This peer identity may only leave its own seat, so always
+                    // try the compensating leave before propagating the failure.
+                    try? await peerSession.leaveTable(
+                        tableID: tableID,
+                        playerSessionID: peerOptions.playerSessionID
+                    )
+                    throw error
+                }
+            }
         } catch let error as XMageNativeSessionError {
             if joinAccepted {
                 // Once the join RPC succeeds, never use tableRemove: leave the
