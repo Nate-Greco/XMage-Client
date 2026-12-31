@@ -3100,6 +3100,11 @@ private enum ScryfallSearchFilterCatalog {
             .init(label: "Banned in", token: "banned", placeholder: "modern", detail: "Uses live Scryfall legality data."),
             .init(label: "Restricted in", token: "restricted", placeholder: "vintage", detail: "Uses live Scryfall legality data.")
         ]),
+        ScryfallSearchFilterGroup(title: "Availability and tags", fields: [
+            .init(label: "Available in", token: "in", placeholder: "paper", detail: "Filter cards available in paper, MTGO, or Arena."),
+            .init(label: "Oracle tag", token: "otag", placeholder: "ramp", detail: "Search Scryfall Tagger functional tags."),
+            .init(label: "Art tag", token: "atag", placeholder: "dragon", detail: "Search Scryfall Tagger art tags.")
+        ]),
         ScryfallSearchFilterGroup(title: "Card properties", fields: [
             .init(label: "Is", token: "is", placeholder: "commander, legendary, dfc", detail: "Special characteristics such as split, adventure, token, and DFC."),
             .init(label: "Has", token: "has", placeholder: "image, flavor, watermark", detail: "Search for image, flavor text, watermark, and other properties."),
