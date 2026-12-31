@@ -2750,7 +2750,7 @@ mod tests {
     fn builds_catalogued_connect_set_user_data_with_typed_user_data() {
         let arguments = [
             RpcArgument::String("user-id".into()),
-            RpcArgument::UserData(Box::new(MageUserData::default())),
+            RpcArgument::UserData(Box::default()),
             RpcArgument::String("player-session".into()),
             RpcArgument::String("username".into()),
         ];
