@@ -74,6 +74,7 @@ public final class XMageSessionController: ObservableObject {
 
     private var nativeSession: (any XMageSessionDriving)?
     private var playerSessionID: String?
+    private var pendingRestoreSessionID: String?
     private var playerName: String?
     private var pollTask: Task<Void, Never>?
     private var eventTask: Task<Void, Never>?
@@ -103,7 +104,14 @@ public final class XMageSessionController: ObservableObject {
     public func connect(options: XMageNativeConnectionOptions) async throws {
         reconnectGeneration &+= 1
         reconnectConfiguration = nil
-        try await connectInternal(options: options)
+        let restoringSessionID = pendingRestoreSessionID
+        let nextOptions = restoringSessionID.map {
+            Self.replacementOptions(options, restoringSessionID: $0)
+        } ?? options
+        try await connectInternal(
+            options: nextOptions,
+            preservingClientState: restoringSessionID != nil
+        )
     }
 
     private func connectInternal(
@@ -164,6 +172,7 @@ public final class XMageSessionController: ObservableObject {
             )
             nativeSession = session
             playerSessionID = options.playerSessionID
+            pendingRestoreSessionID = nil
             playerName = options.username
             status.lobbyOptions = lobbyOptions
             streamContinuation = stream.continuation
@@ -196,7 +205,11 @@ public final class XMageSessionController: ObservableObject {
                     case .reconnectRequired(let message):
                         self.status.lastError = message
                         self.status.isConnected = false
-                        guard self.reconnectConfiguration != nil else {
+                        if let playerSessionID = self.playerSessionID {
+                            self.pendingRestoreSessionID = playerSessionID
+                        }
+                        guard self.reconnectConfiguration != nil,
+                              self.pendingRestoreSessionID != nil else {
                             self.status.isConnecting = false
                             continue
                         }
@@ -284,10 +297,11 @@ public final class XMageSessionController: ObservableObject {
             shouldRetry: shouldRetry
         )
         reconnectConfiguration = configuration
+        let restoringSessionID = pendingRestoreSessionID
         try await performConnectWithRetry(
             configuration,
-            restoringSessionID: nil,
-            preservingClientState: false
+            restoringSessionID: restoringSessionID,
+            preservingClientState: restoringSessionID != nil
         )
     }
 
@@ -360,7 +374,7 @@ public final class XMageSessionController: ObservableObject {
         guard generation == reconnectGeneration,
               !disconnectedForSleep,
               let configuration = reconnectConfiguration,
-              let restoringSessionID = playerSessionID else {
+              let restoringSessionID = pendingRestoreSessionID else {
             return
         }
 
@@ -409,6 +423,7 @@ public final class XMageSessionController: ObservableObject {
         connectionGeneration &+= 1
         reconnectGeneration &+= 1
         reconnectConfiguration = nil
+        pendingRestoreSessionID = nil
         await stopCurrentSession()
     }
 
