@@ -7,11 +7,11 @@ struct MyApp: App {
     @StateObject private var deckSubmission = XMageDeckSubmissionModel()
 
     var body: some Scene {
-        WindowGroup {
+        WindowGroup("Manaforge") {
             ContentView(model: model, sessionController: sessionController)
         }
 #if os(macOS)
-        Window("XMage Network", id: "xmage-network") {
+        Window("Connect to XMage", id: "xmage-network") {
             XMageConnectionView(controller: sessionController, deckSubmission: deckSubmission)
         }
 
