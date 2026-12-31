@@ -3794,6 +3794,7 @@ mod tests {
                 {"type":"uuid","value":"12345678-9abc-def0-0fed-cba987654321"},
                 {"type":"uuidSet","value":["12345678-9abc-def0-0fed-cba987654321","11112222-3333-4444-5555-666677778888"]},
                 {"type":"mageVersion","major":1,"minor":4,"release":64,"buildTime":"2026-12-27","releaseInfo":"1.4.64-V1"},
+                {"type":"deckCardLists","name":"Fixture","author":"Tester","cards":[{"amount":2,"card_name":"Island","set_code":"M21","card_number":"265"}],"sideboard":[]},
                 {"type":"enum","class":"mage.players.PlayerType","value":"HUMAN"}
             ]"#,
         )
@@ -3819,6 +3820,17 @@ mod tests {
                     build_time: "2026-12-27".into(),
                     release_info: "1.4.64-V1".into(),
                 },
+                RpcArgument::DeckCardLists {
+                    name: "Fixture".into(),
+                    author: "Tester".into(),
+                    cards: vec![DeckCardEntry {
+                        amount: 2,
+                        card_name: "Island".into(),
+                        set_code: "M21".into(),
+                        card_number: "265".into(),
+                    }],
+                    sideboard: vec![],
+                },
                 RpcArgument::Enum {
                     class_name: "mage.players.PlayerType".into(),
                     constant: "HUMAN".into(),
@@ -3841,6 +3853,9 @@ mod tests {
             r#"[{"type":"uuidSet","value":[1]}]"#,
             r#"[{"type":"mageVersion","major":1,"minor":4,"release":64,"buildTime":"x","releaseInfo":"y","extra":1}]"#,
             r#"[{"type":"mageVersion","major":2147483648,"minor":4,"release":64,"buildTime":"x","releaseInfo":"y"}]"#,
+            r#"[{"type":"deckCardLists","name":"","author":"x","cards":[],"sideboard":[]}]"#,
+            r#"[{"type":"deckCardLists","name":"x","author":"x","cards":[{"amount":0,"card_name":"Island","set_code":"M21","card_number":"265"}],"sideboard":[]}]"#,
+            r#"[{"type":"deckCardLists","name":"x","author":"x","cards":[],"sideboard":[],"extra":true}]"#,
             r#"[{"type":"enum","class":"mage.players.PlayerType","value":"HUMAN","extra":1}]"#,
             r#"[{"type":"unknown","value":"x"}]"#,
         ] {
