@@ -2369,6 +2369,36 @@ fn parse_rpc_arguments_json(value: &str) -> Result<Vec<RpcArgument>, String> {
                     }
                     Ok(RpcArgument::UuidSet(uuids))
                 }
+                "mageVersion" if exact_fields(&[
+                    "type", "major", "minor", "release", "buildTime", "releaseInfo"
+                ]) => {
+                    let integer = |field: &str| {
+                        object
+                            .get(field)
+                            .and_then(Value::as_i64)
+                            .and_then(|value| i32::try_from(value).ok())
+                            .ok_or_else(|| format!(
+                                "RPC argument {index} requires a 32-bit integer field '{field}'"
+                            ))
+                    };
+                    let text = |field: &str| {
+                        object
+                            .get(field)
+                            .and_then(Value::as_str)
+                            .filter(|value| value.len() <= 256)
+                            .map(str::to_owned)
+                            .ok_or_else(|| format!(
+                                "RPC argument {index} requires a string field '{field}' of at most 256 bytes"
+                            ))
+                    };
+                    Ok(RpcArgument::MageVersion {
+                        major: integer("major")?,
+                        minor: integer("minor")?,
+                        release: integer("release")?,
+                        build_time: text("buildTime")?,
+                        release_info: text("releaseInfo")?,
+                    })
+                }
                 "enum" if exact_fields(&["type", "class", "value"]) => {
                     let class_name = object
                         .get("class")
@@ -2384,7 +2414,7 @@ fn parse_rpc_arguments_json(value: &str) -> Result<Vec<RpcArgument>, String> {
                         constant,
                     })
                 }
-                "null" | "string" | "boolean" | "integer" | "long" | "uuid" | "uuidSet" | "enum" => {
+                "null" | "string" | "boolean" | "integer" | "long" | "uuid" | "uuidSet" | "mageVersion" | "enum" => {
                     Err(format!("RPC argument {index} has missing, invalid, or unexpected fields for type '{kind}'"))
                 }
                 _ => Err(format!("RPC argument {index} has unsupported type '{kind}'")),
@@ -3723,6 +3753,7 @@ mod tests {
                 {"type":"long","value":9223372036854775807},
                 {"type":"uuid","value":"12345678-9abc-def0-0fed-cba987654321"},
                 {"type":"uuidSet","value":["12345678-9abc-def0-0fed-cba987654321","11112222-3333-4444-5555-666677778888"]},
+                {"type":"mageVersion","major":1,"minor":4,"release":64,"buildTime":"2026-12-27","releaseInfo":"1.4.64-V1"},
                 {"type":"enum","class":"mage.players.PlayerType","value":"HUMAN"}
             ]"#,
         )
@@ -3741,6 +3772,13 @@ mod tests {
                     0x1234_5678_9abc_def0_0fed_cba9_8765_4321,
                     0x1111_2222_3333_4444_5555_6666_7777_8888,
                 ]),
+                RpcArgument::MageVersion {
+                    major: 1,
+                    minor: 4,
+                    release: 64,
+                    build_time: "2026-12-27".into(),
+                    release_info: "1.4.64-V1".into(),
+                },
                 RpcArgument::Enum {
                     class_name: "mage.players.PlayerType".into(),
                     constant: "HUMAN".into(),
@@ -3761,6 +3799,8 @@ mod tests {
             r#"[{"type":"uuidSet","value":["not-a-uuid"]}]"#,
             r#"[{"type":"uuidSet","value":["12345678-9abc-def0-0fed-cba987654321","12345678-9abc-def0-0fed-cba987654321"]}]"#,
             r#"[{"type":"uuidSet","value":[1]}]"#,
+            r#"[{"type":"mageVersion","major":1,"minor":4,"release":64,"buildTime":"x","releaseInfo":"y","extra":1}]"#,
+            r#"[{"type":"mageVersion","major":2147483648,"minor":4,"release":64,"buildTime":"x","releaseInfo":"y"}]"#,
             r#"[{"type":"enum","class":"mage.players.PlayerType","value":"HUMAN","extra":1}]"#,
             r#"[{"type":"unknown","value":"x"}]"#,
         ] {

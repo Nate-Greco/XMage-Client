@@ -272,6 +272,13 @@ pub enum RpcArgument {
     /// A Set of Java UUID values. The builder emits a real LinkedHashSet
     /// rather than passing a JSON array as an incorrectly typed Object[].
     UuidSet(Vec<u128>),
+    MageVersion {
+        major: i32,
+        minor: i32,
+        release: i32,
+        build_time: String,
+        release_info: String,
+    },
     /// A Java object node already created by the same InvocationBuilder.
     Existing(NodeId),
 }
@@ -293,6 +300,7 @@ impl RpcArgument {
             Self::UuidSet(_) => {
                 matches!(java_type, "java.util.Set" | "java.util.Collection")
             }
+            Self::MageVersion { .. } => java_type == "mage.utils.MageVersion",
         }
     }
 
@@ -306,6 +314,7 @@ impl RpcArgument {
             Self::Uuid(_) => "UUID",
             Self::Enum { .. } => "Java enum",
             Self::UuidSet(_) => "UUID set",
+            Self::MageVersion { .. } => "MageVersion",
             Self::Existing(_) => "existing object",
         }
     }
@@ -1187,6 +1196,9 @@ impl InvocationBuilder {
                 constant,
             } => self.add_enum(class_name, constant).map(Some),
             RpcArgument::UuidSet(values) => self.add_uuid_set(values).map(Some),
+            RpcArgument::MageVersion { major, minor, release, build_time, release_info } => self
+                .add_mage_version(*major, *minor, *release, build_time, release_info)
+                .map(Some),
             RpcArgument::Existing(value) => Ok(Some(*value)),
         }
     }
@@ -1545,6 +1557,7 @@ impl InvocationBuilder {
                 RpcArgument::Long(_) => "java.lang.Long",
                 RpcArgument::Uuid(_) => "java.util.UUID",
                 RpcArgument::UuidSet(_) => "java.util.Set",
+                RpcArgument::MageVersion { .. } => "mage.utils.MageVersion",
                 RpcArgument::Enum { class_name, .. } => class_name.as_str(),
                 RpcArgument::Existing(_) => "java.lang.Object",
             };
@@ -2422,6 +2435,62 @@ mod tests {
                     .class(data.class)
                     .is_some_and(|class| class.name == "java.util.UUID")
             }));
+        }
+    }
+
+    #[test]
+    fn builds_catalogued_connect_admin_with_typed_mage_version() {
+        let arguments = [
+            RpcArgument::String("admin".into()),
+            RpcArgument::String("password".into()),
+            RpcArgument::MageVersion {
+                major: 1,
+                minor: 4,
+                release: 64,
+                build_time: "2026-12-27".into(),
+                release_info: "1.4.64-V1".into(),
+            },
+        ];
+        let builder = InvocationBuilder::new();
+        let message = builder
+            .build_mage_server_call_from_catalog(
+                "connectAdmin",
+                &arguments,
+                "transport-session",
+                &[],
+            )
+            .unwrap();
+        let decoded = xmage_java_ser::decode_stream(
+            &message.encode(DecodeLimits::default()).unwrap(),
+            DecodeLimits::default(),
+        )
+        .unwrap();
+        let request = decode_invocation_request(&decoded.graph, decoded.graph.roots()[0]).unwrap();
+        let invocation = decode_name_based_invocation(
+            &decoded.graph,
+            request.argument.expect("connectAdmin invocation"),
+        )
+        .unwrap();
+        assert_eq!(invocation.method_name, "connectAdmin");
+        assert_eq!(invocation.signature[2], "mage.utils.MageVersion");
+
+        let version = invocation.parameters[2].expect("MageVersion parameter");
+        let ValueNode::Object { class_data } = decoded.graph.node(version).unwrap() else {
+            panic!("MageVersion should be a Java object");
+        };
+        let data = class_data
+            .iter()
+            .find(|data| {
+                decoded
+                    .graph
+                    .class(data.class)
+                    .is_some_and(|class| class.name == "mage.utils.MageVersion")
+            })
+            .expect("MageVersion class data");
+        let descriptor = decoded.graph.class(data.class).unwrap();
+        assert_eq!(data.fields.len(), 5);
+        for field in ["major", "minor", "release", "buildTime", "releaseInfo"] {
+            assert!(descriptor.fields.iter().any(|value| value.name == field));
         }
     }
 

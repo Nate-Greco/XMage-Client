@@ -510,6 +510,25 @@ final class XMageSessionClientStateTests: XCTestCase {
         )
     }
 
+    func testMageVersionRPCArgumentEncodesEverySchemaField() throws {
+        let version = XMageRPCMageVersion(
+            major: 1,
+            minor: 4,
+            release: 64,
+            buildTime: "2026-12-27",
+            releaseInfo: "1.4.64-V1"
+        )
+        let data = try JSONEncoder().encode(XMageRPCArgument.mageVersion(version))
+        let value = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+
+        XCTAssertEqual(value["type"] as? String, "mageVersion")
+        XCTAssertEqual(value["major"] as? Int, 1)
+        XCTAssertEqual(value["minor"] as? Int, 4)
+        XCTAssertEqual(value["release"] as? Int, 64)
+        XCTAssertEqual(value["buildTime"] as? String, "2026-12-27")
+        XCTAssertEqual(value["releaseInfo"] as? String, "1.4.64-V1")
+    }
+
     func testUnknownEventsRemainVisibleInBoundedRecentHistory() {
         var state = XMageSessionClientState()
         for id in 1...125 {
