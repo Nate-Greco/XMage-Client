@@ -188,6 +188,7 @@ public struct XMageClientEventSummary: Equatable, Sendable, Identifiable {
 public struct XMageSessionClientState: Equatable, Sendable {
     public private(set) var phase: XMageClientActivityPhase = .idle
     public private(set) var gameSnapshot: XMageGameSnapshot?
+    private var activeGameID: String?
     public private(set) var draftSnapshot: XMageDraftSnapshot?
     public private(set) var gameResult: XMageGameEndSnapshot?
     public private(set) var latestPrompt: XMageGamePromptSnapshot?
@@ -242,6 +243,7 @@ public struct XMageSessionClientState: Equatable, Sendable {
            let draft = event.decodePayload(XMageDraftSnapshot.self) {
             draftSnapshot = draft
             gameSnapshot = nil
+            activeGameID = nil
             gameResult = nil
             latestPrompt = nil
             phase = .draft
@@ -250,6 +252,7 @@ public struct XMageSessionClientState: Equatable, Sendable {
         if payloadType == "game_snapshot",
            let game = event.decodePayload(XMageGameSnapshot.self) {
             gameSnapshot = game
+            activeGameID = event.objectID ?? activeGameID
             draftSnapshot = nil
             gameResult = nil
             latestPrompt = nil
@@ -269,18 +272,21 @@ public struct XMageSessionClientState: Equatable, Sendable {
         case "table.joined", "table.start_tournament", "table.tournament_init",
              "table.show_tournament":
             gameSnapshot = nil
+            activeGameID = nil
             draftSnapshot = nil
             gameResult = nil
             latestPrompt = nil
             phase = .lobby
         case "table.start_draft":
             gameSnapshot = nil
+            activeGameID = nil
             draftSnapshot = nil
             gameResult = nil
             latestPrompt = nil
             phase = .draft
         case "table.draft_init", "table.draft_pick", "update.draft":
             gameSnapshot = nil
+            activeGameID = nil
             gameResult = nil
             latestPrompt = nil
             if payloadType != "draft_message" {
@@ -288,7 +294,12 @@ public struct XMageSessionClientState: Equatable, Sendable {
             }
             phase = .draft
         case "table.start_game":
-            let restoredSnapshotArrivedFirst = phase == .game && gameSnapshot != nil
+            let restoredSnapshotArrivedFirst =
+                phase == .game
+                && gameSnapshot != nil
+                && event.objectID != nil
+                && event.objectID == activeGameID
+            activeGameID = event.objectID
             draftSnapshot = nil
             gameResult = nil
             latestPrompt = nil
@@ -304,6 +315,7 @@ public struct XMageSessionClientState: Equatable, Sendable {
             } else {
                 draftSnapshot = nil
                 gameSnapshot = nil
+                activeGameID = event.objectID
                 gameResult = nil
                 latestPrompt = nil
                 phase = .startingGame
@@ -313,6 +325,7 @@ public struct XMageSessionClientState: Equatable, Sendable {
                 phase = .game
             } else {
                 gameSnapshot = nil
+                activeGameID = event.objectID
                 gameResult = nil
                 phase = .startingGame
             }
@@ -327,6 +340,7 @@ public struct XMageSessionClientState: Equatable, Sendable {
             phase = .replay
         case "table.replay_done":
             gameSnapshot = nil
+            activeGameID = nil
             draftSnapshot = nil
             gameResult = nil
             latestPrompt = nil
