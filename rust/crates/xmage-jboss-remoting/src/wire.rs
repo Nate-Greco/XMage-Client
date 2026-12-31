@@ -2606,6 +2606,7 @@ mod tests {
         };
         let arguments = [
             (RpcArgument::String("value".into()), "java.lang.String"),
+            (RpcArgument::String("object value".into()), "java.lang.Object"),
             (RpcArgument::Boolean(true), "boolean"),
             (RpcArgument::Long(1), "long"),
             (RpcArgument::Uuid(1), "java.util.UUID"),
