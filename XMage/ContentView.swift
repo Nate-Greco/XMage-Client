@@ -2231,13 +2231,22 @@ struct ContentView: View {
                 .frame(minHeight: 200)
             }
 
-            Button("Open Deck Builder") {
-                openWindow(id: "deck-builder")
+            HStack(spacing: 10) {
+                Button {
+                    openWindow(id: "battlefield-preview")
+                } label: {
+                    Label("Preview Battlefield", systemImage: "rectangle.on.rectangle")
+                }
+                .buttonStyle(.bordered)
+
+                Button("Open Deck Builder") {
+                    openWindow(id: "deck-builder")
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(
+                    model.isLoadingCards || model.cardCount == 0
+                )
             }
-            .buttonStyle(.borderedProminent)
-            .disabled(
-                model.isLoadingCards || model.cardCount == 0
-            )
         }
         .padding(32)
         .frame(minWidth: 500, minHeight: 400)
@@ -2365,6 +2374,14 @@ struct DeckBuilderWindowHost: View {
             updateDeckSubmission()
         }
         .toolbar {
+            ToolbarItem(placement: .automatic) {
+                Button {
+                    openWindow(id: "battlefield-preview")
+                } label: {
+                    Label("Battlefield Preview", systemImage: "rectangle.on.rectangle")
+                }
+                .help("Open the read-only battlefield view")
+            }
             ToolbarItem(placement: .automatic) {
                 Button {
                     showingLobby = true
@@ -3541,7 +3558,7 @@ struct DeckBuilderView: View {
           Image(systemName: "rectangle.portrait")
             .font(.system(size: 38))
             .foregroundStyle(.tertiary)
-          Text("Hover over a card to preview its artwork here.")
+          Text("Hover over a card\nto preview its artwork here.")
             .font(.callout)
             .foregroundStyle(.secondary)
             .multilineTextAlignment(.center)
@@ -3924,7 +3941,7 @@ struct DeckBuilderView: View {
           systemImage: "rectangle.stack",
           description: Text("Use Add to search for cards.")
         )
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .center)
         .padding(.vertical, 18)
       } else {
         switch deckDisplayMode {
