@@ -808,7 +808,14 @@ impl SessionRuntime {
     /// Once it exits, callers must rebuild the session rather than treating
     /// its disconnected response channels as callback-dispatch failures.
     pub fn mark_rpc_worker_stopped(&mut self) {
-        self.lifecycle = SessionRuntimeLifecycle::ReconnectRequired;
+        if !matches!(
+            self.lifecycle,
+            SessionRuntimeLifecycle::Failed
+                | SessionRuntimeLifecycle::ShuttingDown
+                | SessionRuntimeLifecycle::Closed
+        ) {
+            self.lifecycle = SessionRuntimeLifecycle::ReconnectRequired;
+        }
         self.primary_rpc_usable = false;
         self.callback_recovery_retry_at = None;
         self.gap_deadline_expected = None;
@@ -2437,6 +2444,10 @@ mod tests {
         runtime.mark_rpc_worker_stopped();
         assert_eq!(runtime.lifecycle(), SessionRuntimeLifecycle::ReconnectRequired);
         assert!(!runtime.primary_rpc_usable);
+
+        runtime.lifecycle = SessionRuntimeLifecycle::Failed;
+        runtime.mark_rpc_worker_stopped();
+        assert_eq!(runtime.lifecycle(), SessionRuntimeLifecycle::Failed);
 
         let shutdown = runtime.shutdown().unwrap_err();
         assert!(shutdown.issues.iter().any(|issue| {
