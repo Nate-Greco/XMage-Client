@@ -137,11 +137,18 @@ pub enum ValueNode {
 
 /// A Java serialization stream segment. Node references are indices into this
 /// arena, so shared references and cycles do not require recursive allocations.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default)]
 pub struct ObjectGraph {
     classes: Vec<ClassDescriptor>,
     nodes: Vec<ValueNode>,
     roots: Vec<NodeId>,
+    estimated_heap_bytes: usize,
+}
+
+impl PartialEq for ObjectGraph {
+    fn eq(&self, other: &Self) -> bool {
+        self.classes == other.classes && self.nodes == other.nodes && self.roots == other.roots
+    }
 }
 
 impl ObjectGraph {
@@ -165,41 +172,53 @@ impl ObjectGraph {
         self.classes.get(id.0 as usize)
     }
 
-    /// Estimate heap bytes owned by this graph using Vec/String capacities.
-    ///
-    /// This includes nested descriptor, field, annotation, object and array
-    /// allocations. It excludes allocator metadata and the inline ObjectGraph
-    /// value, so it is a bounded accounting estimate rather than an RSS reading.
+    /// Estimated heap bytes owned by this immutable graph, cached when it is
+    /// finalized. The estimate uses Vec/String capacities and excludes allocator
+    /// metadata and the inline ObjectGraph value.
     pub fn estimated_heap_bytes(&self) -> usize {
-        let mut bytes = self
-            .classes
-            .capacity()
-            .saturating_mul(size_of::<ClassDescriptor>())
-            .saturating_add(self.nodes.capacity().saturating_mul(size_of::<ValueNode>()))
-            .saturating_add(self.roots.capacity().saturating_mul(size_of::<NodeId>()));
-
-        for descriptor in &self.classes {
-            bytes = bytes
-                .saturating_add(descriptor.name.capacity())
-                .saturating_add(descriptor.fields.capacity().saturating_mul(size_of::<ClassField>()))
-                .saturating_add(descriptor.proxy_interfaces.capacity().saturating_mul(size_of::<String>()))
-                .saturating_add(custom_data_heap_bytes(&descriptor.annotations));
-
-            for field in &descriptor.fields {
-                bytes = bytes
-                    .saturating_add(field.name.capacity())
-                    .saturating_add(field.signature.as_ref().map_or(0, String::capacity));
-            }
-            for interface in &descriptor.proxy_interfaces {
-                bytes = bytes.saturating_add(interface.capacity());
-            }
-        }
-
-        for node in &self.nodes {
-            bytes = bytes.saturating_add(value_node_heap_bytes(node));
-        }
-        bytes
+        self.estimated_heap_bytes
     }
+}
+
+fn estimate_graph_heap_bytes(graph: &ObjectGraph) -> usize {
+    let mut bytes = graph
+        .classes
+        .capacity()
+        .saturating_mul(size_of::<ClassDescriptor>())
+        .saturating_add(graph.nodes.capacity().saturating_mul(size_of::<ValueNode>()))
+        .saturating_add(graph.roots.capacity().saturating_mul(size_of::<NodeId>()));
+
+    for descriptor in &graph.classes {
+        bytes = bytes
+            .saturating_add(descriptor.name.capacity())
+            .saturating_add(
+                descriptor
+                    .fields
+                    .capacity()
+                    .saturating_mul(size_of::<ClassField>()),
+            )
+            .saturating_add(
+                descriptor
+                    .proxy_interfaces
+                    .capacity()
+                    .saturating_mul(size_of::<String>()),
+            )
+            .saturating_add(custom_data_heap_bytes(&descriptor.annotations));
+
+        for field in &descriptor.fields {
+            bytes = bytes
+                .saturating_add(field.name.capacity())
+                .saturating_add(field.signature.as_ref().map_or(0, String::capacity));
+        }
+        for interface in &descriptor.proxy_interfaces {
+            bytes = bytes.saturating_add(interface.capacity());
+        }
+    }
+
+    for node in &graph.nodes {
+        bytes = bytes.saturating_add(value_node_heap_bytes(node));
+    }
+    bytes
 }
 
 fn custom_data_heap_bytes(values: &[CustomData]) -> usize {
@@ -351,12 +370,14 @@ impl GraphBuilder {
             nodes.push(node.ok_or(GraphError::NodeNotDefined(NodeId(index as u32)))?);
         }
 
-        let graph = ObjectGraph {
+        let mut graph = ObjectGraph {
             classes,
             nodes,
             roots: self.roots,
+            estimated_heap_bytes: 0,
         };
         validate_graph(&graph)?;
+        graph.estimated_heap_bytes = estimate_graph_heap_bytes(&graph);
         Ok(graph)
     }
 }
