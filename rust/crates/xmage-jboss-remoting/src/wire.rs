@@ -782,10 +782,13 @@ impl InvocationBuilder {
         options: &MatchOptionsConfig,
     ) -> Result<NodeId, WireError> {
         let name = self.add_string(options.name.clone())?;
-        // The stock MatchOptions constructor initializes password to the
-        // empty Java String. Java deserialization does not run that constructor,
-        // so encode the same value explicitly rather than leaving a null field.
-        let password = self.add_string(options.password.as_deref().unwrap_or_default())?;
+        // The stock constructor shares the empty name/password String instance.
+        let password_value = options.password.as_deref().unwrap_or_default();
+        let password = if options.name.is_empty() && password_value.is_empty() {
+            name
+        } else {
+            self.add_string(password_value.to_owned())?
+        };
         let game_type = self.add_string(options.game_type.clone())?;
         let deck_type = self.add_string(options.deck_type.clone())?;
 
