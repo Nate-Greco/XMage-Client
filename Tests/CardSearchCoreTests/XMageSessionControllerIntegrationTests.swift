@@ -25,6 +25,45 @@ final class XMageSessionControllerIntegrationTests: XCTestCase {
         XCTAssertFalse(controller.isConnected)
     }
 
+    func testDisconnectDuringNativeStartupShutsDownLateSession() async throws {
+        let gate = BlockingSessionFactoryGate()
+        let driver = FakeSessionDriver(steps: [])
+        let controller = XMageSessionController(sessionFactory: { _ in
+            gate.waitUntilReleased()
+            return driver
+        })
+        let connectTask = Task { @MainActor in
+            try await controller.connectWithRetry(
+                policy: XMageReconnectPolicy(maxAttempts: 1),
+                optionsProvider: { self.makeConnectionOptions() },
+                shouldRetry: XMageNativeSessionError.isRetryableStartupError
+            )
+        }
+
+        let nativeStartupEntered = await waitUntil {
+            gate.didEnter
+        }
+        XCTAssertTrue(nativeStartupEntered)
+        XCTAssertTrue(controller.isConnecting)
+
+        await controller.disconnect()
+        XCTAssertFalse(controller.isConnected)
+        XCTAssertFalse(controller.isConnecting)
+
+        gate.release()
+
+        do {
+            try await connectTask.value
+            XCTFail("a native session returned after disconnect must not be published")
+        } catch {
+            XCTAssertTrue(error is CancellationError)
+        }
+
+        XCTAssertEqual(driver.shutdownCount, 1)
+        XCTAssertFalse(controller.isConnected)
+        XCTAssertFalse(controller.isConnecting)
+    }
+
     func testPollFailureIsSurfacedAndClosesNativeSessionWithoutReconnect() async throws {
         let driver = FakeSessionDriver(steps: [.failure("first callback poll failure")])
         let factory = FakeSessionFactory(driver: driver, retryableFailures: 0)
@@ -565,6 +604,29 @@ final class XMageSessionControllerIntegrationTests: XCTestCase {
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
         return condition()
+    }
+}
+
+private final class BlockingSessionFactoryGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private let semaphore = DispatchSemaphore(value: 0)
+    private var entered = false
+
+    var didEnter: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return entered
+    }
+
+    func waitUntilReleased() {
+        lock.lock()
+        entered = true
+        lock.unlock()
+        semaphore.wait()
+    }
+
+    func release() {
+        semaphore.signal()
     }
 }
 
