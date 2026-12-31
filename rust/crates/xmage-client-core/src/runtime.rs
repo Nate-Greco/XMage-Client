@@ -1288,65 +1288,24 @@ impl SessionRuntime {
     fn recover_callback_transport_once(&mut self) -> Result<(), SessionRuntimeError> {
         self.wait_for_renewal_during_recovery()?;
 
-        let (listener_id, callback_session_id, callback_host, callback_port, registered) = {
-            let transport = &self
-                .connected
-                .as_ref()
-                .expect("runtime owns connected session")
-                .callback_transport;
-            (
-                transport.listener_id().to_owned(),
-                transport.callback_session_id().to_owned(),
-                transport.callback_host().to_owned(),
-                transport.callback_port(),
-                transport.listener_registered(),
-            )
-        };
-
-        if registered {
-            self.request_remove_listener(&listener_id, &callback_session_id)?;
-            self.connected
-                .as_mut()
-                .expect("runtime owns connected session")
-                .callback_transport
-                .set_listener_registered(false);
-        }
-
-        self.connected
-            .as_mut()
-            .expect("runtime owns connected session")
-            .callback_transport
-            .reconnect_control()?;
-
-        let registration = match self.request_register_listener(
-            listener_id,
-            callback_host,
-            callback_port,
-            callback_session_id,
-        ) {
-            Ok(registration) => registration,
-            Err(error) => {
-                // addListener may have succeeded even when opening the callback
-                // stream failed. If its compensating removeListener also failed,
-                // preserve the possibility that the server still owns a listener
-                // so shutdown or a later recovery will attempt removal again.
-                if callback_registration_may_be_active(&error) {
-                    self.connected
-                        .as_mut()
-                        .expect("runtime owns connected session")
-                        .callback_transport
-                        .set_listener_registered(true);
-                }
-                return Err(error);
-            }
-        };
-
         let connected = self
             .connected
             .as_mut()
             .expect("runtime owns connected session");
-        connected.callback_transport.set_listener_registered(true);
-        connected.callback_registration = registration;
+        if !connected.callback_transport.listener_registered() {
+            return Err(SessionRuntimeError::CallbackRecoveryStopped(
+                "callback listener is no longer registered; a fresh authenticated session is required"
+                    .to_owned(),
+            ));
+        }
+
+        // Do not call removeListener/addListener here. XMage's server
+        // invocation handler removes the player SessionManager entry when
+        // removeListener runs, and addListener creates a new empty Session
+        // under the same ID. That silently disconnects the authenticated user.
+        // Reattach the action-2 control socket to the existing listener instead;
+        // the server will request a replacement action-4 socket on that listener.
+        connected.callback_transport.reconnect_control()?;
         Ok(())
     }
 

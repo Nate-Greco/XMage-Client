@@ -1427,45 +1427,29 @@ impl MageServerRpcSession {
     }
 
     /// Recover an established callback transport after its action-2 control
-    /// socket is no longer usable. The server listener is removed over the
-    /// independent primary RPC connection, the action-2 socket is reconnected,
-    /// and addListener plus CALLBACK stream-open are repeated.
+    /// socket is no longer usable. Reconnect the control socket using the
+    /// existing listener identity; the server will request a replacement
+    /// action-4 callback socket on that listener.
     ///
-    /// The transport keeps its bounded dispatcher and expected message ID, so
-    /// callbacks already queued before the outage are not discarded. If the
-    /// removeListener step succeeds but a later step fails, the registration
-    /// flag is retained as false and this method can be retried safely.
+    /// Do not call removeListener/addListener here: XMage's server removes the
+    /// authenticated player session from SessionManager on removeListener, and
+    /// addListener recreates only an empty transport Session. Reusing that flow
+    /// would make subsequent room/game RPCs run as an unauthenticated session.
+    /// The dispatcher and message cursor remain owned by the same transport.
     pub fn recover_callback_transport(
         &mut self,
         transport: &mut CallbackTransport,
-    ) -> Result<CallbackTransportRegistration, RpcError> {
-        if transport.listener_registered() {
-            let response = self.remove_callback_listener(
-                transport.listener_id(),
-                transport.callback_session_id(),
-            )?;
-            if response.is_exception() {
-                return Err(RpcError::ServerException {
-                    operation: "removeListener before callback recovery",
-                    response: Box::new(response),
-                });
-            }
-            transport.set_listener_registered(false);
+    ) -> Result<(), RpcError> {
+        if !transport.listener_registered() {
+            return Err(RpcError::CallbackRegistrationIncomplete {
+                operation: "recover callback control socket",
+                failure: Box::new(RpcError::InvalidSessionState(
+                    "callback listener registration is no longer active".to_owned(),
+                )),
+            });
         }
-
         transport.reconnect_control()?;
-
-        let registration = self.register_callback_listener(
-            transport.listener_id(),
-            transport.callback_host(),
-            transport.callback_port(),
-            transport.callback_session_id(),
-        )?;
-        transport.set_listener_registered(true);
-        Ok(CallbackTransportRegistration {
-            add_listener_response: registration.0,
-            stream_open_response: registration.1,
-        })
+        Ok(())
     }
 
     /// Remove a registered callback listener before closing its control and
@@ -3566,7 +3550,7 @@ mod tests {
     }
 
     #[test]
-    fn recovers_callback_transport_after_control_socket_disconnect() {
+    fn recovers_callback_control_without_removing_authenticated_listener() {
         use std::io::{Read, Write};
         use std::net::TcpStream;
         use std::sync::mpsc;
@@ -3582,17 +3566,9 @@ mod tests {
             let mut connection =
                 RemotingConnection::handshake(stream, Duration::from_secs(2), limits()).unwrap();
 
-            let calls = [
-                "addListener",
-                "open-stream",
-                "removeListener",
-                "addListener",
-                "open-stream",
-                "removeListener",
-            ];
-            let mut registration_count = 0usize;
-
-            for expected in calls {
+            // The sole addListener is the initial login. The only removal is
+            // the final orderly logout; callback recovery must issue neither.
+            for expected in ["addListener", "open-stream", "removeListener"] {
                 let record = connection.receive_record().unwrap();
                 let RemotingRecord::Message {
                     payload, decoded, ..
@@ -3624,8 +3600,7 @@ mod tests {
                 response.send(&mut connection).unwrap();
 
                 if expected == "open-stream" {
-                    registration_count += 1;
-                    registered_tx.send(registration_count).unwrap();
+                    registered_tx.send(1).unwrap();
                 }
             }
         });
@@ -3666,8 +3641,8 @@ mod tests {
             first_control.flush().unwrap();
             let first_callback = open_callback(&secondary_listener);
 
-            // Recovery removes the old server listener over the primary
-            // connection, then closes the old action-2 control socket.
+            // The client closes the old action-4 and action-2 sockets, then
+            // reconnects action-2 with the same listener identity.
             let mut byte = [0u8; 1];
             assert_eq!(first_control.read(&mut byte).unwrap(), 0);
             drop(first_callback);
@@ -3677,16 +3652,12 @@ mod tests {
                 read_action(&mut second_control),
                 (2, b"listener-recover".to_vec())
             );
-            assert_eq!(
-                registered_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
-                2
-            );
-            second_control.write_all(&[4]).unwrap();
+            // The already-registered listener requests a new callback socket;
+            // there is no second addListener registration on the primary RPC.
+            second_control.write_all(&[1, 4]).unwrap();
             second_control.flush().unwrap();
             let second_callback = open_callback(&secondary_listener);
 
-            // Orderly close removes the re-registered listener before dropping
-            // the recovered local sockets.
             assert_eq!(second_control.read(&mut byte).unwrap(), 0);
             drop(second_callback);
         });
@@ -3724,13 +3695,15 @@ mod tests {
         assert!(transport.has_callback_socket());
 
         let expected_message_id = transport.expected_message_id();
-        let recovered_registration = session.recover_callback_transport(&mut transport).unwrap();
-        assert!(!recovered_registration.add_listener_response.is_exception());
-        assert!(!recovered_registration.stream_open_response.is_exception());
+        session.recover_callback_transport(&mut transport).unwrap();
         assert!(transport.listener_registered());
         assert_eq!(transport.expected_message_id(), expected_message_id);
         assert!(!transport.has_callback_socket());
 
+        assert_eq!(
+            transport.receive_control_command().unwrap(),
+            xmage_jboss_remoting::BisocketCommand::Ping
+        );
         assert_eq!(
             transport.receive_control_command().unwrap(),
             xmage_jboss_remoting::BisocketCommand::CreateCallbackSocket
