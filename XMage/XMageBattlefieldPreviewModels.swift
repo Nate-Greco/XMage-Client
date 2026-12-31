@@ -265,7 +265,7 @@ extension XMageGameSnapshot {
         (playerViews ?? []).enumerated().compactMap { index, optionalPlayer -> BattlefieldPreviewPlayer? in
             guard let player = optionalPlayer else { return nil }
             let battlefieldEntries = player.battlefieldPermanents?.entries ?? []
-            let permanents = battlefieldEntries.enumerated().compactMap { cardIndex, entry in
+            let permanents = battlefieldEntries.enumerated().compactMap { cardIndex, entry -> BattlefieldPreviewPermanent? in
                 guard let card = entry?.card else { return nil }
                 let isHidden = card.faceDown == true || card.hideInfo == true
                 let typeNames = (card.superTypes ?? []).compactMap { $0 }
@@ -314,15 +314,16 @@ extension XMageGameSnapshot {
                 )
             }
 
-            let mana = [
+            let mana: [(symbol: String, count: Int, color: Color)] = [
                 ("W", player.manaPool?.white ?? 0, Color.white),
                 ("U", player.manaPool?.blue ?? 0, Color.blue),
                 ("B", player.manaPool?.black ?? 0, Color.purple),
                 ("R", player.manaPool?.red ?? 0, Color.red),
                 ("G", player.manaPool?.green ?? 0, Color.green),
                 ("C", player.manaPool?.colorless ?? 0, Color.gray)
-            ].compactMap { symbol, count, color in
-                count > 0 ? (symbol: symbol, count: count, color: color) : nil
+            ].compactMap { item in
+                guard item.1 > 0 else { return nil }
+                return (symbol: item.0, count: item.1, color: item.2)
             }
 
             return BattlefieldPreviewPlayer(
@@ -345,7 +346,7 @@ extension XMageGameSnapshot {
     }
 
     var battlefieldPreviewStack: [BattlefieldPreviewStackItem] {
-        (stack?.entries ?? []).enumerated().compactMap { index, entry in
+        (stack?.entries ?? []).enumerated().compactMap { index, entry -> BattlefieldPreviewStackItem? in
             guard let card = entry?.card else { return nil }
             let hidden = card.faceDown == true || card.hideInfo == true
             let names = (card.superTypes ?? []).compactMap { $0 }
