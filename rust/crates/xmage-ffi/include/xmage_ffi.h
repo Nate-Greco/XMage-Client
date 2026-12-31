@@ -150,6 +150,9 @@ int32_t xmage_session_send_player_mana_type(
  * {"type":"uuidSet","value":["...","..."]},
  * {"type":"mageVersion","major":1,"minor":4,"release":64,
  *  "buildTime":"...","releaseInfo":"..."},
+ * {"type":"deckCardLists","name":"...","author":"...",
+ *  "cards":[{"amount":1,"card_name":"...","set_code":"...","card_number":"..."}],
+ *  "sideboard":[]},
  * {"type":"enum","class":"mage.players.PlayerType","value":"HUMAN"},
  * or {"type":"null"}. Complex DTOs use dedicated typed builders.
  * Poll call_id_out through xmage_session_poll_catalog_rpc_json to receive the
