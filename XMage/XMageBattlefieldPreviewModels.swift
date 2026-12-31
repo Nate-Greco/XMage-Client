@@ -253,4 +253,147 @@ enum BattlefieldPreviewFixture {
     ]
 }
 
+
+struct BattlefieldPreviewChatEntry: Identifiable {
+    let id: Int
+    let username: String
+    let message: String
+}
+
+extension XMageGameSnapshot {
+    var battlefieldPreviewPlayers: [BattlefieldPreviewPlayer] {
+        (playerViews ?? []).compactMap { $0 }.enumerated().map { index, player in
+            let battlefieldEntries = player.battlefieldPermanents?.entries ?? []
+            let permanents = battlefieldEntries.enumerated().compactMap { cardIndex, entry in
+                guard let card = entry?.card else { return nil }
+                let isHidden = card.faceDown == true || card.hideInfo == true
+                let typeNames = (card.superTypes ?? []).compactMap { $0 }
+                    + (card.cardTypes ?? []).compactMap { $0 }
+                let normalizedTypes = typeNames.map(Self.displayEnumName)
+                let typeLine = isHidden
+                    ? "Face-down permanent"
+                    : (normalizedTypes.isEmpty ? "Permanent" : normalizedTypes.joined(separator: " "))
+                let cost = Self.displayManaCost(left: card.manaCostLeft, right: card.manaCostRight)
+                let counters = (card.counters ?? []).compactMap { item -> String? in
+                    guard let item, let name = item.name, !name.isEmpty else { return nil }
+                    let count = item.count ?? 0
+                    return count > 1 ? "\(count) \(name)" : name
+                }.joined(separator: " · ")
+                let powerToughness: String?
+                if isHidden {
+                    powerToughness = nil
+                } else if let power = card.power, let toughness = card.toughness {
+                    powerToughness = "\(power)/\(toughness)"
+                } else if let loyalty = card.loyalty, !loyalty.isEmpty {
+                    powerToughness = "Loyalty \(loyalty)"
+                } else if let defense = card.defense, !defense.isEmpty {
+                    powerToughness = "Defense \(defense)"
+                } else {
+                    powerToughness = nil
+                }
+                let rulesText = isHidden
+                    ? "This permanent's identity is hidden in spectator view."
+                    : ((card.rules ?? []).compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n").isEmpty
+                        ? "No rules text."
+                        : (card.rules ?? []).compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n"))
+                let name = isHidden
+                    ? "Face-down permanent"
+                    : (card.displayFullName ?? card.displayName ?? card.name ?? "Unknown card")
+                return BattlefieldPreviewPermanent(
+                    id: entry?.keyUUID ?? "\(index)-permanent-\(cardIndex)",
+                    name: name,
+                    manaCost: isHidden ? "" : cost,
+                    typeLine: typeLine,
+                    rulesText: rulesText,
+                    powerToughness: powerToughness,
+                    counters: counters.isEmpty ? nil : counters,
+                    symbol: isHidden ? "rectangle.portrait.fill" : Self.symbol(for: typeNames),
+                    accent: isHidden ? Color.gray : Self.accent(for: typeNames),
+                    isTapped: card.permanent?.tapped == true
+                )
+            }
+
+            let mana = [
+                ("W", player.manaPool?.white ?? 0, Color.white),
+                ("U", player.manaPool?.blue ?? 0, Color.blue),
+                ("B", player.manaPool?.black ?? 0, Color.purple),
+                ("R", player.manaPool?.red ?? 0, Color.red),
+                ("G", player.manaPool?.green ?? 0, Color.green),
+                ("C", player.manaPool?.colorless ?? 0, Color.gray)
+            ].compactMap { symbol, count, color in
+                count > 0 ? (symbol: symbol, count: count, color: color) : nil
+            }
+
+            return BattlefieldPreviewPlayer(
+                id: player.id == "unknown-player" ? "player-\(index)" : player.id,
+                name: player.name ?? "Player \(index + 1)",
+                subtitle: player.isHuman == true ? "Human · Seat \(index + 1)" : "Seat \(index + 1)",
+                life: player.life ?? 0,
+                handCount: max(0, player.handCount ?? 0),
+                libraryCount: max(0, player.libraryCount ?? 0),
+                graveyardCount: player.graveyard?.entries?.count ?? 0,
+                exileCount: player.exile?.entries?.count ?? 0,
+                commandCount: player.commandList?.entries?.count ?? 0,
+                mana: mana,
+                permanents: permanents,
+                isActive: player.isActive == true,
+                hasPriority: player.hasPriority == true,
+                isLocalPlayer: false
+            )
+        }
+    }
+
+    var battlefieldPreviewStack: [BattlefieldPreviewStackItem] {
+        (stack?.entries ?? []).enumerated().compactMap { index, entry in
+            guard let card = entry?.card else { return nil }
+            let hidden = card.faceDown == true || card.hideInfo == true
+            let names = (card.superTypes ?? []).compactMap { $0 }
+                + (card.cardTypes ?? []).compactMap { $0 }
+            return BattlefieldPreviewStackItem(
+                id: entry?.keyUUID ?? "stack-\(index)",
+                name: hidden ? "Hidden stack object" : (card.displayFullName ?? card.displayName ?? card.name ?? "Unknown stack object"),
+                kind: hidden ? "Hidden" : (names.first.map(Self.displayEnumName) ?? "Stack item"),
+                controller: card.permanent?.nameController ?? "Controller not reported",
+                target: "",
+                manaCost: hidden ? "" : Self.displayManaCost(left: card.manaCostLeft, right: card.manaCostRight)
+            )
+        }
+    }
+
+    private static func displayManaCost(left: [String?]?, right: [String?]?) -> String {
+        let leftCost = (left ?? []).compactMap { $0 }.joined()
+        let rightCost = (right ?? []).compactMap { $0 }.joined()
+        if !leftCost.isEmpty && !rightCost.isEmpty {
+            return "\(leftCost) // \(rightCost)"
+        }
+        return leftCost.isEmpty ? rightCost : leftCost
+    }
+
+    private static func displayEnumName(_ value: String) -> String {
+        value.lowercased().replacingOccurrences(of: "_", with: " ").capitalized
+    }
+
+    private static func symbol(for types: [String]) -> String {
+        let value = types.joined(separator: " ").lowercased()
+        if value.contains("creature") { return "pawprint.fill" }
+        if value.contains("planeswalker") { return "crown.fill" }
+        if value.contains("artifact") { return "gearshape.fill" }
+        if value.contains("enchantment") { return "sparkles" }
+        if value.contains("land") { return "mountain.2.fill" }
+        if value.contains("instant") || value.contains("sorcery") { return "wand.and.stars" }
+        return "rectangle.portrait"
+    }
+
+    private static func accent(for types: [String]) -> Color {
+        let value = types.joined(separator: " ").lowercased()
+        if value.contains("creature") { return Color(red: 0.34, green: 0.28, blue: 0.22) }
+        if value.contains("planeswalker") { return Color(red: 0.40, green: 0.28, blue: 0.38) }
+        if value.contains("artifact") { return Color(red: 0.36, green: 0.38, blue: 0.43) }
+        if value.contains("enchantment") { return Color(red: 0.28, green: 0.34, blue: 0.48) }
+        if value.contains("land") { return Color(red: 0.28, green: 0.39, blue: 0.31) }
+        if value.contains("instant") || value.contains("sorcery") { return Color(red: 0.32, green: 0.34, blue: 0.49) }
+        return Color(red: 0.30, green: 0.34, blue: 0.36)
+    }
+}
+
 #endif
