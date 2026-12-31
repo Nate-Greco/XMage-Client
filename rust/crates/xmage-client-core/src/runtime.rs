@@ -530,6 +530,37 @@ fn execute_rpc_command(session: &mut MageServerRpcSession, command: RpcCommand) 
 /// before ordinary app calls, so a queued app request cannot jump ahead of a
 /// lease renewal or recovery operation. An already-running RPC is not
 /// preemptible; the RPC socket's configured I/O timeout bounds that interval.
+fn drain_control_commands(
+    session: &mut MageServerRpcSession,
+    control_commands: &Receiver<RpcCommand>,
+    control_open: &mut bool,
+) -> bool {
+    while *control_open {
+        match control_commands.try_recv() {
+            Ok(command) => {
+                if !execute_rpc_command(session, command) {
+                    return false;
+                }
+            }
+            Err(TryRecvError::Disconnected) => *control_open = false,
+            Err(TryRecvError::Empty) => break,
+        }
+    }
+    true
+}
+
+/// Execute an application command only after draining every control command
+/// that arrived while the worker was waiting for the application queue.
+fn execute_application_command(
+    session: &mut MageServerRpcSession,
+    control_commands: &Receiver<RpcCommand>,
+    control_open: &mut bool,
+    command: RpcCommand,
+) -> bool {
+    drain_control_commands(session, control_commands, control_open)
+        && execute_rpc_command(session, command)
+}
+
 fn run_rpc_worker(
     mut session: MageServerRpcSession,
     control_commands: Receiver<RpcCommand>,
@@ -539,23 +570,19 @@ fn run_rpc_worker(
     let mut application_open = true;
 
     loop {
-        if control_open {
-            match control_commands.try_recv() {
-                Ok(command) => {
-                    if !execute_rpc_command(&mut session, command) {
-                        break;
-                    }
-                    continue;
-                }
-                Err(TryRecvError::Disconnected) => control_open = false,
-                Err(TryRecvError::Empty) => {}
-            }
+        if !drain_control_commands(&mut session, &control_commands, &mut control_open) {
+            break;
         }
 
         if application_open {
             match application_commands.recv_timeout(RPC_PRIORITY_POLL_INTERVAL) {
                 Ok(command) => {
-                    if !execute_rpc_command(&mut session, command) {
+                    if !execute_application_command(
+                        &mut session,
+                        &control_commands,
+                        &mut control_open,
+                        command,
+                    ) {
                         break;
                     }
                 }
@@ -2050,6 +2077,95 @@ mod tests {
         drop(app_tx);
         drop(control_tx);
         worker.join().unwrap();
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn rpc_worker_rechecks_control_queue_after_receiving_an_app_call() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut connection = xmage_jboss_remoting::RemotingConnection::handshake(
+                stream,
+                Duration::from_secs(2),
+                xmage_java_ser::DecodeLimits::default(),
+            )
+            .unwrap();
+
+            assert_eq!(
+                read_rpc_method_and_first_string(&mut connection),
+                "late-control"
+            );
+            send_rpc_ack(&mut connection);
+            assert_eq!(
+                read_rpc_method_and_first_string(&mut connection),
+                "waiting-app"
+            );
+            send_rpc_ack(&mut connection);
+        });
+
+        let connection = xmage_jboss_remoting::RemotingConnection::connect(
+            address,
+            Duration::from_secs(2),
+            Duration::from_secs(2),
+            xmage_java_ser::DecodeLimits::default(),
+        )
+        .unwrap();
+        let mut session = MageServerRpcSession::new(connection, "worker-session");
+        let (control_tx, control_rx) = mpsc::sync_channel(RPC_CONTROL_QUEUE_CAPACITY);
+        let mut control_open = true;
+
+        // Model recv_timeout() already returning this app command. A lease
+        // renewal arrives just before the worker starts writing it.
+        let (app_reply, app_result) = mpsc::channel();
+        let app_command = RpcCommand::Call {
+            method: "ping".to_owned(),
+            arguments: vec![
+                RpcArgument::String("waiting-app".to_owned()),
+                RpcArgument::String("session".to_owned()),
+            ],
+            reply: app_reply,
+        };
+
+        let (control_reply, control_result) = mpsc::channel();
+        control_tx
+            .send(RpcCommand::Call {
+                method: "ping".to_owned(),
+                arguments: vec![
+                    RpcArgument::String("late-control".to_owned()),
+                    RpcArgument::String("session".to_owned()),
+                ],
+                reply: control_reply,
+            })
+            .unwrap();
+
+        assert!(execute_application_command(
+            &mut session,
+            &control_rx,
+            &mut control_open,
+            app_command,
+        ));
+        assert_eq!(
+            control_result
+                .recv_timeout(Duration::from_secs(3))
+                .unwrap()
+                .unwrap()
+                .result_string()
+                .as_deref(),
+            Some("ack")
+        );
+        assert_eq!(
+            app_result
+                .recv_timeout(Duration::from_secs(3))
+                .unwrap()
+                .unwrap()
+                .result_string()
+                .as_deref(),
+            Some("ack")
+        );
+
+        drop(control_tx);
         server.join().unwrap();
     }
 
