@@ -177,6 +177,239 @@ enum ScryfallPrintingMatcher {
     }
 }
 
+
+enum ScryfallSearchExpression: Sendable {
+    indirect case term(ScryfallSearchTerm)
+    indirect case and([ScryfallSearchExpression])
+    indirect case or([ScryfallSearchExpression])
+    indirect case not(ScryfallSearchExpression)
+}
+
+struct ScryfallSearchTerm: Equatable, Sendable {
+    let field: String
+    let comparison: String
+    let value: String
+    var isNegated = false
+
+    func negated(_ value: Bool) -> ScryfallSearchTerm {
+        ScryfallSearchTerm(
+            field: field,
+            comparison: comparison,
+            value: self.value,
+            isNegated: value
+        )
+    }
+}
+
+enum ScryfallSearchQueryParser {
+    static func parse(_ query: String) -> ScryfallSearchExpression? {
+        let tokens = tokenize(query)
+        guard !tokens.isEmpty else { return nil }
+        var parser = Parser(tokens: tokens)
+        return parser.parse()
+    }
+
+    static func terms(in query: String) -> [ScryfallSearchTerm] {
+        guard let expression = parse(query) else { return [] }
+        return collectTerms(expression)
+    }
+
+    static func legalityTerms(in query: String) -> [ScryfallSearchTerm] {
+        terms(in: query).filter {
+            ["legal", "banned", "restricted"].contains($0.field)
+        }
+    }
+
+    private static func collectTerms(
+        _ expression: ScryfallSearchExpression,
+        negated: Bool = false
+    ) -> [ScryfallSearchTerm] {
+        switch expression {
+        case .term(let term):
+            return [term.negated(negated)]
+        case .and(let expressions), .or(let expressions):
+            return expressions.flatMap { collectTerms($0, negated: negated) }
+        case .not(let child):
+            return collectTerms(child, negated: !negated)
+        }
+    }
+
+    private static func tokenize(_ query: String) -> [String] {
+        var result: [String] = []
+        var current = ""
+        var quoted = false
+        var escaped = false
+
+        func appendCurrent() {
+            guard !current.isEmpty else { return }
+            result.append(current)
+            current = ""
+        }
+
+        for character in query {
+            if escaped {
+                current.append(character)
+                escaped = false
+                continue
+            }
+            if character == "\\" && quoted {
+                current.append(character)
+                escaped = true
+                continue
+            }
+            if character == "\"" {
+                quoted.toggle()
+                current.append(character)
+                continue
+            }
+            if !quoted && (character == "(" || character == ")") {
+                appendCurrent()
+                result.append(String(character))
+            } else if !quoted && character.isWhitespace {
+                appendCurrent()
+            } else {
+                current.append(character)
+            }
+        }
+        appendCurrent()
+        return result
+    }
+
+    private static func makeTerm(_ rawValue: String) -> ScryfallSearchTerm {
+        let raw = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let delimiters = ["<=", ">=", ":", "=", "<", ">"]
+        var selected: (offset: Int, delimiter: String)?
+
+        for delimiter in delimiters {
+            guard let range = raw.range(of: delimiter) else { continue }
+            let offset = raw.distance(from: raw.startIndex, to: range.lowerBound)
+            if selected == nil || offset < selected!.offset
+                || (offset == selected!.offset && delimiter.count > selected!.delimiter.count) {
+                selected = (offset, delimiter)
+            }
+        }
+
+        guard let selected else {
+            return ScryfallSearchTerm(
+                field: "name",
+                comparison: ":",
+                value: unquoted(raw)
+            )
+        }
+
+        let splitIndex = raw.index(raw.startIndex, offsetBy: selected.offset)
+        let rawField = String(raw[..<splitIndex]).lowercased()
+        let rawValue = String(raw[raw.index(splitIndex, offsetBy: selected.delimiter.count)...])
+        let aliases: [String: String] = [
+            "n": "name", "name": "name",
+            "t": "type", "type": "type",
+            "o": "oracle", "oracle": "oracle", "fo": "oracle",
+            "ft": "flavor", "flavor": "flavor", "flavour": "flavor",
+            "s": "set", "set": "set", "e": "set", "edition": "set",
+            "r": "rarity", "rarity": "rarity",
+            "c": "color", "color": "color", "colors": "color",
+            "id": "identity", "ci": "identity", "identity": "identity", "commander": "identity",
+            "mv": "mv", "cmc": "mv", "manavalue": "mv",
+            "m": "mana", "mana": "mana",
+            "pow": "power", "power": "power",
+            "tou": "toughness", "tough": "toughness", "toughness": "toughness",
+            "loy": "loyalty", "loyalty": "loyalty",
+            "f": "legal", "format": "legal", "legal": "legal",
+            "ban": "banned", "banned": "banned",
+            "restricted": "restricted",
+            "a": "artist", "artist": "artist",
+            "kw": "keyword", "keyword": "keyword", "keywords": "keyword",
+            "num": "number", "number": "number", "cn": "number",
+            "is": "is", "has": "has", "produced": "produced", "game": "game"
+        ]
+
+        guard let field = aliases[rawField] else {
+            return ScryfallSearchTerm(
+                field: "name",
+                comparison: ":",
+                value: unquoted(raw)
+            )
+        }
+
+        return ScryfallSearchTerm(
+            field: field,
+            comparison: selected.delimiter,
+            value: unquoted(rawValue)
+        )
+    }
+
+    private static func unquoted(_ value: String) -> String {
+        var result = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if result.count >= 2, result.first == "\"", result.last == "\"" {
+            result.removeFirst()
+            result.removeLast()
+        }
+        return result.replacingOccurrences(of: "\\\"", with: "\"")
+    }
+
+    private struct Parser {
+        let tokens: [String]
+        var index = 0
+
+        mutating func parse() -> ScryfallSearchExpression? {
+            let expression = parseOr()
+            return index == tokens.count ? expression : nil
+        }
+
+        private var current: String? {
+            index < tokens.count ? tokens[index] : nil
+        }
+
+        private mutating func parseOr() -> ScryfallSearchExpression? {
+            guard let first = parseAnd() else { return nil }
+            var expressions = [first]
+            while current?.caseInsensitiveCompare("or") == .orderedSame {
+                index += 1
+                guard let next = parseAnd() else { return nil }
+                expressions.append(next)
+            }
+            return expressions.count == 1 ? first : .or(expressions)
+        }
+
+        private mutating func parseAnd() -> ScryfallSearchExpression? {
+            var expressions: [ScryfallSearchExpression] = []
+            while let token = current, token != ")", token.caseInsensitiveCompare("or") != .orderedSame {
+                guard let next = parseUnary() else { return nil }
+                expressions.append(next)
+            }
+            guard !expressions.isEmpty else { return nil }
+            return expressions.count == 1 ? expressions[0] : .and(expressions)
+        }
+
+        private mutating func parseUnary() -> ScryfallSearchExpression? {
+            guard let token = current else { return nil }
+            if token == "-" {
+                index += 1
+                guard let child = parseUnary() else { return nil }
+                return .not(child)
+            }
+            if token.hasPrefix("-"), token.count > 1 {
+                index += 1
+                return .not(.term(makeTerm(String(token.dropFirst()))))
+            }
+            return parsePrimary()
+        }
+
+        private mutating func parsePrimary() -> ScryfallSearchExpression? {
+            guard let token = current else { return nil }
+            if token == "(" {
+                index += 1
+                guard let expression = parseOr(), current == ")" else { return nil }
+                index += 1
+                return expression
+            }
+            guard token != ")" else { return nil }
+            index += 1
+            return .term(makeTerm(token))
+        }
+    }
+}
+
 struct CardSearchFilter {
     let query: String
     let selectedSet: String?
