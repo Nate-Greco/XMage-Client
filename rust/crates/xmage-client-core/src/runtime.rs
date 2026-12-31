@@ -358,7 +358,10 @@ impl From<RpcError> for SessionRuntimeError {
 #[derive(Debug)]
 pub enum SessionRuntimeStartError {
     InvalidSessionOwnership,
-    LeaseSchedule(LeaseScheduleError),
+    LeaseSchedule {
+        error: LeaseScheduleError,
+        cleanup_errors: Vec<String>,
+    },
     WorkerSpawn(io::Error),
 }
 
@@ -368,16 +371,66 @@ impl std::fmt::Display for SessionRuntimeStartError {
             Self::InvalidSessionOwnership => formatter.write_str(
                 "connected callback transport and callback lease do not belong to the same registered session",
             ),
-            Self::LeaseSchedule(error) => write!(formatter, "could not schedule callback lease renewal: {error}"),
+            Self::LeaseSchedule { error, cleanup_errors } => {
+                write!(formatter, "could not schedule callback lease renewal: {error}")?;
+                for cleanup_error in cleanup_errors {
+                    write!(formatter, "; cleanup: {cleanup_error}")?;
+                }
+                Ok(())
+            }
             Self::WorkerSpawn(error) => write!(formatter, "could not start MageServer RPC worker: {error}"),
         }
     }
 }
 
-impl From<LeaseScheduleError> for SessionRuntimeStartError {
-    fn from(value: LeaseScheduleError) -> Self {
-        Self::LeaseSchedule(value)
+fn cleanup_unstarted_session(
+    primary_rpc: &mut MageServerRpcSession,
+    connected: &mut ConnectedUserSession,
+    lease: &CallbackLease,
+) -> Vec<String> {
+    let mut errors = Vec::new();
+    match primary_rpc.remove_callback_listener(
+        connected.callback_transport.listener_id(),
+        connected.callback_transport.callback_session_id(),
+    ) {
+        Ok(response) if response.is_exception() => errors.push(format!(
+            "removeListener: {}",
+            response
+                .exception_summary()
+                .unwrap_or_else(|| "server returned an unspecified exception".to_owned())
+        )),
+        Ok(_) => {}
+        Err(error) => errors.push(format!("removeListener: {error}")),
     }
+
+    connected.callback_transport.shutdown();
+
+    match primary_rpc.disconnect_callback_lease(lease) {
+        Ok((holder, lease_response)) => {
+            if holder.is_exception() {
+                errors.push(format!(
+                    "detach callback holder: {}",
+                    holder
+                        .exception_summary()
+                        .unwrap_or_else(|| "server returned an unspecified exception".to_owned())
+                ));
+            }
+            if lease_response.is_exception() {
+                errors.push(format!(
+                    "disconnect callback lease: {}",
+                    lease_response
+                        .exception_summary()
+                        .unwrap_or_else(|| "server returned an unspecified exception".to_owned())
+                ));
+            }
+        }
+        Err(error) => errors.push(format!("disconnect callback lease: {error}")),
+    }
+
+    if let Err(error) = primary_rpc.close() {
+        errors.push(format!("close primary RPC: {error}"));
+    }
+    errors
 }
 
 impl std::error::Error for SessionRuntimeStartError {}
@@ -647,8 +700,8 @@ impl SessionRuntime {
     /// login; passing the original instant prevents a slow login from delaying
     /// the first renewal beyond the server-negotiated lease period.
     pub fn start(
-        primary_rpc: MageServerRpcSession,
-        connected: ConnectedUserSession,
+        mut primary_rpc: MageServerRpcSession,
+        mut connected: ConnectedUserSession,
         lease: CallbackLease,
         config: SessionRuntimeConfig,
         lease_established_at: Instant,
@@ -665,7 +718,17 @@ impl SessionRuntime {
 
         // Validate the first deadline before starting a worker or moving the
         // primary socket. Server-provided lease periods must never panic clock math.
-        let lease_schedule = CallbackLeaseSchedule::new(&lease, lease_established_at)?;
+        let lease_schedule = match CallbackLeaseSchedule::new(&lease, lease_established_at) {
+            Ok(schedule) => schedule,
+            Err(error) => {
+                let cleanup_errors =
+                    cleanup_unstarted_session(&mut primary_rpc, &mut connected, &lease);
+                return Err(SessionRuntimeStartError::LeaseSchedule {
+                    error,
+                    cleanup_errors,
+                });
+            }
+        };
         let (command_tx, command_rx) = mpsc::sync_channel(RPC_QUEUE_CAPACITY);
         let (control_tx, control_rx) = mpsc::sync_channel(RPC_CONTROL_QUEUE_CAPACITY);
         let worker = thread::Builder::new()
