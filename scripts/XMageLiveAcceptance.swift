@@ -84,6 +84,8 @@ struct XMageLiveAcceptance {
         }
 
         print("XMAGE_LIVE_LOGIN_OK=true")
+        var callbacks = 0
+        var previousMessageID: Int32?
         if checkCallbackRecovery {
             try session.dropCallbackControlForLiveAcceptance()
             print("XMAGE_LIVE_ACTION2_DISCONNECTED=true")
@@ -91,7 +93,18 @@ struct XMageLiveAcceptance {
             var recovered = false
             while ProcessInfo.processInfo.systemUptime < recoveryDeadline {
                 do {
-                    _ = try session.nextEvent()
+                    if let event = try session.nextEvent() {
+                        guard !event.methodName.isEmpty,
+                              !event.eventKind.isEmpty,
+                              !event.rawWireBytes.isEmpty else {
+                            throw AcceptanceFailure(message: "Received an incomplete callback during action-2 recovery.")
+                        }
+                        if let previousMessageID, event.messageID <= previousMessageID {
+                            throw AcceptanceFailure(message: "Callback message IDs were not strictly increasing during action-2 recovery.")
+                        }
+                        previousMessageID = event.messageID
+                        callbacks += 1
+                    }
                 } catch {
                     let lifecycle = try session.liveAcceptanceLifecycle()
                     guard lifecycle == 1 else {
@@ -122,15 +135,14 @@ struct XMageLiveAcceptance {
                 throw AcceptanceFailure(message: "Action-2 callback recovery completed, but MageServer.ping no longer recognizes the authenticated player session.")
             }
         }
-        var callbacks = 0
-        var previousMessageID: Int32?
         if checkTableJoin || checkCallbackRecovery {
             // Keep the runtime's callback/control polling alive while the
             // asynchronous table-create and join RPCs are waiting for replies.
+            let lastRecoveryMessageID = previousMessageID
             let eventPump = Task.detached(priority: .userInitiated) {
                 () -> (count: Int, lastMessageID: Int32?, failure: String?) in
                 var count = 0
-                var previous: Int32?
+                var previous: Int32? = lastRecoveryMessageID
                 while !Task.isCancelled {
                     do {
                         if let event = try session.nextEvent() {
@@ -184,9 +196,11 @@ struct XMageLiveAcceptance {
                 throw AcceptanceFailure(message: "Callback polling failed during live table acceptance: \(failure)")
             }
             callbacks += pumpResult.count
-            previousMessageID = pumpResult.lastMessageID
+            if let lastMessageID = pumpResult.lastMessageID {
+                previousMessageID = lastMessageID
+            }
             print("XMAGE_LIVE_TABLE_POLL_CALLBACKS=\(pumpResult.count)")
-            if checkCallbackRecovery && pumpResult.count == 0 {
+            if checkCallbackRecovery && callbacks == 0 {
                 throw AcceptanceFailure(message: "The listener recovered after action-2 loss, but no real action-4 callback arrived during table create/join.")
             }
             if checkCallbackRecovery {
