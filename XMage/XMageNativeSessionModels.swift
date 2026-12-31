@@ -321,6 +321,80 @@ public struct XMageRPCMatchOptions: Encodable, Sendable, Equatable {
     }
 }
 
+public struct XMageRPCLimitedOptions: Encodable, Sendable, Equatable {
+    public let constructionTime: Int32
+    public let isJumpstart: Bool
+    public let isRandom: Bool
+    public let isReshuffled: Bool
+    public let isRichMan: Bool
+    public let numberBoosters: Int32
+    public let draftCubeName: String?
+    public let jumpstartPacks: String?
+    public let sets: [String]
+
+    public init(
+        constructionTime: Int32 = 25,
+        isJumpstart: Bool = false,
+        isRandom: Bool = false,
+        isReshuffled: Bool = false,
+        isRichMan: Bool = false,
+        numberBoosters: Int32 = 3,
+        draftCubeName: String? = nil,
+        jumpstartPacks: String? = nil,
+        sets: [String] = []
+    ) {
+        self.constructionTime = constructionTime
+        self.isJumpstart = isJumpstart
+        self.isRandom = isRandom
+        self.isReshuffled = isReshuffled
+        self.isRichMan = isRichMan
+        self.numberBoosters = numberBoosters
+        self.draftCubeName = draftCubeName
+        self.jumpstartPacks = jumpstartPacks
+        self.sets = sets
+    }
+}
+
+public struct XMageRPCTournamentOptions: Encodable, Sendable, Equatable {
+    public let minimumRating: Int32
+    public let numberRounds: Int32
+    public let planeChase: Bool
+    public let quitRatio: Int32
+    public let watchingAllowed: Bool
+    public let limitedOptions: XMageRPCLimitedOptions?
+    public let matchOptions: XMageRPCMatchOptions
+    public let name: String
+    public let password: String?
+    public let playerTypes: [String]
+    public let tournamentType: String
+
+    public init(
+        minimumRating: Int32 = 0,
+        numberRounds: Int32 = 3,
+        planeChase: Bool = false,
+        quitRatio: Int32 = 100,
+        watchingAllowed: Bool = true,
+        limitedOptions: XMageRPCLimitedOptions? = nil,
+        matchOptions: XMageRPCMatchOptions = .init(),
+        name: String = "Untitled",
+        password: String? = nil,
+        playerTypes: [String] = ["HUMAN", "HUMAN"],
+        tournamentType: String = "SWISS"
+    ) {
+        self.minimumRating = minimumRating
+        self.numberRounds = numberRounds
+        self.planeChase = planeChase
+        self.quitRatio = quitRatio
+        self.watchingAllowed = watchingAllowed
+        self.limitedOptions = limitedOptions
+        self.matchOptions = matchOptions
+        self.name = name
+        self.password = password
+        self.playerTypes = playerTypes
+        self.tournamentType = tournamentType
+    }
+}
+
 public enum XMageRPCArgument: Encodable, Sendable {
     case null
     case string(String)
@@ -333,6 +407,7 @@ public enum XMageRPCArgument: Encodable, Sendable {
     case deckCardLists(XMageRPCDeckCardLists)
     case userData(XMageRPCUserData)
     case matchOptions(XMageRPCMatchOptions)
+    case tournamentOptions(XMageRPCTournamentOptions)
     case javaEnum(className: String, value: String)
 
     private enum CodingKeys: String, CodingKey {
@@ -391,6 +466,9 @@ public enum XMageRPCArgument: Encodable, Sendable {
             try container.encode(userData, forKey: .value)
         case .matchOptions(let options):
             try container.encode("matchOptions", forKey: .type)
+            try container.encode(options, forKey: .value)
+        case .tournamentOptions(let options):
+            try container.encode("tournamentOptions", forKey: .type)
             try container.encode(options, forKey: .value)
         case .javaEnum(let className, let value):
             try container.encode("enum", forKey: .type)
