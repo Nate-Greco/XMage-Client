@@ -41,6 +41,8 @@ final class XMageTableOptionSelectionTests: XCTestCase {
         XCTAssertEqual(table.tableId, "12345678-9abc-def0-0fed-cba987654321")
         XCTAssertEqual(table.tableIdNode, "NodeId(4)")
         XCTAssertEqual(table.additionalInfoFull, "Bring a casual deck")
+        XCTAssertEqual(table.createTimeNode, "NodeId(5)")
+        XCTAssertEqual(table.gamesNode, "NodeId(6)")
         XCTAssertEqual(table.games ?? [], ["aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001"])
         XCTAssertEqual(table.minimumRating, "1600")
         XCTAssertEqual(table.quitRatio, "2%")
