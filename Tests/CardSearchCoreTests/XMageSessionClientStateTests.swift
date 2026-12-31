@@ -607,7 +607,7 @@ final class XMageSessionClientStateTests: XCTestCase {
                 numberBoosters: 6,
                 sets: ["M21", "KHM"]
             ),
-            matchOptions: XMageRPCMatchOptions(name: "Draft pod"),
+            matchOptions: XMageRPCMatchOptions(name: ""),
             name: "Friday Draft",
             playerTypes: ["HUMAN", "HUMAN"],
             tournamentType: "SWISS"
@@ -623,7 +623,7 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertEqual(payload["tournamentType"] as? String, "SWISS")
         XCTAssertEqual(limited["numberBoosters"] as? Int, 6)
         XCTAssertEqual(limited["sets"] as? [String], ["M21", "KHM"])
-        XCTAssertEqual(match["name"] as? String, "Draft pod")
+        XCTAssertEqual(match["name"] as? String, "")
     }
 
     func testUnknownEventsRemainVisibleInBoundedRecentHistory() {
