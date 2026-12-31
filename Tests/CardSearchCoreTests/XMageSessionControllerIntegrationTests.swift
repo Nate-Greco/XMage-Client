@@ -246,6 +246,34 @@ final class XMageSessionControllerIntegrationTests: XCTestCase {
         XCTAssertEqual(driver.shutdownCount, 1)
     }
 
+    func testOptionsProviderFailureKeepsExistingSessionConnected() async throws {
+        let driver = FakeSessionDriver(steps: [.empty])
+        let controller = XMageSessionController(sessionFactory: { _ in driver })
+        try await controller.connect(options: makeConnectionOptions())
+
+        do {
+            try await controller.connectWithRetry(
+                policy: XMageReconnectPolicy(maxAttempts: 1),
+                optionsProvider: {
+                    throw XMageNativeSessionError.classifiedStart(
+                        "unable to refresh connection options",
+                        .nonRetryable
+                    )
+                },
+                shouldRetry: XMageNativeSessionError.isRetryableStartupError
+            )
+            XCTFail("the options provider should fail before replacing the current session")
+        } catch {
+            XCTAssertTrue(controller.isConnected)
+            XCTAssertFalse(controller.isConnecting)
+            XCTAssertTrue(controller.lastError?.contains("unable to refresh connection options") == true)
+        }
+
+        XCTAssertEqual(driver.shutdownCount, 0)
+        await controller.disconnect()
+        XCTAssertEqual(driver.shutdownCount, 1)
+    }
+
     func testNonRetryableStartupFailureDoesNotRetry() async throws {
         let factory = FakeSessionFactory(
             driver: FakeSessionDriver(steps: []),
