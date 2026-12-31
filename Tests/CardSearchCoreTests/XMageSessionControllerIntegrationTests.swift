@@ -3,6 +3,56 @@ import XCTest
 
 @MainActor
 final class XMageSessionControllerIntegrationTests: XCTestCase {
+    func testOldPromptCannotRespondAfterReconnectReusesCallbackID() async throws {
+        let callback = XMageNativeEvent(
+            messageID: 73,
+            methodName: "GAME_ASK",
+            eventKind: "prompt.ask",
+            objectID: "12345678-1234-5678-9abc-def012345678",
+            payloadJSON: #"{ "type": "game_message", "message": "Keep this hand?" }"#,
+            rawWireBytes: Data([0x01])
+        )
+        let firstDriver = FakeSessionDriver(steps: [.callback(callback)])
+        let secondDriver = FakeSessionDriver(steps: [.callback(callback)])
+        let drivers = [firstDriver, secondDriver]
+        let factory = FakeSessionFactory(drivers: drivers)
+        let controller = XMageSessionController(sessionFactory: { options in
+            try factory.make(options)
+        })
+
+        try await controller.connect(options: makeConnectionOptions(username: "first"))
+        let firstPromptReady = await waitUntil {
+            controller.clientState.latestPrompt != nil
+        }
+        XCTAssertTrue(firstPromptReady)
+        let oldPrompt = try XCTUnwrap(controller.clientState.latestPrompt)
+
+        try await controller.connect(options: makeConnectionOptions(username: "second"))
+        let secondPromptReady = await waitUntil {
+            controller.clientState.latestPrompt?.sessionGeneration == 2
+        }
+        XCTAssertTrue(secondPromptReady)
+        let currentPrompt = try XCTUnwrap(controller.clientState.latestPrompt)
+
+        XCTAssertEqual(oldPrompt.messageID, currentPrompt.messageID)
+        XCTAssertEqual(oldPrompt.gameID, currentPrompt.gameID)
+        XCTAssertNotEqual(oldPrompt.sessionGeneration, currentPrompt.sessionGeneration)
+
+        do {
+            try await controller.answerBooleanPrompt(oldPrompt, value: true)
+            XCTFail("a prompt from the previous session must not be accepted")
+        } catch {
+            XCTAssertTrue(error is XMageNativeSessionError)
+        }
+
+        XCTAssertEqual(secondDriver.booleanResponseCount, 0)
+        XCTAssertEqual(controller.clientState.latestPrompt, currentPrompt)
+        XCTAssertEqual(firstDriver.shutdownCount, 1)
+
+        await controller.disconnect()
+        XCTAssertEqual(secondDriver.shutdownCount, 1)
+    }
+
     func testCallbackIsPublishedAndReducedIntoClientState() async throws {
         let event = makeChatEvent()
         let driver = FakeSessionDriver(steps: [.callback(event)])
@@ -715,6 +765,7 @@ private final class FakeSessionDriver: XMageSessionDriving, @unchecked Sendable 
     private var steps: [Step]
     private var shutdownCalls = 0
     private var currentLifecycle = XMageNativeSessionLifecycle.active
+    private var booleanResponseCalls = 0
     private var createTableStartedStorage = false
     private var createTableCancelledStorage = false
     private var shutdownBeforeCreateTableFinishedStorage = false
@@ -732,6 +783,18 @@ private final class FakeSessionDriver: XMageSessionDriving, @unchecked Sendable 
         lock.lock()
         defer { lock.unlock() }
         return shutdownCalls
+    }
+
+    var booleanResponseCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return booleanResponseCalls
+    }
+
+    func sendPlayerBoolean(gameID: String, playerSessionID: String, value: Bool) async throws {
+        lock.lock()
+        booleanResponseCalls += 1
+        lock.unlock()
     }
 
     var createTableStarted: Bool {
