@@ -203,7 +203,7 @@ fn estimate_graph_heap_bytes(graph: &ObjectGraph) -> usize {
                     .capacity()
                     .saturating_mul(size_of::<String>()),
             )
-            .saturating_add(custom_data_heap_bytes(&descriptor.annotations));
+            .saturating_add(custom_data_heap_bytes(&descriptor.annotations, descriptor.annotations.capacity()));
 
         for field in &descriptor.fields {
             bytes = bytes
@@ -221,8 +221,8 @@ fn estimate_graph_heap_bytes(graph: &ObjectGraph) -> usize {
     bytes
 }
 
-fn custom_data_heap_bytes(values: &[CustomData]) -> usize {
-    values.capacity().saturating_mul(size_of::<CustomData>())
+fn custom_data_heap_bytes(values: &[CustomData], capacity: usize) -> usize {
+    capacity.saturating_mul(size_of::<CustomData>())
         .saturating_add(values.iter().fold(0usize, |bytes, value| {
             bytes.saturating_add(match value {
                 CustomData::Block(block) => block.capacity(),
@@ -231,12 +231,12 @@ fn custom_data_heap_bytes(values: &[CustomData]) -> usize {
         }))
 }
 
-fn class_data_heap_bytes(values: &[ClassData]) -> usize {
-    values.capacity().saturating_mul(size_of::<ClassData>())
+fn class_data_heap_bytes(values: &[ClassData], capacity: usize) -> usize {
+    capacity.saturating_mul(size_of::<ClassData>())
         .saturating_add(values.iter().fold(0usize, |bytes, value| {
             bytes
                 .saturating_add(value.fields.capacity().saturating_mul(size_of::<FieldValue>()))
-                .saturating_add(custom_data_heap_bytes(&value.custom_data))
+                .saturating_add(custom_data_heap_bytes(&value.custom_data, value.custom_data.capacity()))
         }))
 }
 
@@ -244,7 +244,7 @@ fn value_node_heap_bytes(node: &ValueNode) -> usize {
     match node {
         ValueNode::String(value) => value.estimated_heap_bytes(),
         ValueNode::Enum { constant, .. } => constant.estimated_heap_bytes(),
-        ValueNode::Object { class_data } => class_data_heap_bytes(class_data),
+        ValueNode::Object { class_data } => class_data_heap_bytes(class_data, class_data.capacity()),
         ValueNode::Array { elements, .. } => match elements {
             ArrayElements::Primitive(values) => values.capacity().saturating_mul(size_of::<PrimitiveValue>()),
             ArrayElements::References(values) => values.capacity().saturating_mul(size_of::<Option<NodeId>>()),
