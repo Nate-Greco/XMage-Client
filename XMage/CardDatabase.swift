@@ -459,7 +459,7 @@ actor CardDatabase {
             )
 
         case "rarity":
-            let rarity = normalizedRarity(value)
+            let rarity = Self.normalizedRarity(value)
             return (
                 "EXISTS (SELECT 1 FROM printings p WHERE p.card_id = c.id AND p.rarity_normalized COLLATE NOCASE = ?)",
                 [.text(rarity)]
@@ -660,7 +660,7 @@ actor CardDatabase {
         guard !colors.isEmpty else { return ("1 = 0", []) }
 
         let selected = colors.sorted()
-        let required = selected.map {
+        let required = selected.map { _ in
             "EXISTS (SELECT 1 FROM \(table) cc WHERE cc.card_id = c.id AND cc.color = ? COLLATE NOCASE)"
         }
         let requiredValues = selected.map(Value.text)

@@ -1303,11 +1303,11 @@ unsafe fn start_session(
         build_time,
         release_info,
     );
-    let mut user_data = MageUserData::default();
-    user_data.flag_name = user_flag;
-    if let Some(user_id) = user_id_str.as_ref() {
-        user_data.user_id_str = user_id.clone();
-    }
+    let user_data = MageUserData {
+        flag_name: user_flag,
+        user_id_str: user_id_str.clone().unwrap_or_default(),
+        ..MageUserData::default()
+    };
 
     let connected = match session.login_user_with_callback_transport(
         callback_config,
