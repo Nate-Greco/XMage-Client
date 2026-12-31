@@ -1143,7 +1143,8 @@ impl MageServerRpcSession {
     /// MageServer login calls. The caller's normal poll loop handles
     /// CREATE_CALLBACK_SOCKET after startup. On failure, this method removes
     /// the listener only while the primary RPC stream remains synchronized;
-    /// otherwise it closes local sockets and leaves server cleanup to lease expiry.
+    /// otherwise it closes the primary and local callback sockets and leaves
+    /// server cleanup to lease expiry.
     pub fn login_user_with_callback_transport(
         &mut self,
         config: CallbackTransportConfig,

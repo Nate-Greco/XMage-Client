@@ -179,8 +179,8 @@ and opens the callback socket before running `connectUser`,
 callback session ID to match the XMage player session ID and adopts that
 Remoting session ID for login RPCs. Failed login attempts remove the listener
 when the primary response stream remains synchronized; ambiguous transport
-failures close local sockets and leave server-side listener/lease cleanup to
-normal expiry. The prior RPC session ID is restored in either case. Lease timer
+failures close the primary and local sockets and leave server-side listener/lease
+cleanup to normal expiry. The prior RPC session ID is restored in either case. Lease timer
 scheduling remains application-owned.
 
 ## Typed prompt responses

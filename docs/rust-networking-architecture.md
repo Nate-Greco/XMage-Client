@@ -313,8 +313,8 @@ stock XMage client startup order on an already-established primary RPC socket:
 
 If the login sequence fails after callback setup, the session attempts
 server-side listener removal only while the primary request/response stream
-remains synchronized. After an ambiguous transport failure it closes local
-Bisocket sockets and skips further RPC cleanup, allowing the server-side lease
+remains synchronized. After an ambiguous transport failure it closes the
+primary and local Bisocket sockets and skips further RPC cleanup, allowing the server-side lease
 to expire normally rather than risking a late response being consumed by a
 different request. The previous primary RPC session ID is restored in either
 case. `UserSessionStartError` records the failed stage and any secondary
