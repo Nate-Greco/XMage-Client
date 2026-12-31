@@ -85,7 +85,7 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertEqual(suggestion.info, "Best pick")
         XCTAssertEqual(suggestion.source, "ranker")
         XCTAssertEqual(pick.picksNode, "NodeId(7)")
-        XCTAssertEqual(pick.picks?.entries, [])
+        XCTAssertTrue(pick.picks?.entries?.isEmpty ?? false)
     }
 
     func testDecodesTypedFinishedMatchListWithUUIDsAndNodeReferences() throws {
