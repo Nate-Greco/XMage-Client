@@ -166,11 +166,25 @@ jobs:
             -o build/xmage-ffi/ffi-smoke
           build/xmage-ffi/ffi-smoke
 
-      - name: Compile live acceptance runner
+      - name: Build feature-gated live-acceptance libraries
         run: |
-          swiftc \
+          cargo build --manifest-path rust/Cargo.toml -p xmage-ffi --release \
+            --target aarch64-apple-darwin --target-dir rust/target/live-acceptance \
+            --features live-acceptance-fault-injection
+          cargo build --manifest-path rust/Cargo.toml -p xmage-ffi --release \
+            --target x86_64-apple-darwin --target-dir rust/target/live-acceptance \
+            --features live-acceptance-fault-injection
+          mkdir -p build/xmage-ffi/live
+          lipo -create \
+            rust/target/live-acceptance/aarch64-apple-darwin/release/libxmage_ffi.a \
+            rust/target/live-acceptance/x86_64-apple-darwin/release/libxmage_ffi.a \
+            -output build/xmage-ffi/live/libxmage_ffi.a
+
+      - name: Compile live acceptance runner with test-only hooks
+        run: |
+          swiftc -D XMAGE_LIVE_ACCEPTANCE_TESTING \
             -I rust/crates/xmage-ffi/include \
-            -L build/xmage-ffi -lxmage_ffi \
+            -L build/xmage-ffi/live -lxmage_ffi \
             XMage/XMageNativeSession.swift \
             XMage/XMageNativeSessionModels.swift \
             XMage/XMageAsyncRPCPolicy.swift \
