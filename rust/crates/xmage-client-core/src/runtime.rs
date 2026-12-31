@@ -3037,6 +3037,7 @@ mod tests {
             lease_schedule: CallbackLeaseSchedule::new(&lease, lease_established_at).unwrap(),
             config: SessionRuntimeConfig::default(),
             lifecycle: SessionRuntimeLifecycle::CallbackNeedsRecovery,
+            primary_rpc_usable: true,
             rpc_commands: application_tx,
             rpc_control_commands: control_tx,
             rpc_worker: None,
