@@ -16,7 +16,7 @@ use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use xmage_jboss_remoting::{BisocketError, ConnectionError, InvocationBuilder, RpcArgument};
+use xmage_jboss_remoting::{BisocketError, InvocationBuilder, RpcArgument};
 
 use crate::callback_decode::{CallbackReceiveError, DecodedClientCallback};
 use crate::callback_dispatch::{
@@ -194,8 +194,7 @@ pub fn classify_rpc_failure(error: &RpcError) -> RuntimeRpcFailureClass {
         | RpcError::InvalidBooleanResult { .. }
         | RpcError::SessionIdMismatch { .. }
         | RpcError::Wire(_)
-        | RpcError::Bisocket(_)
-        | RpcError::Connection(_) => RuntimeRpcFailureClass::Terminal,
+        | RpcError::Bisocket(_) => RuntimeRpcFailureClass::Terminal,
     }
 }
 
@@ -2072,6 +2071,7 @@ mod tests {
     use std::net::{TcpListener, TcpStream};
     use std::thread;
     use xmage_java_ser::ObjectGraph;
+    use xmage_jboss_remoting::ConnectionError;
 
     use crate::callback::CallbackEnvelope;
     use crate::callback_dispatch::CallbackDispatchErrorKind;
@@ -2982,6 +2982,7 @@ mod tests {
             lease,
             config: SessionRuntimeConfig::default(),
             lifecycle: SessionRuntimeLifecycle::CallbackNeedsRecovery,
+            primary_rpc_usable: true,
             rpc_commands: application_tx,
             rpc_control_commands: control_tx,
             rpc_worker: None,
