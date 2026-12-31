@@ -118,6 +118,56 @@ final class XMageSessionControllerIntegrationTests: XCTestCase {
         XCTAssertFalse(controller.isConnected)
     }
 
+    func testDisconnectCancelsAutomaticReconnectWhileOptionsAreLoading() async throws {
+        let disconnectedDriver = FakeSessionDriver(steps: [
+            .reconnectRequired("primary connection was lost")
+        ])
+        let replacementDriver = FakeSessionDriver(steps: [])
+        let factory = FakeSessionFactory(drivers: [disconnectedDriver, replacementDriver])
+        let controller = XMageSessionController(sessionFactory: { options in
+            try factory.make(options)
+        })
+        var optionsRequests = 0
+        var reconnectOptionsStarted = false
+        var reconnectOptionsCancelled = false
+        let optionsProvider: @MainActor () async throws -> XMageNativeConnectionOptions = {
+            optionsRequests += 1
+            if optionsRequests > 1 {
+                reconnectOptionsStarted = true
+                do {
+                    try await Task.sleep(nanoseconds: 5_000_000_000)
+                } catch {
+                    reconnectOptionsCancelled = true
+                    throw error
+                }
+            }
+            return self.makeConnectionOptions(username: "integration-test")
+        }
+
+        try await controller.connectWithRetry(
+            policy: XMageReconnectPolicy(maxAttempts: 2),
+            optionsProvider: optionsProvider,
+            shouldRetry: XMageNativeSessionError.isRetryableStartupError
+        )
+
+        let reconnectStarted = await waitUntil {
+            reconnectOptionsStarted
+        }
+        XCTAssertTrue(reconnectStarted)
+
+        await controller.disconnect()
+
+        let providerWasCancelled = await waitUntil {
+            reconnectOptionsCancelled
+        }
+        XCTAssertTrue(providerWasCancelled)
+        XCTAssertEqual(factory.attemptCount, 1, "disconnect must cancel options loading before replacement startup")
+        XCTAssertFalse(controller.isConnected)
+        XCTAssertFalse(controller.isConnecting)
+        XCTAssertEqual(disconnectedDriver.shutdownCount, 1)
+        XCTAssertEqual(replacementDriver.shutdownCount, 0)
+    }
+
     func testManualRetryAfterFailedRecoveryUsesSavedRestoreToken() async throws {
         let disconnectedDriver = FakeSessionDriver(steps: [
             .reconnectRequired("primary connection was lost")
