@@ -1995,7 +1995,7 @@ impl Default for TournamentOptionsArgumentPayload {
             quit_ratio: 0,
             watching_allowed: true,
             limited_options: None,
-            match_options: MatchOptionsArgumentPayload::default(),
+            match_options: MatchOptionsArgumentPayload { name: String::new(), ..MatchOptionsArgumentPayload::default() },
             name: String::new(),
             password: None,
             player_types: Vec::new(),
@@ -2779,7 +2779,6 @@ fn parse_rpc_arguments_json(value: &str) -> Result<Vec<RpcArgument>, String> {
                     ].iter().any(|value| value.len() > 256)
                         || payload.password.as_ref().is_some_and(|value| value.len() > 256)
                         || payload.player_types.iter().any(|value| value.is_empty() || value.len() > 256)
-                        || payload.match_options.name.trim().is_empty()
                         || payload.match_options.password.as_ref().is_some_and(|value| value.len() > 256)
                         || payload.match_options.player_types.len() < 2
                         || payload.match_options.player_types.len() > MAX_RPC_ARGUMENTS
@@ -4230,7 +4229,7 @@ mod tests {
                 {"type":"userData","value":{"avatarId":5,"flagName":"custom.png","userSkipPrioritySteps":{"stopOnDeclareAttackers":false}}},
                 {"type":"matchOptions","value":{"name":"Fixture","gameType":"Two Player Duel","deckType":"Constructed - Freeform","playerTypes":["HUMAN","HUMAN"],"skillLevel":"CASUAL","matchTimeLimit":"MIN__25","matchBufferTime":"NONE","mulliganType":"GAME_DEFAULT","rated":false,"spectatorsAllowed":true,"limited":false,"multiPlayer":false,"winsNeeded":2}},
                 {"type":"matchOptions","value":{"name":"Defaulted"}},
-                {"type":"tournamentOptions","value":{"name":"Friday Draft","tournamentType":"SWISS","playerTypes":["HUMAN","HUMAN"],"matchOptions":{"name":"Draft pod"},"limitedOptions":{"numberBoosters":6,"sets":["M21","KHM"]}}},
+                {"type":"tournamentOptions","value":{"name":"Friday Draft","tournamentType":"SWISS","playerTypes":["HUMAN","HUMAN"],"matchOptions":{"name":""},"limitedOptions":{"numberBoosters":6,"sets":["M21","KHM"]}}},
                 {"type":"enum","class":"mage.players.PlayerType","value":"HUMAN"}
             ]"#,
         )
@@ -4326,7 +4325,7 @@ mod tests {
                         sets: vec!["M21".into(), "KHM".into()],
                     }),
                     match_options: MatchOptionsConfig {
-                        name: "Draft pod".into(),
+                        name: String::new(),
                         password: None,
                         game_type: "Two Player Duel".into(),
                         deck_type: "Constructed - Freeform".into(),
