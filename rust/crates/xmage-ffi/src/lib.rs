@@ -273,7 +273,7 @@ pub unsafe extern "C" fn xmage_session_lifecycle(
         return -1;
     }
 
-    let result = catch_unwind(AssertUnwindSafe(|| {
+    let result = catch_unwind(AssertUnwindSafe(|| -> Result<u32, String> {
         let handle = unsafe { &*handle };
         let state = handle
             .state
