@@ -75,6 +75,14 @@ jobs:
           java -cp "$RUNNER_TEMP/match-options-fixture:$XMAGE_SERVER_LIB/*" \
             xmage.schema.MatchOptionsFixture "$RUNNER_TEMP/xmage-match-options.ser"
           test -s "$RUNNER_TEMP/xmage-match-options.ser"
+      - name: Generate stock JDK UUID Set fixture
+        run: |
+          mkdir -p "$RUNNER_TEMP/uuid-set-fixture"
+          javac --release 17 -d "$RUNNER_TEMP/uuid-set-fixture" \
+            tools/schema-extract/src/main/java/xmage/schema/UUIDSetFixture.java
+          java -cp "$RUNNER_TEMP/uuid-set-fixture" \
+            xmage.schema.UUIDSetFixture "$RUNNER_TEMP/xmage-uuid-set.ser"
+          test -s "$RUNNER_TEMP/xmage-uuid-set.ser"
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -106,4 +114,5 @@ jobs:
       - name: Tests
         env:
           XMAGE_MATCH_OPTIONS_FIXTURE: ${{ runner.temp }}/xmage-match-options.ser
+          XMAGE_UUID_SET_FIXTURE: ${{ runner.temp }}/xmage-uuid-set.ser
         run: cargo test --manifest-path rust/Cargo.toml --workspace
