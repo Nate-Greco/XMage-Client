@@ -255,7 +255,30 @@ struct XMageLiveAcceptance {
             try await Task.sleep(nanoseconds: 6_000_000_000)
             print("XMAGE_LIVE_OLD_LEASE_EXPIRY_WAITED=true")
 
-            let replacement = try XMageNativeSession(options: options)
+            let replacementOptions = XMageNativeConnectionOptions(
+                primaryHost: options.primaryHost,
+                primaryPort: options.primaryPort,
+                callbackHost: options.callbackHost,
+                callbackPort: options.callbackPort,
+                username: options.username,
+                password: options.password,
+                clientMajor: options.clientMajor,
+                clientMinor: options.clientMinor,
+                clientRelease: options.clientRelease,
+                clientBuildTime: options.clientBuildTime,
+                clientReleaseInfo: options.clientReleaseInfo,
+                connectTimeoutMilliseconds: options.connectTimeoutMilliseconds,
+                ioTimeoutMilliseconds: options.ioTimeoutMilliseconds,
+                callbackGapTimeoutMilliseconds: options.callbackGapTimeoutMilliseconds
+            )
+            guard replacementOptions.transportSessionID != options.transportSessionID,
+                  replacementOptions.playerSessionID != options.playerSessionID,
+                  replacementOptions.leaseSessionID != options.leaseSessionID,
+                  replacementOptions.leasePingerID != options.leasePingerID,
+                  replacementOptions.listenerID != options.listenerID else {
+                throw AcceptanceFailure(message: "Fresh primary reconnect options reused an identifier from the disconnected session.")
+            }
+            let replacement = try XMageNativeSession(options: replacementOptions)
             _ = try await replacement.listTables()
             try replacement.shutdown()
             print("XMAGE_LIVE_FRESH_AUTHENTICATION_OK=true")
