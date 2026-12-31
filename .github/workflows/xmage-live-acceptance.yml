@@ -52,6 +52,9 @@ on:
           - "60"
           - "120"
         default: "30"
+  push:
+    branches:
+      - fix/live-table-game-deck-compatibility-ci
 permissions:
   contents: read
 
