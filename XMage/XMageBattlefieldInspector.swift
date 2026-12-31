@@ -4,6 +4,10 @@ import SwiftUI
 struct BattlefieldInspector: View {
     @Binding var selectedTab: BattlefieldInspectorTab
     let selectedPermanent: BattlefieldPreviewPermanent?
+    let stackItems: [BattlefieldPreviewStackItem]
+    let logEntries: [BattlefieldPreviewLogEntry]
+    let chatEntries: [BattlefieldPreviewChatEntry]
+    let isLiveData: Bool
     let onClose: () -> Void
 
     var body: some View {
@@ -120,33 +124,34 @@ struct BattlefieldInspector: View {
     private var stackInspector: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
-                Text("RESOLUTION ORDER")
+                Text("STACK OBJECTS")
                     .font(.system(size: 9, weight: .heavy, design: .rounded))
                     .tracking(1)
                     .foregroundStyle(.white.opacity(0.45))
-                ForEach(Array(BattlefieldPreviewFixture.stack.enumerated()), id: \.element.id) { index, item in
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack {
-                            Text(index == 0 ? "TOP OF STACK" : "BELOW")
-                                .font(.system(size: 8, weight: .heavy, design: .rounded))
-                                .tracking(0.8)
-                                .foregroundStyle(index == 0 ? Color.orange : Color.white.opacity(0.4))
-                            Spacer()
-                            Text(item.manaCost)
-                                .font(.caption.weight(.bold))
+                if stackItems.isEmpty {
+                    ContentUnavailableView("Stack is empty", systemImage: "square.stack.3d.up")
+                } else {
+                    ForEach(Array(stackItems.enumerated()), id: \.element.id) { index, item in
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack {
+                                Text(index == 0 ? "FIRST REPORTED" : "STACK OBJECT")
+                                    .font(.system(size: 8, weight: .heavy, design: .rounded))
+                                    .tracking(0.8)
+                                    .foregroundStyle(index == 0 ? Color.orange : Color.white.opacity(0.4))
+                                Spacer()
+                                Text(item.manaCost)
+                                    .font(.caption.weight(.bold))
+                            }
+                            Text(item.name)
+                                .font(.subheadline.weight(.semibold))
+                            Text(item.kind)
+                                .font(.caption)
+                                .foregroundStyle(.white.opacity(0.55))
                         }
-                        Text(item.name)
-                            .font(.subheadline.weight(.semibold))
-                        Text("\(item.kind) · \(item.controller)")
-                            .font(.caption)
-                            .foregroundStyle(.white.opacity(0.55))
-                        Text("Target: \(item.target)")
-                            .font(.caption2)
-                            .foregroundStyle(.white.opacity(0.42))
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.blue.opacity(0.10), in: RoundedRectangle(cornerRadius: 9))
                     }
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.blue.opacity(0.10), in: RoundedRectangle(cornerRadius: 9))
                 }
             }
             .padding(12)
@@ -156,25 +161,29 @@ struct BattlefieldInspector: View {
     private var logInspector: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                ForEach(BattlefieldPreviewFixture.log) { entry in
-                    HStack(alignment: .top, spacing: 9) {
-                        Image(systemName: entry.symbol)
-                            .font(.caption)
-                            .foregroundStyle(.green)
-                            .frame(width: 18)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(entry.message)
-                                .font(.caption.weight(.semibold))
-                                .fixedSize(horizontal: false, vertical: true)
-                            Text(entry.detail)
-                                .font(.caption2)
-                                .foregroundStyle(.white.opacity(0.48))
-                            Text(entry.time)
-                                .font(.system(size: 9, design: .monospaced))
-                                .foregroundStyle(.white.opacity(0.32))
+                if logEntries.isEmpty {
+                    ContentUnavailableView("No game events yet", systemImage: "clock.arrow.circlepath")
+                } else {
+                    ForEach(logEntries) { entry in
+                        HStack(alignment: .top, spacing: 9) {
+                            Image(systemName: entry.symbol)
+                                .font(.caption)
+                                .foregroundStyle(.green)
+                                .frame(width: 18)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(entry.message)
+                                    .font(.caption.weight(.semibold))
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Text(entry.detail)
+                                    .font(.caption2)
+                                    .foregroundStyle(.white.opacity(0.48))
+                                Text(entry.time)
+                                    .font(.system(size: 9, design: .monospaced))
+                                    .foregroundStyle(.white.opacity(0.32))
+                            }
                         }
+                        Divider().overlay(.white.opacity(0.08))
                     }
-                    Divider().overlay(.white.opacity(0.08))
                 }
             }
             .padding(12)
@@ -185,22 +194,26 @@ struct BattlefieldInspector: View {
         VStack(alignment: .leading, spacing: 10) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    ForEach(Array(BattlefieldPreviewFixture.chat.enumerated()), id: \.offset) { _, message in
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(message.0)
-                                .font(.caption.weight(.bold))
-                                .foregroundStyle(.green)
-                            Text(message.1)
-                                .font(.callout)
-                                .foregroundStyle(.white.opacity(0.78))
-                                .fixedSize(horizontal: false, vertical: true)
+                    if chatEntries.isEmpty {
+                        ContentUnavailableView("No chat messages yet", systemImage: "bubble.left.and.bubble.right")
+                    } else {
+                        ForEach(chatEntries) { message in
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(message.username)
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(.green)
+                                Text(message.message)
+                                    .font(.callout)
+                                    .foregroundStyle(.white.opacity(0.78))
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                         }
                     }
                 }
                 .padding(12)
             }
 
-            Text("Chat is view-only in this preview.")
+            Text(isLiveData ? "Spectator chat is read-only." : "Chat is view-only in this preview.")
                 .font(.caption2)
                 .foregroundStyle(.white.opacity(0.4))
                 .padding(12)
