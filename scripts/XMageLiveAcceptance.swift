@@ -465,7 +465,10 @@ struct XMageLiveAcceptance {
                 // table is not a reliable source of server callbacks.
                 var peerOptions = options
                 let peerSuffix = String(runID.filter { $0.isNumber }.suffix(8))
-                peerOptions.username = "peer" + (peerSuffix.isEmpty ? UUID().uuidString.prefix(8) : peerSuffix)
+                let peerIdentifier = peerSuffix.isEmpty
+                    ? String(UUID().uuidString.prefix(8))
+                    : peerSuffix
+                peerOptions.username = "peer" + peerIdentifier
                 peerOptions.transportSessionID = UUID().uuidString
                 peerOptions.playerSessionID = UUID().uuidString
                 peerOptions.restoreSessionID = nil
