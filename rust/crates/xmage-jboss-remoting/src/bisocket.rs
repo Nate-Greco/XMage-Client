@@ -90,6 +90,7 @@ pub struct BisocketControl {
     io_timeout: Duration,
     limits: DecodeLimits,
     last_ping_at: Instant,
+    sent_ping_count: u64,
 }
 
 impl BisocketControl {
@@ -160,6 +161,7 @@ impl BisocketControl {
             io_timeout,
             limits,
             last_ping_at: Instant::now(),
+            sent_ping_count: 0,
         })
     }
 
@@ -176,7 +178,13 @@ impl BisocketControl {
         self.stream.write_all(&[CONTROL_PING])?;
         self.stream.flush()?;
         self.last_ping_at = Instant::now();
+        self.sent_ping_count = self.sent_ping_count.saturating_add(1);
         Ok(())
+    }
+
+    /// Number of successful client-originated control keepalives on this socket.
+    pub fn sent_ping_count(&self) -> u64 {
+        self.sent_ping_count
     }
 
     /// Read one raw command while keeping the control socket alive during idle waits.
