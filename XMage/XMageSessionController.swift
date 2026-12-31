@@ -258,10 +258,8 @@ public final class XMageSessionController: ObservableObject {
             }
 
             pollTask = Task.detached(priority: .userInitiated) {
-                // Finish event delivery on every exit path. Native teardown can
-                // wait for the default-QoS RPC worker, so suspend this task and
-                // run that blocking cleanup on the utility queue instead.
-                defer { stream.continuation.finish() }
+                // Native teardown can wait for the default-QoS RPC worker,
+                // so finish event delivery first, then suspend during cleanup.
                 do {
                     while !Task.isCancelled {
                         if let event = try session.nextEvent() {
@@ -294,6 +292,7 @@ public final class XMageSessionController: ObservableObject {
                         stream.continuation.yield(event)
                     }
                 }
+                stream.continuation.finish()
                 try? await session.shutdownAsync()
             }
         } catch {
