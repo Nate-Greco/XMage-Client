@@ -530,7 +530,7 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertEqual(permanent.faceDown, true)
         XCTAssertEqual(permanent.hideInfo, true)
         XCTAssertEqual(permanent.permanent?.tapped, true)
-        XCTAssertEqual(permanent.counters?.first??.count, 2)
+        XCTAssertEqual(permanent.counters?.compactMap { $0 }.first?.count, 2)
         XCTAssertEqual(player.graveyard?.entries?.count, 1)
         XCTAssertEqual(player.exile?.entries?.count, 0)
         XCTAssertEqual(player.commandList?.entries?.count, 1)
@@ -559,6 +559,35 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertEqual(state.recentChats.first?.message, "Message 26")
         XCTAssertEqual(state.recentChats.last?.message, "Message 125")
         XCTAssertEqual(state.latestChat?.message, "Message 125")
+    }
+
+    func testBeginWatchingGameClearsPreviousGameAndChatState() {
+        var state = XMageSessionClientState()
+        state.consume(event(
+            id: 89,
+            method: "GAME_UPDATE",
+            kind: "update.game_snapshot",
+            payload: #"{"type":"game_snapshot","turn":4}"#
+        ))
+        state.consume(event(
+            id: 90,
+            method: "CHATMESSAGE",
+            kind: "message.chat",
+            payload: #"{"type":"chat_message","username":"Alice","message":"Old game"}"#
+        ))
+        XCTAssertNotNil(state.gameSnapshot)
+        XCTAssertEqual(state.recentChats.count, 1)
+
+        state.beginWatchingGame()
+
+        XCTAssertEqual(state.phase, .startingGame)
+        XCTAssertNil(state.gameSnapshot)
+        XCTAssertNil(state.draftSnapshot)
+        XCTAssertNil(state.gameResult)
+        XCTAssertNil(state.latestPrompt)
+        XCTAssertNil(state.latestChat)
+        XCTAssertTrue(state.recentChats.isEmpty)
+        XCTAssertTrue(state.recentEvents.isEmpty)
     }
 
     func testDraftMessageProjectsBoosterProgressAndPlayers() {
