@@ -466,14 +466,6 @@ impl Drop for CallbackTransport {
     }
 }
 
-/// Monotonic lease-renewal deadline policy for an application-owned timer.
-///
-/// The networking core does not spawn a timer thread or assume Tokio/async-std.
-/// An application timer can sleep until deadline(), test is_due(), invoke
-/// MageServerRpcSession::renew_callback_lease, then call mark_renewed() after
-/// a successful response. The deadline is based on Instant rather than wall-clock
-/// time so system-clock adjustments do not change the lease cadence.
-
 /// A lease or retry duration that cannot be represented as a monotonic deadline.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct LeaseScheduleError {
@@ -497,6 +489,13 @@ fn checked_deadline(now: Instant, delay: Duration) -> Result<Instant, LeaseSched
         .ok_or(LeaseScheduleError { requested_delay: delay })
 }
 
+/// Monotonic lease-renewal deadline policy for an application-owned timer.
+///
+/// The networking core does not spawn a timer thread or assume Tokio/async-std.
+/// An application timer can sleep until deadline(), test is_due(), invoke
+/// MageServerRpcSession::renew_callback_lease, then call mark_renewed() after
+/// a successful response. The deadline is based on Instant rather than wall-clock
+/// time so system-clock adjustments do not change the lease cadence.
 #[derive(Clone, Debug)]
 pub struct CallbackLeaseSchedule {
     interval: Duration,
