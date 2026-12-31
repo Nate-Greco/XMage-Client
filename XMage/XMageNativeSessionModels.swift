@@ -333,12 +333,12 @@ public struct XMageRPCLimitedOptions: Encodable, Sendable, Equatable {
     public let sets: [String]
 
     public init(
-        constructionTime: Int32 = 25,
+        constructionTime: Int32 = 0,
         isJumpstart: Bool = false,
         isRandom: Bool = false,
         isReshuffled: Bool = false,
         isRichMan: Bool = false,
-        numberBoosters: Int32 = 3,
+        numberBoosters: Int32 = 0,
         draftCubeName: String? = nil,
         jumpstartPacks: String? = nil,
         sets: [String] = []
@@ -370,16 +370,16 @@ public struct XMageRPCTournamentOptions: Encodable, Sendable, Equatable {
 
     public init(
         minimumRating: Int32 = 0,
-        numberRounds: Int32 = 3,
+        numberRounds: Int32 = 0,
         planeChase: Bool = false,
-        quitRatio: Int32 = 100,
+        quitRatio: Int32 = 0,
         watchingAllowed: Bool = true,
         limitedOptions: XMageRPCLimitedOptions? = nil,
-        matchOptions: XMageRPCMatchOptions = .init(),
-        name: String = "Untitled",
+        matchOptions: XMageRPCMatchOptions,
+        name: String,
         password: String? = nil,
-        playerTypes: [String] = ["HUMAN", "HUMAN"],
-        tournamentType: String = "SWISS"
+        playerTypes: [String],
+        tournamentType: String
     ) {
         self.minimumRating = minimumRating
         self.numberRounds = numberRounds
