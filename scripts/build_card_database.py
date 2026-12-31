@@ -16,8 +16,12 @@ CHUNK_SIZE = 1024 * 1024
 CARD_FIELDS = (
     "NAME",
     "SETCODE",
+    "ARTIST",
+    "FLAVOR",
+    "WATERMARK",
     "CARDNUMBER",
     "MANACOSTS",
+    "MANAVALUE",
     "TYPES",
     "SUBTYPES",
     "SUPERTYPES",
