@@ -25,7 +25,13 @@ struct XMageBattlefieldWindow: View {
     }
 
     private var isShowingFixture: Bool {
-        liveSnapshot == nil && !expectsLiveGame
+        guard liveSnapshot == nil else { return false }
+        switch controller.clientState.phase {
+        case .idle, .lobby:
+            return true
+        case .draft, .startingGame, .game, .gameOver, .replay:
+            return false
+        }
     }
 
     private var players: [BattlefieldPreviewPlayer] {
@@ -97,7 +103,7 @@ struct XMageBattlefieldWindow: View {
             GeometryReader { geometry in
                 HStack(alignment: .top, spacing: 12) {
                     ScrollView {
-                        if expectsLiveGame && liveSnapshot == nil {
+                        if !isShowingFixture && liveSnapshot == nil {
                             waitingForSnapshot
                                 .frame(maxWidth: .infinity, minHeight: 420)
                         } else {
@@ -159,7 +165,9 @@ struct XMageBattlefieldWindow: View {
                 HStack(spacing: 8) {
                     Text("Battlefield")
                         .font(.title2.weight(.bold))
-                    Text(liveSnapshot == nil ? (expectsLiveGame ? "CONNECTING" : "SAMPLE PREVIEW") : "LIVE SPECTATOR")
+                    Text(liveSnapshot == nil
+                         ? (isShowingFixture ? "SAMPLE PREVIEW" : (expectsLiveGame ? "CONNECTING" : "NO LIVE GAME"))
+                         : "LIVE SPECTATOR")
                         .font(.system(size: 9, weight: .bold, design: .rounded))
                         .tracking(1.1)
                         .padding(.horizontal, 7)
@@ -220,6 +228,9 @@ struct XMageBattlefieldWindow: View {
         }
         if expectsLiveGame {
             return "Watching an XMage table · Waiting for game state"
+        }
+        if controller.clientState.phase == .draft {
+            return "Draft in progress · No battlefield yet"
         }
         return "Sample match · Read-only preview"
     }
@@ -305,15 +316,35 @@ struct XMageBattlefieldWindow: View {
         value.lowercased().replacingOccurrences(of: "_", with: " ").capitalized
     }
 
+    private var waitingTitle: String {
+        switch controller.clientState.phase {
+        case .draft:
+            return "Draft in progress"
+        case .gameOver:
+            return "The watched game has ended"
+        default:
+            return "Waiting for the first game snapshot"
+        }
+    }
+
+    private var waitingDescription: String {
+        switch controller.clientState.phase {
+        case .draft:
+            return "A battlefield will appear when a game starts."
+        case .gameOver:
+            return "The live battlefield is no longer active. Return to the lobby to watch another game."
+        default:
+            return "The watch request has been sent. This view will populate when XMage sends the game state."
+        }
+    }
+
     private var waitingForSnapshot: some View {
         VStack(spacing: 12) {
             ProgressView()
                 .controlSize(.large)
-            Text(controller.clientState.phase == .gameOver ? "The watched game has ended" : "Waiting for the first game snapshot")
+            Text(waitingTitle)
                 .font(.headline)
-            Text(controller.clientState.phase == .gameOver
-                 ? "The live battlefield is no longer active. Return to the lobby to watch another game."
-                 : "The watch request has been sent. This view will populate when XMage sends the game state.")
+            Text(waitingDescription)
                 .font(.callout)
                 .foregroundStyle(.white.opacity(0.55))
                 .multilineTextAlignment(.center)
