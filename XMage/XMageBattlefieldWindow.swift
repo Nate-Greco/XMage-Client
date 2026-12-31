@@ -2,14 +2,79 @@
 import SwiftUI
 
 struct XMageBattlefieldWindow: View {
+    @ObservedObject var controller: XMageSessionController
     @State private var selectedTab: BattlefieldInspectorTab = .card
     @State private var selectedPermanentID = "rhystic"
     @State private var isInspectorVisible = true
 
-    private let players = [
-        BattlefieldPreviewFixture.opponent,
-        BattlefieldPreviewFixture.localPlayer
-    ]
+    init(controller: XMageSessionController) {
+        self.controller = controller
+    }
+
+    private var liveSnapshot: XMageGameSnapshot? {
+        controller.clientState.gameSnapshot
+    }
+
+    private var expectsLiveGame: Bool {
+        switch controller.clientState.phase {
+        case .startingGame, .game, .gameOver, .replay:
+            return true
+        case .idle, .lobby, .draft:
+            return false
+        }
+    }
+
+    private var isShowingFixture: Bool {
+        liveSnapshot == nil && !expectsLiveGame
+    }
+
+    private var players: [BattlefieldPreviewPlayer] {
+        if let liveSnapshot {
+            return liveSnapshot.battlefieldPreviewPlayers
+        }
+        return isShowingFixture
+            ? [BattlefieldPreviewFixture.opponent, BattlefieldPreviewFixture.localPlayer]
+            : []
+    }
+
+    private var stackItems: [BattlefieldPreviewStackItem] {
+        if let liveSnapshot {
+            return liveSnapshot.battlefieldPreviewStack
+        }
+        return isShowingFixture ? BattlefieldPreviewFixture.stack : []
+    }
+
+    private var logEntries: [BattlefieldPreviewLogEntry] {
+        guard liveSnapshot != nil else {
+            return isShowingFixture ? BattlefieldPreviewFixture.log : []
+        }
+        return controller.clientState.recentEvents.suffix(60).reversed().map { event in
+            BattlefieldPreviewLogEntry(
+                id: Int(event.messageID),
+                time: "Event #\(event.messageID)",
+                message: event.methodName,
+                detail: event.eventKind,
+                symbol: event.eventKind.hasPrefix("prompt.") ? "questionmark.circle" : "arrow.left.arrow.right"
+            )
+        }
+    }
+
+    private var chatEntries: [BattlefieldPreviewChatEntry] {
+        guard liveSnapshot != nil else {
+            return isShowingFixture
+                ? BattlefieldPreviewFixture.chat.enumerated().map {
+                    BattlefieldPreviewChatEntry(id: $0.offset, username: $0.element.0, message: $0.element.1)
+                }
+                : []
+        }
+        return controller.clientState.recentChats.suffix(60).enumerated().map { index, message in
+            BattlefieldPreviewChatEntry(
+                id: index,
+                username: message.username ?? "Server",
+                message: message.message ?? ""
+            )
+        }
+    }
 
     private var selectedPermanent: BattlefieldPreviewPermanent? {
         players
@@ -20,20 +85,32 @@ struct XMageBattlefieldWindow: View {
     var body: some View {
         VStack(spacing: 12) {
             header
-            phaseTracker
+
+            if let liveSnapshot {
+                phaseTracker(for: liveSnapshot)
+            } else if isShowingFixture {
+                samplePhaseTracker
+            } else {
+                waitingPhase
+            }
 
             GeometryReader { geometry in
                 HStack(alignment: .top, spacing: 12) {
                     ScrollView {
-                        VStack(spacing: 10) {
-                            playerSummary(BattlefieldPreviewFixture.opponent)
-                            battlefieldLane(BattlefieldPreviewFixture.opponent)
-                            stackStrip
-                            battlefieldLane(BattlefieldPreviewFixture.localPlayer)
-                            playerSummary(BattlefieldPreviewFixture.localPlayer)
-                            spectatorHandShelf
+                        if expectsLiveGame && liveSnapshot == nil {
+                            waitingForSnapshot
+                                .frame(maxWidth: .infinity, minHeight: 420)
+                        } else {
+                            VStack(spacing: 10) {
+                                ForEach(Array(players.enumerated()), id: \.element.id) { _, player in
+                                    playerSummary(player)
+                                    battlefieldLane(player)
+                                }
+                                stackStrip
+                                spectatorHandShelf
+                            }
+                            .padding(.bottom, 8)
                         }
-                        .padding(.bottom, 8)
                     }
                     .scrollIndicators(.visible)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -42,10 +119,14 @@ struct XMageBattlefieldWindow: View {
                         BattlefieldInspector(
                             selectedTab: $selectedTab,
                             selectedPermanent: selectedPermanent,
+                            stackItems: stackItems,
+                            logEntries: logEntries,
+                            chatEntries: chatEntries,
+                            isLiveData: liveSnapshot != nil,
                             onClose: { isInspectorVisible = false }
                         )
-                        .frame(width: min(320, max(260, geometry.size.width * 0.24)))
-                            .transition(.move(edge: .trailing).combined(with: .opacity))
+                        .frame(width: min(340, max(260, geometry.size.width * 0.25)))
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
                     }
                 }
                 .animation(.easeInOut(duration: 0.18), value: isInspectorVisible)
@@ -55,6 +136,12 @@ struct XMageBattlefieldWindow: View {
         .frame(minWidth: 1120, minHeight: 760)
         .background(Color(red: 0.075, green: 0.095, blue: 0.095))
         .preferredColorScheme(.dark)
+        .onChange(of: controller.clientState.gameSnapshot) { _, snapshot in
+            guard let firstID = snapshot?.battlefieldPreviewPlayers
+                .flatMap(\.permanents)
+                .first?.id else { return }
+            selectedPermanentID = firstID
+        }
     }
 
     private var header: some View {
@@ -72,31 +159,43 @@ struct XMageBattlefieldWindow: View {
                 HStack(spacing: 8) {
                     Text("Battlefield")
                         .font(.title2.weight(.bold))
-                    Text("VIEW PREVIEW")
+                    Text(liveSnapshot == nil ? (expectsLiveGame ? "CONNECTING" : "SAMPLE PREVIEW") : "LIVE SPECTATOR")
                         .font(.system(size: 9, weight: .bold, design: .rounded))
                         .tracking(1.1)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 4)
-                        .background(Color.orange.opacity(0.18), in: Capsule())
-                        .foregroundStyle(Color.orange)
+                        .background(
+                            (liveSnapshot == nil && !expectsLiveGame ? Color.orange : Color.green).opacity(0.18),
+                            in: Capsule()
+                        )
+                        .foregroundStyle(liveSnapshot == nil && !expectsLiveGame ? Color.orange : Color.green)
                 }
-                Text("Two Player Duel · Sample match · Read-only")
+                Text(headerSubtitle)
                     .font(.caption)
                     .foregroundStyle(.white.opacity(0.58))
             }
 
             Spacer()
 
-            Label("Turn 7", systemImage: "arrow.clockwise")
-                .font(.callout.weight(.semibold))
-                .foregroundStyle(.white.opacity(0.82))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .background(.white.opacity(0.07), in: Capsule())
+            if let liveSnapshot {
+                Label("Turn \(liveSnapshot.turn ?? 0)", systemImage: "arrow.clockwise")
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.82))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(.white.opacity(0.07), in: Capsule())
+            } else if isShowingFixture {
+                Label("Turn 7", systemImage: "arrow.clockwise")
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.82))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(.white.opacity(0.07), in: Capsule())
+            }
 
-            Label("Sample data", systemImage: "circle.grid.2x2")
+            Label(liveSnapshot == nil ? (isShowingFixture ? "Sample data" : "Waiting for data") : "Live data", systemImage: "circle.grid.2x2")
                 .font(.caption.weight(.medium))
-                .foregroundStyle(Color.green)
+                .foregroundStyle(liveSnapshot == nil && isShowingFixture ? Color.green : Color.cyan)
                 .labelStyle(.titleAndIcon)
 
             Button {
@@ -115,7 +214,47 @@ struct XMageBattlefieldWindow: View {
         .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 14))
     }
 
-    private var phaseTracker: some View {
+    private var headerSubtitle: String {
+        if liveSnapshot != nil {
+            return "Live XMage game · Read-only spectator"
+        }
+        if expectsLiveGame {
+            return "Watching an XMage table · Waiting for game state"
+        }
+        return "Sample match · Read-only preview"
+    }
+
+    private func phaseTracker(for snapshot: XMageGameSnapshot) -> some View {
+        HStack(spacing: 8) {
+            Text("TURN \(snapshot.turn ?? 0)")
+                .font(.system(size: 10, weight: .bold, design: .rounded))
+                .tracking(0.8)
+                .foregroundStyle(.white.opacity(0.48))
+
+            if let phase = snapshot.phase, !phase.isEmpty {
+                phaseBadge(Self.displayPhase(phase), highlighted: true)
+            }
+            if let step = snapshot.step, !step.isEmpty {
+                phaseBadge(Self.displayPhase(step), highlighted: true)
+            }
+
+            Spacer(minLength: 8)
+
+            if let active = snapshot.activePlayerName, !active.isEmpty {
+                Label("\(active) active", systemImage: "person.fill")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(.white.opacity(0.65))
+            }
+            if let priority = snapshot.priorityPlayerName, !priority.isEmpty {
+                Label("\(priority) priority", systemImage: "bolt.fill")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(Color.yellow.opacity(0.8))
+            }
+        }
+        .padding(.horizontal, 5)
+    }
+
+    private var samplePhaseTracker: some View {
         HStack(spacing: 5) {
             Text("TURN 7")
                 .font(.system(size: 10, weight: .bold, design: .rounded))
@@ -124,16 +263,7 @@ struct XMageBattlefieldWindow: View {
                 .padding(.trailing, 6)
 
             ForEach(["Untap", "Upkeep", "Draw", "Main 1", "Combat", "Main 2", "End"], id: \.self) { phase in
-                let isCurrent = phase == "Main 1"
-                Text(phase)
-                    .font(.caption2.weight(isCurrent ? .bold : .medium))
-                    .foregroundStyle(isCurrent ? Color.white : Color.white.opacity(0.55))
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 6)
-                    .background {
-                        Capsule()
-                            .fill(isCurrent ? Color.green.opacity(0.75) : Color.white.opacity(0.055))
-                    }
+                phaseBadge(phase, highlighted: phase == "Main 1")
             }
 
             Spacer(minLength: 8)
@@ -143,6 +273,57 @@ struct XMageBattlefieldWindow: View {
                 .foregroundStyle(.white.opacity(0.65))
         }
         .padding(.horizontal, 5)
+    }
+
+    private var waitingPhase: some View {
+        HStack {
+            Label("WATCH REQUEST", systemImage: "eye")
+                .font(.system(size: 10, weight: .bold, design: .rounded))
+                .tracking(0.8)
+                .foregroundStyle(.white.opacity(0.48))
+            Spacer()
+            Text(controller.clientState.phase.title)
+                .font(.caption2)
+                .foregroundStyle(.white.opacity(0.65))
+        }
+        .padding(.horizontal, 5)
+    }
+
+    private func phaseBadge(_ title: String, highlighted: Bool) -> some View {
+        Text(title)
+            .font(.caption2.weight(highlighted ? .bold : .medium))
+            .foregroundStyle(highlighted ? Color.white : Color.white.opacity(0.55))
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6)
+            .background {
+                Capsule()
+                    .fill(highlighted ? Color.green.opacity(0.75) : Color.white.opacity(0.055))
+            }
+    }
+
+    private static func displayPhase(_ value: String) -> String {
+        value.lowercased().replacingOccurrences(of: "_", with: " ").capitalized
+    }
+
+    private var waitingForSnapshot: some View {
+        VStack(spacing: 12) {
+            ProgressView()
+                .controlSize(.large)
+            Text(controller.clientState.phase == .gameOver ? "The watched game has ended" : "Waiting for the first game snapshot")
+                .font(.headline)
+            Text(controller.clientState.phase == .gameOver
+                 ? "The live battlefield is no longer active. Return to the lobby to watch another game."
+                 : "The watch request has been sent. This view will populate when XMage sends the game state.")
+                .font(.callout)
+                .foregroundStyle(.white.opacity(0.55))
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 420)
+            Text("No sample cards are shown while a live watch is pending.")
+                .font(.caption2)
+                .foregroundStyle(.white.opacity(0.35))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(24)
     }
 
     private func playerSummary(_ player: BattlefieldPreviewPlayer) -> some View {
@@ -240,7 +421,7 @@ struct XMageBattlefieldWindow: View {
     private func battlefieldLane(_ player: BattlefieldPreviewPlayer) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(player.isLocalPlayer ? "YOUR BATTLEFIELD" : "OPPONENT BATTLEFIELD")
+                Text("BATTLEFIELD · \(player.name.uppercased())")
                     .font(.system(size: 9, weight: .heavy, design: .rounded))
                     .tracking(1.2)
                     .foregroundStyle(.white.opacity(0.48))
@@ -289,35 +470,41 @@ struct XMageBattlefieldWindow: View {
                     .font(.system(size: 9, weight: .heavy, design: .rounded))
                     .tracking(1)
                     .foregroundStyle(.white.opacity(0.55))
-                Text("2 objects · top resolves first")
+                Text("\(stackItems.count) objects")
                     .font(.caption2)
                     .foregroundStyle(.white.opacity(0.4))
             }
             .frame(width: 145, alignment: .leading)
 
-            ForEach(BattlefieldPreviewFixture.stack) { item in
-                HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(item.name)
-                            .font(.caption.weight(.semibold))
-                            .lineLimit(1)
-                        Text("\(item.kind) · \(item.controller) → \(item.target)")
-                            .font(.system(size: 9))
-                            .foregroundStyle(.white.opacity(0.5))
-                            .lineLimit(1)
+            if stackItems.isEmpty {
+                Text("The stack is empty")
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.38))
+            } else {
+                ForEach(stackItems) { item in
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(item.name)
+                                .font(.caption.weight(.semibold))
+                                .lineLimit(1)
+                            Text(item.kind)
+                                .font(.system(size: 9))
+                                .foregroundStyle(.white.opacity(0.5))
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 4)
+                        Text(item.manaCost)
+                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.72))
                     }
-                    Spacer(minLength: 4)
-                    Text(item.manaCost)
-                        .font(.system(size: 10, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.72))
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .frame(maxWidth: 250, alignment: .leading)
-                .background(Color.blue.opacity(0.11), in: RoundedRectangle(cornerRadius: 9))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 9)
-                        .stroke(Color.blue.opacity(0.22), lineWidth: 1)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: 250, alignment: .leading)
+                    .background(Color.blue.opacity(0.11), in: RoundedRectangle(cornerRadius: 9))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 9)
+                            .stroke(Color.blue.opacity(0.22), lineWidth: 1)
+                    }
                 }
             }
             Spacer(minLength: 0)
@@ -328,7 +515,7 @@ struct XMageBattlefieldWindow: View {
     }
 
     private var spectatorHandShelf: some View {
-        HStack(spacing: 14) {
+        VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("HIDDEN HANDS")
                     .font(.system(size: 9, weight: .heavy, design: .rounded))
@@ -338,20 +525,24 @@ struct XMageBattlefieldWindow: View {
                     .font(.caption2)
                     .foregroundStyle(.white.opacity(0.38))
             }
-            .frame(width: 190, alignment: .leading)
-
-            handBacks(count: BattlefieldPreviewFixture.opponent.handCount)
-            Spacer(minLength: 0)
-            Text("AetherPilot · 5")
-                .font(.caption2)
-                .foregroundStyle(.white.opacity(0.48))
-            Divider()
-                .frame(height: 32)
-                .overlay(.white.opacity(0.18))
-            Text("Nate · 6")
-                .font(.caption2)
-                .foregroundStyle(.white.opacity(0.48))
-            handBacks(count: BattlefieldPreviewFixture.localPlayer.handCount)
+            ScrollView(.horizontal) {
+                HStack(spacing: 28) {
+                    ForEach(Array(players.enumerated()), id: \.element.id) { _, player in
+                        HStack(spacing: 10) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(player.name)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.white.opacity(0.72))
+                                Text("\(player.handCount) cards")
+                                    .font(.caption2)
+                                    .foregroundStyle(.white.opacity(0.4))
+                            }
+                            handBacks(count: player.handCount)
+                        }
+                    }
+                }
+            }
+            .scrollIndicators(.visible)
         }
         .padding(12)
         .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 12))
@@ -384,7 +575,5 @@ struct XMageBattlefieldWindow: View {
             }
         }
     }
-
-
 }
 #endif
