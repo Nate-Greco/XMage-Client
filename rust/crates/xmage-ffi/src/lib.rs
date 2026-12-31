@@ -3753,6 +3753,7 @@ mod tests {
                 {"type":"long","value":9223372036854775807},
                 {"type":"uuid","value":"12345678-9abc-def0-0fed-cba987654321"},
                 {"type":"uuidSet","value":["12345678-9abc-def0-0fed-cba987654321","11112222-3333-4444-5555-666677778888"]},
+                {"type":"mageVersion","major":1,"minor":4,"release":64,"buildTime":"2026-12-27","releaseInfo":"1.4.64-V1"},
                 {"type":"enum","class":"mage.players.PlayerType","value":"HUMAN"}
             ]"#,
         )
@@ -3771,6 +3772,13 @@ mod tests {
                     0x1234_5678_9abc_def0_0fed_cba9_8765_4321,
                     0x1111_2222_3333_4444_5555_6666_7777_8888,
                 ]),
+                RpcArgument::MageVersion {
+                    major: 1,
+                    minor: 4,
+                    release: 64,
+                    build_time: "2026-12-27".into(),
+                    release_info: "1.4.64-V1".into(),
+                },
                 RpcArgument::Enum {
                     class_name: "mage.players.PlayerType".into(),
                     constant: "HUMAN".into(),
@@ -3791,6 +3799,8 @@ mod tests {
             r#"[{"type":"uuidSet","value":["not-a-uuid"]}]"#,
             r#"[{"type":"uuidSet","value":["12345678-9abc-def0-0fed-cba987654321","12345678-9abc-def0-0fed-cba987654321"]}]"#,
             r#"[{"type":"uuidSet","value":[1]}]"#,
+            r#"[{"type":"mageVersion","major":1,"minor":4,"release":64,"buildTime":"x","releaseInfo":"y","extra":1}]"#,
+            r#"[{"type":"mageVersion","major":2147483648,"minor":4,"release":64,"buildTime":"x","releaseInfo":"y"}]"#,
             r#"[{"type":"enum","class":"mage.players.PlayerType","value":"HUMAN","extra":1}]"#,
             r#"[{"type":"unknown","value":"x"}]"#,
         ] {
