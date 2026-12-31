@@ -134,7 +134,9 @@ public final class XMageSessionController: ObservableObject {
         latestEvent = nil
         events = []
         retainedEventBytes = 0
-        if !preservingClientState {
+        if preservingClientState {
+            clientState.prepareForRestoredSession()
+        } else {
             clientState = XMageSessionClientState()
         }
 
@@ -279,13 +281,12 @@ public final class XMageSessionController: ObservableObject {
         }
     }
 
-    /// Retry session startup with bounded exponential backoff.
+    /// Connect with bounded startup retry and enable recovery after a
+    /// runtime enters ReconnectRequired.
     ///
-    /// The options provider is invoked on every attempt so an app can fetch
-    /// fresh credentials or rotated session metadata. The caller classifies
-    /// transient errors; authentication and protocol failures should return
-    /// false. A normal disconnect, a newer connect, or task cancellation
-    /// invalidates the retry loop.
+    /// The options provider is invoked for every attempt. The retry predicate
+    /// applies only to startup failures; poll failures trigger automatic
+    /// restoration only when Rust reports ReconnectRequired.
     public func connectWithRetry(
         policy: XMageReconnectPolicy = XMageReconnectPolicy(),
         optionsProvider: @escaping @MainActor () async throws -> XMageNativeConnectionOptions,
@@ -450,9 +451,12 @@ public final class XMageSessionController: ObservableObject {
             await pollTask.value
         }
         pollTask = nil
-        eventTask?.cancel()
-        eventTask = nil
         streamContinuation?.finish()
+        eventTask?.cancel()
+        if let eventTask {
+            await eventTask.value
+        }
+        eventTask = nil
         streamContinuation = nil
         nativeSession = nil
         playerSessionID = nil
