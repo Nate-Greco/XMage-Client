@@ -537,11 +537,15 @@ pub unsafe extern "C" fn xmage_session_call_json(
         error_out,
         "Rust networking core panicked while queuing catalog RPC",
         || {
-            let method = required_string(method, "method")?;
-            if method.is_empty() || method.len() > 128 {
-                return Err("method must contain 1 to 128 UTF-8 bytes".to_owned());
+            let method = required_string_bounded(method, "method", 128)?;
+            if method.is_empty() {
+                return Err("method must not be empty".to_owned());
             }
-            let arguments_json = required_string(arguments_json, "arguments_json")?;
+            let arguments_json = required_string_bounded(
+                arguments_json,
+                "arguments_json",
+                MAX_RPC_ARGUMENT_JSON_BYTES,
+            )?;
             let arguments = parse_rpc_arguments_json(&arguments_json)?;
             unsafe { enqueue_prompt_rpc(handle, |runtime| runtime.call(method, arguments)) }
         },
@@ -2988,6 +2992,24 @@ fn unix_timestamp_ms() -> u128 {
         .as_millis()
 }
 
+fn required_string_bounded(
+    pointer: *const c_char,
+    name: &str,
+    max_bytes: usize,
+) -> Result<String, String> {
+    if pointer.is_null() {
+        return Err(format!("{name} must not be null"));
+    }
+    let value = unsafe { CStr::from_ptr(pointer) };
+    if value.to_bytes().len() > max_bytes {
+        return Err(format!("{name} exceeds the {max_bytes}-byte limit"));
+    }
+    value
+        .to_str()
+        .map(str::to_owned)
+        .map_err(|_| format!("{name} must be UTF-8"))
+}
+
 fn required_string(pointer: *const c_char, name: &str) -> Result<String, String> {
     if pointer.is_null() {
         return Err(format!("{name} must not be null"));
@@ -3532,6 +3554,17 @@ mod tests {
         );
         assert!(parse_rpc_arguments_json(&too_many).is_err());
         assert!(parse_rpc_arguments_json(&" ".repeat(MAX_RPC_ARGUMENT_JSON_BYTES + 1)).is_err());
+    }
+
+    #[test]
+    fn bounds_c_abi_rpc_strings_before_copying_them() {
+        let method = CString::new("m".repeat(129)).unwrap();
+        let arguments = CString::new("[]").unwrap();
+        assert!(required_string_bounded(method.as_ptr(), "method", 128).is_err());
+        assert_eq!(
+            required_string_bounded(arguments.as_ptr(), "arguments_json", 64).unwrap(),
+            "[]"
+        );
     }
 
     #[test]
