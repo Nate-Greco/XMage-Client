@@ -2825,6 +2825,30 @@ pub unsafe extern "C" fn xmage_session_test_player_session_valid(
     status
 }
 
+/// Report whether the server has completed the action-4 callback socket handshake.
+#[cfg(feature = "live-acceptance-fault-injection")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_test_callback_socket_ready(
+    handle: *mut XmageSessionHandle,
+    ready_out: *mut u8,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    clear_error(error_out);
+    if ready_out.is_null() {
+        set_error(error_out, "ready_out must not be null");
+        return -1;
+    }
+    let mut ready = false;
+    let status = run_live_acceptance_hook(handle, error_out, |runtime| {
+        ready = runtime.callback_transport().has_callback_socket();
+        Ok(())
+    });
+    if status == 0 {
+        unsafe { *ready_out = u8::from(ready) };
+    }
+    status
+}
+
 /// Abruptly close the current action-2 channel. The next event poll should
 /// reconnect the channel and re-register the callback listener over primary RPC.
 #[cfg(feature = "live-acceptance-fault-injection")]
