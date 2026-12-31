@@ -313,6 +313,7 @@ public final class XMageSessionController: ObservableObject {
     ) async throws {
         reconnectGeneration &+= 1
         let generation = reconnectGeneration
+        status.isConnecting = true
         var delay = configuration.policy.initialDelayMilliseconds
         var lastStartupError: Error?
         defer {
