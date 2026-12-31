@@ -80,6 +80,87 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertEqual(state.latestTableEvent?.methodName, "GAME_OVER")
     }
 
+    func testStartGameBeforeGameInitTransitionsToTheSnapshot() {
+        var state = XMageSessionClientState()
+        state.consume(event(id: 1, method: "START_GAME", kind: "table.start_game"))
+        XCTAssertEqual(state.phase, .startingGame)
+        XCTAssertNil(state.gameSnapshot)
+
+        state.consume(event(
+            id: 2,
+            method: "GAME_INIT",
+            kind: "table.game_init",
+            payload: #"{ "type": "game_snapshot", "turn": 1 }"#
+        ))
+
+        XCTAssertEqual(state.phase, .game)
+        XCTAssertEqual(state.gameSnapshot?.turn, 1)
+    }
+
+    func testPreparingRestoredSessionClearsTransientEventsButKeepsGameState() {
+        var state = XMageSessionClientState()
+        state.consume(event(
+            id: 3,
+            method: "GAME_INIT",
+            kind: "table.game_init",
+            payload: #"{ "type": "game_snapshot", "turn": 7 }"#
+        ))
+        state.consume(event(
+            id: 4,
+            method: "CHATMESSAGE",
+            kind: "message.chat",
+            payload: #"{ "type": "chat_message", "message": "Still here" }"#
+        ))
+        state.consume(event(
+            id: 5,
+            method: "GAME_GET_AMOUNT",
+            kind: "prompt.get_amount",
+            objectID: "12345678-1234-5678-9abc-def012345678",
+            payload: #"{ "type": "game_message", "min": 0, "max": 3 }"#
+        ))
+        XCTAssertNotNil(state.latestPrompt)
+        XCTAssertFalse(state.recentEvents.isEmpty)
+
+        state.prepareForRestoredSession()
+
+        XCTAssertEqual(state.phase, .game)
+        XCTAssertEqual(state.gameSnapshot?.turn, 7)
+        XCTAssertEqual(state.latestChat?.message, "Still here")
+        XCTAssertNil(state.latestPrompt)
+        XCTAssertNil(state.latestTableEvent)
+        XCTAssertTrue(state.recentEvents.isEmpty)
+    }
+
+    func testRestoredGameInitBeforeStartGameKeepsTheSnapshot() {
+        var state = XMageSessionClientState()
+        state.consume(event(
+            id: 1,
+            method: "GAME_INIT",
+            kind: "table.game_init",
+            payload: """
+            {
+              "type": "game_snapshot",
+              "turn": 7,
+              "phase": "PRECOMBAT_MAIN",
+              "player_views": [
+                {"name": "Alice", "life": 20},
+                {"name": "Bob", "life": 18}
+              ]
+            }
+            """
+        ))
+
+        XCTAssertEqual(state.phase, .game)
+        XCTAssertEqual(state.gameSnapshot?.turn, 7)
+        XCTAssertEqual(state.gameSnapshot?.playerViews?.compactMap { $0?.name }, ["Alice", "Bob"])
+
+        state.consume(event(id: 2, method: "START_GAME", kind: "table.start_game"))
+
+        XCTAssertEqual(state.phase, .game)
+        XCTAssertEqual(state.gameSnapshot?.turn, 7)
+        XCTAssertEqual(state.gameSnapshot?.playerViews?.compactMap { $0?.name }, ["Alice", "Bob"])
+    }
+
     func testChatMessageIsKeptAsTypedLatestChat() {
         var state = XMageSessionClientState()
         state.consume(event(

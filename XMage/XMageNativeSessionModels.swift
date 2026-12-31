@@ -174,6 +174,16 @@ public enum XMageNativeStartFailureKind: Int32, Sendable {
     case nonRetryable = 2
 }
 
+/// Stable state reported by the Rust session runtime.
+public enum XMageNativeSessionLifecycle: UInt32, Equatable, Sendable {
+    case active = 0
+    case callbackNeedsRecovery = 1
+    case reconnectRequired = 2
+    case failed = 3
+    case shuttingDown = 4
+    case closed = 5
+}
+
 public enum XMageNativeSessionError: Error, LocalizedError {
     case start(String)
     case classifiedStart(String, XMageNativeStartFailureKind)
@@ -208,6 +218,7 @@ public enum XMageNativeSessionError: Error, LocalizedError {
 /// allowing its callback/lifecycle integration to be tested without a server.
 public protocol XMageSessionDriving: Sendable {
     func nextEvent() throws -> XMageNativeEvent?
+    func lifecycle() throws -> XMageNativeSessionLifecycle
     func lobbyOptions() throws -> XMageServerLobbyOptions
     func shutdown() throws
     func listTables() async throws -> [XMageLobbyTable]
@@ -245,6 +256,9 @@ public protocol XMageSessionDriving: Sendable {
 }
 
 public extension XMageSessionDriving {
+    /// Legacy/test drivers without a lifecycle source are treated as terminal.
+    func lifecycle() throws -> XMageNativeSessionLifecycle { .failed }
+
     func listTables() async throws -> [XMageLobbyTable] {
         throw XMageNativeSessionError.rpc("table listing is unavailable on this session driver")
     }

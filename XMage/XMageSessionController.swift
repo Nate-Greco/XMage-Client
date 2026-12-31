@@ -4,6 +4,7 @@ import Foundation
 
 public enum XMageSessionStreamEvent: Sendable {
     case callback(XMageNativeEvent)
+    case reconnectRequired(String)
     case failure(String)
 }
 
@@ -29,6 +30,12 @@ public struct XMageReconnectPolicy: Sendable {
     }
 }
 
+private struct XMageReconnectConfiguration {
+    let policy: XMageReconnectPolicy
+    let optionsProvider: @MainActor () async throws -> XMageNativeConnectionOptions
+    let shouldRetry: @MainActor (Error) -> Bool
+}
+
 /// Low-churn session state observed by navigation and toolbar views.
 ///
 /// Callback delivery updates the event controller, not this object, so an
@@ -46,8 +53,8 @@ public final class XMageSessionStatus: ObservableObject {
 ///
 /// All native socket polling runs on a detached task. Event state is published
 /// on the main actor, separately from the low-churn connection status. The
-/// controller does not retain credentials after connect; XMageNativeSession
-/// copies the configuration into Rust during startup.
+/// controller retains the caller's options provider for recovery, not the
+/// returned options or password as controller state.
 @MainActor
 public final class XMageSessionController: ObservableObject {
     public let status: XMageSessionStatus
@@ -67,12 +74,14 @@ public final class XMageSessionController: ObservableObject {
 
     private var nativeSession: (any XMageSessionDriving)?
     private var playerSessionID: String?
+    private var pendingRestoreSessionID: String?
     private var playerName: String?
     private var pollTask: Task<Void, Never>?
     private var eventTask: Task<Void, Never>?
     private var streamContinuation: AsyncStream<XMageSessionStreamEvent>.Continuation?
     private var connectionGeneration: UInt64 = 0
     private var reconnectGeneration: UInt64 = 0
+    private var reconnectConfiguration: XMageReconnectConfiguration?
     private var disconnectedForSleep = false
     private let sessionFactory: XMageSessionFactory
 
@@ -94,10 +103,21 @@ public final class XMageSessionController: ObservableObject {
     /// synchronously in a SwiftUI view body.
     public func connect(options: XMageNativeConnectionOptions) async throws {
         reconnectGeneration &+= 1
-        try await connectInternal(options: options)
+        reconnectConfiguration = nil
+        let restoringSessionID = pendingRestoreSessionID
+        let nextOptions = restoringSessionID.map {
+            Self.replacementOptions(options, restoringSessionID: $0)
+        } ?? options
+        try await connectInternal(
+            options: nextOptions,
+            preservingClientState: restoringSessionID != nil
+        )
     }
 
-    private func connectInternal(options: XMageNativeConnectionOptions) async throws {
+    private func connectInternal(
+        options: XMageNativeConnectionOptions,
+        preservingClientState: Bool = false
+    ) async throws {
         // Invalidate any older connect attempt before the first suspension.
         // A second connect therefore wins even when both are waiting for the
         // previous session's poll task to shut down.
@@ -114,7 +134,11 @@ public final class XMageSessionController: ObservableObject {
         latestEvent = nil
         events = []
         retainedEventBytes = 0
-        clientState = XMageSessionClientState()
+        if preservingClientState {
+            clientState.prepareForRestoredSession()
+        } else {
+            clientState = XMageSessionClientState()
+        }
 
         do {
             let factory = sessionFactory
@@ -150,6 +174,7 @@ public final class XMageSessionController: ObservableObject {
             )
             nativeSession = session
             playerSessionID = options.playerSessionID
+            pendingRestoreSessionID = nil
             playerName = options.username
             status.lobbyOptions = lobbyOptions
             streamContinuation = stream.continuation
@@ -178,6 +203,24 @@ public final class XMageSessionController: ObservableObject {
                             guard !self.events.isEmpty else { break }
                             let removed = self.events.removeFirst()
                             self.retainedEventBytes -= Self.retainedCost(of: removed)
+                        }
+                    case .reconnectRequired(let message):
+                        self.status.lastError = message
+                        self.status.isConnected = false
+                        if let playerSessionID = self.playerSessionID {
+                            self.pendingRestoreSessionID = playerSessionID
+                        }
+                        guard self.reconnectConfiguration != nil,
+                              self.pendingRestoreSessionID != nil else {
+                            self.status.isConnecting = false
+                            continue
+                        }
+                        self.status.isConnecting = true
+                        let generation = self.reconnectGeneration
+                        Task { @MainActor [weak self] in
+                            await self?.reconnectAfterTransportFailure(
+                                generation: generation
+                            )
                         }
                     case .failure(let message):
                         self.status.lastError = message
@@ -218,7 +261,11 @@ public final class XMageSessionController: ObservableObject {
                     }
                 } catch {
                     if !Task.isCancelled {
-                        stream.continuation.yield(.failure(error.localizedDescription))
+                        let event: XMageSessionStreamEvent =
+                            (try? session.lifecycle()) == .reconnectRequired
+                            ? .reconnectRequired(error.localizedDescription)
+                            : .failure(error.localizedDescription)
+                        stream.continuation.yield(event)
                     }
                 }
             }
@@ -234,21 +281,39 @@ public final class XMageSessionController: ObservableObject {
         }
     }
 
-    /// Retry session startup with bounded exponential backoff.
+    /// Connect with bounded startup retry and enable recovery after a
+    /// runtime enters ReconnectRequired.
     ///
-    /// The options provider is invoked on every attempt so an app can fetch
-    /// fresh credentials or rotated session metadata. The caller classifies
-    /// transient errors; authentication and protocol failures should return
-    /// false. A normal disconnect, a newer connect, or task cancellation
-    /// invalidates the retry loop.
+    /// The options provider is invoked for every attempt. The retry predicate
+    /// applies only to startup failures; poll failures trigger automatic
+    /// restoration only when Rust reports ReconnectRequired.
     public func connectWithRetry(
         policy: XMageReconnectPolicy = XMageReconnectPolicy(),
         optionsProvider: @escaping @MainActor () async throws -> XMageNativeConnectionOptions,
         shouldRetry: @escaping @MainActor (Error) -> Bool
     ) async throws {
+        let configuration = XMageReconnectConfiguration(
+            policy: policy,
+            optionsProvider: optionsProvider,
+            shouldRetry: shouldRetry
+        )
+        reconnectConfiguration = configuration
+        let restoringSessionID = pendingRestoreSessionID
+        try await performConnectWithRetry(
+            configuration,
+            restoringSessionID: restoringSessionID,
+            preservingClientState: restoringSessionID != nil
+        )
+    }
+
+    private func performConnectWithRetry(
+        _ configuration: XMageReconnectConfiguration,
+        restoringSessionID: String?,
+        preservingClientState: Bool
+    ) async throws {
         reconnectGeneration &+= 1
         let generation = reconnectGeneration
-        var delay = policy.initialDelayMilliseconds
+        var delay = configuration.policy.initialDelayMilliseconds
         var lastStartupError: Error?
         defer {
             if generation == reconnectGeneration {
@@ -256,26 +321,36 @@ public final class XMageSessionController: ObservableObject {
             }
         }
 
-        for attempt in 1...policy.maxAttempts {
+        for attempt in 1...configuration.policy.maxAttempts {
             try Task.checkCancellation()
             guard generation == reconnectGeneration else {
                 throw CancellationError()
             }
 
             do {
-                let options = try await optionsProvider()
+                var options = try await configuration.optionsProvider()
+                if let restoringSessionID {
+                    options = Self.replacementOptions(
+                        options,
+                        restoringSessionID: restoringSessionID
+                    )
+                }
                 try Task.checkCancellation()
                 guard generation == reconnectGeneration else {
                     throw CancellationError()
                 }
-                try await connectInternal(options: options)
+                try await connectInternal(
+                    options: options,
+                    preservingClientState: preservingClientState
+                )
                 return
             } catch {
                 if error is CancellationError {
                     throw error
                 }
                 lastStartupError = error
-                guard attempt < policy.maxAttempts, shouldRetry(error) else {
+                guard attempt < configuration.policy.maxAttempts,
+                      configuration.shouldRetry(error) else {
                     status.isConnecting = false
                     status.isConnected = false
                     status.lastError = error.localizedDescription
@@ -288,12 +363,57 @@ public final class XMageSessionController: ObservableObject {
             guard generation == reconnectGeneration else {
                 throw CancellationError()
             }
-            delay = min(delay > policy.maximumDelayMilliseconds / 2
-                ? policy.maximumDelayMilliseconds
-                : delay * 2, policy.maximumDelayMilliseconds)
+            delay = min(delay > configuration.policy.maximumDelayMilliseconds / 2
+                ? configuration.policy.maximumDelayMilliseconds
+                : delay * 2, configuration.policy.maximumDelayMilliseconds)
         }
 
         throw lastStartupError ?? XMageNativeSessionError.start("connection attempts exhausted")
+    }
+
+    private func reconnectAfterTransportFailure(generation: UInt64) async {
+        guard generation == reconnectGeneration,
+              !disconnectedForSleep,
+              let configuration = reconnectConfiguration,
+              let restoringSessionID = pendingRestoreSessionID else {
+            return
+        }
+
+        status.isConnecting = true
+        do {
+            try await performConnectWithRetry(
+                configuration,
+                restoringSessionID: restoringSessionID,
+                preservingClientState: true
+            )
+        } catch {
+            if !(error is CancellationError),
+               !disconnectedForSleep {
+                status.lastError = error.localizedDescription
+                status.isConnected = false
+            }
+        }
+    }
+
+    private static func replacementOptions(
+        _ supplied: XMageNativeConnectionOptions,
+        restoringSessionID: String
+    ) -> XMageNativeConnectionOptions {
+        var options = supplied
+        var used = Set([restoringSessionID])
+        func freshID() -> String {
+            while true {
+                let value = UUID().uuidString
+                if used.insert(value).inserted { return value }
+            }
+        }
+        options.transportSessionID = freshID()
+        options.playerSessionID = freshID()
+        options.restoreSessionID = restoringSessionID
+        options.leaseSessionID = freshID()
+        options.leasePingerID = freshID()
+        options.listenerID = freshID()
+        return options
     }
 
     /// Stops polling and asks Rust to remove the listener, close callback
@@ -303,6 +423,8 @@ public final class XMageSessionController: ObservableObject {
         // retry loop waiting for fresh options or a backoff delay.
         connectionGeneration &+= 1
         reconnectGeneration &+= 1
+        reconnectConfiguration = nil
+        pendingRestoreSessionID = nil
         await stopCurrentSession()
     }
 
@@ -329,9 +451,12 @@ public final class XMageSessionController: ObservableObject {
             await pollTask.value
         }
         pollTask = nil
-        eventTask?.cancel()
-        eventTask = nil
         streamContinuation?.finish()
+        eventTask?.cancel()
+        if let eventTask {
+            await eventTask.value
+        }
+        eventTask = nil
         streamContinuation = nil
         nativeSession = nil
         playerSessionID = nil

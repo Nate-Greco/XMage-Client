@@ -25,11 +25,22 @@ final class XMageSessionControllerIntegrationTests: XCTestCase {
         XCTAssertFalse(controller.isConnected)
     }
 
-    func testPollFailureIsSurfacedAndClosesNativeSession() async throws {
+    func testPollFailureIsSurfacedAndClosesNativeSessionWithoutReconnect() async throws {
         let driver = FakeSessionDriver(steps: [.failure("first callback poll failure")])
-        let controller = XMageSessionController(sessionFactory: { _ in driver })
+        let factory = FakeSessionFactory(driver: driver, retryableFailures: 0)
+        let controller = XMageSessionController(sessionFactory: { options in
+            try factory.make(options)
+        })
 
-        try await controller.connect(options: makeConnectionOptions())
+        try await controller.connectWithRetry(
+            policy: XMageReconnectPolicy(
+                maxAttempts: 3,
+                initialDelayMilliseconds: 1,
+                maximumDelayMilliseconds: 1
+            ),
+            optionsProvider: { self.makeConnectionOptions() },
+            shouldRetry: XMageNativeSessionError.isRetryableStartupError
+        )
 
         let pollFailureAndCleanupWerePublished = await waitUntil {
             controller.lastError?.contains("first callback poll failure") == true
@@ -37,9 +48,128 @@ final class XMageSessionControllerIntegrationTests: XCTestCase {
         }
         XCTAssertTrue(pollFailureAndCleanupWerePublished)
         XCTAssertFalse(controller.isConnected)
+        XCTAssertEqual(factory.attemptCount, 1, "terminal poll failures must not start a replacement session")
 
         await controller.disconnect()
         XCTAssertEqual(driver.shutdownCount, 1, "disconnect must not shut down the already-ended poll task twice")
+    }
+
+    func testReconnectRequiredRestoresWithFreshIDsAndPreservesPreviousSessionState() async throws {
+        let originalEvent = makeChatEvent()
+        let disconnectedDriver = FakeSessionDriver(steps: [
+            .callback(originalEvent),
+            .reconnectRequired("primary connection was lost")
+        ])
+        let replacementDriver = FakeSessionDriver(steps: [])
+        let factory = FakeSessionFactory(drivers: [disconnectedDriver, replacementDriver])
+        let controller = XMageSessionController(sessionFactory: { options in
+            try factory.make(options)
+        })
+
+        var optionsRequests = 0
+        try await controller.connectWithRetry(
+            policy: XMageReconnectPolicy(
+                maxAttempts: 2,
+                initialDelayMilliseconds: 1,
+                maximumDelayMilliseconds: 1
+            ),
+            optionsProvider: {
+                optionsRequests += 1
+                return self.makeConnectionOptions(username: "integration-test")
+            },
+            shouldRetry: XMageNativeSessionError.isRetryableStartupError
+        )
+
+        let restored = await waitUntil {
+            factory.attemptCount == 2 && controller.isConnected
+        }
+        XCTAssertTrue(restored)
+        XCTAssertEqual(optionsRequests, 2)
+        XCTAssertNil(controller.latestEvent, "a new session starts a new callback message-ID sequence")
+        XCTAssertTrue(controller.events.isEmpty)
+        XCTAssertTrue(controller.clientState.recentEvents.isEmpty)
+        XCTAssertNil(controller.clientState.latestPrompt)
+        XCTAssertEqual(controller.clientState.latestChat?.message, "hello from integration test")
+        XCTAssertEqual(disconnectedDriver.shutdownCount, 1)
+
+        let attempts = factory.optionsHistory
+        XCTAssertEqual(attempts.count, 2)
+        let previous = attempts[0]
+        let replacement = attempts[1]
+        XCTAssertEqual(replacement.restoreSessionID, previous.playerSessionID)
+        XCTAssertNotEqual(replacement.playerSessionID, previous.playerSessionID)
+        XCTAssertNotEqual(replacement.transportSessionID, previous.transportSessionID)
+        XCTAssertNotEqual(replacement.leaseSessionID, previous.leaseSessionID)
+        XCTAssertNotEqual(replacement.leasePingerID, previous.leasePingerID)
+        XCTAssertNotEqual(replacement.listenerID, previous.listenerID)
+        let replacementIDs = [
+            replacement.transportSessionID,
+            replacement.playerSessionID,
+            replacement.leaseSessionID,
+            replacement.leasePingerID,
+            replacement.listenerID
+        ]
+        XCTAssertEqual(Set(replacementIDs).count, replacementIDs.count)
+        XCTAssertFalse(replacementIDs.contains(previous.playerSessionID))
+        XCTAssertTrue(controller.isConnected)
+
+        await controller.disconnect()
+        XCTAssertEqual(replacementDriver.shutdownCount, 1)
+        XCTAssertFalse(controller.isConnected)
+    }
+
+    func testManualRetryAfterFailedRecoveryUsesSavedRestoreToken() async throws {
+        let disconnectedDriver = FakeSessionDriver(steps: [
+            .reconnectRequired("primary connection was lost")
+        ])
+        let unusedDriver = FakeSessionDriver(steps: [])
+        let restoredDriver = FakeSessionDriver(steps: [])
+        let factory = FakeSessionFactory(
+            drivers: [disconnectedDriver, unusedDriver, restoredDriver],
+            failingAttempts: [
+                2: .classifiedStart("replacement authentication rejected", .nonRetryable)
+            ]
+        )
+        let controller = XMageSessionController(sessionFactory: { options in
+            try factory.make(options)
+        })
+        let policy = XMageReconnectPolicy(
+            maxAttempts: 2,
+            initialDelayMilliseconds: 1,
+            maximumDelayMilliseconds: 1
+        )
+        let optionsProvider: @MainActor () async throws -> XMageNativeConnectionOptions = {
+            self.makeConnectionOptions(username: "integration-test")
+        }
+
+        try await controller.connectWithRetry(
+            policy: policy,
+            optionsProvider: optionsProvider,
+            shouldRetry: XMageNativeSessionError.isRetryableStartupError
+        )
+
+        let automaticRecoveryFailed = await waitUntil {
+            factory.attemptCount == 2 && !controller.isConnecting && !controller.isConnected
+        }
+        XCTAssertTrue(automaticRecoveryFailed)
+
+        try await controller.connectWithRetry(
+            policy: policy,
+            optionsProvider: optionsProvider,
+            shouldRetry: XMageNativeSessionError.isRetryableStartupError
+        )
+
+        XCTAssertEqual(factory.attemptCount, 3)
+        XCTAssertTrue(controller.isConnected)
+        let attempts = factory.optionsHistory
+        XCTAssertEqual(attempts.count, 3)
+        XCTAssertEqual(attempts[1].restoreSessionID, attempts[0].playerSessionID)
+        XCTAssertEqual(attempts[2].restoreSessionID, attempts[0].playerSessionID)
+        XCTAssertNotEqual(attempts[2].playerSessionID, attempts[0].playerSessionID)
+        XCTAssertEqual(disconnectedDriver.shutdownCount, 1)
+
+        await controller.disconnect()
+        XCTAssertEqual(restoredDriver.shutdownCount, 1)
     }
 
     func testDisconnectCancelsPollingAndAlwaysShutsDownDriver() async throws {
@@ -186,11 +316,13 @@ private final class FakeSessionDriver: XMageSessionDriving, @unchecked Sendable 
         case callback(XMageNativeEvent)
         case empty
         case failure(String)
+        case reconnectRequired(String)
     }
 
     private let lock = NSLock()
     private var steps: [Step]
     private var shutdownCalls = 0
+    private var currentLifecycle = XMageNativeSessionLifecycle.active
 
     init(steps: [Step]) {
         self.steps = steps
@@ -212,8 +344,18 @@ private final class FakeSessionDriver: XMageSessionDriving, @unchecked Sendable 
         case .empty:
             return nil
         case .failure(let message):
+            currentLifecycle = .failed
+            throw XMageNativeSessionError.poll(message)
+        case .reconnectRequired(let message):
+            currentLifecycle = .reconnectRequired
             throw XMageNativeSessionError.poll(message)
         }
+    }
+
+    func lifecycle() throws -> XMageNativeSessionLifecycle {
+        lock.lock()
+        defer { lock.unlock() }
+        return currentLifecycle
     }
 
     func lobbyOptions() throws -> XMageServerLobbyOptions {
@@ -232,19 +374,34 @@ private final class FakeSessionDriver: XMageSessionDriving, @unchecked Sendable 
 
 private final class FakeSessionFactory: @unchecked Sendable {
     private let lock = NSLock()
-    private let driver: any XMageSessionDriving
+    private let drivers: [any XMageSessionDriving]
     private let retryableFailures: Int
     private let terminalFailure: Bool
     private var attempts = 0
+    private var requestedOptions: [XMageNativeConnectionOptions] = []
 
     init(
         driver: any XMageSessionDriving,
         retryableFailures: Int,
         terminalFailure: Bool = false
     ) {
-        self.driver = driver
+        self.drivers = [driver]
         self.retryableFailures = retryableFailures
         self.terminalFailure = terminalFailure
+        self.failingAttempts = [:]
+    }
+
+    private let failingAttempts: [Int: XMageNativeSessionError]
+
+    init(
+        drivers: [any XMageSessionDriving],
+        failingAttempts: [Int: XMageNativeSessionError] = [:]
+    ) {
+        precondition(!drivers.isEmpty)
+        self.drivers = drivers
+        self.retryableFailures = 0
+        self.terminalFailure = false
+        self.failingAttempts = failingAttempts
     }
 
     var attemptCount: Int {
@@ -253,12 +410,24 @@ private final class FakeSessionFactory: @unchecked Sendable {
         return attempts
     }
 
+    var optionsHistory: [XMageNativeConnectionOptions] {
+        lock.lock()
+        defer { lock.unlock() }
+        return requestedOptions
+    }
+
     func make(_ options: XMageNativeConnectionOptions) throws -> any XMageSessionDriving {
         lock.lock()
         attempts += 1
         let attempt = attempts
+        requestedOptions.append(options)
+        let driver = drivers[min(attempt - 1, drivers.count - 1)]
+        let attemptFailure = failingAttempts[attempt]
         lock.unlock()
 
+        if let attemptFailure {
+            throw attemptFailure
+        }
         if terminalFailure {
             throw XMageNativeSessionError.classifiedStart(
                 "invalid server protocol",

@@ -197,6 +197,15 @@ public struct XMageSessionClientState: Equatable, Sendable {
 
     public init() {}
 
+    /// Clear callback IDs and prompts when a replacement session starts.
+    /// Keep the last known game, draft and chat projections visible until the
+    /// server's restored callbacks replace them.
+    mutating func prepareForRestoredSession() {
+        latestPrompt = nil
+        latestTableEvent = nil
+        recentEvents.removeAll(keepingCapacity: false)
+    }
+
     public mutating func dismissPrompt(messageID: Int32) {
         guard latestPrompt?.messageID == messageID else { return }
         latestPrompt = nil
@@ -279,11 +288,16 @@ public struct XMageSessionClientState: Equatable, Sendable {
             }
             phase = .draft
         case "table.start_game":
+            let restoredSnapshotArrivedFirst = phase == .game && gameSnapshot != nil
             draftSnapshot = nil
-            gameSnapshot = nil
             gameResult = nil
             latestPrompt = nil
-            phase = .startingGame
+            if restoredSnapshotArrivedFirst {
+                phase = .game
+            } else {
+                gameSnapshot = nil
+                phase = .startingGame
+            }
         case "table.watch_game":
             if payloadType == "game_snapshot" {
                 phase = .game
