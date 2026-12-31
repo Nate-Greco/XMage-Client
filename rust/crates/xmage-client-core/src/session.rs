@@ -1789,7 +1789,7 @@ mod tests {
             // Withhold connectUser's response. The client must close the
             // uncertain primary stream rather than send another RPC on it.
             assert!(
-                connection.receive_record().is_err(),
+                matches!(connection.receive_record(), Err(ConnectionError::Closed)),
                 "ambiguous startup must close the primary socket without another request"
             );
         });
