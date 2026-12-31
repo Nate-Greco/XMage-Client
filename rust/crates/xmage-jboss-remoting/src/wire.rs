@@ -2487,12 +2487,11 @@ mod tests {
                     .is_some_and(|class| class.name == "mage.utils.MageVersion")
             })
             .expect("MageVersion class data");
+        let descriptor = decoded.graph.class(data.class).unwrap();
         assert_eq!(data.fields.len(), 5);
-        assert!(data.fields.iter().any(|(name, _)| name == "major"));
-        assert!(data.fields.iter().any(|(name, _)| name == "minor"));
-        assert!(data.fields.iter().any(|(name, _)| name == "release"));
-        assert!(data.fields.iter().any(|(name, _)| name == "buildTime"));
-        assert!(data.fields.iter().any(|(name, _)| name == "releaseInfo"));
+        for field in ["major", "minor", "release", "buildTime", "releaseInfo"] {
+            assert!(descriptor.fields.iter().any(|value| value.name == field));
+        }
     }
 
     #[test]
