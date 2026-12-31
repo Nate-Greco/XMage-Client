@@ -147,6 +147,11 @@ struct XMageLiveAcceptance {
                     options: options,
                     runID: environment["GITHUB_RUN_ID"] ?? "local"
                 )
+                if checkCallbackRecovery {
+                    try await Task.sleep(
+                        nanoseconds: UInt64(callbackTimeout) * 1_000_000_000
+                    )
+                }
             } catch {
                 eventPump.cancel()
                 let pumpResult = await eventPump.value
