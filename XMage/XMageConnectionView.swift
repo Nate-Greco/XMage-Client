@@ -1,7 +1,6 @@
 #if os(macOS)
 import AppKit
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// Minimal native session window. The deck-builder remains the app's main
 /// experience; this window makes the verified networking bridge reachable
@@ -14,13 +13,8 @@ public struct XMageConnectionView: View {
 
     @State private var primaryHost = "beta.xmage.today"
     @State private var primaryPort = "17171"
-    @State private var callbackHost = ""
-    @State private var callbackPort = ""
     @AppStorage("xmage.connection.username") private var username = ""
     @State private var password = ""
-    @State private var restoreSessionID = ""
-    @State private var diagnosticsExportMessage: String?
-    @State private var isShowingSessionEvents = false
 
     public init(
         controller: XMageSessionController,
@@ -46,7 +40,6 @@ public struct XMageConnectionView: View {
                     deckSubmission: deckSubmission
                 )
 
-                sessionEventsSection
             }
             .padding(24)
             .frame(maxWidth: 1160, alignment: .leading)
@@ -175,16 +168,6 @@ public struct XMageConnectionView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
-                DisclosureGroup("Session recovery (optional)") {
-                    TextField("Previous player session ID", text: $restoreSessionID)
-                        .textFieldStyle(.roundedBorder)
-                        .disabled(connectionSettingsLocked)
-
-                    Text("Only use this when restoring an existing XMage session.")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-                .disabled(connectionSettingsLocked)
             }
             .padding(.vertical, 4)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -192,7 +175,7 @@ public struct XMageConnectionView: View {
             Label("Player account", systemImage: "person.crop.circle")
                 .font(.headline)
         }
-        .frame(maxWidth: .infinity, minHeight: 250, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: 205, alignment: .topLeading)
     }
 
     private var serverSettingsCard: some View {
@@ -227,28 +210,6 @@ public struct XMageConnectionView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
-                DisclosureGroup("Advanced callback overrides") {
-                    VStack(alignment: .leading, spacing: 9) {
-                        TextField("Callback host (automatic if blank)", text: $callbackHost)
-                            .textFieldStyle(.roundedBorder)
-                        TextField("Callback port (automatic if blank)", text: $callbackPort)
-                            .textFieldStyle(.roundedBorder)
-
-                        Text("Leave both empty unless your network requires a specific callback address or port.")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.top, 6)
-                    .disabled(connectionSettingsLocked)
-                }
-                .disabled(connectionSettingsLocked)
-
-                Divider()
-
-                LabeledContent("XMage client", value: "1.4.64-V1")
-                    .font(.caption)
-                LabeledContent("Native ABI", value: "v\(XMageNativeSession.apiVersion)")
-                    .font(.caption)
             }
             .padding(.vertical, 4)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -317,100 +278,6 @@ public struct XMageConnectionView: View {
         }
     }
 
-    private var sessionEventsSection: some View {
-        GroupBox {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Callback history")
-                            .font(.subheadline.weight(.semibold))
-                        Text("Inspect individual callbacks and their payloads.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-
-                    Spacer()
-
-                    Text("\(controller.events.count)")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-
-                    Button {
-                        exportDiagnostics()
-                    } label: {
-                        Label("Export", systemImage: "square.and.arrow.up")
-                    }
-                    .disabled(controller.events.isEmpty)
-                }
-
-                DisclosureGroup(isExpanded: $isShowingSessionEvents) {
-                    ScrollView(.vertical) {
-                        LazyVStack(alignment: .leading, spacing: 8) {
-                            ForEach(Array(controller.events.reversed()), id: \.messageID) { event in
-                                DisclosureGroup {
-                                    VStack(alignment: .leading, spacing: 8) {
-                                        Text(event.payloadJSON)
-                                            .font(.system(.caption, design: .monospaced))
-                                            .textSelection(.enabled)
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-
-                                        if !event.rawWireBytes.isEmpty {
-                                            Text("Raw callback: \(event.rawWireBytes.count) bytes")
-                                                .font(.caption2)
-                                                .foregroundStyle(.secondary)
-                                        }
-                                    }
-                                    .padding(.vertical, 5)
-                                } label: {
-                                    HStack {
-                                        VStack(alignment: .leading, spacing: 3) {
-                                            Text(event.methodName)
-                                                .font(.system(.body, design: .monospaced).weight(.semibold))
-                                            Text(event.eventKind)
-                                                .font(.caption)
-                                                .foregroundStyle(.secondary)
-                                        }
-
-                                        Spacer()
-
-                                        Text("#\(event.messageID)")
-                                            .font(.caption.monospacedDigit())
-                                            .foregroundStyle(.secondary)
-                                    }
-                                }
-                                .padding(10)
-                                .background(
-                                    Color.secondary.opacity(0.06),
-                                    in: RoundedRectangle(cornerRadius: 8)
-                                )
-                            }
-                        }
-                        .padding(.vertical, 4)
-                    }
-                    .frame(height: 340)
-
-                    Text("Exports include callback payloads, chat content, and original raw wire bytes.")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                } label: {
-                    Text("Callback details")
-                        .font(.subheadline.weight(.medium))
-                }
-
-                if let diagnosticsExportMessage {
-                    Text(diagnosticsExportMessage)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                }
-            }
-            .padding(.vertical, 4)
-        } label: {
-            Label("Diagnostics", systemImage: "waveform.path")
-                .font(.headline)
-        }
-    }
-
     private var connectionSettingsLocked: Bool {
         status.isConnected || status.isConnecting
     }
@@ -419,8 +286,8 @@ public struct XMageConnectionView: View {
         try? XMageConnectionEndpointSettings(
             primaryHost: primaryHost,
             primaryPort: primaryPort,
-            callbackHost: callbackHost,
-            callbackPort: callbackPort
+            callbackHost: "",
+            callbackPort: ""
         )
     }
 
@@ -432,8 +299,8 @@ public struct XMageConnectionView: View {
         let endpoints = try XMageConnectionEndpointSettings(
             primaryHost: primaryHost,
             primaryPort: primaryPort,
-            callbackHost: callbackHost,
-            callbackPort: callbackPort
+            callbackHost: "",
+            callbackPort: ""
         )
         return XMageNativeConnectionOptions(
             primaryHost: endpoints.primaryHost,
@@ -442,9 +309,7 @@ public struct XMageConnectionView: View {
             callbackPort: endpoints.callbackPort,
             username: username.trimmingCharacters(in: .whitespacesAndNewlines),
             password: password,
-            restoreSessionID: restoreSessionID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                ? nil
-                : restoreSessionID.trimmingCharacters(in: .whitespacesAndNewlines),
+            restoreSessionID: nil,
             clientMajor: 1,
             clientMinor: 4,
             clientRelease: 64,
@@ -466,37 +331,6 @@ public struct XMageConnectionView: View {
         }
     }
 
-    private func exportDiagnostics() {
-        let records = controller.events.map { event in
-            XMageDiagnosticEventRecord(
-                messageID: event.messageID,
-                methodName: event.methodName,
-                eventKind: event.eventKind,
-                objectID: event.objectID,
-                payloadJSON: event.payloadJSON,
-                rawWireBytes: event.rawWireBytes
-            )
-        }
-        let archive = XMageDiagnosticsArchive(
-            sessionPhase: controller.clientState.phase.rawValue,
-            events: records
-        )
-
-        do {
-            let data = try archive.encodedJSON()
-            let panel = NSSavePanel()
-            panel.title = "Export XMage diagnostics"
-            panel.nameFieldStringValue = "xmage-diagnostics.json"
-            panel.allowedContentTypes = [.json]
-            panel.canCreateDirectories = true
-
-            guard panel.runModal() == .OK, let url = panel.url else { return }
-            try data.write(to: url, options: .atomic)
-            diagnosticsExportMessage = "Exported \(records.count) events to \(url.lastPathComponent)."
-        } catch {
-            diagnosticsExportMessage = "Could not export diagnostics: \(error.localizedDescription)"
-        }
-    }
 }
 
 private struct XMageSessionOverviewView: View {
