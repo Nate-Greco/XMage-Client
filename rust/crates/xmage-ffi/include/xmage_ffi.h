@@ -143,7 +143,7 @@ int32_t xmage_session_send_player_mana_type(
 );
 
 /*
- * Queue a schema-catalogued MageServer RPC with scalar, enum, UUID Set or MageVersion arguments.
+ * Queue a schema-catalogued MageServer RPC with scalar, enum, UUID Set, MageVersion or DeckCardLists arguments.
  * arguments_json is a JSON array of tagged objects: {"type":"string","value":"..."},
  * {"type":"boolean","value":true}, {"type":"integer","value":1},
  * {"type":"long","value":1}, {"type":"uuid","value":"..."},
