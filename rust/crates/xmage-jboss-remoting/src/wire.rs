@@ -245,6 +245,34 @@ pub struct MatchOptionsConfig {
     pub wins_needed: i32,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LimitedOptionsConfig {
+    pub construction_time: i32,
+    pub is_jumpstart: bool,
+    pub is_random: bool,
+    pub is_reshuffled: bool,
+    pub is_rich_man: bool,
+    pub number_boosters: i32,
+    pub draft_cube_name: Option<String>,
+    pub jumpstart_packs: Option<String>,
+    pub sets: Vec<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TournamentOptionsConfig {
+    pub minimum_rating: i32,
+    pub number_rounds: i32,
+    pub plane_chase: bool,
+    pub quit_ratio: i32,
+    pub watching_allowed: bool,
+    pub limited_options: Option<LimitedOptionsConfig>,
+    pub match_options: MatchOptionsConfig,
+    pub name: String,
+    pub password: Option<String>,
+    pub player_types: Vec<String>,
+    pub tournament_type: String,
+}
+
 /// One schema-backed entry in Mage's DeckCardLists DTO.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DeckCardEntry {
@@ -286,12 +314,19 @@ pub enum RpcArgument {
         sideboard: Vec<DeckCardEntry>,
     },
     UserData(Box<MageUserData>),
+    MatchOptions(Box<MatchOptionsConfig>),
+    TournamentOptions(Box<TournamentOptionsConfig>),
     /// A Java object node already created by the same InvocationBuilder.
     Existing(NodeId),
 }
 
 impl RpcArgument {
     fn matches_java_type(&self, java_type: &str) -> bool {
+        // Every supported variant is serialized as its concrete Java object
+        // type, so it is assignable to Object without losing type information.
+        if java_type == "java.lang.Object" {
+            return true;
+        }
         match self {
             Self::Null => !matches!(
                 java_type,
@@ -310,6 +345,8 @@ impl RpcArgument {
             Self::MageVersion { .. } => java_type == "mage.utils.MageVersion",
             Self::DeckCardLists { .. } => java_type == "mage.cards.decks.DeckCardLists",
             Self::UserData(_) => java_type == "mage.players.net.UserData",
+            Self::MatchOptions(_) => java_type == "mage.game.match.MatchOptions",
+            Self::TournamentOptions(_) => java_type == "mage.game.tournament.TournamentOptions",
         }
     }
 
@@ -326,6 +363,8 @@ impl RpcArgument {
             Self::MageVersion { .. } => "MageVersion",
             Self::DeckCardLists { .. } => "DeckCardLists",
             Self::UserData(_) => "UserData",
+            Self::MatchOptions(_) => "MatchOptions",
+            Self::TournamentOptions(_) => "TournamentOptions",
             Self::Existing(_) => "existing object",
         }
     }
@@ -743,10 +782,13 @@ impl InvocationBuilder {
         options: &MatchOptionsConfig,
     ) -> Result<NodeId, WireError> {
         let name = self.add_string(options.name.clone())?;
-        // The stock MatchOptions constructor initializes password to the
-        // empty Java String. Java deserialization does not run that constructor,
-        // so encode the same value explicitly rather than leaving a null field.
-        let password = self.add_string(options.password.as_deref().unwrap_or_default())?;
+        // The stock constructor shares the empty name/password String instance.
+        let password_value = options.password.as_deref().unwrap_or_default();
+        let password = if options.name.is_empty() && password_value.is_empty() {
+            name
+        } else {
+            self.add_string(password_value.to_owned())?
+        };
         let game_type = self.add_string(options.game_type.clone())?;
         let deck_type = self.add_string(options.deck_type.clone())?;
 
@@ -814,6 +856,94 @@ impl InvocationBuilder {
             vec![ClassValues {
                 name: "mage.game.match.MatchOptions".into(),
                 fields,
+                custom_data: vec![],
+            }],
+        )
+    }
+
+    pub fn add_tournament_options(
+        &mut self,
+        options: &TournamentOptionsConfig,
+    ) -> Result<NodeId, WireError> {
+        let limited_options = options
+            .limited_options
+            .as_ref()
+            .map(|value| self.add_limited_options(value))
+            .transpose()?;
+        let match_options = self.add_match_options(&options.match_options)?;
+        let name = self.add_string(&options.name)?;
+        let password = options
+            .password
+            .as_deref()
+            .map(|value| self.add_string(value))
+            .transpose()?;
+        let tournament_type = self.add_string(&options.tournament_type)?;
+        let player_types = options
+            .player_types
+            .iter()
+            .map(|value| self.add_enum("mage.players.PlayerType", value))
+            .collect::<Result<Vec<_>, _>>()?;
+        let player_types = self.add_array_list(&player_types)?;
+
+        self.add_object(
+            "mage.game.tournament.TournamentOptions",
+            vec![ClassValues {
+                name: "mage.game.tournament.TournamentOptions".into(),
+                fields: HashMap::from([
+                    ("minimumRating".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(options.minimum_rating))),
+                    ("numberRounds".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(options.number_rounds))),
+                    ("planeChase".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(options.plane_chase))),
+                    ("quitRatio".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(options.quit_ratio))),
+                    ("watchingAllowed".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(options.watching_allowed))),
+                    ("limitedOptions".to_owned(), FieldValue::Reference(limited_options)),
+                    ("matchOptions".to_owned(), FieldValue::Reference(Some(match_options))),
+                    ("name".to_owned(), FieldValue::Reference(Some(name))),
+                    ("password".to_owned(), FieldValue::Reference(password)),
+                    ("playerTypes".to_owned(), FieldValue::Reference(Some(player_types))),
+                    ("tournamentType".to_owned(), FieldValue::Reference(Some(tournament_type))),
+                ]),
+                custom_data: vec![],
+            }],
+        )
+    }
+
+    fn add_limited_options(
+        &mut self,
+        options: &LimitedOptionsConfig,
+    ) -> Result<NodeId, WireError> {
+        let draft_cube_name = options
+            .draft_cube_name
+            .as_deref()
+            .map(|value| self.add_string(value))
+            .transpose()?;
+        let jumpstart_packs = options
+            .jumpstart_packs
+            .as_deref()
+            .map(|value| self.add_string(value))
+            .transpose()?;
+        let sets = options
+            .sets
+            .iter()
+            .map(|value| self.add_string(value))
+            .collect::<Result<Vec<_>, _>>()?;
+        let sets = self.add_array_list(&sets)?;
+        self.add_object(
+            "mage.game.tournament.LimitedOptions",
+            vec![ClassValues {
+                name: "mage.game.tournament.LimitedOptions".into(),
+                fields: HashMap::from([
+                    ("constructionTime".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(options.construction_time))),
+                    ("isJumpstart".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(options.is_jumpstart))),
+                    ("isRandom".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(options.is_random))),
+                    ("isReshuffled".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(options.is_reshuffled))),
+                    ("isRichMan".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(options.is_rich_man))),
+                    ("numberBoosters".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(options.number_boosters))),
+                    ("cubeFromDeck".to_owned(), FieldValue::Reference(None)),
+                    ("draftCube".to_owned(), FieldValue::Reference(None)),
+                    ("draftCubeName".to_owned(), FieldValue::Reference(draft_cube_name)),
+                    ("jumpstartPacks".to_owned(), FieldValue::Reference(jumpstart_packs)),
+                    ("sets".to_owned(), FieldValue::Reference(Some(sets))),
+                ]),
                 custom_data: vec![],
             }],
         )
@@ -1214,6 +1344,8 @@ impl InvocationBuilder {
                 .add_deck_card_lists(name, author, cards, sideboard)
                 .map(Some),
             RpcArgument::UserData(settings) => self.add_user_data(settings).map(Some),
+            RpcArgument::MatchOptions(options) => self.add_match_options(options).map(Some),
+            RpcArgument::TournamentOptions(options) => self.add_tournament_options(options).map(Some),
             RpcArgument::Existing(value) => Ok(Some(*value)),
         }
     }
@@ -1575,6 +1707,8 @@ impl InvocationBuilder {
                 RpcArgument::MageVersion { .. } => "mage.utils.MageVersion",
                 RpcArgument::DeckCardLists { .. } => "mage.cards.decks.DeckCardLists",
                 RpcArgument::UserData(_) => "mage.players.net.UserData",
+                RpcArgument::MatchOptions(_) => "mage.game.match.MatchOptions",
+                RpcArgument::TournamentOptions(_) => "mage.game.tournament.TournamentOptions",
                 RpcArgument::Enum { class_name, .. } => class_name.as_str(),
                 RpcArgument::Existing(_) => "java.lang.Object",
             };
@@ -2389,7 +2523,7 @@ mod tests {
         let builder = InvocationBuilder::new();
         assert!(builder.argument_matches_java_type(&arguments[3], "java.util.Set"));
         assert!(builder.argument_matches_java_type(&arguments[3], "java.util.Collection"));
-        assert!(!builder.argument_matches_java_type(&arguments[3], "java.lang.Object"));
+        assert!(builder.argument_matches_java_type(&arguments[3], "java.lang.Object"));
         assert!(!builder.argument_matches_java_type(&arguments[3], "java.util.UUID"));
 
         let message = builder
@@ -2453,6 +2587,299 @@ mod tests {
                     .is_some_and(|class| class.name == "java.util.UUID")
             }));
         }
+    }
+
+    #[test]
+    fn typed_rpc_arguments_cover_every_catalogued_parameter_type() {
+        let match_options = MatchOptionsConfig {
+            name: String::new(),
+            password: None,
+            game_type: "Two Player Duel".into(),
+            deck_type: "Constructed - Freeform".into(),
+            player_types: vec!["HUMAN".into(), "HUMAN".into()],
+            skill_level: "CASUAL".into(),
+            match_time_limit: "MIN__25".into(),
+            match_buffer_time: "NONE".into(),
+            mulligan_type: "GAME_DEFAULT".into(),
+            rated: false,
+            spectators_allowed: true,
+            limited: false,
+            multi_player: false,
+            wins_needed: 2,
+        };
+        let arguments = [
+            (RpcArgument::String("value".into()), "java.lang.String"),
+            (RpcArgument::String("object value".into()), "java.lang.Object"),
+            (RpcArgument::Boolean(true), "boolean"),
+            (RpcArgument::Long(1), "long"),
+            (RpcArgument::Uuid(1), "java.util.UUID"),
+            (RpcArgument::Integer(1), "int"),
+            (RpcArgument::Boolean(true), "java.lang.Boolean"),
+            (RpcArgument::Integer(1), "java.lang.Integer"),
+            (RpcArgument::UuidSet(vec![1]), "java.util.Set"),
+            (
+                RpcArgument::MageVersion {
+                    major: 1,
+                    minor: 4,
+                    release: 64,
+                    build_time: String::new(),
+                    release_info: String::new(),
+                },
+                "mage.utils.MageVersion",
+            ),
+            (RpcArgument::UserData(Box::default()), "mage.players.net.UserData"),
+            (
+                RpcArgument::DeckCardLists {
+                    name: "Deck".into(),
+                    author: String::new(),
+                    cards: Vec::new(),
+                    sideboard: Vec::new(),
+                },
+                "mage.cards.decks.DeckCardLists",
+            ),
+            (
+                RpcArgument::MatchOptions(Box::new(match_options.clone())),
+                "mage.game.match.MatchOptions",
+            ),
+            (
+                RpcArgument::TournamentOptions(Box::new(TournamentOptionsConfig {
+                    minimum_rating: 0,
+                    number_rounds: 0,
+                    plane_chase: false,
+                    quit_ratio: 0,
+                    watching_allowed: true,
+                    limited_options: None,
+                    match_options,
+                    name: "Tournament".into(),
+                    password: None,
+                    player_types: vec!["HUMAN".into(), "HUMAN".into()],
+                    tournament_type: "SWISS".into(),
+                })),
+                "mage.game.tournament.TournamentOptions",
+            ),
+            (
+                RpcArgument::Enum {
+                    class_name: "mage.players.PlayerType".into(),
+                    constant: "HUMAN".into(),
+                },
+                "mage.players.PlayerType",
+            ),
+            (
+                RpcArgument::Enum {
+                    class_name: "mage.constants.PlayerAction".into(),
+                    constant: "CONCEDE".into(),
+                },
+                "mage.constants.PlayerAction",
+            ),
+            (
+                RpcArgument::Enum {
+                    class_name: "mage.constants.ManaType".into(),
+                    constant: "BLUE".into(),
+                },
+                "mage.constants.ManaType",
+            ),
+            (RpcArgument::Null, "java.lang.Object"),
+        ];
+
+        let builder = InvocationBuilder::new();
+        for (argument, java_type) in arguments {
+            assert!(
+                builder.argument_matches_java_type(&argument, java_type),
+                "typed argument {argument:?} should match {java_type}"
+            );
+        }
+    }
+
+    #[test]
+    fn builds_catalogued_room_create_tournament_with_typed_options() {
+        let match_options = MatchOptionsConfig {
+            name: String::new(),
+            password: None,
+            game_type: "Two Player Duel".into(),
+            deck_type: "Constructed - Freeform".into(),
+            player_types: vec!["HUMAN".into(), "HUMAN".into()],
+            skill_level: "CASUAL".into(),
+            match_time_limit: "MIN__25".into(),
+            match_buffer_time: "NONE".into(),
+            mulligan_type: "GAME_DEFAULT".into(),
+            rated: false,
+            spectators_allowed: true,
+            limited: true,
+            multi_player: false,
+            wins_needed: 2,
+        };
+        let tournament = TournamentOptionsConfig {
+            minimum_rating: 0,
+            number_rounds: 3,
+            plane_chase: false,
+            quit_ratio: 100,
+            watching_allowed: true,
+            limited_options: Some(LimitedOptionsConfig {
+                construction_time: 25,
+                is_jumpstart: false,
+                is_random: false,
+                is_reshuffled: false,
+                is_rich_man: false,
+                number_boosters: 6,
+                draft_cube_name: None,
+                jumpstart_packs: None,
+                sets: vec!["M21".into(), "KHM".into()],
+            }),
+            match_options,
+            name: "Friday Draft".into(),
+            password: None,
+            player_types: vec!["HUMAN".into(), "HUMAN".into()],
+            tournament_type: "SWISS".into(),
+        };
+        let fixture_options = tournament.clone();
+        let arguments = [
+            RpcArgument::String("player-session".into()),
+            RpcArgument::Uuid(0x1234),
+            RpcArgument::TournamentOptions(Box::new(tournament)),
+        ];
+        let message = InvocationBuilder::new()
+            .build_mage_server_call_from_catalog(
+                "roomCreateTournament",
+                &arguments,
+                "transport-session",
+                &[],
+            )
+            .unwrap();
+        let decoded = xmage_java_ser::decode_stream(
+            &message.encode(DecodeLimits::default()).unwrap(),
+            DecodeLimits::default(),
+        )
+        .unwrap();
+        let request = decode_invocation_request(&decoded.graph, decoded.graph.roots()[0]).unwrap();
+        let invocation = decode_name_based_invocation(
+            &decoded.graph,
+            request.argument.expect("roomCreateTournament invocation"),
+        )
+        .unwrap();
+        assert_eq!(invocation.method_name, "roomCreateTournament");
+        assert_eq!(invocation.signature[2], "mage.game.tournament.TournamentOptions");
+
+        let options = invocation.parameters[2].expect("TournamentOptions parameter");
+        let ValueNode::Object { class_data } = decoded.graph.node(options).unwrap() else {
+            panic!("TournamentOptions should be a Java object");
+        };
+        assert!(class_data.iter().any(|data| {
+            decoded
+                .graph
+                .class(data.class)
+                .is_some_and(|class| class.name == "mage.game.tournament.TournamentOptions")
+        }));
+
+        if let Ok(fixture_path) = std::env::var("XMAGE_TOURNAMENT_OPTIONS_FIXTURE") {
+            let expected = std::fs::read(&fixture_path)
+                .unwrap_or_else(|error| panic!("could not read {fixture_path}: {error}"));
+            let mut builder = InvocationBuilder::new();
+            let options = builder.add_tournament_options(&fixture_options).unwrap();
+            builder.graph.add_root(options).unwrap();
+            let graph = builder.graph.finish().unwrap();
+            let actual = encode_stream(
+                &graph,
+                &[StreamItem::Object(options)],
+                DecodeLimits::default(),
+            )
+            .unwrap();
+            assert_eq!(
+                actual, expected,
+                "Rust TournamentOptions serialization differs from stock JDK ObjectOutputStream"
+            );
+        }
+    }
+
+    #[test]
+    fn accepts_concrete_typed_values_for_object_rpc_parameters() {
+        let arguments = [
+            RpcArgument::Enum {
+                class_name: "mage.constants.PlayerAction".into(),
+                constant: "CONCEDE".into(),
+            },
+            RpcArgument::Uuid(0x1234),
+            RpcArgument::String("player-session".into()),
+            RpcArgument::Null,
+        ];
+        let message = InvocationBuilder::new()
+            .build_mage_server_call_from_catalog(
+                "sendPlayerAction",
+                &arguments,
+                "transport-session",
+                &[],
+            )
+            .unwrap();
+        let decoded = xmage_java_ser::decode_stream(
+            &message.encode(DecodeLimits::default()).unwrap(),
+            DecodeLimits::default(),
+        )
+        .unwrap();
+        let request = decode_invocation_request(&decoded.graph, decoded.graph.roots()[0]).unwrap();
+        let invocation = decode_name_based_invocation(
+            &decoded.graph,
+            request.argument.expect("sendPlayerAction invocation"),
+        )
+        .unwrap();
+        assert_eq!(invocation.method_name, "sendPlayerAction");
+        assert_eq!(invocation.signature[3], "java.lang.Object");
+        assert!(invocation.parameters[3].is_none());
+    }
+
+    #[test]
+    fn builds_catalogued_room_create_table_with_typed_match_options() {
+        let options = MatchOptionsConfig {
+            name: "Fixture".into(),
+            password: None,
+            game_type: "Two Player Duel".into(),
+            deck_type: "Constructed - Freeform".into(),
+            player_types: vec!["HUMAN".into(), "HUMAN".into()],
+            skill_level: "CASUAL".into(),
+            match_time_limit: "MIN__25".into(),
+            match_buffer_time: "NONE".into(),
+            mulligan_type: "GAME_DEFAULT".into(),
+            rated: false,
+            spectators_allowed: true,
+            limited: false,
+            multi_player: false,
+            wins_needed: 2,
+        };
+        let arguments = [
+            RpcArgument::String("player-session".into()),
+            RpcArgument::Uuid(0x1234),
+            RpcArgument::MatchOptions(Box::new(options)),
+        ];
+        let message = InvocationBuilder::new()
+            .build_mage_server_call_from_catalog(
+                "roomCreateTable",
+                &arguments,
+                "transport-session",
+                &[],
+            )
+            .unwrap();
+        let decoded = xmage_java_ser::decode_stream(
+            &message.encode(DecodeLimits::default()).unwrap(),
+            DecodeLimits::default(),
+        )
+        .unwrap();
+        let request = decode_invocation_request(&decoded.graph, decoded.graph.roots()[0]).unwrap();
+        let invocation = decode_name_based_invocation(
+            &decoded.graph,
+            request.argument.expect("roomCreateTable invocation"),
+        )
+        .unwrap();
+        assert_eq!(invocation.method_name, "roomCreateTable");
+        assert_eq!(invocation.signature[2], "mage.game.match.MatchOptions");
+
+        let options = invocation.parameters[2].expect("MatchOptions parameter");
+        let ValueNode::Object { class_data } = decoded.graph.node(options).unwrap() else {
+            panic!("MatchOptions should be a Java object");
+        };
+        assert!(class_data.iter().any(|data| {
+            decoded
+                .graph
+                .class(data.class)
+                .is_some_and(|class| class.name == "mage.game.match.MatchOptions")
+        }));
     }
 
     #[test]

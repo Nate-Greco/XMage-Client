@@ -581,6 +581,51 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertEqual(yourTurn["main1"] as? Bool, false)
     }
 
+    func testMatchOptionsRPCArgumentEncodesCataloguedFieldsAndDefaults() throws {
+        let options = XMageRPCMatchOptions(
+            name: "Fixture",
+            playerTypes: ["HUMAN", "COMPUTER_DRAFT_BOT"],
+            rated: true,
+            winsNeeded: 3
+        )
+        let data = try JSONEncoder().encode(XMageRPCArgument.matchOptions(options))
+        let value = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let payload = try XCTUnwrap(value["value"] as? [String: Any])
+
+        XCTAssertEqual(value["type"] as? String, "matchOptions")
+        XCTAssertEqual(payload["name"] as? String, "Fixture")
+        XCTAssertEqual(payload["playerTypes"] as? [String], ["HUMAN", "COMPUTER_DRAFT_BOT"])
+        XCTAssertEqual(payload["matchTimeLimit"] as? String, "MIN__25")
+        XCTAssertEqual(payload["rated"] as? Bool, true)
+        XCTAssertEqual(payload["winsNeeded"] as? Int, 3)
+        XCTAssertNil(payload["password"])
+    }
+
+    func testTournamentOptionsRPCArgumentEncodesNestedLimitedAndMatchOptions() throws {
+        let tournament = XMageRPCTournamentOptions(
+            limitedOptions: XMageRPCLimitedOptions(
+                numberBoosters: 6,
+                sets: ["M21", "KHM"]
+            ),
+            matchOptions: XMageRPCMatchOptions(name: ""),
+            name: "Friday Draft",
+            playerTypes: ["HUMAN", "HUMAN"],
+            tournamentType: "SWISS"
+        )
+        let data = try JSONEncoder().encode(XMageRPCArgument.tournamentOptions(tournament))
+        let value = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let payload = try XCTUnwrap(value["value"] as? [String: Any])
+        let limited = try XCTUnwrap(payload["limitedOptions"] as? [String: Any])
+        let match = try XCTUnwrap(payload["matchOptions"] as? [String: Any])
+
+        XCTAssertEqual(value["type"] as? String, "tournamentOptions")
+        XCTAssertEqual(payload["name"] as? String, "Friday Draft")
+        XCTAssertEqual(payload["tournamentType"] as? String, "SWISS")
+        XCTAssertEqual(limited["numberBoosters"] as? Int, 6)
+        XCTAssertEqual(limited["sets"] as? [String], ["M21", "KHM"])
+        XCTAssertEqual(match["name"] as? String, "")
+    }
+
     func testUnknownEventsRemainVisibleInBoundedRecentHistory() {
         var state = XMageSessionClientState()
         for id in 1...125 {
