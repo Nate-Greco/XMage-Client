@@ -678,6 +678,26 @@ impl SessionRuntime {
         self.gap_deadline = None;
     }
 
+    /// Verify that XMage still recognizes the authenticated player session
+    /// after callback-channel recovery. MageServer.ping extends the user
+    /// session and is distinct from JBoss's internal ClientHolder lease ping.
+    #[cfg(feature = "live-acceptance-fault-injection")]
+    pub fn validate_player_session_for_live_acceptance(
+        &self,
+        player_session_id: &str,
+    ) -> Result<bool, SessionRuntimeError> {
+        let response = self
+            .call(
+                "ping",
+                vec![
+                    RpcArgument::String(player_session_id.to_owned()),
+                    RpcArgument::String("xmage-live-acceptance-recovery-check".to_owned()),
+                ],
+            )?
+            .wait()?;
+        Ok(response.result_boolean() == Some(true))
+    }
+
     /// Inject an abrupt action-2 disconnect in the manual live-acceptance build.
     #[cfg(feature = "live-acceptance-fault-injection")]
     pub fn disconnect_callback_control_for_live_acceptance(&mut self) {

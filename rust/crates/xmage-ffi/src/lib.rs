@@ -2791,6 +2791,42 @@ fn run_live_acceptance_hook(
     }
 }
 
+/// Check the server-side MageServer session after callback-channel recovery.
+#[cfg(feature = "live-acceptance-fault-injection")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_test_player_session_valid(
+    handle: *mut XmageSessionHandle,
+    player_session_id: *const c_char,
+    valid_out: *mut u8,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    clear_error(error_out);
+    if valid_out.is_null() {
+        set_error(error_out, "valid_out must not be null");
+        return -1;
+    }
+    let player_session_id = match unsafe {
+        required_string(player_session_id, "player_session_id")
+    } {
+        Ok(value) => value,
+        Err(error) => {
+            set_error(error_out, error);
+            return -1;
+        }
+    };
+    let mut valid = false;
+    let status = run_live_acceptance_hook(handle, error_out, |runtime| {
+        valid = runtime
+            .validate_player_session_for_live_acceptance(&player_session_id)
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    });
+    if status == 0 {
+        unsafe { *valid_out = u8::from(valid) };
+    }
+    status
+}
+
 /// Abruptly close the current action-2 channel. The next event poll should
 /// reconnect the channel and re-register the callback listener over primary RPC.
 #[cfg(feature = "live-acceptance-fault-injection")]

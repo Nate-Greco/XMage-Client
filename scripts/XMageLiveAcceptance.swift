@@ -113,6 +113,13 @@ struct XMageLiveAcceptance {
             }
             print("XMAGE_LIVE_ACTION2_RECOVERY_OK=true")
             print("XMAGE_LIVE_CALLBACK_LISTENER_REREGISTERED=true")
+            let playerSessionValid = try session.liveAcceptancePlayerSessionValid(
+                playerSessionID: options.playerSessionID
+            )
+            print("XMAGE_LIVE_PLAYER_SESSION_AFTER_ACTION2_RECOVERY=\(playerSessionValid)")
+            guard playerSessionValid else {
+                throw AcceptanceFailure(message: "Action-2 callback recovery completed, but MageServer.ping no longer recognizes the authenticated player session.")
+            }
         }
         var callbacks = 0
         var previousMessageID: Int32?

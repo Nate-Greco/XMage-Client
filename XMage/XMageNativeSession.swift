@@ -16,6 +16,14 @@ private func xmageSessionTestDropPrimaryConnection(
     _ errorOut: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>
 ) -> Int32
 
+@_silgen_name("xmage_session_test_player_session_valid")
+private func xmageSessionTestPlayerSessionValid(
+    _ handle: OpaquePointer,
+    _ playerSessionID: UnsafePointer<CChar>,
+    _ validOut: UnsafeMutablePointer<UInt8>,
+    _ errorOut: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>
+) -> Int32
+
 @_silgen_name("xmage_session_test_lifecycle")
 private func xmageSessionTestLifecycle(
     _ handle: OpaquePointer,
@@ -186,6 +194,25 @@ public final class XMageNativeSession: XMageSessionDriving, @unchecked Sendable 
 
     func dropPrimaryConnectionForLiveAcceptance() throws {
         try runLiveAcceptanceHook(xmageSessionTestDropPrimaryConnection)
+    }
+
+    func liveAcceptancePlayerSessionValid(playerSessionID: String) throws -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let handle else {
+            throw XMageNativeSessionError.rpc("session has already been shut down")
+        }
+        var valid: UInt8 = 0
+        var errorPointer: UnsafeMutablePointer<CChar>?
+        let status = playerSessionID.withCString {
+            xmageSessionTestPlayerSessionValid(handle, $0, &valid, &errorPointer)
+        }
+        guard status == 0 else {
+            throw XMageNativeSessionError.rpc(
+                takeCString(&errorPointer) ?? "could not validate live XMage player session"
+            )
+        }
+        return valid != 0
     }
 
     func liveAcceptanceLifecycle() throws -> UInt32 {
