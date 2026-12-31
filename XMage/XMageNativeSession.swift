@@ -150,24 +150,6 @@ public final class XMageNativeSession: XMageSessionDriving, @unchecked Sendable 
         guard status == 1 else {
             return nil
         }
-
-    public func lifecycle() throws -> XMageNativeSessionLifecycle {
-        lock.lock()
-        defer { lock.unlock() }
-        guard let handle else {
-            throw XMageNativeSessionError.rpc("session has already been shut down")
-        }
-
-        var lifecycleCode = UInt32.max
-        var errorPointer: UnsafeMutablePointer<CChar>?
-        guard xmage_session_lifecycle(handle, &lifecycleCode, &errorPointer) == 0,
-              let lifecycle = XMageNativeSessionLifecycle(rawValue: lifecycleCode) else {
-            throw XMageNativeSessionError.rpc(
-                takeCString(&errorPointer) ?? "Rust returned an unknown session lifecycle"
-            )
-        }
-        return lifecycle
-    }
         guard let eventPointer else {
             throw XMageNativeSessionError.invalidEvent
         }
@@ -198,6 +180,24 @@ public final class XMageNativeSession: XMageSessionDriving, @unchecked Sendable 
             payloadJSON: String(cString: payload),
             rawWireBytes: rawBytes
         )
+    }
+
+    public func lifecycle() throws -> XMageNativeSessionLifecycle {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let handle else {
+            throw XMageNativeSessionError.rpc("session has already been shut down")
+        }
+
+        var lifecycleCode = UInt32.max
+        var errorPointer: UnsafeMutablePointer<CChar>?
+        guard xmage_session_lifecycle(handle, &lifecycleCode, &errorPointer) == 0,
+              let lifecycle = XMageNativeSessionLifecycle(rawValue: lifecycleCode) else {
+            throw XMageNativeSessionError.rpc(
+                takeCString(&errorPointer) ?? "Rust returned an unknown session lifecycle"
+            )
+        }
+        return lifecycle
     }
 
 #if XMAGE_LIVE_ACCEPTANCE_TESTING
