@@ -9,7 +9,7 @@
 use std::collections::VecDeque;
 use std::fmt;
 
-use xmage_java_ser::{DecodeLimits, GraphBuilder, JavaString, ObjectGraph, ValueNode};
+use xmage_java_ser::DecodeLimits;
 use xmage_jboss_remoting::CallbackSocket;
 
 use crate::callback_decode::{
@@ -456,7 +456,7 @@ impl CallbackDispatcher {
 #[cfg(test)]
 mod tests {
     use bytes::Bytes;
-    use xmage_java_ser::ObjectGraph;
+    use xmage_java_ser::{GraphBuilder, JavaString, ObjectGraph, ValueNode};
 
     use super::*;
     use crate::callback::CallbackEnvelope;
