@@ -2575,6 +2575,86 @@ mod tests {
     }
 
     #[test]
+    fn builds_catalogued_room_create_tournament_with_typed_options() {
+        let match_options = MatchOptionsConfig {
+            name: "Draft pod".into(),
+            password: None,
+            game_type: "Two Player Duel".into(),
+            deck_type: "Constructed - Freeform".into(),
+            player_types: vec!["HUMAN".into(), "HUMAN".into()],
+            skill_level: "CASUAL".into(),
+            match_time_limit: "MIN__25".into(),
+            match_buffer_time: "NONE".into(),
+            mulligan_type: "GAME_DEFAULT".into(),
+            rated: false,
+            spectators_allowed: true,
+            limited: false,
+            multi_player: false,
+            wins_needed: 2,
+        };
+        let tournament = TournamentOptionsConfig {
+            minimum_rating: 0,
+            number_rounds: 3,
+            plane_chase: false,
+            quit_ratio: 100,
+            watching_allowed: true,
+            limited_options: Some(LimitedOptionsConfig {
+                construction_time: 25,
+                is_jumpstart: false,
+                is_random: false,
+                is_reshuffled: false,
+                is_rich_man: false,
+                number_boosters: 6,
+                draft_cube_name: None,
+                jumpstart_packs: None,
+                sets: vec!["M21".into(), "KHM".into()],
+            }),
+            match_options,
+            name: "Friday Draft".into(),
+            password: None,
+            player_types: vec!["HUMAN".into(), "HUMAN".into()],
+            tournament_type: "SWISS".into(),
+        };
+        let arguments = [
+            RpcArgument::String("player-session".into()),
+            RpcArgument::Uuid(0x1234),
+            RpcArgument::TournamentOptions(Box::new(tournament)),
+        ];
+        let message = InvocationBuilder::new()
+            .build_mage_server_call_from_catalog(
+                "roomCreateTournament",
+                &arguments,
+                "transport-session",
+                &[],
+            )
+            .unwrap();
+        let decoded = xmage_java_ser::decode_stream(
+            &message.encode(DecodeLimits::default()).unwrap(),
+            DecodeLimits::default(),
+        )
+        .unwrap();
+        let request = decode_invocation_request(&decoded.graph, decoded.graph.roots()[0]).unwrap();
+        let invocation = decode_name_based_invocation(
+            &decoded.graph,
+            request.argument.expect("roomCreateTournament invocation"),
+        )
+        .unwrap();
+        assert_eq!(invocation.method_name, "roomCreateTournament");
+        assert_eq!(invocation.signature[2], "mage.game.tournament.TournamentOptions");
+
+        let options = invocation.parameters[2].expect("TournamentOptions parameter");
+        let ValueNode::Object { class_data } = decoded.graph.node(options).unwrap() else {
+            panic!("TournamentOptions should be a Java object");
+        };
+        assert!(class_data.iter().any(|data| {
+            decoded
+                .graph
+                .class(data.class)
+                .is_some_and(|class| class.name == "mage.game.tournament.TournamentOptions")
+        }));
+    }
+
+    #[test]
     fn accepts_concrete_typed_values_for_object_rpc_parameters() {
         let arguments = [
             RpcArgument::Enum {
