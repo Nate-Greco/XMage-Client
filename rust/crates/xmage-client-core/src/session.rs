@@ -3673,7 +3673,7 @@ mod tests {
             let first_callback = open_callback(&secondary_listener);
 
             // The client closes the old action-4 and action-2 sockets, then
-            // reconnects action-2 with the same listener identity.
+            // replaces the server's control socket with JBoss action 3.
             let mut byte = [0u8; 1];
             assert_eq!(first_control.read(&mut byte).unwrap(), 0);
             drop(first_callback);
@@ -3681,7 +3681,7 @@ mod tests {
             let (mut second_control, _) = secondary_listener.accept().unwrap();
             assert_eq!(
                 read_action(&mut second_control),
-                (2, b"listener-recover".to_vec())
+                (3, b"listener-recover".to_vec())
             );
             // Wait until the client re-opens the CALLBACK stream on the
             // primary RPC. This triggers action-4 creation for the existing
