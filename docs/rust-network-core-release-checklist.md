@@ -201,18 +201,22 @@ Do not mark the client release-ready until every required item is checked.
   feature-free. CI feature-checks Rust and builds/links the universal test
   artifact plus Swift runner:
   [Swift bridge run](https://github.com/Nate-Greco/XMage-Client/actions/runs/52868273622).
-- [ ] Run `check_callback_recovery` against the beta: abruptly close action-2,
-  reconnect the same listener without removeListener/addListener, verify
-  `MageServer.ping` still recognizes the authenticated player session, then
-  create/join a temporary table and require a real action-4 callback after
-  recovery. The harness is compile-verified but this disruptive live scenario
-  has not yet been run.
-- [ ] Run `check_primary_reconnect` against the beta: abruptly close the primary
-  RPC socket, require ReconnectRequired after lease renewal, allow the 5-second
-  stale ClientHolder lease to expire, then authenticate a fresh session with
-  newly generated transport/player/lease/pinger/listener IDs and verify a
-  table-list RPC. The harness is compile-verified but this live scenario has
-  not yet been run.
+- [x] Run `check_callback_recovery` against the beta on December 30, 2026:
+  [GitHub Actions run #44](https://github.com/Nate-Greco/XMage-Client/actions/runs/52893023369)
+  passed against `beta.xmage.today:17171` (XMage 1.4.64-V1). The test forcibly
+  closed action-2, recovered the existing listener without removeListener/
+  addListener, verified `MageServer.ping` still recognized the authenticated
+  player, created a temporary Two Player Duel, joined a second CI player, started
+  the match, received a real `START_GAME` event over the recovered action-4
+  socket, verified control keepalives, quit the match and removed the table.
+  Nine callbacks were observed during table acceptance; one was START_GAME.
+- [x] Run `check_primary_reconnect` against the beta on December 30, 2026:
+  [GitHub Actions run #45](https://github.com/Nate-Greco/XMage-Client/actions/runs/52893275453)
+  passed against `beta.xmage.today:17171` (XMage 1.4.64-V1). The test closed
+  the primary RPC socket, observed `ReconnectRequired` after lease renewal,
+  waited six seconds for the old five-second ClientHolder lease to expire,
+  authenticated a fresh session with new transport/player/lease/pinger/listener
+  IDs, verified a table-list RPC, and shut down cleanly.
 - [ ] Verify reconnect during an active game and confirm no stale or reordered
   prompts are delivered.
 - [ ] Capture and check in sanitized wire fixtures for any protocol shape not
