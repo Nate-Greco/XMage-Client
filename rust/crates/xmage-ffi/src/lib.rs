@@ -3113,6 +3113,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn session_lifecycle_ffi_codes_are_stable() {
+        use xmage_client_core::SessionRuntimeLifecycle;
+
+        assert_eq!(session_lifecycle_code(SessionRuntimeLifecycle::Active), 0);
+        assert_eq!(session_lifecycle_code(SessionRuntimeLifecycle::CallbackNeedsRecovery), 1);
+        assert_eq!(session_lifecycle_code(SessionRuntimeLifecycle::ReconnectRequired), 2);
+        assert_eq!(session_lifecycle_code(SessionRuntimeLifecycle::Failed), 3);
+        assert_eq!(session_lifecycle_code(SessionRuntimeLifecycle::ShuttingDown), 4);
+        assert_eq!(session_lifecycle_code(SessionRuntimeLifecycle::Closed), 5);
+    }
+
+    #[test]
     fn primary_connection_falls_back_to_next_resolved_address() {
         use std::io::{Read, Write};
         use std::thread;
