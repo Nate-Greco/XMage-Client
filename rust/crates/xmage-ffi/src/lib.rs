@@ -5183,7 +5183,7 @@ mod tests {
 
     #[test]
     fn c_abi_version_is_explicit() {
-        assert_eq!(xmage_ffi_api_version(), 2);
+        assert_eq!(xmage_ffi_api_version(), 3);
     }
 
     #[test]
