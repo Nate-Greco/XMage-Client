@@ -24,6 +24,13 @@ private func xmageSessionTestPlayerSessionValid(
     _ errorOut: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>
 ) -> Int32
 
+@_silgen_name("xmage_session_test_callback_socket_ready")
+private func xmageSessionTestCallbackSocketReady(
+    _ handle: OpaquePointer,
+    _ readyOut: UnsafeMutablePointer<UInt8>,
+    _ errorOut: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>
+) -> Int32
+
 @_silgen_name("xmage_session_test_lifecycle")
 private func xmageSessionTestLifecycle(
     _ handle: OpaquePointer,
@@ -213,6 +220,23 @@ public final class XMageNativeSession: XMageSessionDriving, @unchecked Sendable 
             )
         }
         return valid != 0
+    }
+
+    func liveAcceptanceCallbackSocketReady() throws -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let handle else {
+            throw XMageNativeSessionError.rpc("session has already been shut down")
+        }
+        var ready: UInt8 = 0
+        var errorPointer: UnsafeMutablePointer<CChar>?
+        let status = xmageSessionTestCallbackSocketReady(handle, &ready, &errorPointer)
+        guard status == 0 else {
+            throw XMageNativeSessionError.rpc(
+                takeCString(&errorPointer) ?? "could not inspect live action-4 callback socket"
+            )
+        }
+        return ready != 0
     }
 
     func liveAcceptanceLifecycle() throws -> UInt32 {
