@@ -745,7 +745,13 @@ struct XMageLiveAcceptance {
         playerSessionID: String
     ) async throws {
         // This table was created by this acceptance run and is owned by its
-        // authenticated creator. tableRemove works for waiting and active games.
+        // authenticated creator. A finished table may already have disappeared
+        // from the main room, in which case there is nothing left to remove.
+        let beforeRemoval = try await session.listTables()
+        guard beforeRemoval.contains(where: { $0.tableId == tableID }) else {
+            print("XMAGE_LIVE_TABLE_CLEANUP_ALREADY_ABSENT=true")
+            return
+        }
         try await session.removeTable(
             tableID: tableID,
             playerSessionID: playerSessionID
