@@ -473,7 +473,32 @@ final class XMageSessionClientStateTests: XCTestCase {
               "wins": 2,
               "wins_needed": 2,
               "additional_info": "Match complete",
-              "client_player": {"name": "Alice", "life": 3, "is_human": true},
+              "client_player": {
+                "name": "Alice",
+                "life": 3,
+                "is_human": true,
+                "user_data": {
+                  "constructed_rating": 1850,
+                  "general_rating": 1750,
+                  "group_id": 2,
+                  "limited_rating": 1650,
+                  "match_quit_ratio": 5,
+                  "tourney_quit_ratio": 3,
+                  "flag_name": "CA",
+                  "match_history": "Played 10 matches",
+                  "requested_hand_players_node": "NodeId(30)",
+                  "requested_hand_players": [
+                    {
+                      "player_id": "11112222-3333-4444-5555-666677778888",
+                      "player_id_node": "NodeId(31)",
+                      "requested_player_ids": ["aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001"],
+                      "requested_player_ids_node": "NodeId(32)"
+                    }
+                  ],
+                  "tourney_history": "Joined 4 drafts",
+                  "user_id_str": "alice"
+                }
+              },
               "match_view": {
                 "is_tournament": false,
                 "rated": true,
@@ -502,6 +527,10 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertEqual(state.gameResult?.additionalInfo, "Match complete")
         XCTAssertEqual(state.gameResult?.clientPlayer?.name, "Alice")
         XCTAssertEqual(state.gameResult?.clientPlayer?.life, 3)
+        XCTAssertEqual(state.gameResult?.clientPlayer?.userData?.constructedRating, 1850)
+        XCTAssertEqual(state.gameResult?.clientPlayer?.userData?.groupId, 2)
+        XCTAssertEqual(state.gameResult?.clientPlayer?.userData?.requestedHandPlayers?.first?.playerId, "11112222-3333-4444-5555-666677778888")
+        XCTAssertEqual(state.gameResult?.clientPlayer?.userData?.requestedHandPlayers?.first?.requestedPlayerIds ?? [], ["aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001"])
         XCTAssertEqual(state.gameResult?.matchView?.matchName, "Evening match")
         XCTAssertEqual(state.gameResult?.matchView?.matchId, "12345678-9abc-def0-0fed-cba987654321")
         XCTAssertEqual(state.gameResult?.matchView?.rated, true)
