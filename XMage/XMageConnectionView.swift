@@ -443,7 +443,9 @@ public struct XMageConnectionView: View {
             callbackPort: endpoints.callbackPort,
             username: username.trimmingCharacters(in: .whitespacesAndNewlines),
             password: password,
-            restoreSessionID: restoreSessionID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty\n                ? nil\n                : restoreSessionID.trimmingCharacters(in: .whitespacesAndNewlines),
+            restoreSessionID: restoreSessionID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? nil
+                : restoreSessionID.trimmingCharacters(in: .whitespacesAndNewlines),
             clientMajor: 1,
             clientMinor: 4,
             clientRelease: 64,
