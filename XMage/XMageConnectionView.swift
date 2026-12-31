@@ -519,6 +519,27 @@ struct XMageGamePromptResponseView: View {
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
+                    } else if prompt.kind == "prompt.choose_ability" {
+                        if prompt.supportsAbilityResponse {
+                            VStack(alignment: .leading, spacing: 6) {
+                                ForEach(prompt.abilityChoices) { choice in
+                                    Button(choice.label) {
+                                        Task { await chooseAbility(prompt, choiceID: choice.id) }
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .disabled(isSubmitting)
+                                }
+                                Button("Cancel") {
+                                    Task { await cancelAbility(prompt) }
+                                }
+                                .buttonStyle(.bordered)
+                                .disabled(isSubmitting)
+                            }
+                        } else {
+                            Text("This ability picker has no valid UUID choices to submit.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     } else {
                         Text("This prompt type is visible, but its legal response choices are not yet modeled.")
                             .font(.caption)
@@ -586,6 +607,32 @@ struct XMageGamePromptResponseView: View {
         defer { isSubmitting = false }
         do {
             try await controller.cancelAmountPrompt(prompt)
+            responseMessage = nil
+        } catch {
+            responseMessage = error.localizedDescription
+        }
+    }
+
+    @MainActor
+    private func chooseAbility(_ prompt: XMageGamePromptSnapshot, choiceID: String) async {
+        guard prompt.supportsAbilityResponse, !isSubmitting else { return }
+        isSubmitting = true
+        defer { isSubmitting = false }
+        do {
+            try await controller.chooseAbilityPrompt(prompt, choiceID: choiceID)
+            responseMessage = nil
+        } catch {
+            responseMessage = error.localizedDescription
+        }
+    }
+
+    @MainActor
+    private func cancelAbility(_ prompt: XMageGamePromptSnapshot) async {
+        guard prompt.supportsAbilityResponse, !isSubmitting else { return }
+        isSubmitting = true
+        defer { isSubmitting = false }
+        do {
+            try await controller.cancelAbilityPrompt(prompt)
             responseMessage = nil
         } catch {
             responseMessage = error.localizedDescription

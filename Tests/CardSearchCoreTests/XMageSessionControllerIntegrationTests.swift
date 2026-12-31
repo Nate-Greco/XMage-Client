@@ -53,6 +53,157 @@ final class XMageSessionControllerIntegrationTests: XCTestCase {
         XCTAssertEqual(secondDriver.shutdownCount, 1)
     }
 
+    func testAbilityPickerPromptOnlySubmitsAnAdvertisedUUIDChoice() async throws {
+        let gameID = "12345678-1234-5678-9abc-def012345678"
+        let firstChoiceID = "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001"
+        let secondChoiceID = "bbbbbbbb-cccc-dddd-eeee-ffff00000002"
+        let callback = XMageNativeEvent(
+            messageID: 81,
+            methodName: "GAME_CHOOSE_ABILITY",
+            eventKind: "prompt.choose_ability",
+            objectID: gameID,
+            payloadJSON: """
+            {
+              "type": "ability_picker",
+              "message": "Choose a mode",
+              "choices": [
+                {"id": "\(firstChoiceID)", "label": "Draw a card"},
+                {"id": "\(secondChoiceID)", "label": "Create a token"}
+              ]
+            }
+            """,
+            rawWireBytes: Data([0x01])
+        )
+        let driver = FakeSessionDriver(steps: [.callback(callback)])
+        let controller = XMageSessionController(sessionFactory: { _ in driver })
+        let options = makeConnectionOptions(username: "ability-picker-test")
+        try await controller.connect(options: options)
+
+        let promptReady = await waitUntil {
+            controller.clientState.latestPrompt?.supportsAbilityResponse == true
+        }
+        XCTAssertTrue(promptReady)
+        let prompt = try XCTUnwrap(controller.clientState.latestPrompt)
+
+        do {
+            try await controller.chooseAbilityPrompt(
+                prompt,
+                choiceID: "cccccccc-dddd-eeee-ffff-000000000003"
+            )
+            XCTFail("an unadvertised UUID must not be submitted")
+        } catch {
+            XCTAssertTrue(error is XMageNativeSessionError)
+        }
+        XCTAssertEqual(driver.uuidResponseCount, 0)
+
+        try await controller.chooseAbilityPrompt(prompt, choiceID: secondChoiceID)
+        XCTAssertEqual(driver.uuidResponseCount, 1)
+        XCTAssertEqual(driver.lastUUIDResponseGameID, gameID)
+        XCTAssertEqual(driver.lastUUIDResponsePlayerSessionID, options.playerSessionID)
+        XCTAssertEqual(driver.lastUUIDResponseValue, secondChoiceID)
+        XCTAssertNil(controller.clientState.latestPrompt)
+
+        await controller.disconnect()
+        XCTAssertEqual(driver.shutdownCount, 1)
+    }
+
+    func testAbilityPickerCancellationUsesBooleanFalseResponse() async throws {
+        let gameID = "12345678-1234-5678-9abc-def012345678"
+        let callback = XMageNativeEvent(
+            messageID: 83,
+            methodName: "GAME_CHOOSE_ABILITY",
+            eventKind: "prompt.choose_ability",
+            objectID: gameID,
+            payloadJSON: """
+            {
+              "type": "ability_picker",
+              "message": "Choose a mode",
+              "choices": [
+                {"id": "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001", "label": "Draw a card"}
+              ]
+            }
+            """,
+            rawWireBytes: Data([0x01])
+        )
+        let driver = FakeSessionDriver(steps: [.callback(callback)])
+        let controller = XMageSessionController(sessionFactory: { _ in driver })
+        let options = makeConnectionOptions(username: "ability-picker-cancel")
+        try await controller.connect(options: options)
+
+        let promptReady = await waitUntil {
+            controller.clientState.latestPrompt?.supportsAbilityResponse == true
+        }
+        XCTAssertTrue(promptReady)
+        let prompt = try XCTUnwrap(controller.clientState.latestPrompt)
+
+        try await controller.cancelAbilityPrompt(prompt)
+
+        XCTAssertEqual(driver.booleanResponseCount, 1)
+        XCTAssertEqual(driver.lastBooleanResponseGameID, gameID)
+        XCTAssertEqual(driver.lastBooleanResponsePlayerSessionID, options.playerSessionID)
+        XCTAssertEqual(driver.lastBooleanResponseValue, false)
+        XCTAssertEqual(driver.uuidResponseCount, 0)
+        XCTAssertNil(controller.clientState.latestPrompt)
+
+        await controller.disconnect()
+        XCTAssertEqual(driver.shutdownCount, 1)
+    }
+
+    func testAbilityPickerPromptFromPreviousSessionCannotSubmit() async throws {
+        let gameID = "12345678-1234-5678-9abc-def012345678"
+        let choiceID = "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001"
+        let callback = XMageNativeEvent(
+            messageID: 82,
+            methodName: "GAME_CHOOSE_ABILITY",
+            eventKind: "prompt.choose_ability",
+            objectID: gameID,
+            payloadJSON: """
+            {
+              "type": "ability_picker",
+              "message": "Choose a mode",
+              "choices": [{"id": "\(choiceID)", "label": "Draw a card"}]
+            }
+            """,
+            rawWireBytes: Data([0x01])
+        )
+        let firstDriver = FakeSessionDriver(steps: [.callback(callback)])
+        let secondDriver = FakeSessionDriver(steps: [.callback(callback)])
+        let factory = FakeSessionFactory(drivers: [firstDriver, secondDriver])
+        let controller = XMageSessionController(sessionFactory: { options in
+            try factory.make(options)
+        })
+
+        try await controller.connect(options: makeConnectionOptions(username: "first"))
+        let firstPromptReady = await waitUntil {
+            controller.clientState.latestPrompt?.supportsAbilityResponse == true
+        }
+        XCTAssertTrue(firstPromptReady)
+        let oldPrompt = try XCTUnwrap(controller.clientState.latestPrompt)
+
+        try await controller.connect(options: makeConnectionOptions(username: "second"))
+        let replacementPromptReady = await waitUntil {
+            controller.clientState.latestPrompt?.sessionGeneration == 2
+        }
+        XCTAssertTrue(replacementPromptReady)
+        let replacementPrompt = try XCTUnwrap(controller.clientState.latestPrompt)
+        XCTAssertNotEqual(oldPrompt.sessionGeneration, replacementPrompt.sessionGeneration)
+
+        do {
+            try await controller.chooseAbilityPrompt(oldPrompt, choiceID: choiceID)
+            XCTFail("a previous-session prompt must not submit a UUID")
+        } catch {
+            XCTAssertTrue(error is XMageNativeSessionError)
+        }
+
+        XCTAssertEqual(firstDriver.uuidResponseCount, 0)
+        XCTAssertEqual(secondDriver.uuidResponseCount, 0)
+        XCTAssertEqual(controller.clientState.latestPrompt, replacementPrompt)
+        XCTAssertEqual(firstDriver.shutdownCount, 1)
+
+        await controller.disconnect()
+        XCTAssertEqual(secondDriver.shutdownCount, 1)
+    }
+
     func testCallbackIsPublishedAndReducedIntoClientState() async throws {
         let event = makeChatEvent()
         let driver = FakeSessionDriver(steps: [.callback(event)])
@@ -766,6 +917,13 @@ private final class FakeSessionDriver: XMageSessionDriving, @unchecked Sendable 
     private var shutdownCalls = 0
     private var currentLifecycle = XMageNativeSessionLifecycle.active
     private var booleanResponseCalls = 0
+    private var lastBooleanGameID: String?
+    private var lastBooleanPlayerSessionID: String?
+    private var lastBooleanValue: Bool?
+    private var uuidResponseCalls = 0
+    private var lastUUIDGameID: String?
+    private var lastUUIDPlayerSessionID: String?
+    private var lastUUIDValue: String?
     private var createTableStartedStorage = false
     private var createTableCancelledStorage = false
     private var shutdownBeforeCreateTableFinishedStorage = false
@@ -791,9 +949,63 @@ private final class FakeSessionDriver: XMageSessionDriving, @unchecked Sendable 
         return booleanResponseCalls
     }
 
+    var lastBooleanResponseGameID: String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return lastBooleanGameID
+    }
+
+    var lastBooleanResponsePlayerSessionID: String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return lastBooleanPlayerSessionID
+    }
+
+    var lastBooleanResponseValue: Bool? {
+        lock.lock()
+        defer { lock.unlock() }
+        return lastBooleanValue
+    }
+
+    var uuidResponseCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return uuidResponseCalls
+    }
+
+    var lastUUIDResponseGameID: String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return lastUUIDGameID
+    }
+
+    var lastUUIDResponsePlayerSessionID: String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return lastUUIDPlayerSessionID
+    }
+
+    var lastUUIDResponseValue: String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return lastUUIDValue
+    }
+
     func sendPlayerBoolean(gameID: String, playerSessionID: String, value: Bool) async throws {
         lock.lock()
         booleanResponseCalls += 1
+        lastBooleanGameID = gameID
+        lastBooleanPlayerSessionID = playerSessionID
+        lastBooleanValue = value
+        lock.unlock()
+    }
+
+    func sendPlayerUUID(gameID: String, playerSessionID: String, valueUUID: String) async throws {
+        lock.lock()
+        uuidResponseCalls += 1
+        lastUUIDGameID = gameID
+        lastUUIDPlayerSessionID = playerSessionID
+        lastUUIDValue = valueUUID
         lock.unlock()
     }
 

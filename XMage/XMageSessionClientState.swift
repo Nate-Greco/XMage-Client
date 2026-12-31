@@ -189,6 +189,13 @@ public struct XMageGameEndSnapshot: Decodable, Equatable, Sendable {
     public let players: [XMageGamePlayerSnapshot?]?
 }
 
+public struct XMageAbilityChoiceSnapshot: Equatable, Sendable, Identifiable {
+    /// The UUID key from AbilityPickerView.choices and the response sent to XMage.
+    public let id: String
+    public let label: String
+    public let idNode: String?
+}
+
 public struct XMageGamePromptSnapshot: Equatable, Sendable {
     public let messageID: Int32
     /// Local connection epoch; callback message IDs restart after reconnect.
@@ -201,6 +208,7 @@ public struct XMageGamePromptSnapshot: Equatable, Sendable {
     public let minimum: Int?
     public let maximum: Int?
     public let buttons: [String]
+    public let abilityChoices: [XMageAbilityChoiceSnapshot]
 
     public var supportsAmountResponse: Bool {
         guard kind == "prompt.get_amount",
@@ -214,6 +222,15 @@ public struct XMageGamePromptSnapshot: Equatable, Sendable {
 
     public var supportsBooleanResponse: Bool {
         kind == "prompt.ask" && gameID != nil
+    }
+
+    public var supportsAbilityResponse: Bool {
+        guard kind == "prompt.choose_ability",
+              let gameID,
+              UUID(uuidString: gameID) != nil else {
+            return false
+        }
+        return !abilityChoices.isEmpty
     }
 
     init?(event: XMageApplicationEvent, sessionGeneration: UInt64) {
@@ -234,6 +251,31 @@ public struct XMageGamePromptSnapshot: Equatable, Sendable {
 
         let buttonKeys = ["button1_text", "button2_text", "button3_text"]
         buttons = buttonKeys.compactMap { root[$0] as? String }.filter { !$0.isEmpty }
+        abilityChoices = Self.parseAbilityChoices(root["choices"])
+    }
+
+    private static func parseAbilityChoices(_ value: Any?) -> [XMageAbilityChoiceSnapshot] {
+        guard let entries = value as? [[String: Any]], !entries.isEmpty else { return [] }
+
+        var seen = Set<String>()
+        var choices: [XMageAbilityChoiceSnapshot] = []
+        choices.reserveCapacity(entries.count)
+
+        for entry in entries {
+            guard let id = entry["id"] as? String,
+                  UUID(uuidString: id) != nil,
+                  let label = entry["label"] as? String,
+                  !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return []
+            }
+            guard seen.insert(id.lowercased()).inserted else { return [] }
+            choices.append(XMageAbilityChoiceSnapshot(
+                id: id,
+                label: label,
+                idNode: entry["id_node"] as? String
+            ))
+        }
+        return choices
     }
 }
 
