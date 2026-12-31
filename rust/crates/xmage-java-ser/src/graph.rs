@@ -137,12 +137,25 @@ pub enum ValueNode {
 
 /// A Java serialization stream segment. Node references are indices into this
 /// arena, so shared references and cycles do not require recursive allocations.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct ObjectGraph {
     classes: Vec<ClassDescriptor>,
     nodes: Vec<ValueNode>,
     roots: Vec<NodeId>,
     estimated_heap_bytes: usize,
+}
+
+impl Clone for ObjectGraph {
+    fn clone(&self) -> Self {
+        let mut graph = Self {
+            classes: self.classes.clone(),
+            nodes: self.nodes.clone(),
+            roots: self.roots.clone(),
+            estimated_heap_bytes: 0,
+        };
+        graph.estimated_heap_bytes = estimate_graph_heap_bytes(&graph);
+        graph
+    }
 }
 
 impl PartialEq for ObjectGraph {
@@ -1337,6 +1350,10 @@ mod tests {
 
         assert!(string_bytes >= "retained graph payload".len() * size_of::<u16>());
         assert!(graph.estimated_heap_bytes() >= arena_bytes + string_bytes);
+
+        let cloned = graph.clone();
+        assert_eq!(cloned, graph);
+        assert_eq!(cloned.estimated_heap_bytes(), estimate_graph_heap_bytes(&cloned));
     }
 
     #[test]
