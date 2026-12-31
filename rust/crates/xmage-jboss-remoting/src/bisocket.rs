@@ -640,7 +640,7 @@ mod tests {
         server.join().unwrap();
     }
 
-}
+
     #[test]
     fn blocking_control_read_sends_due_ping_before_waiting_for_command() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -670,4 +670,4 @@ mod tests {
         );
         server.join().unwrap();
     }
-
+}
