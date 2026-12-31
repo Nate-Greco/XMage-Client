@@ -508,7 +508,7 @@ enum RpcCommand {
     RemoveListener {
         listener_id: String,
         callback_session_id: String,
-        reply: mpsc::Sender<Result<(), RpcError>>,
+        reply: mpsc::Sender<Result<RpcResponse, RpcError>>,
     },
     OpenCallbackStream {
         callback_session_id: String,
@@ -574,10 +574,10 @@ fn execute_rpc_command(session: &mut MageServerRpcSession, command: RpcCommand) 
             callback_session_id,
             reply,
         } => {
-            let result = session
-                .remove_callback_listener(&listener_id, &callback_session_id)
-                .and_then(|response| server_response_result("removeListener", response));
-            let _ = reply.send(result);
+            let _ = reply.send(session.remove_callback_listener(
+                &listener_id,
+                &callback_session_id,
+            ));
         }
         RpcCommand::OpenCallbackStream {
             callback_session_id,
@@ -1484,32 +1484,57 @@ impl SessionRuntime {
                 )
             })
         });
-        if let Some((listener_id, callback_session_id)) = listener_to_remove {
-            if let Err(message) = self.wait_unit_command(|reply| RpcCommand::RemoveListener {
+        let listener_removed = if let Some((listener_id, callback_session_id)) = listener_to_remove {
+            let result = self.wait_response_command(|reply| RpcCommand::RemoveListener {
                 listener_id,
                 callback_session_id,
                 reply,
-            }) {
-                issues.push(SessionRuntimeShutdownIssue {
-                    operation: "removeListener",
-                    message,
-                });
-            }
+            });
             if let Some(connected) = self.connected.as_mut() {
                 connected.callback_transport.set_listener_registered(false);
             }
-        }
+
+            match result {
+                Ok(response) => {
+                    if response.is_exception() {
+                        issues.push(SessionRuntimeShutdownIssue {
+                            operation: "removeListener",
+                            message: response
+                                .exception_summary()
+                                .unwrap_or_else(|| "server returned an unspecified exception".to_owned()),
+                        });
+                    }
+                    true
+                }
+                Err(message) => {
+                    issues.push(SessionRuntimeShutdownIssue {
+                        operation: "removeListener",
+                        message,
+                    });
+                    false
+                }
+            }
+        } else {
+            true
+        };
         if let Some(connected) = self.connected.as_mut() {
             connected.callback_transport.shutdown();
         }
 
-        let lease = self.lease.clone();
-        if let Err(message) =
-            self.wait_unit_command(|reply| RpcCommand::DisconnectLease { lease, reply })
-        {
+        if listener_removed {
+            let lease = self.lease.clone();
+            if let Err(message) =
+                self.wait_unit_command(|reply| RpcCommand::DisconnectLease { lease, reply })
+            {
+                issues.push(SessionRuntimeShutdownIssue {
+                    operation: "disconnect callback lease",
+                    message,
+                });
+            }
+        } else {
             issues.push(SessionRuntimeShutdownIssue {
                 operation: "disconnect callback lease",
-                message,
+                message: "skipped because removeListener response was ambiguous; the server lease will expire normally".to_owned(),
             });
         }
 
@@ -1763,6 +1788,20 @@ impl SessionRuntime {
         }
     }
 
+    fn wait_response_command(
+        &self,
+        build: impl FnOnce(mpsc::Sender<Result<RpcResponse, RpcError>>) -> RpcCommand,
+    ) -> Result<RpcResponse, String> {
+        let (reply, receiver) = mpsc::channel();
+        self.rpc_control_commands
+            .send(build(reply))
+            .map_err(|_| "RPC worker stopped before accepting cleanup request".to_owned())?;
+        receiver
+            .recv()
+            .map_err(|_| "RPC worker stopped before returning cleanup result".to_owned())?
+            .map_err(|error| error.to_string())
+    }
+
     fn wait_unit_command(
         &self,
         build: impl FnOnce(mpsc::Sender<Result<(), RpcError>>) -> RpcCommand,
@@ -1964,7 +2003,10 @@ impl Drop for SessionRuntime {
 mod tests {
     use super::*;
     use bytes::Bytes;
-    use std::net::TcpListener;
+    use crate::callback_transport::{CallbackTransport, CallbackTransportConfig};
+    use crate::session::{ClientMageVersion, ServerStateView, UserLoginResult};
+    use std::io::Read;
+    use std::net::{TcpListener, TcpStream};
     use std::thread;
     use xmage_java_ser::ObjectGraph;
 
@@ -2020,6 +2062,144 @@ mod tests {
             .build_response(Some("worker-session"), false, Some(ack), None)
             .unwrap();
         response.send(connection).unwrap();
+    }
+
+    #[test]
+    fn shutdown_skips_lease_disconnect_when_remove_listener_response_is_ambiguous() {
+        fn empty_response(session_id: &str) -> RpcResponse {
+            let builder = InvocationBuilder::new();
+            let message = builder
+                .build_response(Some(session_id), false, None, None)
+                .unwrap();
+            let envelope = xmage_jboss_remoting::decode_invocation_response(
+                &message.graph,
+                message.root,
+            )
+            .unwrap();
+            RpcResponse {
+                graph: message.graph,
+                envelope,
+            }
+        }
+
+        fn read_action(stream: &mut TcpStream) -> (u8, String) {
+            let mut header = [0u8; 3];
+            stream.read_exact(&mut header).unwrap();
+            let length = u16::from_be_bytes([header[1], header[2]]) as usize;
+            let mut listener_id = vec![0u8; length];
+            stream.read_exact(&mut listener_id).unwrap();
+            (header[0], String::from_utf8(listener_id).unwrap())
+        }
+
+        let primary_listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let primary_address = primary_listener.local_addr().unwrap();
+        let primary_server = thread::spawn(move || {
+            let (stream, _) = primary_listener.accept().unwrap();
+            let mut connection = xmage_jboss_remoting::RemotingConnection::handshake(
+                stream,
+                Duration::from_secs(2),
+                xmage_java_ser::DecodeLimits::default(),
+            )
+            .unwrap();
+
+            assert!(matches!(
+                connection.receive_record().unwrap(),
+                xmage_jboss_remoting::RemotingRecord::Message { .. }
+            ));
+            assert!(
+                matches!(
+                    connection.receive_record().unwrap(),
+                    xmage_jboss_remoting::RemotingRecord::Closing { .. }
+                ),
+                "lease-disconnect RPC must not follow an ambiguous removeListener response"
+            );
+        });
+
+        let callback_listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let callback_address = callback_listener.local_addr().unwrap();
+        let callback_server = thread::spawn(move || {
+            let (mut control, _) = callback_listener.accept().unwrap();
+            assert_eq!(read_action(&mut control), (2, "runtime-listener".into()));
+            let mut byte = [0u8; 1];
+            assert_eq!(control.read(&mut byte).unwrap(), 0);
+        });
+
+        let mut callback_transport = CallbackTransport::connect(
+            CallbackTransportConfig::new(
+                callback_address,
+                "runtime-listener",
+                "127.0.0.1",
+                45678,
+                "runtime-session",
+            )
+            .with_timeouts(Duration::from_secs(2), Duration::from_secs(2)),
+        )
+        .unwrap();
+        callback_transport.set_listener_registered(true);
+
+        let response = empty_response("runtime-session");
+        let connected = ConnectedUserSession {
+            callback_transport,
+            callback_registration: CallbackTransportRegistration {
+                add_listener_response: empty_response("runtime-session"),
+                stream_open_response: empty_response("runtime-session"),
+            },
+            login: UserLoginResult {
+                connect_user_response: empty_response("runtime-session"),
+                server_state_response: empty_response("runtime-session"),
+                server_state: ServerStateView {
+                    cards_content_version: 0,
+                    expansions_content_version: 0,
+                    test_mode: false,
+                    deck_types: Vec::new(),
+                    draft_cubes: Vec::new(),
+                    game_types: None,
+                    game_type_options: None,
+                    player_types: None,
+                    player_type_names: None,
+                    tournament_types: None,
+                    tournament_type_options: None,
+                    version: ClientMageVersion::new(1, 4, 64, "", "V1"),
+                },
+                user_data_response: response,
+                user_data_accepted: Some(true),
+            },
+        };
+
+        let primary_connection = xmage_jboss_remoting::RemotingConnection::connect(
+            primary_address,
+            Duration::from_secs(2),
+            Duration::from_millis(100),
+            xmage_java_ser::DecodeLimits::default(),
+        )
+        .unwrap();
+        let primary_rpc = MageServerRpcSession::new(primary_connection, "runtime-session");
+        let lease = CallbackLease::new(
+            "runtime-lease",
+            "runtime-pinger",
+            "runtime-session",
+            60_000,
+        );
+        let runtime = SessionRuntime::start(
+            primary_rpc,
+            connected,
+            lease,
+            SessionRuntimeConfig::default(),
+            Instant::now(),
+        )
+        .unwrap();
+
+        let shutdown = runtime.shutdown().unwrap_err();
+        assert!(shutdown.issues.iter().any(|issue| issue.operation == "removeListener"));
+        assert!(
+            shutdown.issues.iter().any(|issue| {
+                issue.operation == "disconnect callback lease"
+                    && issue.message.contains("skipped because removeListener response was ambiguous")
+            })
+        );
+
+        primary_server.join().unwrap();
+        callback_server.join().unwrap();
     }
 
     #[test]
