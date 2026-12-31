@@ -87,6 +87,8 @@ final class XMageSessionControllerIntegrationTests: XCTestCase {
         XCTAssertEqual(optionsRequests, 2)
         XCTAssertNil(controller.latestEvent, "a new session starts a new callback message-ID sequence")
         XCTAssertTrue(controller.events.isEmpty)
+        XCTAssertTrue(controller.clientState.recentEvents.isEmpty)
+        XCTAssertNil(controller.clientState.latestPrompt)
         XCTAssertEqual(controller.clientState.latestChat?.message, "hello from integration test")
         XCTAssertEqual(disconnectedDriver.shutdownCount, 1)
 
