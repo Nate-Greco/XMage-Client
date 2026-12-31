@@ -33,7 +33,7 @@ pub use events::{
     CombatGroupView, CounterView, DraftClientMessageView, DraftPickSuggestView, DraftPickView,
     DraftView, ExileView, GameClientMessageView, GameEndView, GameSnapshotView, LobbySeatSummary,
     LobbyTableSummary, LookedAtView,
-    ManaPoolView, MessageEventKind, MultiAmountMessageView, NamedSimpleCardsEntryView,
+    ManaPoolView, MatchViewProjection, MessageEventKind, MultiAmountMessageView, NamedSimpleCardsEntryView,
     NamedSimpleCardsMapProjection, PermanentViewProjection, PlayableObjectMapEntryView,
     PlayableObjectRecordView, PlayableObjectStatsProjection, PlayableObjectsProjection, PlayerView,
     PromptEventKind, RevealedView, SimpleCardMapEntryView, SimpleCardViewProjection,
