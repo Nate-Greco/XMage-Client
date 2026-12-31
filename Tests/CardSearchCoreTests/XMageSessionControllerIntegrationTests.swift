@@ -100,6 +100,43 @@ final class XMageSessionControllerIntegrationTests: XCTestCase {
         XCTAssertFalse(controller.isConnecting)
     }
 
+    func testDisconnectCancelsAndDrainsInFlightCreateTable() async throws {
+        let driver = FakeSessionDriver(steps: [])
+        let controller = XMageSessionController(sessionFactory: { _ in driver })
+        try await controller.connect(options: makeConnectionOptions())
+
+        let createTask = Task { @MainActor in
+            try await controller.createTable(
+                tableName: "cancelled create",
+                gameType: "Two Player Duel",
+                deckType: "Constructed - Freeform",
+                password: nil
+            )
+        }
+
+        let createStarted = await waitUntil {
+            driver.createTableStarted
+        }
+        XCTAssertTrue(createStarted)
+
+        await controller.disconnect()
+
+        let createWasCancelled = await waitUntil {
+            driver.createTableCancelled
+        }
+        XCTAssertTrue(createWasCancelled)
+        do {
+            _ = try await createTask.value
+            XCTFail("disconnect should cancel an in-flight create operation")
+        } catch {
+            XCTAssertTrue(error is CancellationError)
+        }
+
+        XCTAssertEqual(driver.shutdownCount, 1)
+        XCTAssertFalse(driver.shutdownBeforeCreateTableFinished)
+        XCTAssertFalse(controller.isConnected)
+    }
+
     func testPollFailureIsSurfacedAndClosesNativeSessionWithoutReconnect() async throws {
         let driver = FakeSessionDriver(steps: [.failure("first callback poll failure")])
         let factory = FakeSessionFactory(driver: driver, retryableFailures: 0)
@@ -678,6 +715,9 @@ private final class FakeSessionDriver: XMageSessionDriving, @unchecked Sendable 
     private var steps: [Step]
     private var shutdownCalls = 0
     private var currentLifecycle = XMageNativeSessionLifecycle.active
+    private var createTableStartedStorage = false
+    private var createTableCancelledStorage = false
+    private var shutdownBeforeCreateTableFinishedStorage = false
     private let lobbyOptionsGate: BlockingSessionFactoryGate?
 
     init(
@@ -692,6 +732,45 @@ private final class FakeSessionDriver: XMageSessionDriving, @unchecked Sendable 
         lock.lock()
         defer { lock.unlock() }
         return shutdownCalls
+    }
+
+    var createTableStarted: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return createTableStartedStorage
+    }
+
+    var createTableCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return createTableCancelledStorage
+    }
+
+    var shutdownBeforeCreateTableFinished: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return shutdownBeforeCreateTableFinishedStorage
+    }
+
+    func createTable(
+        tableName: String,
+        gameType: String,
+        deckType: String,
+        password: String?,
+        playerSessionID: String
+    ) async throws -> String {
+        lock.lock()
+        createTableStartedStorage = true
+        lock.unlock()
+        do {
+            try await Task.sleep(nanoseconds: 5_000_000_000)
+        } catch {
+            lock.lock()
+            createTableCancelledStorage = true
+            lock.unlock()
+            throw error
+        }
+        return "unexpected-table-id"
     }
 
     func nextEvent() throws -> XMageNativeEvent? {
@@ -728,6 +807,9 @@ private final class FakeSessionDriver: XMageSessionDriving, @unchecked Sendable 
 
     func shutdown() throws {
         lock.lock()
+        if createTableStartedStorage && !createTableCancelledStorage {
+            shutdownBeforeCreateTableFinishedStorage = true
+        }
         shutdownCalls += 1
         lock.unlock()
     }

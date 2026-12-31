@@ -55,6 +55,11 @@ public final class XMageSessionStatus: ObservableObject {
 /// on the main actor, separately from the low-churn connection status. The
 /// controller retains the caller's options provider for recovery, not the
 /// returned options or password as controller state.
+private struct XMageControllerSessionOperation {
+    let cancel: @MainActor () -> Void
+    let wait: @MainActor () async -> Void
+}
+
 @MainActor
 public final class XMageSessionController: ObservableObject {
     public let status: XMageSessionStatus
@@ -80,6 +85,7 @@ public final class XMageSessionController: ObservableObject {
     private var eventTask: Task<Void, Never>?
     private var automaticReconnectTask: Task<Void, Never>?
     private var automaticReconnectTaskID: UUID?
+    private var inFlightSessionOperations: [UUID: XMageControllerSessionOperation] = [:]
     private var streamContinuation: AsyncStream<XMageSessionStreamEvent>.Continuation?
     private var connectionGeneration: UInt64 = 0
     private var reconnectGeneration: UInt64 = 0
@@ -480,6 +486,13 @@ public final class XMageSessionController: ObservableObject {
     }
 
     private func stopCurrentSession() async {
+        status.isConnected = false
+        let operations = Array(inFlightSessionOperations.values)
+        operations.forEach { $0.cancel() }
+        for operation in operations {
+            await operation.wait()
+        }
+
         pollTask?.cancel()
         if let pollTask {
             await pollTask.value
@@ -500,15 +513,53 @@ public final class XMageSessionController: ObservableObject {
         status.isConnected = false
     }
 
+    /// Run work against one connection generation. Session replacement cancels
+    /// the task and drains it before shutdown, so create-table cancellation can
+    /// complete its compensating cleanup before the native handle is consumed.
+    private func performSessionOperation<Value: Sendable>(
+        generation: UInt64,
+        operation: @escaping @MainActor @Sendable () async throws -> Value
+    ) async throws -> Value {
+        guard generation == connectionGeneration, status.isConnected else {
+            throw CancellationError()
+        }
+        try Task.checkCancellation()
+
+        let operationID = UUID()
+        let task = Task { @MainActor in
+            try await operation()
+        }
+        inFlightSessionOperations[operationID] = XMageControllerSessionOperation(
+            cancel: { task.cancel() },
+            wait: { _ = try? await task.value }
+        )
+        defer { inFlightSessionOperations[operationID] = nil }
+
+        let value = try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
+        }
+        guard generation == connectionGeneration, status.isConnected else {
+            throw CancellationError()
+        }
+        return value
+    }
+
     /// Read the current main-room table list without blocking callback delivery.
     public func listTables() async throws -> [XMageLobbyTable] {
         guard status.isConnected, let nativeSession else {
             throw XMageNativeSessionError.rpc("not connected")
         }
+        let generation = connectionGeneration
         do {
-            return try await nativeSession.listTables()
+            return try await performSessionOperation(generation: generation) {
+                try await nativeSession.listTables()
+            }
         } catch {
-            status.lastError = error.localizedDescription
+            if generation == connectionGeneration, status.isConnected {
+                status.lastError = error.localizedDescription
+            }
             throw error
         }
     }
@@ -521,13 +572,18 @@ public final class XMageSessionController: ObservableObject {
               let playerSessionID else {
             throw XMageNativeSessionError.rpc("not connected")
         }
+        let generation = connectionGeneration
         do {
-            try await nativeSession.watchTable(
-                tableID: tableID,
-                playerSessionID: playerSessionID
-            )
+            try await performSessionOperation(generation: generation) {
+                try await nativeSession.watchTable(
+                    tableID: tableID,
+                    playerSessionID: playerSessionID
+                )
+            }
         } catch {
-            status.lastError = error.localizedDescription
+            if generation == connectionGeneration, status.isConnected {
+                status.lastError = error.localizedDescription
+            }
             throw error
         }
     }
@@ -544,16 +600,21 @@ public final class XMageSessionController: ObservableObject {
               let playerSessionID else {
             throw XMageNativeSessionError.rpc("not connected")
         }
+        let generation = connectionGeneration
         do {
-            return try await nativeSession.createTable(
-                tableName: tableName,
-                gameType: gameType,
-                deckType: deckType,
-                password: password,
-                playerSessionID: playerSessionID
-            )
+            return try await performSessionOperation(generation: generation) {
+                try await nativeSession.createTable(
+                    tableName: tableName,
+                    gameType: gameType,
+                    deckType: deckType,
+                    password: password,
+                    playerSessionID: playerSessionID
+                )
+            }
         } catch {
-            status.lastError = error.localizedDescription
+            if generation == connectionGeneration, status.isConnected {
+                status.lastError = error.localizedDescription
+            }
             throw error
         }
     }
@@ -572,19 +633,24 @@ public final class XMageSessionController: ObservableObject {
               let playerName else {
             throw XMageNativeSessionError.rpc("not connected")
         }
+        let generation = connectionGeneration
         do {
-            try await nativeSession.joinTable(
-                tableID: tableID,
-                playerName: playerName,
-                deckName: deckName,
-                author: playerName,
-                cards: cards,
-                sideboard: sideboard,
-                password: password,
-                playerSessionID: playerSessionID
-            )
+            try await performSessionOperation(generation: generation) {
+                try await nativeSession.joinTable(
+                    tableID: tableID,
+                    playerName: playerName,
+                    deckName: deckName,
+                    author: playerName,
+                    cards: cards,
+                    sideboard: sideboard,
+                    password: password,
+                    playerSessionID: playerSessionID
+                )
+            }
         } catch {
-            status.lastError = error.localizedDescription
+            if generation == connectionGeneration, status.isConnected {
+                status.lastError = error.localizedDescription
+            }
             throw error
         }
     }
@@ -597,13 +663,18 @@ public final class XMageSessionController: ObservableObject {
               let playerSessionID else {
             throw XMageNativeSessionError.rpc("not connected; cannot roll back the newly created table")
         }
+        let generation = connectionGeneration
         do {
-            try await nativeSession.removeTable(
-                tableID: tableID,
-                playerSessionID: playerSessionID
-            )
+            try await performSessionOperation(generation: generation) {
+                try await nativeSession.removeTable(
+                    tableID: tableID,
+                    playerSessionID: playerSessionID
+                )
+            }
         } catch {
-            status.lastError = error.localizedDescription
+            if generation == connectionGeneration, status.isConnected {
+                status.lastError = error.localizedDescription
+            }
             throw error
         }
     }
@@ -740,15 +811,20 @@ public final class XMageSessionController: ObservableObject {
     }
 
     private func sendPrompt(
-        _ operation: (any XMageSessionDriving) async throws -> Void
+        _ operation: @escaping @MainActor @Sendable (any XMageSessionDriving) async throws -> Void
     ) async throws {
         guard isConnected, let nativeSession else {
             throw XMageNativeSessionError.rpc("not connected")
         }
+        let generation = connectionGeneration
         do {
-            try await operation(nativeSession)
+            try await performSessionOperation(generation: generation) {
+                try await operation(nativeSession)
+            }
         } catch {
-            status.lastError = error.localizedDescription
+            if generation == connectionGeneration, status.isConnected {
+                status.lastError = error.localizedDescription
+            }
             throw error
         }
     }
