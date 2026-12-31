@@ -82,6 +82,14 @@ int32_t xmage_session_next_event(
     char **error_out
 );
 
+/* Lifecycle: 0 = active, 1 = callback recovery, 2 = reconnect required,
+ * 3 = failed, 4 = shutting down, 5 = closed. */
+int32_t xmage_session_lifecycle(
+    XmageSessionHandle *handle,
+    uint32_t *lifecycle_out,
+    char **error_out
+);
+
 /*
  * Typed prompt responses are queued on the serialized RPC worker. Queue calls
  * return immediately with a call ID; poll separately while xmage_session_next_event
