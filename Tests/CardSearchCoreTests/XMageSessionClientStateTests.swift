@@ -265,6 +265,54 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertTrue(state.latestPrompt?.supportsAmountResponse == true)
     }
 
+    func testPromptIdentityIncludesSessionGenerationWhenCallbackIDIsReused() {
+        var state = XMageSessionClientState()
+        let callback = event(
+            id: 73,
+            method: "GAME_ASK",
+            kind: "prompt.ask",
+            objectID: "12345678-1234-5678-9abc-def012345678",
+            payload: #"{ "type": "game_message", "message": "Keep this hand?" }"#
+        )
+
+        state.consume(callback, sessionGeneration: 10)
+        let oldPrompt = state.latestPrompt
+        XCTAssertEqual(oldPrompt?.sessionGeneration, 10)
+
+        state.prepareForRestoredSession()
+        state.consume(callback, sessionGeneration: 11)
+        let newPrompt = state.latestPrompt
+
+        XCTAssertEqual(newPrompt?.messageID, oldPrompt?.messageID)
+        XCTAssertEqual(newPrompt?.gameID, oldPrompt?.gameID)
+        XCTAssertEqual(newPrompt?.sessionGeneration, 11)
+        XCTAssertNotEqual(oldPrompt, newPrompt)
+    }
+
+
+    func testOldPromptCannotDismissPromptFromReplacementSession() {
+        var state = XMageSessionClientState()
+        let callback = event(
+            id: 74,
+            method: "GAME_ASK",
+            kind: "prompt.ask",
+            objectID: "12345678-1234-5678-9abc-def012345678",
+            payload: #"{"type":"game_message","message":"Keep this hand?"}"#
+        )
+
+        state.consume(callback, sessionGeneration: 10)
+        let oldPrompt = state.latestPrompt
+        XCTAssertNotNil(oldPrompt)
+
+        state.prepareForRestoredSession()
+        state.consume(callback, sessionGeneration: 11)
+        let currentPrompt = state.latestPrompt
+        XCTAssertNotNil(currentPrompt)
+
+        state.dismissPrompt(oldPrompt!)
+        XCTAssertEqual(state.latestPrompt, currentPrompt)
+    }
+
     func testAskPromptSupportsBooleanResponseOnlyWithGameUUID() {
         var state = XMageSessionClientState()
         state.consume(event(
@@ -313,8 +361,18 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertFalse(state.latestPrompt?.supportsAmountResponse ?? true)
     }
 
-    func testDismissPromptOnlyClearsTheMatchingCallback() {
+    func testDismissPromptOnlyClearsTheMatchingPromptSnapshot() {
         var state = XMageSessionClientState()
+        let staleEvent = event(
+            id: 70,
+            method: "GAME_GET_AMOUNT",
+            kind: "prompt.get_amount",
+            objectID: "12345678-1234-5678-9abc-def012345678",
+            payload: #"{"type":"game_message","min":0,"max":5}"#
+        )
+        state.consume(staleEvent)
+        let stalePrompt = state.latestPrompt!
+
         state.consume(event(
             id: 71,
             method: "GAME_GET_AMOUNT",
@@ -323,10 +381,11 @@ final class XMageSessionClientStateTests: XCTestCase {
             payload: #"{"type":"game_message","min":0,"max":5}"#
         ))
 
-        state.dismissPrompt(messageID: 70)
+        state.dismissPrompt(stalePrompt)
         XCTAssertEqual(state.latestPrompt?.messageID, 71)
 
-        state.dismissPrompt(messageID: 71)
+        let currentPrompt = state.latestPrompt!
+        state.dismissPrompt(currentPrompt)
         XCTAssertNil(state.latestPrompt)
     }
 
@@ -456,5 +515,11 @@ final class XMageSessionClientStateTests: XCTestCase {
             objectID: objectID,
             payloadJSON: payload
         )
+    }
+}
+
+private extension XMageSessionClientState {
+    mutating func consume(_ event: XMageApplicationEvent) {
+        consume(event, sessionGeneration: 0)
     }
 }

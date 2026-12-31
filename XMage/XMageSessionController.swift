@@ -210,7 +210,8 @@ public final class XMageSessionController: ObservableObject {
                                 eventKind: callback.eventKind,
                                 objectID: callback.objectID,
                                 payloadJSON: callback.payloadJSON
-                            )
+                            ),
+                            sessionGeneration: generation
                         )
                         self.events.append(callback)
                         self.retainedEventBytes += Self.retainedCost(of: callback)
@@ -684,7 +685,8 @@ public final class XMageSessionController: ObservableObject {
         _ prompt: XMageGamePromptSnapshot,
         value: Int
     ) async throws {
-        guard clientState.latestPrompt?.messageID == prompt.messageID,
+        guard prompt.sessionGeneration == connectionGeneration,
+              clientState.latestPrompt == prompt,
               prompt.supportsAmountResponse,
               let gameID = prompt.gameID,
               let minimum = prompt.minimum,
@@ -700,7 +702,7 @@ public final class XMageSessionController: ObservableObject {
             playerSessionID: playerSessionID,
             value: response
         )
-        clientState.dismissPrompt(messageID: prompt.messageID)
+        clientState.dismissPrompt(prompt)
     }
 
     /// Answer the stock Yes/No GAME_ASK prompt with the corresponding Boolean.
@@ -708,7 +710,8 @@ public final class XMageSessionController: ObservableObject {
         _ prompt: XMageGamePromptSnapshot,
         value: Bool
     ) async throws {
-        guard clientState.latestPrompt?.messageID == prompt.messageID,
+        guard prompt.sessionGeneration == connectionGeneration,
+              clientState.latestPrompt == prompt,
               prompt.supportsBooleanResponse,
               let gameID = prompt.gameID,
               let playerSessionID else {
@@ -719,12 +722,13 @@ public final class XMageSessionController: ObservableObject {
             playerSessionID: playerSessionID,
             value: value
         )
-        clientState.dismissPrompt(messageID: prompt.messageID)
+        clientState.dismissPrompt(prompt)
     }
 
     /// Cancel a numeric prompt using XMage's stock Boolean-false response.
     public func cancelAmountPrompt(_ prompt: XMageGamePromptSnapshot) async throws {
-        guard clientState.latestPrompt?.messageID == prompt.messageID,
+        guard prompt.sessionGeneration == connectionGeneration,
+              clientState.latestPrompt == prompt,
               prompt.supportsAmountResponse,
               let gameID = prompt.gameID,
               let playerSessionID else {
@@ -735,7 +739,7 @@ public final class XMageSessionController: ObservableObject {
             playerSessionID: playerSessionID,
             value: false
         )
-        clientState.dismissPrompt(messageID: prompt.messageID)
+        clientState.dismissPrompt(prompt)
     }
 
     public func sendPlayerBoolean(
