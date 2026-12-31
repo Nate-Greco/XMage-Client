@@ -84,10 +84,30 @@ public struct XMageRPCResult: Sendable {
         self.json = json
     }
 
-    /// Decode the result envelope or a caller-defined projection type.
+    /// Decode the complete sessionId/result/payload JSON envelope.
     public func decode<T: Decodable>(_ type: T.Type) throws -> T {
         try JSONDecoder().decode(type, from: Data(json.utf8))
     }
+
+    /// Decode only the server's result value, preserving null as nil.
+    public func decodeResult<T: Decodable>(_ type: T.Type) throws -> T? {
+        try JSONDecoder()
+            .decode(XMageRPCResultEnvelope<T>.self, from: Data(json.utf8))
+            .result
+    }
+
+    /// Decode only the server's payload value, preserving null as nil.
+    public func decodePayload<T: Decodable>(_ type: T.Type) throws -> T? {
+        try JSONDecoder()
+            .decode(XMageRPCResultEnvelope<T>.self, from: Data(json.utf8))
+            .payload
+    }
+}
+
+private struct XMageRPCResultEnvelope<Value: Decodable>: Decodable {
+    let sessionId: String?
+    let result: Value?
+    let payload: Value?
 }
 
 /// A scalar argument for a schema-catalogued MageServer RPC.
