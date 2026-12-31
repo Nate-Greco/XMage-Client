@@ -470,6 +470,7 @@ struct XMageLiveAcceptance {
 
                 let peerSession = try XMageNativeSession(options: peerOptions)
                 defer { try? peerSession.shutdown() }
+                print("XMAGE_LIVE_TABLE_PEER_LOGIN_OK=true")
 
                 do {
                     try await peerSession.joinTable(
@@ -508,23 +509,58 @@ struct XMageLiveAcceptance {
                         tableID: tableID,
                         playerSessionID: peerOptions.playerSessionID
                     )
+                    print("XMAGE_LIVE_TABLE_PEER_LEAVE_RPC_OK=true")
+
+                    let peerLeaveDeadline = ProcessInfo.processInfo.systemUptime + 12
+                    var peerSeatCleared = false
+                    while ProcessInfo.processInfo.systemUptime < peerLeaveDeadline {
+                        let tables = try await peerSession.listTables()
+                        let peerStillSeated = tables
+                            .first(where: { $0.tableId == tableID })?
+                            .occupiedSeats.contains(where: {
+                                $0.playerName?.caseInsensitiveCompare(peerOptions.username) == .orderedSame
+                            }) ?? false
+                        if !peerStillSeated {
+                            peerSeatCleared = true
+                            break
+                        }
+                        try await Task.sleep(nanoseconds: 500_000_000)
+                    }
+                    guard peerSeatCleared else {
+                        throw AcceptanceFailure(
+                            message: "Peer leave RPC returned successfully, but the peer still occupied a seat in table \(tableID)."
+                        )
+                    }
                     print("XMAGE_LIVE_TABLE_PEER_LEAVE_OK=true")
                 } catch {
-                    // The join result can be ambiguous after a transport error.
-                    // This peer identity may only leave its own seat, so always
-                    // try the compensating leave before propagating the failure.
-                    try? await peerSession.leaveTable(
-                        tableID: tableID,
-                        playerSessionID: peerOptions.playerSessionID
+                    let peerFailure = error.localizedDescription
+                    do {
+                        try await peerSession.leaveTable(
+                            tableID: tableID,
+                            playerSessionID: peerOptions.playerSessionID
+                        )
+                        print("XMAGE_LIVE_TABLE_PEER_COMPENSATING_LEAVE_RPC_OK=true")
+                    } catch {
+                        throw AcceptanceFailure(
+                            message: "Peer callback probe failed: \(peerFailure). Compensating peer leave also failed: \(error.localizedDescription). Table \(tableID) may need manual cleanup."
+                        )
+                    }
+                    throw AcceptanceFailure(
+                        message: "Peer callback probe failed: \(peerFailure). A compensating peer leave was accepted; verifying seat release is still required. Table: \(tableID)."
                     )
-                    throw error
                 }
             }
         } catch let error as XMageNativeSessionError {
+            let primaryFailure = error.localizedDescription
+            var cleanupFailure: String?
             if joinAccepted {
                 // Once the join RPC succeeds, never use tableRemove: leave the
                 // occupied seat through the stock PlayerActions path.
-                try await cleanupAcceptedTable(session, tableID: tableID, playerSessionID: options.playerSessionID)
+                do {
+                    try await cleanupAcceptedTable(session, tableID: tableID, playerSessionID: options.playerSessionID)
+                } catch {
+                    cleanupFailure = error.localizedDescription
+                }
             } else if case .rpcRejected = error {
                 do {
                     try await session.removeTable(
@@ -533,9 +569,7 @@ struct XMageLiveAcceptance {
                     )
                     print("XMAGE_LIVE_TABLE_REJECTED_CLEANUP_OK=true")
                 } catch {
-                    throw AcceptanceFailure(
-                        message: "The server rejected the owner join and table cleanup also failed; remove temporary table \(tableID) manually: \(error.localizedDescription)"
-                    )
+                    cleanupFailure = error.localizedDescription
                 }
             } else {
                 // Transport/server exceptions are ambiguous. Do not remove a
@@ -543,12 +577,28 @@ struct XMageLiveAcceptance {
                 print("XMAGE_LIVE_TABLE_JOIN_OUTCOME_AMBIGUOUS=true")
                 print("XMAGE_LIVE_TABLE_REQUIRES_MANUAL_CLEANUP=\(tableID)")
             }
+            if let cleanupFailure {
+                throw AcceptanceFailure(
+                    message: "Table workflow failed: \(primaryFailure). Cleanup also failed: \(cleanupFailure). Table \(tableID) may need manual cleanup."
+                )
+            }
             throw error
         } catch {
+            let primaryFailure = error.localizedDescription
+            var cleanupFailure: String?
             if joinAccepted {
-                try await cleanupAcceptedTable(session, tableID: tableID, playerSessionID: options.playerSessionID)
+                do {
+                    try await cleanupAcceptedTable(session, tableID: tableID, playerSessionID: options.playerSessionID)
+                } catch {
+                    cleanupFailure = error.localizedDescription
+                }
             } else {
                 print("XMAGE_LIVE_TABLE_REQUIRES_MANUAL_CLEANUP=\(tableID)")
+            }
+            if let cleanupFailure {
+                throw AcceptanceFailure(
+                    message: "Table workflow failed: \(primaryFailure). Cleanup also failed: \(cleanupFailure). Table \(tableID) may need manual cleanup."
+                )
             }
             throw error
         }
