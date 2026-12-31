@@ -2317,6 +2317,36 @@ mod tests {
     }
 
     #[test]
+    fn uuid_set_bytes_match_the_stock_jdk_fixture_when_available() {
+        let Ok(fixture_path) = std::env::var("XMAGE_UUID_SET_FIXTURE") else {
+            return;
+        };
+        let expected = std::fs::read(&fixture_path)
+            .unwrap_or_else(|error| panic!("could not read {fixture_path}: {error}"));
+
+        let mut builder = InvocationBuilder::new();
+        let set = builder
+            .add_uuid_set(&[
+                0x1234_5678_9abc_def0_0fed_cba9_8765_4321,
+                0x1111_2222_3333_4444_5555_6666_7777_8888,
+            ])
+            .unwrap();
+        builder.graph.add_root(set).unwrap();
+        let graph = builder.graph.finish().unwrap();
+        let actual = encode_stream(
+            &graph,
+            &[StreamItem::Object(set)],
+            DecodeLimits::default(),
+        )
+        .unwrap();
+
+        assert_eq!(
+            actual, expected,
+            "Rust UUID Set serialization differs from stock JDK ObjectOutputStream"
+        );
+    }
+
+    #[test]
     fn builds_schema_catalogued_draft_pick_with_a_real_uuid_linked_hash_set() {
         let first = 0x1234_5678_9abc_def0_0fed_cba9_8765_4321;
         let second = 0x1111_2222_3333_4444_5555_6666_7777_8888;
