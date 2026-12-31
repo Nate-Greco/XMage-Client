@@ -1632,6 +1632,8 @@ private struct RemoteCardArtwork: View {
         .aspectRatio(5.0 / 7.0, contentMode: .fit)
       }
     }
+    // Reserve a stable card footprint in loading, success, and failure states.
+    .aspectRatio(5.0 / 7.0, contentMode: .fit)
     .frame(width: width, height: height)
     .task(id: "\(printingID.rawValue)|\(url.absoluteString)|\(targetWidth)x\(targetHeight)") {
       image = nil
@@ -2565,8 +2567,53 @@ struct CardSearchWindowView: View {
    HStack { Text("Click a result to add one copy.").font(.caption).foregroundStyle(.secondary); Spacer(); Text("Press Return for full artwork").font(.caption).foregroundStyle(.secondary) }.padding(.horizontal,16).padding(.bottom,12)
   }
  }
+ private func artworkReference(for card: Card) -> (url: URL, printingID: PrintingID)? {
+  guard let printing = printings(card).first,
+        let imageURL = CardPrintingVisibility.imageURL(
+          cardName: card.name,
+          setCode: printing.setCode,
+          cardNumber: printing.cardNumber
+        ) ?? printing.scryfallImageURL else {
+    return nil
+  }
+
+  return (
+    url: imageURL,
+    printingID: CardImageIdentity.printingID(
+      cardName: card.name,
+      setCode: printing.setCode,
+      collectorNumber: printing.cardNumber
+    )
+  )
+ }
+
+ private func searchArtwork(for card: Card, width: CGFloat, height: CGFloat) -> some View {
+  Group {
+   if let artwork = artworkReference(for: card) {
+    RemoteCardArtwork(
+     url: artwork.url,
+     printingID: artwork.printingID,
+     width: width,
+     height: height
+    )
+   } else {
+    ZStack {
+     RoundedRectangle(cornerRadius: 6)
+      .fill(Color.gray.opacity(0.12))
+     Image(systemName: "rectangle.portrait")
+      .font(.caption)
+      .foregroundStyle(.tertiary)
+    }
+    .frame(width: width, height: height)
+   }
+  }
+  .clipShape(RoundedRectangle(cornerRadius: 6))
+ }
+
  private func quickRow(_ card: Card) -> some View {
   HStack(spacing: 12) {
+   searchArtwork(for: card, width: 46, height: 64)
+
    Button {
     add(card)
    } label: {
@@ -2857,20 +2904,7 @@ struct CardSearchWindowView: View {
  }
  private func artworkCard(_ card: Card) -> some View {
   let printing = printings(card).first
-  let imageURL = printing.flatMap {
-   CardPrintingVisibility.imageURL(
-    cardName: card.name,
-    setCode: $0.setCode,
-    cardNumber: $0.cardNumber
-   ) ?? $0.scryfallImageURL
-  }
-  let printingID = printing.map {
-   CardImageIdentity.printingID(
-    cardName: card.name,
-    setCode: $0.setCode,
-    collectorNumber: $0.cardNumber
-   )
-  }
+  let artwork = artworkReference(for: card)
 
   return VStack(alignment: .leading, spacing: 7) {
    ZStack(alignment: .topTrailing) {
@@ -2878,8 +2912,8 @@ struct CardSearchWindowView: View {
      add(card)
     } label: {
      Group {
-      if let imageURL, let printingID {
-       RemoteCardArtwork(url: imageURL, printingID: printingID)
+      if let artwork {
+       RemoteCardArtwork(url: artwork.url, printingID: artwork.printingID)
         .frame(maxWidth: .infinity)
         .clipShape(RoundedRectangle(cornerRadius: 8))
       } else {
