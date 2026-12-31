@@ -176,20 +176,6 @@ public struct XMageChatSnapshot: Decodable, Equatable, Sendable {
     public let messageType: String?
 }
 
-public struct XMageMatchSnapshot: Decodable, Equatable, Sendable {
-    public let isTournament: Bool?
-    public let rated: Bool?
-    public let replayAvailable: Bool?
-    public let deckType: String?
-    public let gameType: String?
-    public let games: [String?]?
-    public let matchId: String?
-    public let matchName: String?
-    public let players: String?
-    public let result: String?
-    public let tableId: String?
-}
-
 public struct XMageGameEndSnapshot: Decodable, Equatable, Sendable {
     public let loses: Int?
     public let wins: Int?
