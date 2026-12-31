@@ -592,6 +592,7 @@ pub struct GameSnapshotView {
     pub my_hand: Option<NodeId>,
     pub my_hand_cards: Option<CardsViewProjection>,
     pub my_helper_emblems: Option<NodeId>,
+    pub my_helper_emblems_cards: Option<CardsViewProjection>,
     pub my_player_id: Option<NodeId>,
     pub opponent_hands: Option<NodeId>,
     pub opponent_hands_typed: Option<NamedSimpleCardsMapProjection>,
@@ -603,6 +604,7 @@ pub struct GameSnapshotView {
     pub revealed_cards: Option<CardsViewProjection>,
     pub revealed_views: Option<Vec<Option<RevealedView>>>,
     pub stack: Option<NodeId>,
+    pub stack_cards: Option<CardsViewProjection>,
     pub step: Option<String>,
     pub watched_hands: Option<NodeId>,
     pub watched_hands_typed: Option<NamedSimpleCardsMapProjection>,
@@ -628,6 +630,7 @@ pub struct GameClientMessageView {
     pub choice: Option<NodeId>,
     pub choice_class_name: Option<String>,
     pub game_view: Option<NodeId>,
+    pub game_view_typed: Option<GameSnapshotView>,
     pub message: Option<String>,
     pub messages: Option<NodeId>,
     pub multi_amount_messages: Option<Vec<Option<MultiAmountMessageView>>>,
@@ -1628,6 +1631,7 @@ fn project_game_snapshot(graph: &ObjectGraph, node: NodeId) -> Option<GameSnapsh
     let exiles = reference_field(graph, node, CLASS, "exiles");
     let looked_at = reference_field(graph, node, CLASS, "lookedAt");
     let my_hand = reference_field(graph, node, CLASS, "myHand");
+    let my_helper_emblems = reference_field(graph, node, CLASS, "myHelperEmblems");
     let my_player_id = reference_field(graph, node, CLASS, "myPlayerId");
     let opponent_hands = reference_field(graph, node, CLASS, "opponentHands");
     let players = reference_field(graph, node, CLASS, "players");
@@ -1662,7 +1666,9 @@ fn project_game_snapshot(graph: &ObjectGraph, node: NodeId) -> Option<GameSnapsh
             .and_then(|items| project_collection(graph, items, project_looked_at_view)),
         my_hand,
         my_hand_cards: my_hand.and_then(|cards| project_cards_view(graph, cards)),
-        my_helper_emblems: reference_field(graph, node, CLASS, "myHelperEmblems"),
+        my_helper_emblems,
+        my_helper_emblems_cards: my_helper_emblems
+            .and_then(|cards| project_cards_view(graph, cards)),
         my_player_id,
         opponent_hands,
         opponent_hands_typed: opponent_hands
@@ -1677,6 +1683,7 @@ fn project_game_snapshot(graph: &ObjectGraph, node: NodeId) -> Option<GameSnapsh
         revealed_views: revealed
             .and_then(|items| project_collection(graph, items, project_revealed_view)),
         stack,
+        stack_cards: stack.and_then(|cards| project_cards_view(graph, cards)),
         step: enum_field(graph, node, CLASS, "step"),
         watched_hands,
         watched_hands_typed: watched_hands
@@ -1693,6 +1700,7 @@ fn project_game_message(graph: &ObjectGraph, node: NodeId) -> Option<GameClientM
     let cards_view1 = reference_field(graph, node, CLASS, "cardsView1");
     let cards_view2 = reference_field(graph, node, CLASS, "cardsView2");
     let choice = reference_field(graph, node, CLASS, "choice");
+    let game_view = reference_field(graph, node, CLASS, "gameView");
     let messages = reference_field(graph, node, CLASS, "messages");
     let options = reference_field(graph, node, CLASS, "options");
     let targets = reference_field(graph, node, CLASS, "targets");
@@ -1705,7 +1713,8 @@ fn project_game_message(graph: &ObjectGraph, node: NodeId) -> Option<GameClientM
         cards_view2,
         choice,
         choice_class_name: choice.and_then(|choice| class_name(graph, choice)),
-        game_view: reference_field(graph, node, CLASS, "gameView"),
+        game_view,
+        game_view_typed: game_view.and_then(|view| project_game_snapshot(graph, view)),
         message: string_field(graph, node, CLASS, "message"),
         messages,
         multi_amount_messages: messages
@@ -4945,6 +4954,80 @@ mod tests {
                 .name
                 .as_deref(),
             Some("Known cards")
+        );
+    }
+
+    #[test]
+    fn projects_personal_game_information_with_a_typed_nested_game_snapshot() {
+        let mut builder = GraphBuilder::new();
+        let game_view_class = builder
+            .add_class(descriptor(
+                "mage.view.GameView",
+                &[ClassField {
+                    name: "turn".into(),
+                    type_code: b'I',
+                    signature: None,
+                }],
+            ))
+            .unwrap();
+        let game_view = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                game_view,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: game_view_class,
+                        fields: vec![FieldValue::Primitive(PrimitiveValue::Int(12))],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let message_class = builder
+            .add_class(descriptor(
+                "mage.view.GameClientMessage",
+                &[ClassField {
+                    name: "gameView".into(),
+                    type_code: b'L',
+                    signature: Some("Lmage/view/GameView;".into()),
+                }],
+            ))
+            .unwrap();
+        let message = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                message,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: message_class,
+                        fields: vec![FieldValue::Reference(Some(game_view))],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let event = ClientEvent::from_callback(callback(
+            builder.finish().unwrap(),
+            message,
+            "GAME_INFORM_PERSONAL",
+        ));
+        assert_eq!(
+            event.kind(),
+            ClientEventKind::Message(MessageEventKind::PersonalGameInformation)
+        );
+        let TypedCallbackPayload::GameMessage(message) = event.payload() else {
+            panic!("personal game information should project as a game message");
+        };
+        assert_eq!(message.game_view, Some(game_view));
+        assert_eq!(
+            message.game_view_typed.as_ref().and_then(|view| view.turn),
+            Some(12)
+        );
+        assert_eq!(
+            event.callback().envelope.raw_serialized_callback().as_ref(),
+            b"callback-wire"
         );
     }
 
