@@ -641,3 +641,33 @@ mod tests {
     }
 
 }
+    #[test]
+    fn blocking_control_read_sends_due_ping_before_waiting_for_command() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            assert_eq!(read_action(&mut stream), (2, "listener-blocking-ping".into()));
+            stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            let mut ping = [0_u8; 1];
+            stream.read_exact(&mut ping).unwrap();
+            assert_eq!(ping, [CONTROL_PING]);
+            stream.write_all(&[SERVER_CREATE_CALLBACK_SOCKET]).unwrap();
+            stream.flush().unwrap();
+        });
+
+        let mut control = BisocketControl::connect(
+            address,
+            "listener-blocking-ping",
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+            DecodeLimits::default(),
+        ).unwrap();
+        control.last_ping_at = Instant::now() - CONTROL_PING_INTERVAL;
+        assert_eq!(
+            control.receive_command().unwrap(),
+            BisocketCommand::CreateCallbackSocket
+        );
+        server.join().unwrap();
+    }
+
