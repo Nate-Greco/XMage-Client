@@ -593,6 +593,31 @@ struct XMageLiveAcceptance {
                         playerSessionID: options.playerSessionID
                     )
                     print("XMAGE_LIVE_TABLE_OWNER_MATCH_QUIT_OK=true")
+
+                    let gameEndDeadline = ProcessInfo.processInfo.systemUptime + 15
+                    var gameEnded = false
+                    while ProcessInfo.processInfo.systemUptime < gameEndDeadline {
+                        let tables = try await session.listTables()
+                        if let table = tables.first(where: { $0.tableId == tableID }) {
+                            let state = (table.tableState ?? "UNKNOWN").uppercased()
+                            print("XMAGE_LIVE_TABLE_STATE_AFTER_MATCH_QUIT=\(state)")
+                            if state == "FINISHED" {
+                                gameEnded = true
+                                break
+                            }
+                        } else {
+                            print("XMAGE_LIVE_TABLE_STATE_AFTER_MATCH_QUIT=NOT_IN_MAIN_ROOM")
+                            gameEnded = true
+                            break
+                        }
+                        try await Task.sleep(nanoseconds: 250_000_000)
+                    }
+                    guard gameEnded else {
+                        throw AcceptanceFailure(
+                            message: "Both matchQuit RPCs returned, but table \(tableID) did not reach FINISHED or leave the main-room list."
+                        )
+                    }
+                    print("XMAGE_LIVE_MATCH_QUIT_COMPLETED=true")
                 } catch {
                     // The owner created this table and owns cleanup. Avoid the
                     // lobby-only leave RPC after a match-start attempt.
@@ -605,8 +630,9 @@ struct XMageLiveAcceptance {
             let primaryFailure = error.localizedDescription
             var cleanupFailure: String?
             if joinAccepted {
-                // Once the join RPC succeeds, never use tableRemove: leave the
-                // occupied seat through the stock PlayerActions path.
+                // This is the table created by this acceptance run. Use the
+                // authenticated owner's tableRemove to clean up its waiting or
+                // active state; the lobby-only leave RPC is invalid after start.
                 do {
                     try await cleanupAcceptedTable(session, tableID: tableID, playerSessionID: options.playerSessionID)
                 } catch {
