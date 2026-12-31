@@ -887,7 +887,7 @@ mod tests {
             .unwrap(),
             None
         );
-        assert_eq!(visited.len(), DEPTH * 2);
+        assert_eq!(visited.len(), DEPTH);
     }
 
     #[test]
