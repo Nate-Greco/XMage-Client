@@ -185,6 +185,55 @@ pub struct TableClientMessageView {
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct TournamentGameSummary {
+    pub round_num: Option<i32>,
+    pub game_id: Option<String>,
+    pub game_id_node: Option<NodeId>,
+    pub match_id: Option<String>,
+    pub match_id_node: Option<NodeId>,
+    pub players: Option<String>,
+    pub result: Option<String>,
+    pub state: Option<String>,
+    pub table_id: Option<String>,
+    pub table_id_node: Option<NodeId>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct TournamentRoundSummary {
+    pub games_node: Option<NodeId>,
+    pub games: Option<Vec<Option<TournamentGameSummary>>>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct TournamentPlayerSummary {
+    pub points: Option<i32>,
+    pub quit: Option<bool>,
+    pub flag_name: Option<String>,
+    pub history: Option<String>,
+    pub name: Option<String>,
+    pub results: Option<String>,
+    pub state: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct TournamentViewSummary {
+    pub construction_time: Option<i32>,
+    pub watching_allowed: Option<bool>,
+    pub end_time_node: Option<NodeId>,
+    pub players_node: Option<NodeId>,
+    pub players: Option<Vec<Option<TournamentPlayerSummary>>>,
+    pub rounds_node: Option<NodeId>,
+    pub rounds: Option<Vec<Option<TournamentRoundSummary>>>,
+    pub running_info: Option<String>,
+    pub server_time_node: Option<NodeId>,
+    pub start_time_node: Option<NodeId>,
+    pub step_start_time_node: Option<NodeId>,
+    pub tournament_name: Option<String>,
+    pub tournament_state: Option<String>,
+    pub tournament_type: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct RoomUserSummary {
     pub constructed_rating: Option<i32>,
     pub general_rating: Option<i32>,
@@ -1959,6 +2008,101 @@ fn project_string_list(graph: &ObjectGraph, node: NodeId) -> Option<Vec<Option<S
 /// original RpcResponse graph; this view is only a convenient UI projection.
 /// Project the pinned `roomGetUsers` result (`List<RoomUsersView>`).
 /// The original result graph remains available to callers for future schema fields.
+/// Project the pinned `MageServer.tournamentFindById` result.
+pub fn project_tournament_view(
+    graph: &ObjectGraph,
+    node: NodeId,
+) -> Option<TournamentViewSummary> {
+    const CLASS: &str = "mage.view.TournamentView";
+    if !is_class(graph, node, CLASS) {
+        return None;
+    }
+
+    let players_node = reference_field(graph, node, CLASS, "players");
+    let rounds_node = reference_field(graph, node, CLASS, "rounds");
+    Some(TournamentViewSummary {
+        construction_time: int_field(graph, node, CLASS, "constructionTime"),
+        watching_allowed: bool_field(graph, node, CLASS, "watchingAllowed"),
+        end_time_node: reference_field(graph, node, CLASS, "endTime"),
+        players_node,
+        players: players_node.and_then(|items| {
+            project_collection(graph, items, project_tournament_player)
+        }),
+        rounds_node,
+        rounds: rounds_node.and_then(|items| {
+            project_collection(graph, items, project_tournament_round)
+        }),
+        running_info: string_field(graph, node, CLASS, "runningInfo"),
+        server_time_node: reference_field(graph, node, CLASS, "serverTime"),
+        start_time_node: reference_field(graph, node, CLASS, "startTime"),
+        step_start_time_node: reference_field(graph, node, CLASS, "stepStartTime"),
+        tournament_name: string_field(graph, node, CLASS, "tournamentName"),
+        tournament_state: string_field(graph, node, CLASS, "tournamentState"),
+        tournament_type: string_field(graph, node, CLASS, "tournamentType"),
+    })
+}
+
+fn project_tournament_player(
+    graph: &ObjectGraph,
+    node: NodeId,
+) -> Option<TournamentPlayerSummary> {
+    const CLASS: &str = "mage.view.TournamentPlayerView";
+    if !is_class(graph, node, CLASS) {
+        return None;
+    }
+    Some(TournamentPlayerSummary {
+        points: int_field(graph, node, CLASS, "points"),
+        quit: bool_field(graph, node, CLASS, "quit"),
+        flag_name: string_field(graph, node, CLASS, "flagName"),
+        history: string_field(graph, node, CLASS, "history"),
+        name: string_field(graph, node, CLASS, "name"),
+        results: string_field(graph, node, CLASS, "results"),
+        state: string_field(graph, node, CLASS, "state"),
+    })
+}
+
+fn project_tournament_round(
+    graph: &ObjectGraph,
+    node: NodeId,
+) -> Option<TournamentRoundSummary> {
+    const CLASS: &str = "mage.view.RoundView";
+    if !is_class(graph, node, CLASS) {
+        return None;
+    }
+    let games_node = reference_field(graph, node, CLASS, "games");
+    Some(TournamentRoundSummary {
+        games_node,
+        games: games_node.and_then(|items| {
+            project_collection(graph, items, project_tournament_game)
+        }),
+    })
+}
+
+fn project_tournament_game(
+    graph: &ObjectGraph,
+    node: NodeId,
+) -> Option<TournamentGameSummary> {
+    const CLASS: &str = "mage.view.TournamentGameView";
+    if !is_class(graph, node, CLASS) {
+        return None;
+    }
+    let game_id_node = reference_field(graph, node, CLASS, "gameId");
+    let match_id_node = reference_field(graph, node, CLASS, "matchId");
+    let table_id_node = reference_field(graph, node, CLASS, "tableId");
+    Some(TournamentGameSummary {
+        round_num: int_field(graph, node, CLASS, "roundNum"),
+        game_id: game_id_node.and_then(|id| uuid_string_node(graph, id)),
+        game_id_node,
+        match_id: match_id_node.and_then(|id| uuid_string_node(graph, id)),
+        match_id_node,
+        players: string_field(graph, node, CLASS, "players"),
+        result: string_field(graph, node, CLASS, "result"),
+        state: string_field(graph, node, CLASS, "state"),
+        table_id: table_id_node.and_then(|id| uuid_string_node(graph, id)),
+        table_id_node,
+    })
+}
+
 pub fn project_room_users_list(
     graph: &ObjectGraph,
     node: NodeId,
@@ -5949,6 +6093,277 @@ mod tests {
         assert_eq!(seat.history.as_deref(), Some("Won 3 of the last 5 matches"));
     }
 
+
+    #[test]
+    fn projects_tournament_result_with_nested_players_rounds_and_games() {
+        let mut builder = GraphBuilder::new();
+        let tournament_name = add_string(&mut builder, "Friday Draft");
+        let tournament_state = add_string(&mut builder, "IN_PROGRESS");
+        let tournament_type = add_string(&mut builder, "SWISS");
+        let running_info = add_string(&mut builder, "Round 2");
+        let player_name = add_string(&mut builder, "Alice");
+        let player_flag = add_string(&mut builder, "CA");
+        let player_history = add_string(&mut builder, "Won 3 matches");
+        let player_results = add_string(&mut builder, "2-0");
+        let player_state = add_string(&mut builder, "ACTIVE");
+        let game_players = add_string(&mut builder, "Alice vs Bob");
+        let game_result = add_string(&mut builder, "Alice won");
+        let game_state = add_string(&mut builder, "FINISHED");
+
+        let uuid_class = builder
+            .add_class(descriptor(
+                "java.util.UUID",
+                &[
+                    ClassField { name: "mostSigBits".into(), type_code: b'J', signature: None },
+                    ClassField { name: "leastSigBits".into(), type_code: b'J', signature: None },
+                ],
+            ))
+            .unwrap();
+        let uuid_node = |builder: &mut GraphBuilder, most: i64, least: i64, class| {
+            let node = builder.reserve_node().unwrap();
+            builder
+                .define_node(
+                    node,
+                    ValueNode::Object {
+                        class_data: vec![ClassData {
+                            class,
+                            fields: vec![
+                                FieldValue::Primitive(PrimitiveValue::Long(most)),
+                                FieldValue::Primitive(PrimitiveValue::Long(least)),
+                            ],
+                            custom_data: vec![],
+                        }],
+                    },
+                )
+                .unwrap();
+            node
+        };
+        let game_id = uuid_node(&mut builder, 0x1234_5678_9abc_def0, 0x0fed_cba9_8765_4321, uuid_class);
+        let match_id = uuid_node(&mut builder, 0x1111_2222_3333_4444, 0x5555_6666_7777_8888, uuid_class);
+        let table_id = uuid_node(&mut builder, 0xaaaa_bbbb_cccc_dddd_u64 as i64, 0xeeee_ffff_0000_1111_u64 as i64, uuid_class);
+
+        let player_class = builder
+            .add_class(descriptor(
+                "mage.view.TournamentPlayerView",
+                &[
+                    ClassField { name: "points".into(), type_code: b'I', signature: None },
+                    ClassField { name: "quit".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "flagName".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "history".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "name".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "results".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "state".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                ],
+            ))
+            .unwrap();
+        let player = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                player,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: player_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Int(9)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                            FieldValue::Reference(Some(player_flag)),
+                            FieldValue::Reference(Some(player_history)),
+                            FieldValue::Reference(Some(player_name)),
+                            FieldValue::Reference(Some(player_results)),
+                            FieldValue::Reference(Some(player_state)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let game_class = builder
+            .add_class(descriptor(
+                "mage.view.TournamentGameView",
+                &[
+                    ClassField { name: "roundNum".into(), type_code: b'I', signature: None },
+                    ClassField { name: "gameId".into(), type_code: b'L', signature: Some("Ljava/util/UUID;".into()) },
+                    ClassField { name: "matchId".into(), type_code: b'L', signature: Some("Ljava/util/UUID;".into()) },
+                    ClassField { name: "players".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "result".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "state".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "tableId".into(), type_code: b'L', signature: Some("Ljava/util/UUID;".into()) },
+                ],
+            ))
+            .unwrap();
+        let game = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                game,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: game_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Int(2)),
+                            FieldValue::Reference(Some(game_id)),
+                            FieldValue::Reference(Some(match_id)),
+                            FieldValue::Reference(Some(game_players)),
+                            FieldValue::Reference(Some(game_result)),
+                            FieldValue::Reference(Some(game_state)),
+                            FieldValue::Reference(Some(table_id)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let list_class = builder
+            .add_class(descriptor("java.util.ArrayList", &[]))
+            .unwrap();
+        let games = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                games,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: list_class,
+                        fields: vec![],
+                        custom_data: vec![CustomData::Block(vec![0, 0, 0, 1]), CustomData::Value(game)],
+                    }],
+                },
+            )
+            .unwrap();
+        let round_class = builder
+            .add_class(descriptor(
+                "mage.view.RoundView",
+                &[ClassField {
+                    name: "games".into(),
+                    type_code: b'L',
+                    signature: Some("Ljava/util/List;".into()),
+                }],
+            ))
+            .unwrap();
+        let round = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                round,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: round_class,
+                        fields: vec![FieldValue::Reference(Some(games))],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let players = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                players,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: list_class,
+                        fields: vec![],
+                        custom_data: vec![CustomData::Block(vec![0, 0, 0, 1]), CustomData::Value(player)],
+                    }],
+                },
+            )
+            .unwrap();
+        let rounds = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                rounds,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: list_class,
+                        fields: vec![],
+                        custom_data: vec![CustomData::Block(vec![0, 0, 0, 1]), CustomData::Value(round)],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let date_class = builder
+            .add_class(descriptor(
+                "java.util.Date",
+                &[ClassField { name: "fastTime".into(), type_code: b'J', signature: None }],
+            ))
+            .unwrap();
+        let end_time = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                end_time,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: date_class,
+                        fields: vec![FieldValue::Primitive(PrimitiveValue::Long(1_767_225_600_000))],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let tournament_class = builder
+            .add_class(descriptor(
+                "mage.view.TournamentView",
+                &[
+                    ClassField { name: "constructionTime".into(), type_code: b'I', signature: None },
+                    ClassField { name: "watchingAllowed".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "endTime".into(), type_code: b'L', signature: Some("Ljava/util/Date;".into()) },
+                    ClassField { name: "players".into(), type_code: b'L', signature: Some("Ljava/util/List;".into()) },
+                    ClassField { name: "rounds".into(), type_code: b'L', signature: Some("Ljava/util/List;".into()) },
+                    ClassField { name: "runningInfo".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "tournamentName".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "tournamentState".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "tournamentType".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                ],
+            ))
+            .unwrap();
+        let tournament = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                tournament,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: tournament_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Int(60)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Reference(Some(end_time)),
+                            FieldValue::Reference(Some(players)),
+                            FieldValue::Reference(Some(rounds)),
+                            FieldValue::Reference(Some(running_info)),
+                            FieldValue::Reference(Some(tournament_name)),
+                            FieldValue::Reference(Some(tournament_state)),
+                            FieldValue::Reference(Some(tournament_type)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let graph = builder.finish().unwrap();
+        let view = project_tournament_view(&graph, tournament).unwrap();
+        assert_eq!(view.construction_time, Some(60));
+        assert_eq!(view.watching_allowed, Some(true));
+        assert_eq!(view.end_time_node, Some(end_time));
+        assert_eq!(view.tournament_name.as_deref(), Some("Friday Draft"));
+        assert_eq!(view.tournament_state.as_deref(), Some("IN_PROGRESS"));
+        assert_eq!(view.running_info.as_deref(), Some("Round 2"));
+        let player = view.players.as_ref().unwrap()[0].as_ref().unwrap();
+        assert_eq!(player.name.as_deref(), Some("Alice"));
+        assert_eq!(player.points, Some(9));
+        assert_eq!(player.results.as_deref(), Some("2-0"));
+        let round = view.rounds.as_ref().unwrap()[0].as_ref().unwrap();
+        assert_eq!(round.games_node, Some(games));
+        let game = round.games.as_ref().unwrap()[0].as_ref().unwrap();
+        assert_eq!(game.round_num, Some(2));
+        assert_eq!(game.game_id_node, Some(game_id));
+        assert_eq!(game.game_id.as_deref(), Some("12345678-9abc-def0-0fed-cba987654321"));
+        assert_eq!(game.match_id.as_deref(), Some("11112222-3333-4444-5555-666677778888"));
+        assert_eq!(game.table_id.as_deref(), Some("aaaabbbb-cccc-dddd-eeee-ffff00001111"));
+        assert_eq!(game.players.as_deref(), Some("Alice vs Bob"));
+        assert_eq!(game.result.as_deref(), Some("Alice won"));
+    }
 
     #[test]
     fn projects_room_users_result_and_nested_user_summaries() {

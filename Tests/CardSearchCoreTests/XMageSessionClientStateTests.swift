@@ -7,6 +7,86 @@ private struct XMageRawRPCArrayResult: Decodable {
 }
 
 final class XMageSessionClientStateTests: XCTestCase {
+    func testDecodesTypedTournamentResultWithNestedStandingsAndGames() throws {
+        let response = XMageRPCResult(json: """
+        {
+          "sessionId": "server-session",
+          "result": {
+            "kind": "object",
+            "classes": [{"class": "mage.view.TournamentView"}]
+          },
+          "payload": null,
+          "typedResult": {
+            "construction_time": 60,
+            "watching_allowed": true,
+            "end_time_node": "NodeId(1)",
+            "players_node": "NodeId(2)",
+            "players": [
+              {
+                "points": 9,
+                "quit": false,
+                "flag_name": "CA",
+                "history": "Won 3 matches",
+                "name": "Alice",
+                "results": "2-0",
+                "state": "ACTIVE"
+              }
+            ],
+            "rounds_node": "NodeId(3)",
+            "rounds": [
+              {
+                "games_node": "NodeId(4)",
+                "games": [
+                  {
+                    "round_num": 2,
+                    "game_id": "12345678-9abc-def0-0fed-cba987654321",
+                    "game_id_node": "NodeId(5)",
+                    "match_id": "11112222-3333-4444-5555-666677778888",
+                    "match_id_node": "NodeId(6)",
+                    "players": "Alice vs Bob",
+                    "result": "Alice won",
+                    "state": "FINISHED",
+                    "table_id": "aaaabbbb-cccc-dddd-eeee-ffff00001111",
+                    "table_id_node": "NodeId(7)"
+                  }
+                ]
+              }
+            ],
+            "running_info": "Round 2",
+            "server_time_node": "NodeId(8)",
+            "start_time_node": "NodeId(9)",
+            "step_start_time_node": "NodeId(10)",
+            "tournament_name": "Friday Draft",
+            "tournament_state": "IN_PROGRESS",
+            "tournament_type": "SWISS"
+          }
+        }
+        """)
+        let tournament = try XCTUnwrap(response.decodeTypedResult(XMageTournamentSnapshot.self))
+        XCTAssertEqual(tournament.constructionTime, 60)
+        XCTAssertEqual(tournament.watchingAllowed, true)
+        XCTAssertEqual(tournament.endTimeNode, "NodeId(1)")
+        XCTAssertEqual(tournament.tournamentName, "Friday Draft")
+        XCTAssertEqual(tournament.tournamentState, "IN_PROGRESS")
+        XCTAssertEqual(tournament.runningInfo, "Round 2")
+
+        let player = try XCTUnwrap(tournament.players?.first ?? nil)
+        XCTAssertEqual(player.name, "Alice")
+        XCTAssertEqual(player.points, 9)
+        XCTAssertEqual(player.results, "2-0")
+
+        let round = try XCTUnwrap(tournament.rounds?.first ?? nil)
+        XCTAssertEqual(round.gamesNode, "NodeId(4)")
+        let game = try XCTUnwrap(round.games?.first ?? nil)
+        XCTAssertEqual(game.roundNum, 2)
+        XCTAssertEqual(game.gameId, "12345678-9abc-def0-0fed-cba987654321")
+        XCTAssertEqual(game.gameIdNode, "NodeId(5)")
+        XCTAssertEqual(game.matchId, "11112222-3333-4444-5555-666677778888")
+        XCTAssertEqual(game.tableId, "aaaabbbb-cccc-dddd-eeee-ffff00001111")
+        XCTAssertEqual(game.players, "Alice vs Bob")
+        XCTAssertEqual(game.result, "Alice won")
+    }
+
     func testDecodesTypedRoomUsersRPCResultAndRetainsRawResultAccess() throws {
         let response = XMageRPCResult(json: """
         {

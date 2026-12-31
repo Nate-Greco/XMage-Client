@@ -146,6 +146,51 @@ public struct XMageRoomUsersSnapshot: Decodable, Equatable, Sendable {
     public let users: [XMageRoomUserSnapshot?]?
 }
 
+public struct XMageTournamentGameSnapshot: Decodable, Equatable, Sendable {
+    public let roundNum: Int?
+    public let gameId: String?
+    public let gameIdNode: String?
+    public let matchId: String?
+    public let matchIdNode: String?
+    public let players: String?
+    public let result: String?
+    public let state: String?
+    public let tableId: String?
+    public let tableIdNode: String?
+}
+
+public struct XMageTournamentRoundSnapshot: Decodable, Equatable, Sendable {
+    public let gamesNode: String?
+    public let games: [XMageTournamentGameSnapshot?]?
+}
+
+public struct XMageTournamentPlayerSnapshot: Decodable, Equatable, Sendable {
+    public let points: Int?
+    public let quit: Bool?
+    public let flagName: String?
+    public let history: String?
+    public let name: String?
+    public let results: String?
+    public let state: String?
+}
+
+public struct XMageTournamentSnapshot: Decodable, Equatable, Sendable {
+    public let constructionTime: Int?
+    public let watchingAllowed: Bool?
+    public let endTimeNode: String?
+    public let playersNode: String?
+    public let players: [XMageTournamentPlayerSnapshot?]?
+    public let roundsNode: String?
+    public let rounds: [XMageTournamentRoundSnapshot?]?
+    public let runningInfo: String?
+    public let serverTimeNode: String?
+    public let startTimeNode: String?
+    public let stepStartTimeNode: String?
+    public let tournamentName: String?
+    public let tournamentState: String?
+    public let tournamentType: String?
+}
+
 public struct XMageRPCMageVersion: Encodable, Sendable, Equatable {
     public let major: Int32
     public let minor: Int32

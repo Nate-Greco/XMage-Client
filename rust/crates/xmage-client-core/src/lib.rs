@@ -36,11 +36,12 @@ pub use events::{
     ManaPoolView, MatchViewProjection, MessageEventKind, MultiAmountMessageView, NamedSimpleCardsEntryView,
     NamedSimpleCardsMapProjection, PermanentViewProjection, PlayableObjectMapEntryView,
     PlayableObjectRecordView, PlayableObjectStatsProjection, PlayableObjectsProjection, PlayerView,
-    PromptEventKind, RequestedHandPlayersEntryView, RevealedView, RoomUserSummary, RoomUsersSummary, SimpleCardMapEntryView, SimpleCardViewProjection,
+    PromptEventKind, RequestedHandPlayersEntryView, RevealedView, RoomUserSummary, RoomUsersSummary, SimpleCardMapEntryView, SimpleCardViewProjection, TournamentGameSummary, TournamentPlayerSummary, TournamentRoundSummary, TournamentViewSummary,
     SimpleCardsViewProjection, SkipPriorityStepsProjection, TableChangeEventKind,
     TableClientMessageView, TypedCallbackPayload, UpdateEventKind, UserDataProjection,
     UserRequestMessageView, UserSkipPriorityStepsProjection, classify_callback,
     project_lobby_table, project_lobby_table_list, project_room_users_list,
+    project_tournament_view,
 };
 pub use runtime::{
     CallbackRecoveryEvent, LeaseRenewalEvent, ManaType, RpcCallHandle, RuntimeRpcFailureClass,
