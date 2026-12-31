@@ -2481,7 +2481,7 @@ mod tests {
         let arguments = [
             RpcArgument::String("player-session".into()),
             RpcArgument::Uuid(0x1234),
-            RpcArgument::MatchOptions(options),
+            RpcArgument::MatchOptions(Box::new(options)),
         ];
         let message = InvocationBuilder::new()
             .build_mage_server_call_from_catalog(
