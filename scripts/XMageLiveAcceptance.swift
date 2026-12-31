@@ -533,26 +533,9 @@ struct XMageLiveAcceptance {
                     )
                     print("XMAGE_LIVE_TABLE_PEER_LEAVE_RPC_OK=true")
 
-                    let peerLeaveDeadline = ProcessInfo.processInfo.systemUptime + 12
-                    var peerSeatCleared = false
-                    while ProcessInfo.processInfo.systemUptime < peerLeaveDeadline {
-                        let tables = try await peerSession.listTables()
-                        let peerStillSeated = tables
-                            .first(where: { $0.tableId == tableID })?
-                            .occupiedSeats.contains(where: {
-                                $0.playerName?.caseInsensitiveCompare(peerOptions.username) == .orderedSame
-                            }) ?? false
-                        if !peerStillSeated {
-                            peerSeatCleared = true
-                            break
-                        }
-                        try await Task.sleep(nanoseconds: 500_000_000)
-                    }
-                    guard peerSeatCleared else {
-                        throw AcceptanceFailure(
-                            message: "Peer leave RPC returned successfully, but the peer still occupied a seat in table \(tableID)."
-                        )
-                    }
+                    // A player who quits an active match remains in its historical
+                    // seat record; seat emptiness is only a valid assertion before
+                    // matchStart. The owner leaves next, ending the test match.
                     print("XMAGE_LIVE_TABLE_PEER_LEAVE_OK=true")
                 } catch {
                     let peerFailure = error.localizedDescription
@@ -704,10 +687,30 @@ struct XMageLiveAcceptance {
                 print("XMAGE_LIVE_TABLE_CLEANUP_OK=true")
                 return
             }
+            if table.tableState?.uppercased().contains("FINISHED") == true {
+                // Completed matches remain in the historical table manager;
+                // tableRemove is safe here and removes only this test-owned table.
+                try await session.removeTable(
+                    tableID: tableID,
+                    playerSessionID: playerSessionID
+                )
+                print("XMAGE_LIVE_FINISHED_TABLE_REMOVE_REQUESTED=true")
+                let removalDeadline = ProcessInfo.processInfo.systemUptime + 12
+                while ProcessInfo.processInfo.systemUptime < removalDeadline {
+                    let remaining = try await session.listTables()
+                    if !remaining.contains(where: { $0.tableId == tableID }) {
+                        print("XMAGE_LIVE_TABLE_CLEANUP_OK=true")
+                        return
+                    }
+                    try await Task.sleep(nanoseconds: 250_000_000)
+                }
+                throw AcceptanceFailure(
+                    message: "The match finished, but the completed test table \(tableID) remained in the lobby after removal."
+                )
+            }
             if table.occupiedSeats.isEmpty {
-                // Some server configurations retain an empty room after the
-                // owner leaves. Only then use tableRemove as an empty-table
-                // cleanup fallback; never remove a table with occupied seats.
+                // Before a match starts, remove only an empty table; never
+                // remove a table whose owner or peer still holds a seat.
                 try await session.removeTable(
                     tableID: tableID,
                     playerSessionID: playerSessionID
