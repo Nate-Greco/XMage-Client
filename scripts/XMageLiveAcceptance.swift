@@ -370,7 +370,7 @@ struct XMageLiveAcceptance {
                 var previousMessageID: Int32?
                 let restoreDeadline = ProcessInfo.processInfo.systemUptime + 30
 
-                while !restoredInit,
+                while !(restoredStartReplay && restoredInit),
                       ProcessInfo.processInfo.systemUptime < restoreDeadline {
                     if let event = try replacement.nextEvent() {
                         guard !event.methodName.isEmpty,
@@ -431,8 +431,14 @@ struct XMageLiveAcceptance {
                     }
                 }
 
-                guard restoredInit else {
-                    throw AcceptanceFailure(message: "Reconnect did not restore a two-player GAME_INIT snapshot for original game \(activeGame.gameID) within 30 seconds.")
+                guard restoredStartReplay, restoredInit else {
+                    let missing = [
+                        restoredStartReplay ? nil : "START_GAME replay",
+                        restoredInit ? nil : "GAME_INIT snapshot"
+                    ].compactMap { $0 }.joined(separator: " and ")
+                    throw AcceptanceFailure(
+                        message: "Reconnect did not restore the original active game \(activeGame.gameID): missing \(missing) within 30 seconds."
+                    )
                 }
                 print("XMAGE_LIVE_ACTIVE_GAME_START_GAME_REPLAYED=\(restoredStartReplay)")
                 print("XMAGE_LIVE_ACTIVE_GAME_START_GAME_PRE_DISCONNECT=true")
