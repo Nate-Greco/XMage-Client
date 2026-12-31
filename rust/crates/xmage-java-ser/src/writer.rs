@@ -655,6 +655,45 @@ mod tests {
     }
 
     #[test]
+    fn field_name_budget_matches_decoded_utf8_length() {
+        let mut builder = GraphBuilder::new();
+        let class = builder
+            .add_class(descriptor(
+                "A",
+                &[ClassField {
+                    name: "🧙".into(),
+                    type_code: b'I',
+                    signature: None,
+                }],
+                SC_SERIALIZABLE,
+            ))
+            .unwrap();
+        let node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                node,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class,
+                        fields: vec![FieldValue::Primitive(PrimitiveValue::Int(1))],
+                        custom_data: Vec::new(),
+                    }],
+                },
+            )
+            .unwrap();
+        builder.add_root(node).unwrap();
+        let graph = builder.finish().unwrap();
+        let limits = DecodeLimits {
+            max_total_string_bytes: 1,
+            max_total_field_name_bytes: "🧙".len(),
+            ..DecodeLimits::default()
+        };
+
+        let bytes = encode_objects(&graph, limits).unwrap();
+        assert!(crate::decode_objects(&bytes, limits).is_ok());
+    }
+
+    #[test]
     fn class_names_do_not_consume_the_field_name_budget() {
         let graph = empty_serializable_object("example.ClassName");
         let limits = DecodeLimits {
