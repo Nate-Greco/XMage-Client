@@ -38,7 +38,7 @@ use xmage_client_core::{
     project_draft_pick_view, project_room_users_list, project_tournament_view,
 };
 
-const API_VERSION: u32 = 2;
+const API_VERSION: u32 = 3;
 const START_ERROR_NONE: i32 = 0;
 const START_ERROR_RETRYABLE_TRANSPORT: i32 = 1;
 const START_ERROR_NON_RETRYABLE: i32 = 2;
@@ -60,8 +60,8 @@ fn callback_wildcard_bind_host(primary_address: SocketAddr) -> &'static str {
 
 /// C ABI input structure for one session. Required string pointers must refer
 /// to NUL-terminated UTF-8 strings and remain valid for xmage_session_start.
-/// restore_session_id and user_id_str may be null. callback_host/port are the
-/// locator values advertised by addListener; the secondary address is
+/// restore_session_id and user_id_str may be null; user_flag is required.
+/// callback_host/port are the locator values advertised by addListener; the secondary address is
 /// discovered from the XMage server.
 #[repr(C)]
 pub struct XmageSessionOptions {
@@ -78,6 +78,7 @@ pub struct XmageSessionOptions {
     pub lease_pinger_id: *const c_char,
     pub listener_id: *const c_char,
     pub user_id_str: *const c_char,
+    pub user_flag: *const c_char,
     pub client_major: i32,
     pub client_minor: i32,
     pub client_release: i32,
@@ -1173,6 +1174,7 @@ unsafe fn start_session(
     // default instead of serializing Java null when no restore ID is supplied.
     let restore_session_id = optional_string(options.restore_session_id)?.unwrap_or_default();
     let user_id_str = optional_string(options.user_id_str)?;
+    let user_flag = required_string(options.user_flag, "user_flag")?;
 
     if options.primary_port == 0 {
         return Err("primary_port must be non-zero".to_owned());
@@ -1302,6 +1304,7 @@ unsafe fn start_session(
         release_info,
     );
     let mut user_data = MageUserData::default();
+    user_data.flag_name = user_flag;
     if let Some(user_id) = user_id_str.as_ref() {
         user_data.user_id_str = user_id.clone();
     }
