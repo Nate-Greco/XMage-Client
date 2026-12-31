@@ -353,13 +353,30 @@ struct XMageLiveAcceptance {
         let gameOptions = lobby.gameTypes.map {
             XMageTableGameType(name: $0.name, minPlayers: $0.minPlayers, maxPlayers: $0.maxPlayers)
         }
+        let requiredPlayerCount = verifyPeerCallback ? 3 : 2
+        // Keep the callback probe below the format's minimum player threshold:
+        // joining a second player to a two-player duel can immediately start a
+        // game and make the cleanup path exercise game-leave semantics instead
+        // of a simple lobby-seat release.
+        let eligibleGameOptions = verifyPeerCallback
+            ? gameOptions.filter { $0.minPlayers >= requiredPlayerCount }
+            : gameOptions
+        let advertisedPeerFormats = gameOptions
+            .filter { $0.minPlayers >= 3 && $0.maxPlayers >= 3 }
+            .map { "\($0.name) [\($0.minPlayers)-\($0.maxPlayers)]" }
+            .joined(separator: "; ")
+        if verifyPeerCallback {
+            print("XMAGE_LIVE_TABLE_PEER_TEST_FORMATS=\(advertisedPeerFormats)")
+        }
         guard let selection = XMageTableOptionSelection.selectBasicLandTestPair(
-            gameTypes: gameOptions,
-            deckTypes: lobby.deckTypes
+            gameTypes: eligibleGameOptions,
+            deckTypes: lobby.deckTypes,
+            playerCount: requiredPlayerCount
         ) else {
-            throw AcceptanceFailure(
-                message: "The live server does not advertise a non-variant two-player game compatible with Constructed - Freeform; refusing to send an invalid table request."
-            )
+            let reason = verifyPeerCallback
+                ? "The live server does not advertise a three-or-more-player non-variant game compatible with Constructed - Freeform (available: \(advertisedPeerFormats))."
+                : "The live server does not advertise a non-variant two-player game compatible with Constructed - Freeform."
+            throw AcceptanceFailure(message: reason + " Refusing to send an invalid table request.")
         }
         let gameType = selection.gameType
         let deckType = selection.deckType
