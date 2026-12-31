@@ -111,6 +111,20 @@ This verifies table creation, Java `MatchOptions` construction, `roomJoinTable`,
 the `DeckCardLists` graph, seat projection and owner cleanup against the
 configured server. It does not play a game or test gameplay prompts.
 
+## Application spectator battlefield status
+
+The macOS client now has a read-only Battlefield window wired to the lobby's
+watch-table request. Game snapshot callbacks populate player and battlefield views, public graveyard and exile zone counts, mana-pool and card-counter summaries, stack objects, event history, and spectator chat. Hand faces remain hidden; the spectator view only
+uses the server-reported hand counts and generic card backs. Starting a new watch
+clears the previous snapshot and chat before the watch RPC is sent, and the
+window shows a pending state until a real game snapshot arrives.
+
+This is application-side wiring and schema projection coverage, not proof that
+the pinned public beta currently delivers every expected spectator callback.
+The live spectator-watch flow still requires a two-account, two-player game
+acceptance run. No gameplay actions or player prompt responses are exposed by
+this view.
+
 ## Scope and limitations
 
 The default live run remains a transport/session acceptance test. It does not

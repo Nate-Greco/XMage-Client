@@ -2180,67 +2180,37 @@ struct ContentView: View {
 
     @Environment(\.openWindow) private var openWindow
 
-    private var totalCards: Int {
-        model.selectedCards.reduce(0) {
-            $0 + $1.quantity
-        }
-    }
-
     var body: some View {
-        VStack(spacing: 24) {
-            HStack(alignment: .center) {
-                Text("My Deck")
-                    .font(.largeTitle)
-                    .fontWeight(.bold)
+        VStack(spacing: 38) {
+            Text("Manaforge")
+                .font(.system(size: 44, weight: .bold, design: .rounded))
+                .accessibilityAddTraits(.isHeader)
 
-                Spacer()
+            HStack(spacing: 14) {
+                Button {
+                    openWindow(id: "deck-builder")
+                } label: {
+                    Label("Open Deck Builder", systemImage: "square.grid.2x2")
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 46)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .disabled(model.isLoadingCards || model.cardCount == 0)
+                .help(model.loadError ?? (model.isLoadingCards
+                    ? "Loading the card database"
+                    : "Open the deck builder"))
 
                 XMageConnectionStatusButton(status: sessionController.status) {
                     openWindow(id: "xmage-network")
                 }
+                .controlSize(.large)
+                .frame(maxWidth: .infinity)
             }
-
-            if model.isLoadingCards {
-                ProgressView("Loading XMage card database...")
-            } else if let loadError = model.loadError {
-                Text(loadError)
-                    .foregroundStyle(.red)
-                    .multilineTextAlignment(.center)
-            } else {
-                Text(
-                    "\(totalCards) cards • \(model.cardCount) unique cards loaded"
-                )
-                .font(.title3)
-                .foregroundStyle(.secondary)
-            }
-
-            if model.selectedCards.isEmpty {
-                Text("Your deck is currently empty.")
-                    .foregroundStyle(.secondary)
-            } else {
-                List(model.selectedCards) { selectedCard in
-                    HStack {
-                        Text(selectedCard.card.name)
-                        Spacer()
-                        Text("×\(selectedCard.quantity)")
-                            .foregroundStyle(.secondary)
-                        Text("[\(selectedCard.fileReference)]")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .frame(minHeight: 200)
-            }
-
-            Button("Open Deck Builder") {
-                openWindow(id: "deck-builder")
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(
-                model.isLoadingCards || model.cardCount == 0
-            )
+            .frame(maxWidth: 560)
         }
-        .padding(32)
-        .frame(minWidth: 500, minHeight: 400)
+        .padding(48)
+        .frame(minWidth: 680, minHeight: 420)
         .task {
             guard model.cardCount == 0,
                   model.isLoadingCards else {
@@ -2367,6 +2337,14 @@ struct DeckBuilderWindowHost: View {
         .toolbar {
             ToolbarItem(placement: .automatic) {
                 Button {
+                    openWindow(id: "battlefield-preview")
+                } label: {
+                    Label("Battlefield Preview", systemImage: "rectangle.on.rectangle")
+                }
+                .help("Open the read-only battlefield view")
+            }
+            ToolbarItem(placement: .automatic) {
+                Button {
                     showingLobby = true
                 } label: {
                     Label("XMage Lobby", systemImage: "person.3")
@@ -2428,6 +2406,8 @@ private struct XMageConnectionStatusButton: View {
         Button(action: action) {
             Label(title, systemImage: symbol)
                 .foregroundStyle(status.isConnected ? Color.green : Color.primary)
+                .frame(maxWidth: .infinity)
+                .frame(height: 46)
         }
         .buttonStyle(.bordered)
         .help(status.lastError ?? (status.isConnected
@@ -3541,7 +3521,7 @@ struct DeckBuilderView: View {
           Image(systemName: "rectangle.portrait")
             .font(.system(size: 38))
             .foregroundStyle(.tertiary)
-          Text("Hover over a card to preview its artwork here.")
+          Text("Hover over a card\nto preview its artwork here.")
             .font(.callout)
             .foregroundStyle(.secondary)
             .multilineTextAlignment(.center)
@@ -3924,7 +3904,7 @@ struct DeckBuilderView: View {
           systemImage: "rectangle.stack",
           description: Text("Use Add to search for cards.")
         )
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .center)
         .padding(.vertical, 18)
       } else {
         switch deckDisplayMode {

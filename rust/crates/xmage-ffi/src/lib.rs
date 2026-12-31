@@ -2473,6 +2473,7 @@ fn game_snapshot_json(view: &GameSnapshotView) -> Value {
         "looked_at_node": node_id(view.looked_at),
         "looked_at_views": view.looked_at_views.as_ref().map(|items| items.iter().map(|item| item.as_ref().map(looked_at_view_json)).collect::<Vec<_>>()),
         "stack_node": node_id(view.stack),
+        "stack": view.stack_cards.as_ref().map(cards_view_json),
         "revealed_node": node_id(view.revealed),
         "revealed_views": view.revealed_views.as_ref().map(|items| items.iter().map(|item| item.as_ref().map(revealed_view_json)).collect::<Vec<_>>()),
         "my_hand_node": node_id(view.my_hand),
@@ -2484,8 +2485,12 @@ fn game_snapshot_json(view: &GameSnapshotView) -> Value {
 }
 
 fn cards_view_json(view: &xmage_client_core::CardsViewProjection) -> Value {
+    card_map_entries_json(&view.entries)
+}
+
+fn card_map_entries_json(entries: &[xmage_client_core::CardMapEntryView]) -> Value {
     json!({
-        "entries": view.entries.iter().map(|entry| json!({
+        "entries": entries.iter().map(|entry| json!({
             "key_node": node_id(entry.key_node),
             "key_uuid": entry.key_uuid,
             "card_node": node_id(entry.card_node),
@@ -2588,7 +2593,11 @@ fn player_json(view: &PlayerView) -> Value {
         "attachments_node": node_id(view.attachments),
         "attachments": view.attachments_uuids,
         "battlefield_node": node_id(view.battlefield),
+        "battlefield_permanents": view.battlefield_permanents.as_ref().map(|items| card_map_entries_json(items)),
         "graveyard_node": node_id(view.graveyard),
+        "graveyard": view.graveyard_cards.as_ref().map(cards_view_json),
+        "exile": view.exile_cards.as_ref().map(cards_view_json),
+        "command_list": view.command_list_cards.as_ref().map(cards_view_json),
         "sideboard_node": node_id(view.sideboard),
         "top_card": view.top_card_typed.as_ref().map(card_json),
         "designation_names_node": node_id(view.designation_names),
@@ -2678,6 +2687,11 @@ fn card_json(view: &CardViewProjection) -> Value {
         "can_block": view.can_block,
         "is_token": view.is_token,
         "is_ability": view.is_ability,
+        "face_down": view.face_down,
+        "hide_info": view.hide_info,
+        "mana_cost_left": view.mana_cost_left,
+        "mana_cost_right": view.mana_cost_right,
+        "counters": view.counters_typed.as_ref().map(|items| items.iter().map(|item| item.as_ref().map(counter_json)).collect::<Vec<_>>()),
         "card_number": view.card_number,
         "expansion_set_code": view.expansion_set_code,
         "id_node": node_id(view.id),
@@ -3429,6 +3443,54 @@ mod tests {
         );
         assert!(payload["cards_view1_node"].is_null());
         assert!(payload["cards_view2_node"].is_null());
+    }
+
+    #[test]
+    fn game_snapshot_json_includes_read_only_battlefield_zones_and_stack() {
+        let card = xmage_client_core::CardViewProjection {
+            name: Some("Hidden permanent".into()),
+            face_down: Some(true),
+            hide_info: Some(true),
+            mana_cost_left: Some(vec![Some("2".into()), Some("U".into())]),
+            ..xmage_client_core::CardViewProjection::default()
+        };
+        let entry = xmage_client_core::CardMapEntryView {
+            key_uuid: Some("12345678-1234-5678-9abc-def012345678".into()),
+            card: Some(card),
+            ..xmage_client_core::CardMapEntryView::default()
+        };
+        let player = xmage_client_core::PlayerView {
+            battlefield_permanents: Some(vec![entry.clone()]),
+            graveyard_cards: Some(xmage_client_core::CardsViewProjection::default()),
+            exile_cards: Some(xmage_client_core::CardsViewProjection::default()),
+            command_list_cards: Some(xmage_client_core::CardsViewProjection::default()),
+            ..xmage_client_core::PlayerView::default()
+        };
+        let snapshot = xmage_client_core::GameSnapshotView {
+            player_views: Some(vec![Some(player)]),
+            stack_cards: Some(xmage_client_core::CardsViewProjection {
+                entries: vec![entry],
+            }),
+            ..xmage_client_core::GameSnapshotView::default()
+        };
+
+        let payload = game_snapshot_json(&snapshot);
+        assert_eq!(
+            payload["stack"]["entries"][0]["key_uuid"],
+            "12345678-1234-5678-9abc-def012345678"
+        );
+        assert_eq!(payload["stack"]["entries"][0]["card"]["face_down"], true);
+        assert_eq!(
+            payload["player_views"][0]["battlefield_permanents"]["entries"].as_array().unwrap().len(),
+            1
+        );
+        assert_eq!(payload["player_views"][0]["graveyard"]["entries"].as_array().unwrap().len(), 0);
+        assert_eq!(payload["player_views"][0]["exile"]["entries"].as_array().unwrap().len(), 0);
+        assert_eq!(payload["player_views"][0]["command_list"]["entries"].as_array().unwrap().len(), 0);
+        assert_eq!(
+            payload["stack"]["entries"][0]["card"]["mana_cost_left"][1],
+            "U"
+        );
     }
 
     #[test]
