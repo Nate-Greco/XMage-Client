@@ -1504,15 +1504,17 @@ impl SessionRuntime {
             // application FIFO before cleanup so every previously accepted side
             // effect completes before listener removal, lease disconnect, and close.
             if let Err(message) = self.wait_application_barrier() {
+                primary_rpc_usable = false;
                 issues.push(SessionRuntimeShutdownIssue {
                     operation: "drain queued application RPCs",
                     message,
                 });
             }
-        } else {
+        }
+        if !primary_rpc_usable {
             issues.push(SessionRuntimeShutdownIssue {
                 operation: "primary RPC cleanup",
-                message: "skipped because the primary response stream is ambiguous; the server listener and lease will expire normally".to_owned(),
+                message: "skipped because the primary response stream is unavailable or ambiguous; the server listener and lease will expire normally".to_owned(),
             });
         }
 
@@ -1556,6 +1558,7 @@ impl SessionRuntime {
                     true
                 }
                 Err(message) => {
+                    primary_rpc_usable = false;
                     issues.push(SessionRuntimeShutdownIssue {
                         operation: "removeListener",
                         message,
@@ -1584,6 +1587,11 @@ impl SessionRuntime {
             issues.push(SessionRuntimeShutdownIssue {
                 operation: "disconnect callback lease",
                 message: "skipped because removeListener response was ambiguous; the server lease will expire normally".to_owned(),
+            });
+        } else if listener_to_remove.is_some() {
+            issues.push(SessionRuntimeShutdownIssue {
+                operation: "disconnect callback lease",
+                message: "skipped because listener removal was not confirmed; the server lease will expire normally".to_owned(),
             });
         }
 
