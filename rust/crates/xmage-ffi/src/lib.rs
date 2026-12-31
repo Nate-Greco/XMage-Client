@@ -1924,6 +1924,17 @@ fn validate_total_deck_size(
 }
 
 #[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeckCardListsArgumentPayload {
+    #[serde(rename = "type")]
+    kind: String,
+    name: String,
+    author: String,
+    cards: Vec<DeckSubmissionCardPayload>,
+    sideboard: Vec<DeckSubmissionCardPayload>,
+}
+
+#[derive(serde::Deserialize)]
 struct DeckSubmissionPayload {
     name: String,
     author: String,
@@ -1932,6 +1943,7 @@ struct DeckSubmissionPayload {
 }
 
 #[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct DeckSubmissionCardPayload {
     amount: i32,
     card_name: String,
@@ -2399,6 +2411,35 @@ fn parse_rpc_arguments_json(value: &str) -> Result<Vec<RpcArgument>, String> {
                         release_info: text("releaseInfo")?,
                     })
                 }
+                "deckCardLists" if exact_fields(&["type", "name", "author", "cards", "sideboard"]) => {
+                    let payload: DeckCardListsArgumentPayload =
+                        serde_json::from_value(value.clone()).map_err(|error| {
+                            format!("RPC argument {index} has an invalid DeckCardLists payload: {error}")
+                        })?;
+                    if payload.kind != "deckCardLists" {
+                        return Err(format!("RPC argument {index} has an invalid DeckCardLists tag"));
+                    }
+                    let name = payload.name.trim().to_owned();
+                    if name.is_empty() {
+                        return Err(format!("RPC argument {index} deck name must not be empty"));
+                    }
+                    if payload.cards.len() + payload.sideboard.len() > MAX_DECK_CARDS as usize {
+                        return Err(format!("RPC argument {index} deck contains too many distinct card entries"));
+                    }
+                    let cards = payload.cards.into_iter()
+                        .map(DeckCardEntry::try_from)
+                        .collect::<Result<Vec<_>, _>>()?;
+                    let sideboard = payload.sideboard.into_iter()
+                        .map(DeckCardEntry::try_from)
+                        .collect::<Result<Vec<_>, _>>()?;
+                    validate_total_deck_size(&cards, &sideboard)?;
+                    Ok(RpcArgument::DeckCardLists {
+                        name,
+                        author: payload.author.trim().to_owned(),
+                        cards,
+                        sideboard,
+                    })
+                }
                 "enum" if exact_fields(&["type", "class", "value"]) => {
                     let class_name = object
                         .get("class")
@@ -2414,7 +2455,7 @@ fn parse_rpc_arguments_json(value: &str) -> Result<Vec<RpcArgument>, String> {
                         constant,
                     })
                 }
-                "null" | "string" | "boolean" | "integer" | "long" | "uuid" | "uuidSet" | "mageVersion" | "enum" => {
+                "null" | "string" | "boolean" | "integer" | "long" | "uuid" | "uuidSet" | "mageVersion" | "deckCardLists" | "enum" => {
                     Err(format!("RPC argument {index} has missing, invalid, or unexpected fields for type '{kind}'"))
                 }
                 _ => Err(format!("RPC argument {index} has unsupported type '{kind}'")),
@@ -3754,6 +3795,7 @@ mod tests {
                 {"type":"uuid","value":"12345678-9abc-def0-0fed-cba987654321"},
                 {"type":"uuidSet","value":["12345678-9abc-def0-0fed-cba987654321","11112222-3333-4444-5555-666677778888"]},
                 {"type":"mageVersion","major":1,"minor":4,"release":64,"buildTime":"2026-12-27","releaseInfo":"1.4.64-V1"},
+                {"type":"deckCardLists","name":"Fixture","author":"Tester","cards":[{"amount":2,"card_name":"Island","set_code":"M21","card_number":"265"}],"sideboard":[]},
                 {"type":"enum","class":"mage.players.PlayerType","value":"HUMAN"}
             ]"#,
         )
@@ -3779,6 +3821,17 @@ mod tests {
                     build_time: "2026-12-27".into(),
                     release_info: "1.4.64-V1".into(),
                 },
+                RpcArgument::DeckCardLists {
+                    name: "Fixture".into(),
+                    author: "Tester".into(),
+                    cards: vec![DeckCardEntry {
+                        amount: 2,
+                        card_name: "Island".into(),
+                        set_code: "M21".into(),
+                        card_number: "265".into(),
+                    }],
+                    sideboard: vec![],
+                },
                 RpcArgument::Enum {
                     class_name: "mage.players.PlayerType".into(),
                     constant: "HUMAN".into(),
@@ -3801,6 +3854,10 @@ mod tests {
             r#"[{"type":"uuidSet","value":[1]}]"#,
             r#"[{"type":"mageVersion","major":1,"minor":4,"release":64,"buildTime":"x","releaseInfo":"y","extra":1}]"#,
             r#"[{"type":"mageVersion","major":2147483648,"minor":4,"release":64,"buildTime":"x","releaseInfo":"y"}]"#,
+            r#"[{"type":"deckCardLists","name":"","author":"x","cards":[],"sideboard":[]}]"#,
+            r#"[{"type":"deckCardLists","name":"x","author":"x","cards":[{"amount":0,"card_name":"Island","set_code":"M21","card_number":"265"}],"sideboard":[]}]"#,
+            r#"[{"type":"deckCardLists","name":"x","author":"x","cards":[{"amount":1,"card_name":"Island","set_code":"M21","card_number":"265","extra":true}],"sideboard":[]}]"#,
+            r#"[{"type":"deckCardLists","name":"x","author":"x","cards":[],"sideboard":[],"extra":true}]"#,
             r#"[{"type":"enum","class":"mage.players.PlayerType","value":"HUMAN","extra":1}]"#,
             r#"[{"type":"unknown","value":"x"}]"#,
         ] {
@@ -3809,6 +3866,21 @@ mod tests {
                 "expected invalid tagged args to be rejected: {invalid}"
             );
         }
+    }
+
+    #[test]
+    fn bounds_deck_card_lists_entry_count_and_total_quantity() {
+        let card = r#"{"amount":1,"card_name":"Island","set_code":"M21","card_number":"265"}"#;
+        let entries = std::iter::repeat_n(card, MAX_DECK_CARDS as usize + 1)
+            .collect::<Vec<_>>()
+            .join(",");
+        let too_many_entries = format!(
+            r#"[{{"type":"deckCardLists","name":"Fixture","author":"Tester","cards":[{entries}],"sideboard":[]}}]"#
+        );
+        assert!(parse_rpc_arguments_json(&too_many_entries).is_err());
+
+        let too_many_copies = r#"[{"type":"deckCardLists","name":"Fixture","author":"Tester","cards":[{"amount":2001,"card_name":"Island","set_code":"M21","card_number":"265"}],"sideboard":[]}]"#;
+        assert!(parse_rpc_arguments_json(too_many_copies).is_err());
     }
 
     #[test]
