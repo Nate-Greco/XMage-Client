@@ -533,6 +533,18 @@ mod tests {
             incoming: 101,
         }
         .is_recoverable_backpressure());
+        assert!(CallbackDispatchErrorKind::GraphByteBudgetExceeded {
+            limit: 100,
+            retained: 90,
+            incoming: 20,
+        }
+        .is_recoverable_backpressure());
+        assert!(!CallbackDispatchErrorKind::GraphByteBudgetExceeded {
+            limit: 100,
+            retained: 0,
+            incoming: 101,
+        }
+        .is_recoverable_backpressure());
 
         assert!(CallbackDispatchErrorKind::Reorder(ReorderError::BufferFull {
             capacity: 8,
@@ -711,6 +723,52 @@ mod tests {
         assert_eq!(error.callback.envelope.message_id(), 1);
         assert_eq!(dispatcher.queued_graph_bytes(), 0);
         assert!(dispatcher.is_empty());
+    }
+
+    #[test]
+    fn graph_memory_backpressure_can_be_retried_after_the_queue_drains() {
+        let first = callback_with_graph(1, b"one");
+        let graph_bytes = first.payload_graph.estimated_heap_bytes();
+        let mut dispatch_limits = limits(4, 1024);
+        dispatch_limits.max_queued_graph_bytes = graph_bytes;
+        let mut dispatcher = CallbackDispatcher::new(1, dispatch_limits);
+        dispatcher.offer(first).unwrap();
+
+        let rejected = dispatcher
+            .offer(callback_with_graph(2, b"two"))
+            .unwrap_err();
+        assert_eq!(
+            rejected.kind,
+            CallbackDispatchErrorKind::GraphByteBudgetExceeded {
+                limit: graph_bytes,
+                retained: graph_bytes,
+                incoming: graph_bytes,
+            }
+        );
+        assert!(rejected.kind.is_recoverable_backpressure());
+
+        assert_eq!(dispatcher.pop_ready().unwrap().envelope.message_id(), 1);
+        dispatcher.offer(*rejected.callback).unwrap();
+        assert_eq!(dispatcher.queued_graph_bytes(), graph_bytes);
+        assert_eq!(dispatcher.pop_ready().unwrap().envelope.message_id(), 2);
+        assert_eq!(dispatcher.queued_graph_bytes(), 0);
+    }
+
+    #[test]
+    fn graph_memory_budget_keeps_the_gap_filler_progress_exception() {
+        let later = callback_with_graph(2, b"two");
+        let graph_bytes = later.payload_graph.estimated_heap_bytes();
+        let mut dispatch_limits = limits(4, 1024);
+        dispatch_limits.max_queued_graph_bytes = graph_bytes;
+        let mut dispatcher = CallbackDispatcher::new(1, dispatch_limits);
+        dispatcher.offer(later).unwrap();
+
+        let result = dispatcher.offer(callback_with_graph(1, b"one")).unwrap();
+        assert_eq!(result.ready_callbacks, 2);
+        assert_eq!(dispatcher.queued_graph_bytes(), graph_bytes * 2);
+        assert_eq!(dispatcher.pop_ready().unwrap().envelope.message_id(), 1);
+        assert_eq!(dispatcher.pop_ready().unwrap().envelope.message_id(), 2);
+        assert_eq!(dispatcher.queued_graph_bytes(), 0);
     }
 
     #[test]
