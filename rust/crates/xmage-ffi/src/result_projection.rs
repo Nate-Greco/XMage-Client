@@ -67,7 +67,7 @@ pub(crate) fn project_rpc_response(response: &RpcResponse) -> Value {
         .unwrap_or(Value::Null);
 
     json!({
-        "sessionId": response.envelope.session_id,
+        "sessionId": response.envelope.session_id.as_deref(),
         "result": result,
         "payload": payload,
     })
@@ -107,7 +107,7 @@ fn project_node(
             })
         }
         ValueNode::Object { class_data } => {
-            let mut classes = Vec::with_capacity(class_data.len());
+            let mut classes = Vec::with_capacity(class_data.len().min(16));
             for data in class_data {
                 if state.items >= MAX_ITEMS {
                     classes.push(truncated("max_items"));
@@ -191,9 +191,9 @@ fn project_class_data(
                 FieldValue::Reference(None) => Value::Null,
             };
             fields.push(json!({
-                "name": field.name,
+                "name": &field.name,
                 "type": char::from(field.type_code).to_string(),
-                "signature": field.signature,
+                "signature": field.signature.as_deref(),
                 "value": value,
             }));
         }
@@ -339,6 +339,7 @@ mod tests {
     use xmage_client_core::java_serialization::{
         ClassDescriptor, ClassField, ClassId, GraphBuilder,
     };
+    use xmage_client_core::jboss_remoting::InvocationResponseView;
 
     #[test]
     fn projects_shared_and_cyclic_references_without_recursion() {
@@ -414,6 +415,58 @@ mod tests {
             project_node(&graph, NodeId(0), &mut state, MAX_DEPTH)["$truncated"],
             "max_depth"
         );
+    }
+
+    #[test]
+    fn projects_full_response_envelope_and_preserves_false_booleans() {
+        let mut builder = GraphBuilder::new();
+        let class = builder
+            .add_class(ClassDescriptor {
+                name: "java.lang.Boolean".to_owned(),
+                serial_version_uid: 1,
+                flags: 2,
+                fields: vec![ClassField {
+                    name: "value".to_owned(),
+                    type_code: b'Z',
+                    signature: None,
+                }],
+                proxy_interfaces: Vec::new(),
+                annotations: Vec::new(),
+                superclass: None,
+            })
+            .unwrap();
+        let node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                node,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class,
+                        fields: vec![FieldValue::Primitive(PrimitiveValue::Boolean(false))],
+                        custom_data: Vec::new(),
+                    }],
+                },
+            )
+            .unwrap();
+        builder.add_root(node).unwrap();
+        let graph = builder.finish().unwrap();
+        let response = RpcResponse {
+            graph,
+            envelope: InvocationResponseView {
+                session_id: Some("server-session".to_owned()),
+                is_exception: false,
+                result: Some(node),
+                payload: None,
+            },
+        };
+
+        let projected = project_rpc_response(&response);
+        assert_eq!(projected["sessionId"], "server-session");
+        assert_eq!(
+            projected["result"]["classes"][0]["fields"][0]["value"],
+            false
+        );
+        assert!(projected["payload"].is_null());
     }
 
     #[test]
