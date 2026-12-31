@@ -24,6 +24,8 @@ private struct LiveActiveGame {
     let peerSession: XMageNativeSession
     let peerEventPump: Task<String?, Never>
     let peerPlayerSessionID: String
+    let ownerName: String
+    let peerName: String
     let gameID: String
     let tableID: String
 }
@@ -393,9 +395,19 @@ struct XMageLiveAcceptance {
                                       with: Data(event.payloadJSON.utf8)
                                   ) as? [String: Any],
                                   payload["type"] as? String == "game_snapshot",
-                                  let players = payload["player_views"] as? [Any],
+                                  let players = payload["player_views"] as? [[String: Any]],
                                   players.count >= 2 else {
                                 throw AcceptanceFailure(message: "GAME_INIT did not contain a valid two-player GameView for the original game.")
+                            }
+                            let restoredPlayerNames = Set(
+                                players.compactMap { $0["name"] as? String }
+                                    .map { $0.lowercased() }
+                            )
+                            guard restoredPlayerNames.isSuperset(of: [
+                                activeGame.ownerName.lowercased(),
+                                activeGame.peerName.lowercased()
+                            ]) else {
+                                throw AcceptanceFailure(message: "Restored GameView did not contain both expected players: \(restoredPlayerNames.sorted()).")
                             }
                             restoredInit = true
                             print("XMAGE_LIVE_ACTIVE_GAME_SNAPSHOT_RESTORED=true")
@@ -723,6 +735,8 @@ struct XMageLiveAcceptance {
                             peerSession: peerSession,
                             peerEventPump: peerEventPump,
                             peerPlayerSessionID: peerOptions.playerSessionID,
+                            ownerName: options.username,
+                            peerName: peerOptions.username,
                             gameID: startedGameID,
                             tableID: tableID
                         )
