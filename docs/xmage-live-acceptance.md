@@ -188,8 +188,14 @@ included in the normal macOS application library.
   for the beta's five-second stale ClientHolder lease to expire, then starts a
   fresh authenticated session with new transport/player/lease/pinger/listener
   IDs and verifies a table-list RPC.
+- `check_active_game_reconnect` creates a two-player match, keeps the peer's
+  callback lease renewed, then drops the owner's primary socket. It reconnects
+  the same XMage user with fresh connection IDs and the previous player-session
+  ID as `restoreSessionID`. The check requires `START_GAME` and `GAME_INIT`
+  for the original game UUID, and verifies that the restored GameView contains
+  both players before quitting the match and removing the temporary table.
 
 These checks are opt-in because they deliberately disrupt a live session. The
-primary-loss check may be selected independently; callback recovery requires
-table creation/join to produce callback traffic. Only use a dedicated test
+primary-loss checks may be selected independently; active-game reconnect also
+creates and joins a temporary two-player table. Only use a dedicated test
 account on the public beta.
