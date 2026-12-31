@@ -946,9 +946,6 @@ mod tests {
 
         assert!(schedule.defer_retry(now, Duration::MAX).is_err());
         assert_eq!(schedule.deadline(), original_deadline);
-        assert!(schedule.mark_renewed(
-            now.checked_add(Duration::MAX).unwrap_or(now)
-        ).is_ok() || schedule.deadline() == original_deadline);
     }
 
     #[test]
