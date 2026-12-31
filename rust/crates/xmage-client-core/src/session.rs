@@ -250,13 +250,26 @@ pub enum UserSessionStartFailure {
 pub struct UserSessionStartError {
     pub failure: UserSessionStartFailure,
     pub cleanup_error: Option<Box<RpcError>>,
-    primary_rpc_usable: bool,
 }
 
 impl UserSessionStartError {
     /// Whether callers may issue further cleanup RPCs on the primary connection.
     pub fn can_continue_primary_rpc(&self) -> bool {
-        self.primary_rpc_usable
+        match &self.failure {
+            UserSessionStartFailure::PrimaryConnection(_) => false,
+            UserSessionStartFailure::CallbackSessionIdMismatch
+            | UserSessionStartFailure::CallbackSocket(_) => true,
+            UserSessionStartFailure::CallbackRegistration(error) => {
+                !error.has_ambiguous_primary_exchange()
+            }
+            UserSessionStartFailure::Login(error) => {
+                !error.has_ambiguous_primary_exchange()
+                    && self
+                        .cleanup_error
+                        .as_deref()
+                        .is_none_or(|cleanup| !cleanup.has_ambiguous_primary_exchange())
+            }
+        }
     }
 }
 
@@ -284,7 +297,7 @@ impl fmt::Display for UserSessionStartError {
                 "; callback listener cleanup also failed: {cleanup}"
             )?;
         }
-        if !self.primary_rpc_usable {
+        if !self.can_continue_primary_rpc() {
             formatter.write_str(
                 "; further cleanup RPCs were skipped because the primary response stream may be desynchronized"
             )?;
@@ -1139,7 +1152,6 @@ impl MageServerRpcSession {
             return Err(UserSessionStartError {
                 failure: UserSessionStartFailure::CallbackSessionIdMismatch,
                 cleanup_error: None,
-                primary_rpc_usable: true,
             });
         }
 
@@ -1147,11 +1159,9 @@ impl MageServerRpcSession {
             match self.establish_callback_transport(config) {
                 Ok(connected) => connected,
                 Err(error) => {
-                    let primary_rpc_usable = !error.has_ambiguous_primary_exchange();
                     return Err(UserSessionStartError {
                         failure: UserSessionStartFailure::CallbackRegistration(Box::new(error)),
                         cleanup_error: None,
-                        primary_rpc_usable,
                     });
                 }
             };
@@ -1168,29 +1178,21 @@ impl MageServerRpcSession {
                 login,
             }),
             Err(error) => {
-                let mut primary_rpc_usable = !error.has_ambiguous_primary_exchange();
-                let cleanup_error = if primary_rpc_usable {
-                    self.close_callback_transport(callback_transport)
-                        .err()
-                        .map(Box::new)
-                } else {
+                let cleanup_error = if error.has_ambiguous_primary_exchange() {
                     // The preceding login exchange may still produce a response.
                     // Close only local sockets; do not put removeListener onto the
                     // same stream and risk consuming the login response.
                     callback_transport.shutdown();
                     None
+                } else {
+                    self.close_callback_transport(callback_transport)
+                        .err()
+                        .map(Box::new)
                 };
-                if cleanup_error
-                    .as_deref()
-                    .is_some_and(RpcError::has_ambiguous_primary_exchange)
-                {
-                    primary_rpc_usable = false;
-                }
                 self.session_id = previous_session_id;
                 Err(UserSessionStartError {
                     failure: UserSessionStartFailure::Login(Box::new(error)),
                     cleanup_error,
-                    primary_rpc_usable,
                 })
             }
         }
@@ -1231,7 +1233,6 @@ impl MageServerRpcSession {
                 error,
             ))),
             cleanup_error: None,
-            primary_rpc_usable: false,
         })?;
 
         // The callback client's new JBoss session ID becomes the primary
