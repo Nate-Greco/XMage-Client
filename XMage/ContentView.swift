@@ -3304,6 +3304,9 @@ struct CardSearchWindowView: View {
                 Image(systemName: "minus")
                     .font(.system(size: 9, weight: .bold))
                     .frame(width: 15, height: 17)
+                    .padding(7)
+                    .contentShape(Rectangle())
+                    .padding(-7)
             }
             .buttonStyle(.plain)
             .disabled(quantity == 0)
