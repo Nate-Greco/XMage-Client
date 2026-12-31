@@ -4,6 +4,7 @@
 //! remains a Java object graph; compressed payloads are inflated under explicit
 //! byte and compression-ratio limits.
 
+use std::collections::HashSet;
 use std::io::{self, Read};
 
 use bytes::Bytes;
@@ -181,8 +182,15 @@ pub fn decode_callback_invocation(
     raw_record_bytes: impl Into<Bytes>,
     limits: DecodeLimits,
 ) -> Result<DecodedClientCallback, CallbackDecodeError> {
-    let callback_node = find_client_callback(&graph, invocation_root, 0, limits.max_depth)?
-        .ok_or(CallbackDecodeError::MissingCallbackObject)?;
+    let mut visited = HashSet::new();
+    let callback_node = find_client_callback(
+        &graph,
+        invocation_root,
+        0,
+        limits.max_depth,
+        &mut visited,
+    )?
+    .ok_or(CallbackDecodeError::MissingCallbackObject)?;
 
     let class_data = require_object_class(&graph, callback_node, CLIENT_CALLBACK)?;
     let message_id = match field_value(&graph, class_data, CLIENT_CALLBACK, "messageId")? {
@@ -458,9 +466,13 @@ fn find_client_callback(
     node: NodeId,
     depth: usize,
     max_depth: usize,
+    visited: &mut HashSet<NodeId>,
 ) -> Result<Option<NodeId>, CallbackDecodeError> {
     if depth > max_depth {
         return Err(CallbackDecodeError::MissingCallbackObject);
+    }
+    if !visited.insert(node) {
+        return Ok(None);
     }
     let Some(ValueNode::Object { class_data }) = graph.node(node) else {
         return Ok(None);
@@ -474,7 +486,7 @@ fn find_client_callback(
         let Some(argument) = reference_field(graph, class_data, INVOCATION_REQUEST, "arg")? else {
             return Ok(None);
         };
-        return find_client_callback(graph, argument, depth + 1, max_depth);
+        return find_client_callback(graph, argument, depth + 1, max_depth, visited);
     }
 
     if has_class_data(graph, class_data, REMOTE_INVOCATION) {
@@ -494,7 +506,7 @@ fn find_client_callback(
         };
 
         for child in elements.iter().flatten() {
-            if let Some(callback) = find_client_callback(graph, *child, depth + 1, max_depth)? {
+            if let Some(callback) = find_client_callback(graph, *child, depth + 1, max_depth, visited)? {
                 return Ok(Some(callback));
             }
         }
