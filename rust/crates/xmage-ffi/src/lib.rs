@@ -256,6 +256,11 @@ pub unsafe extern "C" fn xmage_session_next_event(
 }
 
 /// Read the stable runtime lifecycle for the authenticated session.
+///
+/// # Safety
+/// handle must be a live session handle. lifecycle_out must point to writable
+/// u32 storage, and error_out must be null or point to writable char-pointer
+/// storage. The handle must not be destroyed concurrently.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn xmage_session_lifecycle(
     handle: *mut XmageSessionHandle,
