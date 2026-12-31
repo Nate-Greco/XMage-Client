@@ -130,6 +130,8 @@ public struct XMageGameEndSnapshot: Decodable, Equatable, Sendable {
 
 public struct XMageGamePromptSnapshot: Equatable, Sendable {
     public let messageID: Int32
+    /// Local connection epoch; callback message IDs restart after reconnect.
+    public let sessionGeneration: UInt64
     /// XMage's ClientCallback.objectId is the game UUID for GAME_* dialog callbacks.
     public let gameID: String?
     public let kind: String
@@ -153,7 +155,7 @@ public struct XMageGamePromptSnapshot: Equatable, Sendable {
         kind == "prompt.ask" && gameID != nil
     }
 
-    init?(event: XMageApplicationEvent) {
+    init?(event: XMageApplicationEvent, sessionGeneration: UInt64) {
         guard event.eventKind.hasPrefix("prompt.") else { return nil }
         guard let data = event.payloadJSON.data(using: .utf8),
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -161,6 +163,7 @@ public struct XMageGamePromptSnapshot: Equatable, Sendable {
         }
 
         messageID = event.messageID
+        self.sessionGeneration = sessionGeneration
         gameID = event.objectID
         kind = event.eventKind
         title = root["title"] as? String
@@ -212,7 +215,10 @@ public struct XMageSessionClientState: Equatable, Sendable {
         latestPrompt = nil
     }
 
-    public mutating func consume(_ event: XMageApplicationEvent) {
+    public mutating func consume(
+        _ event: XMageApplicationEvent,
+        sessionGeneration: UInt64 = 0
+    ) {
         let payloadType = event.payloadType
         let summary = XMageClientEventSummary(
             messageID: event.messageID,
@@ -236,7 +242,10 @@ public struct XMageSessionClientState: Equatable, Sendable {
         }
 
         if event.eventKind.hasPrefix("prompt.") {
-            latestPrompt = XMageGamePromptSnapshot(event: event)
+            latestPrompt = XMageGamePromptSnapshot(
+                event: event,
+                sessionGeneration: sessionGeneration
+            )
         }
 
         if payloadType == "draft_message",
