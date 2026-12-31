@@ -24,6 +24,7 @@ typedef struct XmageSessionOptions {
     const char *lease_pinger_id;
     const char *listener_id;
     const char *user_id_str;
+    const char *user_flag;
     int32_t client_major;
     int32_t client_minor;
     int32_t client_release;

@@ -80,6 +80,7 @@ public final class XMageNativeSession: XMageSessionDriving, @unchecked Sendable 
             options.leasePingerID,
             options.listenerID,
             options.userID,
+            options.userFlag,
             options.clientBuildTime,
             options.clientReleaseInfo
         ]
@@ -99,11 +100,12 @@ public final class XMageNativeSession: XMageSessionDriving, @unchecked Sendable 
                 lease_pinger_id: pointers[8],
                 listener_id: pointers[9],
                 user_id_str: pointers[10],
+                user_flag: pointers[11],
                 client_major: options.clientMajor,
                 client_minor: options.clientMinor,
                 client_release: options.clientRelease,
-                client_build_time: pointers[11],
-                client_release_info: pointers[12],
+                client_build_time: pointers[12],
+                client_release_info: pointers[13],
                 connect_timeout_ms: options.connectTimeoutMilliseconds,
                 io_timeout_ms: options.ioTimeoutMilliseconds,
                 callback_gap_timeout_ms: options.callbackGapTimeoutMilliseconds

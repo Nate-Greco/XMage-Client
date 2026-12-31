@@ -10,6 +10,7 @@ public struct XMageNativeConnectionOptions: Sendable {
     public var callbackPort: UInt16
     public var username: String
     public var password: String
+    public var userFlag: String
     public var transportSessionID: String
     public var playerSessionID: String
     /// Prior player-session ID used by XMage to restore the same user and active games.
@@ -35,6 +36,7 @@ public struct XMageNativeConnectionOptions: Sendable {
         callbackPort: UInt16,
         username: String,
         password: String,
+        userFlag: String = "world",
         transportSessionID: String = UUID().uuidString,
         playerSessionID: String = UUID().uuidString,
         restoreSessionID: String? = nil,
@@ -57,6 +59,7 @@ public struct XMageNativeConnectionOptions: Sendable {
         self.callbackPort = callbackPort
         self.username = username
         self.password = password
+        self.userFlag = userFlag
         self.transportSessionID = transportSessionID
         self.playerSessionID = playerSessionID
         self.restoreSessionID = restoreSessionID

@@ -14,6 +14,7 @@ public struct XMageConnectionView: View {
     @State private var primaryHost = "beta.xmage.today"
     @State private var primaryPort = "17171"
     @AppStorage("xmage.connection.username") private var username = ""
+    @AppStorage("xmage.connection.userFlag") private var userFlag = "world"
     @State private var password = ""
 
     public init(
@@ -162,6 +163,15 @@ public struct XMageConnectionView: View {
                         .disabled(connectionSettingsLocked)
                 }
 
+                Picker("User's flag", selection: $userFlag) {
+                    ForEach(availableUserFlags) { flag in
+                        Text("\(flag.symbol)  \(flag.name)")
+                            .tag(flag.code)
+                    }
+                }
+                .pickerStyle(.menu)
+                .disabled(connectionSettingsLocked)
+
                 Text(connectionSettingsLocked
                     ? "Disconnect to edit your account details."
                     : "Your player name is saved on this Mac.")
@@ -175,7 +185,7 @@ public struct XMageConnectionView: View {
             Label("Player account", systemImage: "person.crop.circle")
                 .font(.headline)
         }
-        .frame(maxWidth: .infinity, minHeight: 205, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: 250, alignment: .topLeading)
     }
 
     private var serverSettingsCard: some View {
@@ -217,7 +227,7 @@ public struct XMageConnectionView: View {
             Label("Server settings", systemImage: "server.rack")
                 .font(.headline)
         }
-        .frame(maxWidth: .infinity, minHeight: 205, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: 250, alignment: .topLeading)
     }
 
     private var connectionActions: some View {
@@ -295,6 +305,24 @@ public struct XMageConnectionView: View {
         endpointSettings != nil && !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    private var availableUserFlags: [XMageConnectionUserFlag] {
+        let regions = Locale.isoRegionCodes.compactMap { code -> XMageConnectionUserFlag? in
+            guard code.utf8.count == 2,
+                  code.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) }) else {
+                return nil
+            }
+            return XMageConnectionUserFlag(
+                code: code.lowercased(),
+                name: Locale.current.localizedString(forRegionCode: code) ?? code.uppercased()
+            )
+        }
+        .sorted {
+            $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+        }
+
+        return [XMageConnectionUserFlag(code: "world", name: "World")] + regions
+    }
+
     private func connectionOptions() throws -> XMageNativeConnectionOptions {
         let endpoints = try XMageConnectionEndpointSettings(
             primaryHost: primaryHost,
@@ -309,6 +337,7 @@ public struct XMageConnectionView: View {
             callbackPort: endpoints.callbackPort,
             username: username.trimmingCharacters(in: .whitespacesAndNewlines),
             password: password,
+            userFlag: userFlag,
             restoreSessionID: nil,
             clientMajor: 1,
             clientMinor: 4,
@@ -331,6 +360,24 @@ public struct XMageConnectionView: View {
         }
     }
 
+}
+
+private struct XMageConnectionUserFlag: Identifiable {
+    let code: String
+    let name: String
+
+    var id: String { code }
+
+    var symbol: String {
+        guard code.utf8.count == 2,
+              code.utf8.allSatisfy({ (97...122).contains($0) }) else {
+            return "🌐"
+        }
+        let indicators = code.uppercased().unicodeScalars.map {
+            UnicodeScalar(0x1F1E6 + ($0.value - 0x41))!
+        }
+        return String(String.UnicodeScalarView(indicators))
+    }
 }
 
 private struct XMageSessionOverviewView: View {
