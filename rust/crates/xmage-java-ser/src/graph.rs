@@ -307,6 +307,9 @@ fn array_component_type(signature: &str, allow_binary_dots: bool) -> Option<u8> 
         return None;
     }
     let dimensions = bytes.iter().take_while(|byte| **byte == b'[').count();
+    if dimensions > 255 {
+        return None;
+    }
     let component = &signature[dimensions..];
     let component_type = if component.len() == 1
         && matches!(component.as_bytes()[0], b'B' | b'C' | b'D' | b'F' | b'I' | b'J' | b'S' | b'Z')
@@ -965,6 +968,27 @@ mod tests {
         );
         assert_eq!(
             array_graph("[V", ArrayElements::Primitive(Vec::new())),
+            Err(GraphError::InvalidArrayClassDescriptor(ClassId(0)))
+        );
+        let too_many_dimensions = format!("{}I", "[".repeat(256));
+        let mut builder = GraphBuilder::new();
+        let class = builder.add_class(ClassDescriptor {
+            name: too_many_dimensions,
+            serial_version_uid: 0,
+            flags: 0x02,
+            fields: Vec::new(),
+            proxy_interfaces: Vec::new(),
+            annotations: Vec::new(),
+            superclass: None,
+        }).unwrap();
+        let node = builder.reserve_node().unwrap();
+        builder.define_node(node, ValueNode::Array {
+            class,
+            elements: ArrayElements::References(Vec::new()),
+        }).unwrap();
+        builder.add_root(node).unwrap();
+        assert_eq!(
+            builder.finish(),
             Err(GraphError::InvalidArrayClassDescriptor(ClassId(0)))
         );
         for name in ["[Ljava..Object;", "[L.java.lang.Object;", "[Ljava/lang/Object;"] {
