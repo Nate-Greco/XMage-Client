@@ -1533,6 +1533,7 @@ impl SessionRuntime {
         } else {
             None
         };
+        let listener_was_registered = listener_to_remove.is_some();
         let listener_removed = if !primary_rpc_usable {
             false
         } else if let Some((listener_id, callback_session_id)) = listener_to_remove {
@@ -1588,7 +1589,7 @@ impl SessionRuntime {
                 operation: "disconnect callback lease",
                 message: "skipped because removeListener response was ambiguous; the server lease will expire normally".to_owned(),
             });
-        } else if listener_to_remove.is_some() {
+        } else if listener_was_registered {
             issues.push(SessionRuntimeShutdownIssue {
                 operation: "disconnect callback lease",
                 message: "skipped because listener removal was not confirmed; the server lease will expire normally".to_owned(),
