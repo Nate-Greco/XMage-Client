@@ -2010,8 +2010,7 @@ private enum ScryfallCardSearchAPI {
         }
         components.queryItems = [
             URLQueryItem(name: "q", value: query),
-            URLQueryItem(name: "unique", value: "cards"),
-            URLQueryItem(name: "order", value: "name")
+            URLQueryItem(name: "unique", value: "cards")
         ]
         guard let url = components.url else {
             throw searchError("Could not construct the Scryfall search URL.")
@@ -3035,9 +3034,9 @@ private enum ScryfallSearchFilterCatalog {
             .init(label: "Card name", token: "name", placeholder: "sol ring", detail: "Search the card name."),
             .init(label: "Type line", token: "type", placeholder: "creature", detail: "Type, supertype, or subtype. Multiword phrases are quoted."),
             .init(label: "Oracle text", token: "oracle", placeholder: "draw a card", detail: "Search current rules text."),
-            .init(label: "Flavor text", token: "flavor", placeholder: "ancient dragon", detail: "Search flavor text."),
-            .init(label: "Keyword", token: "keyword", placeholder: "flying", detail: "Search keyword abilities."),
-            .init(label: "Artist", token: "artist", placeholder: "nielsen", detail: "Search artist metadata when present in the XMage data.")
+            .init(label: "Flavor text", token: "ft", placeholder: "ancient dragon", detail: "Search flavor text."),
+            .init(label: "Keyword", token: "kw", placeholder: "flying", detail: "Search keyword abilities."),
+            .init(label: "Artist", token: "a", placeholder: "nielsen", detail: "Search artist metadata when present in the XMage data.")
         ]),
         ScryfallSearchFilterGroup(title: "Colour", fields: [
             .init(label: "Card colour", token: "color", placeholder: "WU", detail: "Use W U B R G, c for colourless, m for multicolour."),
@@ -3045,11 +3044,11 @@ private enum ScryfallSearchFilterCatalog {
             .init(label: "Mana produced", token: "produced", placeholder: "W", detail: "Filter by colours a card can produce.")
         ]),
         ScryfallSearchFilterGroup(title: "Mana and stats", fields: [
-            .init(label: "Mana cost", token: "mana", placeholder: "{2}{W}{U}", detail: "Search mana-cost symbols."),
+            .init(label: "Mana cost", token: "m", placeholder: "{2}{W}{U}", detail: "Search mana-cost symbols."),
             .init(label: "Mana value", token: "mv", placeholder: "<=2 or 1..3", detail: "Accepts =, <, <=, >, >= and ranges."),
-            .init(label: "Power", token: "power", placeholder: ">=4", detail: "Numeric comparison."),
-            .init(label: "Toughness", token: "toughness", placeholder: "<=3", detail: "Numeric comparison."),
-            .init(label: "Loyalty", token: "loyalty", placeholder: ">=4", detail: "Numeric comparison.")
+            .init(label: "Power", token: "pow", placeholder: ">=4", detail: "Numeric comparison."),
+            .init(label: "Toughness", token: "tou", placeholder: "<=3", detail: "Numeric comparison."),
+            .init(label: "Loyalty", token: "loy", placeholder: ">=4", detail: "Numeric comparison.")
         ]),
         ScryfallSearchFilterGroup(title: "Printing and release", fields: [
             .init(label: "Set code", token: "set", placeholder: "mh3", detail: "Match a printing by set code."),
