@@ -255,6 +255,44 @@ pub unsafe extern "C" fn xmage_session_next_event(
     }
 }
 
+/// Read the stable runtime lifecycle for the authenticated session.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_lifecycle(
+    handle: *mut XmageSessionHandle,
+    lifecycle_out: *mut u32,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    clear_error(error_out);
+    if handle.is_null() || lifecycle_out.is_null() {
+        set_error(error_out, "handle and lifecycle_out must not be null");
+        return -1;
+    }
+
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let handle = unsafe { &*handle };
+        let state = handle
+            .state
+            .lock()
+            .map_err(|_| "session handle is poisoned".to_owned())?;
+        Ok(session_lifecycle_code(state.runtime.lifecycle()))
+    }));
+
+    match result {
+        Ok(Ok(code)) => {
+            unsafe { *lifecycle_out = code };
+            0
+        }
+        Ok(Err(error)) => {
+            set_error(error_out, error);
+            -1
+        }
+        Err(_) => {
+            set_error(error_out, "Rust networking core panicked while reading session lifecycle");
+            -1
+        }
+    }
+}
+
 /// Queue a prompt RPC and translate its result into the shared C ABI convention.
 fn queue_prompt_rpc_ffi(
     call_id_out: *mut u64,
@@ -2043,6 +2081,17 @@ fn attempt_callback_recovery(runtime: &mut SessionRuntime) -> Result<bool, Strin
     }
 }
 
+fn session_lifecycle_code(lifecycle: SessionRuntimeLifecycle) -> u32 {
+    match lifecycle {
+        SessionRuntimeLifecycle::Active => 0,
+        SessionRuntimeLifecycle::CallbackNeedsRecovery => 1,
+        SessionRuntimeLifecycle::ReconnectRequired => 2,
+        SessionRuntimeLifecycle::Failed => 3,
+        SessionRuntimeLifecycle::ShuttingDown => 4,
+        SessionRuntimeLifecycle::Closed => 5,
+    }
+}
+
 fn terminal_runtime_poll_error(
     poll: &xmage_client_core::SessionRuntimePoll,
 ) -> Option<String> {
@@ -3040,14 +3089,7 @@ pub unsafe extern "C" fn xmage_session_test_lifecycle(
             .state
             .lock()
             .map_err(|_| "session handle is poisoned".to_owned())?;
-        Ok(match state.runtime.lifecycle() {
-            SessionRuntimeLifecycle::Active => 0,
-            SessionRuntimeLifecycle::CallbackNeedsRecovery => 1,
-            SessionRuntimeLifecycle::ReconnectRequired => 2,
-            SessionRuntimeLifecycle::Failed => 3,
-            SessionRuntimeLifecycle::ShuttingDown => 4,
-            SessionRuntimeLifecycle::Closed => 5,
-        })
+        Ok(session_lifecycle_code(state.runtime.lifecycle()))
     }));
     match result {
         Ok(Ok(code)) => {
