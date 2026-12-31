@@ -209,9 +209,9 @@ struct XMageLiveAcceptance {
                 previousMessageID = lastMessageID
             }
             print("XMAGE_LIVE_TABLE_POLL_CALLBACKS=\(pumpResult.count)")
-            print("XMAGE_LIVE_GAME_STARTED_CALLBACKS=\(pumpResult.startGameCount)")
+            print("XMAGE_LIVE_START_GAME_CALLBACKS=\(pumpResult.startGameCount)")
             if checkCallbackRecovery && pumpResult.startGameCount == 0 {
-                throw AcceptanceFailure(message: "The listener recovered and MageServer.matchStart completed, but no START_GAME callback arrived over action-4.")
+                throw AcceptanceFailure(message: "The listener recovered and MageServer.matchStart completed, but no START_GAME callback enum arrived over action-4.")
             }
             if checkCallbackRecovery {
                 print("XMAGE_LIVE_ACTION4_CALLBACK_AFTER_RECOVERY=true")
