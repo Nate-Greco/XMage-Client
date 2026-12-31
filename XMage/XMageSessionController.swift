@@ -78,6 +78,8 @@ public final class XMageSessionController: ObservableObject {
     private var playerName: String?
     private var pollTask: Task<Void, Never>?
     private var eventTask: Task<Void, Never>?
+    private var automaticReconnectTask: Task<Void, Never>?
+    private var automaticReconnectTaskID: UUID?
     private var streamContinuation: AsyncStream<XMageSessionStreamEvent>.Continuation?
     private var connectionGeneration: UInt64 = 0
     private var reconnectGeneration: UInt64 = 0
@@ -102,6 +104,7 @@ public final class XMageSessionController: ObservableObject {
     /// This method suspends while networking starts; call it from a Task, not
     /// synchronously in a SwiftUI view body.
     public func connect(options: XMageNativeConnectionOptions) async throws {
+        cancelAutomaticReconnect()
         reconnectGeneration &+= 1
         reconnectConfiguration = nil
         let restoringSessionID = pendingRestoreSessionID
@@ -216,11 +219,22 @@ public final class XMageSessionController: ObservableObject {
                             continue
                         }
                         self.status.isConnecting = true
+                        guard self.automaticReconnectTask == nil else {
+                            continue
+                        }
                         let generation = self.reconnectGeneration
-                        Task { @MainActor [weak self] in
-                            await self?.reconnectAfterTransportFailure(
+                        let taskID = UUID()
+                        self.automaticReconnectTaskID = taskID
+                        self.automaticReconnectTask = Task { @MainActor [weak self] in
+                            guard let self else { return }
+                            await self.reconnectAfterTransportFailure(
                                 generation: generation
                             )
+                            guard self.automaticReconnectTaskID == taskID else {
+                                return
+                            }
+                            self.automaticReconnectTaskID = nil
+                            self.automaticReconnectTask = nil
                         }
                     case .failure(let message):
                         self.status.lastError = message
@@ -292,6 +306,7 @@ public final class XMageSessionController: ObservableObject {
         optionsProvider: @escaping @MainActor () async throws -> XMageNativeConnectionOptions,
         shouldRetry: @escaping @MainActor (Error) -> Bool
     ) async throws {
+        cancelAutomaticReconnect()
         let configuration = XMageReconnectConfiguration(
             policy: policy,
             optionsProvider: optionsProvider,
@@ -376,7 +391,8 @@ public final class XMageSessionController: ObservableObject {
     }
 
     private func reconnectAfterTransportFailure(generation: UInt64) async {
-        guard generation == reconnectGeneration,
+        guard !Task.isCancelled,
+              generation == reconnectGeneration,
               !disconnectedForSleep,
               let configuration = reconnectConfiguration,
               let restoringSessionID = pendingRestoreSessionID else {
@@ -425,6 +441,7 @@ public final class XMageSessionController: ObservableObject {
     public func disconnect() async {
         // Invalidate both a connect still waiting for native startup and any
         // retry loop waiting for fresh options or a backoff delay.
+        cancelAutomaticReconnect()
         connectionGeneration &+= 1
         reconnectGeneration &+= 1
         reconnectConfiguration = nil
@@ -447,6 +464,12 @@ public final class XMageSessionController: ObservableObject {
         guard disconnectedForSleep else { return }
         disconnectedForSleep = false
         status.lastError = "Mac woke from sleep. Reconnect to resume XMage."
+    }
+
+    private func cancelAutomaticReconnect() {
+        automaticReconnectTask?.cancel()
+        automaticReconnectTask = nil
+        automaticReconnectTaskID = nil
     }
 
     private func stopCurrentSession() async {
