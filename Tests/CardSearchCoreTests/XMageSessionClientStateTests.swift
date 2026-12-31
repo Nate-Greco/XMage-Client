@@ -581,6 +581,26 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertEqual(yourTurn["main1"] as? Bool, false)
     }
 
+    func testMatchOptionsRPCArgumentEncodesCataloguedFieldsAndDefaults() throws {
+        let options = XMageRPCMatchOptions(
+            name: "Fixture",
+            playerTypes: ["HUMAN", "COMPUTER_DRAFT_BOT"],
+            rated: true,
+            winsNeeded: 3
+        )
+        let data = try JSONEncoder().encode(XMageRPCArgument.matchOptions(options))
+        let value = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let payload = try XCTUnwrap(value["value"] as? [String: Any])
+
+        XCTAssertEqual(value["type"] as? String, "matchOptions")
+        XCTAssertEqual(payload["name"] as? String, "Fixture")
+        XCTAssertEqual(payload["playerTypes"] as? [String], ["HUMAN", "COMPUTER_DRAFT_BOT"])
+        XCTAssertEqual(payload["matchTimeLimit"] as? String, "MIN__25")
+        XCTAssertEqual(payload["rated"] as? Bool, true)
+        XCTAssertEqual(payload["winsNeeded"] as? Int, 3)
+        XCTAssertNil(payload["password"])
+    }
+
     func testUnknownEventsRemainVisibleInBoundedRecentHistory() {
         var state = XMageSessionClientState()
         for id in 1...125 {
