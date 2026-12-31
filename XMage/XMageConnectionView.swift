@@ -16,10 +16,10 @@ public struct XMageConnectionView: View {
     @State private var primaryPort = "17171"
     @State private var callbackHost = ""
     @State private var callbackPort = ""
-    @State private var username = ""
+    @AppStorage("xmage.connection.username") private var username = ""
     @State private var password = ""
     @State private var restoreSessionID = ""
-    @State private var diagnosticsExportMessage: String?
+    @State private var diagnosticsExportMessage: String?\n    @State private var isShowingSessionEvents = false
 
     public init(
         controller: XMageSessionController,
@@ -31,108 +31,29 @@ public struct XMageConnectionView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            connectionForm
+        ScrollView(.vertical) {
+            VStack(alignment: .leading, spacing: 18) {
+                windowHeader
+                connectionForm
+                connectionActions
 
-            HStack(spacing: 12) {
-                Button {
-                    connect()
-                } label: {
-                    if status.isConnecting {
-                        ProgressView()
-                            .controlSize(.small)
-                    } else {
-                        Label("Connect", systemImage: "network")
-                    }
-                }
-                .disabled(status.isConnecting || status.isConnected || !canConnect)
+                XMageSessionOverviewView(state: controller.clientState)
+                XMageGamePromptResponseView(controller: controller)
+                XMageLobbyTablesView(
+                    controller: controller,
+                    status: status,
+                    deckSubmission: deckSubmission
+                )
 
-                Button(role: .destructive) {
-                    Task { await controller.disconnect() }
-                } label: {
-                    Label("Disconnect", systemImage: "xmark.circle")
-                }
-                .disabled(!status.isConnected && !status.isConnecting)
-
-                Spacer()
-
-                Text(status.isConnected ? "Connected" : (status.isConnecting ? "Connecting" : "Disconnected"))
-                    .foregroundStyle(status.isConnected ? .green : .secondary)
+                sessionEventsSection
             }
-
-            if let error = status.lastError {
-                Text(error)
-                    .font(.callout)
-                    .foregroundStyle(.red)
-                    .textSelection(.enabled)
-            }
-
-            XMageSessionOverviewView(state: controller.clientState)
-
-            XMageGamePromptResponseView(controller: controller)
-
-            XMageLobbyTablesView(controller: controller, status: status, deckSubmission: deckSubmission)
-
-            Divider()
-
-            HStack {
-                Text("Session events")
-                    .font(.headline)
-                Spacer()
-                Button {
-                    exportDiagnostics()
-                } label: {
-                    Label("Export diagnostics", systemImage: "square.and.arrow.up")
-                }
-                .disabled(controller.events.isEmpty)
-                Text("\(controller.events.count)")
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-            }
-
-            Text("Export includes callback payloads, chat content, and original raw wire bytes.")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-            if let diagnosticsExportMessage {
-                Text(diagnosticsExportMessage)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-            }
-
-            List(controller.events.reversed(), id: \.messageID) { event in
-                DisclosureGroup {
-                    Text(event.payloadJSON)
-                        .font(.system(.caption, design: .monospaced))
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    if !event.rawWireBytes.isEmpty {
-                        Text("Raw callback: \(event.rawWireBytes.count) bytes")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                } label: {
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack {
-                            Text(event.methodName)
-                                .font(.system(.body, design: .monospaced).weight(.semibold))
-                            Spacer()
-                            Text("#\(event.messageID)")
-                                .font(.caption)
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                        }
-                        Text(event.eventKind)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-            .listStyle(.inset)
+            .padding(24)
+            .frame(maxWidth: 1160, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .center)
         }
-        .padding(20)
-        .frame(minWidth: 660, minHeight: 620)
-        .navigationTitle("XMage Connection")
+        .frame(minWidth: 820, minHeight: 760)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .navigationTitle("XMage Server")
         .onDisappear {
             // Closing the dedicated connection window is equivalent to an
             // explicit disconnect; do not leave the listener or lease running.
@@ -161,30 +82,338 @@ public struct XMageConnectionView: View {
         }
     }
 
-    private var connectionForm: some View {
-        Form {
-            Section("Server") {
-                TextField("Primary host", text: $primaryHost)
-                TextField("Primary port", text: $primaryPort)
-                TextField("Callback host override (optional)", text: $callbackHost)
-                TextField("Callback locator port override (optional)", text: $callbackPort)
-            }
-
-            Section("Account") {
-                TextField("Username", text: $username)
-                SecureField("Password (leave blank for public beta)", text: $password)
-                TextField("Restore session ID (optional)", text: $restoreSessionID)
-            }
-
-            Section("Protocol") {
-                LabeledContent("Pinned XMage version", value: "1.4.64-V1")
-                LabeledContent("Native ABI", value: "v\(XMageNativeSession.apiVersion)")
-                Text("Session, lease, pinger and listener IDs are generated for each connection.")
-                    .font(.caption)
+    private var windowHeader: some View {
+        HStack(alignment: .center, spacing: 16) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("XMage Server")
+                    .font(.largeTitle.weight(.bold))
+                Text("Choose your player name, configure the server, and manage your session.")
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
+
+            Spacer(minLength: 12)
+
+            connectionStatusBadge
         }
-        .formStyle(.grouped)
+        .padding(.bottom, 2)
+    }
+
+    private var connectionStatusBadge: some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(
+                    status.isConnected
+                        ? Color.green
+                        : (status.isConnecting ? Color.orange : Color.secondary)
+                )
+                .frame(width: 9, height: 9)
+
+            Text(
+                status.isConnected
+                    ? "Connected"
+                    : (status.isConnecting ? "Connecting" : "Disconnected")
+            )
+            .font(.subheadline.weight(.semibold))
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 9)
+        .background(
+            (status.isConnected ? Color.green : (status.isConnecting ? Color.orange : Color.secondary))
+                .opacity(0.12),
+            in: Capsule()
+        )
+    }
+
+    private var connectionForm: some View {
+        LazyVGrid(
+            columns: [
+                GridItem(.flexible(minimum: 360), spacing: 16),
+                GridItem(.flexible(minimum: 300), spacing: 16)
+            ],
+            alignment: .leading,
+            spacing: 16
+        ) {
+            accountSettingsCard
+            serverSettingsCard
+        }
+    }
+
+    private var accountSettingsCard: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 13) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("USERNAME")
+                        .font(.caption.weight(.bold))
+                        .tracking(1)
+                        .foregroundStyle(.secondary)
+
+                    TextField("Enter your XMage username", text: $username)
+                        .font(.title2.weight(.semibold))
+                        .textFieldStyle(.roundedBorder)
+                        .disabled(connectionSettingsLocked)
+                        .accessibilityLabel("XMage username")
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("PASSWORD")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+
+                    SecureField("Leave blank for the public beta", text: $password)
+                        .textFieldStyle(.roundedBorder)
+                        .disabled(connectionSettingsLocked)
+                }
+
+                Text(connectionSettingsLocked
+                    ? "Disconnect before changing account details."
+                    : "Your username is saved on this Mac. It is the name other players will see.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                DisclosureGroup("Session recovery (optional)") {
+                    TextField("Previous player session ID", text: $restoreSessionID)
+                        .textFieldStyle(.roundedBorder)
+                        .disabled(connectionSettingsLocked)
+
+                    Text("Only use this when restoring an existing XMage session.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                .disabled(connectionSettingsLocked)
+            }
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } label: {
+            Label("Player account", systemImage: "person.crop.circle")
+                .font(.headline)
+        }
+        .frame(maxWidth: .infinity, minHeight: 250, alignment: .topLeading)
+    }
+
+    private var serverSettingsCard: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 13) {
+                Text("PRIMARY SERVER")
+                    .font(.caption.weight(.bold))
+                    .tracking(1)
+                    .foregroundStyle(.secondary)
+
+                HStack(alignment: .bottom, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Host")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        TextField("beta.xmage.today", text: $primaryHost)
+                            .textFieldStyle(.roundedBorder)
+                            .disabled(connectionSettingsLocked)
+                    }
+                    .frame(maxWidth: .infinity)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Port")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        TextField("17171", text: $primaryPort)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 92)
+                            .disabled(connectionSettingsLocked)
+                    }
+                }
+
+                Text("Default: beta.xmage.today on port 17171.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                DisclosureGroup("Advanced callback overrides") {
+                    VStack(alignment: .leading, spacing: 9) {
+                        TextField("Callback host (automatic if blank)", text: $callbackHost)
+                            .textFieldStyle(.roundedBorder)
+                        TextField("Callback port (automatic if blank)", text: $callbackPort)
+                            .textFieldStyle(.roundedBorder)
+
+                        Text("Leave both empty unless your network requires a specific callback address or port.")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.top, 6)
+                    .disabled(connectionSettingsLocked)
+                }
+                .disabled(connectionSettingsLocked)
+
+                Divider()
+
+                LabeledContent("XMage client", value: "1.4.64-V1")
+                    .font(.caption)
+                LabeledContent("Native ABI", value: "v\(XMageNativeSession.apiVersion)")
+                    .font(.caption)
+            }
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } label: {
+            Label("Server settings", systemImage: "server.rack")
+                .font(.headline)
+        }
+        .frame(maxWidth: .infinity, minHeight: 250, alignment: .topLeading)
+    }
+
+    private var connectionActions: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(status.isConnected ? "Session is active" : "Ready to connect")
+                            .font(.subheadline.weight(.semibold))
+                        Text(status.isConnected
+                            ? "Disconnect before changing the player account or server."
+                            : "Check the username and server address, then connect.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Spacer(minLength: 12)
+
+                    Button(role: .destructive) {
+                        Task { await controller.disconnect() }
+                    } label: {
+                        Label("Disconnect", systemImage: "xmark.circle")
+                    }
+                    .controlSize(.large)
+                    .disabled(!status.isConnected && !status.isConnecting)
+
+                    Button {
+                        connect()
+                    } label: {
+                        if status.isConnecting {
+                            ProgressView()
+                                .controlSize(.small)
+                                .frame(minWidth: 78)
+                        } else {
+                            Label("Connect", systemImage: "network")
+                                .frame(minWidth: 78)
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .disabled(status.isConnecting || status.isConnected || !canConnect)
+                }
+
+                if let error = status.lastError {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .font(.callout)
+                        .foregroundStyle(.red)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(10)
+                        .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                }
+            }
+            .padding(.vertical, 4)
+        } label: {
+            Label("Connection", systemImage: "point.3.connected.trianglepath.dotted")
+                .font(.headline)
+        }
+    }
+
+    private var sessionEventsSection: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Callback history")
+                            .font(.subheadline.weight(.semibold))
+                        Text("Inspect individual callbacks and their payloads.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Spacer()
+
+                    Text("\(controller.events.count)")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+
+                    Button {
+                        exportDiagnostics()
+                    } label: {
+                        Label("Export", systemImage: "square.and.arrow.up")
+                    }
+                    .disabled(controller.events.isEmpty)
+                }
+
+                DisclosureGroup(isExpanded: $isShowingSessionEvents) {
+                    ScrollView(.vertical) {
+                        LazyVStack(alignment: .leading, spacing: 8) {
+                            ForEach(Array(controller.events.reversed()), id: \.messageID) { event in
+                                DisclosureGroup {
+                                    VStack(alignment: .leading, spacing: 8) {
+                                        Text(event.payloadJSON)
+                                            .font(.system(.caption, design: .monospaced))
+                                            .textSelection(.enabled)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                                        if !event.rawWireBytes.isEmpty {
+                                            Text("Raw callback: \(event.rawWireBytes.count) bytes")
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    .padding(.vertical, 5)
+                                } label: {
+                                    HStack {
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            Text(event.methodName)
+                                                .font(.system(.body, design: .monospaced).weight(.semibold))
+                                            Text(event.eventKind)
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                        }
+
+                                        Spacer()
+
+                                        Text("#\(event.messageID)")
+                                            .font(.caption.monospacedDigit())
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                .padding(10)
+                                .background(
+                                    Color.secondary.opacity(0.06),
+                                    in: RoundedRectangle(cornerRadius: 8)
+                                )
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                    .frame(height: 340)
+
+                    Text("Exports include callback payloads, chat content, and original raw wire bytes.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                } label: {
+                    Label(
+                        isShowingSessionEvents ? "Hide callback details" : "Show callback details",
+                        systemImage: "chevron.right"
+                    )
+                    .font(.caption.weight(.semibold))
+                }
+
+                if let diagnosticsExportMessage {
+                    Text(diagnosticsExportMessage)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
+            }
+            .padding(.vertical, 4)
+        } label: {
+            Label("Diagnostics", systemImage: "waveform.path")
+                .font(.headline)
+        }
+    }
+
+    private var connectionSettingsLocked: Bool {
+        status.isConnected || status.isConnecting
     }
 
     private var endpointSettings: XMageConnectionEndpointSettings? {
@@ -197,7 +426,7 @@ public struct XMageConnectionView: View {
     }
 
     private var canConnect: Bool {
-        endpointSettings != nil && !username.isEmpty
+        endpointSettings != nil && !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private func connectionOptions() throws -> XMageNativeConnectionOptions {
@@ -212,9 +441,9 @@ public struct XMageConnectionView: View {
             primaryPort: endpoints.primaryPort,
             callbackHost: endpoints.callbackHost,
             callbackPort: endpoints.callbackPort,
-            username: username,
+            username: username.trimmingCharacters(in: .whitespacesAndNewlines),
             password: password,
-            restoreSessionID: restoreSessionID.isEmpty ? nil : restoreSessionID,
+            restoreSessionID: restoreSessionID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty\n                ? nil\n                : restoreSessionID.trimmingCharacters(in: .whitespacesAndNewlines),
             clientMajor: 1,
             clientMinor: 4,
             clientRelease: 64,
