@@ -224,6 +224,16 @@ enum ScryfallSearchQueryParser {
         }
     }
 
+    static func unsupportedTerms(in query: String) -> [ScryfallSearchTerm] {
+        let supported: Set<String> = [
+            "name", "type", "oracle", "flavor", "keyword", "artist",
+            "color", "identity", "produced", "mana", "mv", "power",
+            "toughness", "loyalty", "set", "rarity", "number",
+            "legal", "banned", "restricted", "is", "has"
+        ]
+        return terms(in: query).filter { !supported.contains($0.field) }
+    }
+
     private static func collectTerms(
         _ expression: ScryfallSearchExpression,
         negated: Bool = false
@@ -294,6 +304,13 @@ enum ScryfallSearchQueryParser {
         }
 
         guard let selected else {
+            if raw.hasPrefix("!") {
+                return ScryfallSearchTerm(
+                    field: "name",
+                    comparison: "!",
+                    value: unquoted(String(raw.dropFirst()))
+                )
+            }
             return ScryfallSearchTerm(
                 field: "name",
                 comparison: ":",
@@ -325,16 +342,10 @@ enum ScryfallSearchQueryParser {
             "a": "artist", "artist": "artist",
             "kw": "keyword", "keyword": "keyword", "keywords": "keyword",
             "num": "number", "number": "number", "cn": "number",
-            "is": "is", "has": "has"
+            "is": "is", "has": "has", "produced": "produced"
         ]
 
-        guard let field = aliases[rawField] else {
-            return ScryfallSearchTerm(
-                field: "name",
-                comparison: ":",
-                value: unquoted(raw)
-            )
-        }
+        let field = aliases[rawField] ?? rawField
 
         return ScryfallSearchTerm(
             field: field,

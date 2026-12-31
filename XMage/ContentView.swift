@@ -1948,6 +1948,9 @@ final class DeckAppModel: ObservableObject {
                    ScryfallSearchQueryParser.containsDisjunction(in: searchText) {
                     throw Self.searchError("Legality filters must be combined with other filters using spaces, not OR. For example: type:creature legal:commander.")
                 }
+                if let unsupported = ScryfallSearchQueryParser.unsupportedTerms(in: searchText).first {
+                    throw Self.searchError("The Scryfall operator '\(unsupported.field):' is not supported by the local search database yet.")
+                }
 
                 let quickRecords = try await database.search(databaseFilter, limit: 8)
                 let quickCards = try quickRecords.map {
@@ -2024,6 +2027,11 @@ final class DeckAppModel: ObservableObject {
         let filter = CardSearchFilter(query: searchText)
         let databaseFilter = CardDatabaseSearch(filter: filter)
         let legalityTerms = ScryfallSearchQueryParser.legalityTerms(in: searchText)
+        guard ScryfallSearchQueryParser.unsupportedTerms(in: searchText).isEmpty,
+              !(!legalityTerms.isEmpty && ScryfallSearchQueryParser.containsDisjunction(in: searchText)) else {
+            isLoadingMoreSearchResults = false
+            return
+        }
 
         isLoadingMoreSearchResults = true
         Task { [weak self] in

@@ -238,6 +238,19 @@ final class CardSearchFilterTests: XCTestCase {
         ))
     }
 
+    func testScryfallExactNameAndUnsupportedFieldsArePreserved() {
+        let exactName = ScryfallSearchQueryParser.terms(in: "!" + "\"Black Lotus\"")
+        XCTAssertEqual(exactName.first?.field, "name")
+        XCTAssertEqual(exactName.first?.comparison, "!")
+        XCTAssertEqual(exactName.first?.value, "Black Lotus")
+
+        XCTAssertEqual(
+            ScryfallSearchQueryParser.unsupportedTerms(in: "year>=2020").first?.field,
+            "year"
+        )
+        XCTAssertTrue(ScryfallSearchQueryParser.unsupportedTerms(in: "type:creature").isEmpty)
+    }
+
     func testCompatibilityIncludesLegalAndRestrictedCards() {
         XCTAssertTrue(CardSearchFilter.isCompatible(legality: "legal"))
         XCTAssertTrue(CardSearchFilter.isCompatible(legality: "restricted"))
