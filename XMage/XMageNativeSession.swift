@@ -740,6 +740,25 @@ public final class XMageNativeSession: XMageSessionDriving, @unchecked Sendable 
         return try result.decodeTypedResult(XMageLobbyTable.self)
     }
 
+    /// Submit a draft pick and return the server's next typed DraftPickView.
+    public func sendDraftCardPick(
+        tournamentID: String,
+        playerSessionID: String,
+        pickedCardID: String,
+        selectedCardIDs: Set<String>
+    ) async throws -> XMageDraftPickResultSnapshot? {
+        let result = try await invokeResult(
+            method: "sendDraftCardPick",
+            arguments: [
+                .uuid(tournamentID),
+                .string(playerSessionID),
+                .uuid(pickedCardID),
+                .uuidSet(selectedCardIDs.sorted())
+            ]
+        )
+        return try result.decodeTypedResult(XMageDraftPickResultSnapshot.self)
+    }
+
     /// Send a Boolean prompt response without blocking callback delivery.
     public func sendPlayerBoolean(
         gameID: String,
