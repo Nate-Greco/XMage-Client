@@ -57,6 +57,12 @@ impl ProjectionState {
 /// graphs receive explicit truncation markers rather than unbounded recursion.
 pub(crate) fn project_rpc_response(response: &RpcResponse) -> Value {
     let mut state = ProjectionState::default();
+    let session_id = response
+        .envelope
+        .session_id
+        .as_deref()
+        .map(|value| bounded_text(value, &mut state))
+        .unwrap_or(Value::Null);
     let result = response
         .result()
         .map(|node| project_node(&response.graph, node, &mut state, 0))
@@ -67,7 +73,7 @@ pub(crate) fn project_rpc_response(response: &RpcResponse) -> Value {
         .unwrap_or(Value::Null);
 
     json!({
-        "sessionId": response.envelope.session_id.as_deref(),
+        "sessionId": session_id,
         "result": result,
         "payload": payload,
     })
@@ -97,7 +103,10 @@ fn project_node(
     match node {
         ValueNode::String(value) => project_string(value, id, state),
         ValueNode::Enum { class, constant } => {
-            let class_name = graph.class(*class).map(|value| value.name.as_str());
+            let class_name = graph
+                .class(*class)
+                .map(|value| bounded_text(&value.name, state))
+                .unwrap_or(Value::Null);
             let constant = project_java_string(constant, state);
             json!({
                 "$id": id,
@@ -109,7 +118,7 @@ fn project_node(
         ValueNode::Object { class_data } => {
             let mut classes = Vec::with_capacity(class_data.len().min(16));
             for data in class_data {
-                if state.items >= MAX_ITEMS {
+                if !state.take_item() {
                     classes.push(truncated("max_items"));
                     break;
                 }
@@ -122,7 +131,10 @@ fn project_node(
             })
         }
         ValueNode::Array { class, elements } => {
-            let class_name = graph.class(*class).map(|value| value.name.as_str());
+            let class_name = graph
+                .class(*class)
+                .map(|value| bounded_text(&value.name, state))
+                .unwrap_or(Value::Null);
             let element_count = match elements {
                 ArrayElements::Primitive(values) => values.len(),
                 ArrayElements::References(values) => values.len(),
@@ -152,7 +164,7 @@ fn project_node(
             let mut object = serde_json::Map::new();
             object.insert("$id".to_owned(), json!(id));
             object.insert("kind".to_owned(), json!("array"));
-            object.insert("class".to_owned(), json!(class_name));
+            object.insert("class".to_owned(), class_name);
             object.insert("values".to_owned(), Value::Array(values));
             if truncated_tail {
                 object.insert("truncated".to_owned(), json!("max_items"));
@@ -162,7 +174,10 @@ fn project_node(
         ValueNode::Class(class) => json!({
             "$id": id,
             "kind": "class",
-            "name": graph.class(*class).map(|value| value.name.as_str()),
+            "name": graph
+                .class(*class)
+                .map(|value| bounded_text(&value.name, state))
+                .unwrap_or(Value::Null),
         }),
     }
 }
@@ -175,7 +190,9 @@ fn project_class_data(
     depth: usize,
 ) -> Value {
     let descriptor = graph.class(data.class);
-    let class_name = descriptor.map(|value| value.name.as_str());
+    let class_name = descriptor
+        .map(|value| bounded_text(&value.name, state))
+        .unwrap_or(Value::Null);
     let mut fields = Vec::with_capacity(data.fields.len());
     if let Some(descriptor) = descriptor {
         for (field, value) in descriptor.fields.iter().zip(&data.fields) {
@@ -191,9 +208,13 @@ fn project_class_data(
                 FieldValue::Reference(None) => Value::Null,
             };
             fields.push(json!({
-                "name": &field.name,
+                "name": bounded_text(&field.name, state),
                 "type": char::from(field.type_code).to_string(),
-                "signature": field.signature.as_deref(),
+                "signature": field
+                    .signature
+                    .as_deref()
+                    .map(|value| bounded_text(value, state))
+                    .unwrap_or(Value::Null),
                 "value": value,
             }));
         }
@@ -209,10 +230,18 @@ fn project_class_data(
     }
 
     let descriptor_info = descriptor.map(|descriptor| {
+        let mut proxy_interfaces = Vec::with_capacity(descriptor.proxy_interfaces.len().min(64));
+        for interface in descriptor.proxy_interfaces.iter().take(64) {
+            if !state.take_item() {
+                proxy_interfaces.push(truncated("max_items"));
+                break;
+            }
+            proxy_interfaces.push(bounded_text(interface, state));
+        }
         json!({
             "serialVersionUID": descriptor.serial_version_uid.to_string(),
             "flags": descriptor.flags,
-            "proxyInterfaces": descriptor.proxy_interfaces,
+            "proxyInterfaces": proxy_interfaces,
         })
     });
 
@@ -326,6 +355,14 @@ fn project_primitive(value: &PrimitiveValue) -> Value {
                 .map(Value::Number)
                 .unwrap_or_else(|| json!(value.to_string())),
         }),
+    }
+}
+
+fn bounded_text(value: &str, state: &mut ProjectionState) -> Value {
+    if state.take_text(value.len()) {
+        Value::String(value.to_owned())
+    } else {
+        truncated("max_text_bytes")
     }
 }
 
