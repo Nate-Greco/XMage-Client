@@ -40,7 +40,7 @@ pub use events::{
     SimpleCardsViewProjection, SkipPriorityStepsProjection, TableChangeEventKind,
     TableClientMessageView, TypedCallbackPayload, UpdateEventKind, UserDataProjection,
     UserRequestMessageView, UserSkipPriorityStepsProjection, classify_callback,
-    project_lobby_table, project_lobby_table_list, project_match_view_list,
+    project_draft_pick_view, project_lobby_table, project_lobby_table_list, project_match_view_list,
     project_room_users_list, project_tournament_view,
 };
 pub use runtime::{

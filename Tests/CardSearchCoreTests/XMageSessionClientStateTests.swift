@@ -7,6 +7,88 @@ private struct XMageRawRPCArrayResult: Decodable {
 }
 
 final class XMageSessionClientStateTests: XCTestCase {
+    func testDecodesTypedDraftPickRPCResultWithBoosterAndSuggestions() throws {
+        let response = XMageRPCResult(json: """
+        {
+          "sessionId": "server-session",
+          "result": {"kind": "object", "classes": []},
+          "payload": null,
+          "typedResult": {
+            "picking": true,
+            "timeout": 15,
+            "booster_node": "NodeId(1)",
+            "booster": {
+              "entries": [
+                {
+                  "key_node": "NodeId(2)",
+                  "key_uuid": "12345678-9abc-def0-0fed-cba987654321",
+                  "card_node": "NodeId(3)",
+                  "card": {
+                    "game_object": false,
+                    "is_choosable": true,
+                    "is_selected": false,
+                    "uses_various_art": false,
+                    "card_number": "013",
+                    "expansion_set_code": "M21",
+                    "id_node": "NodeId(4)",
+                    "id": "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001",
+                    "playable_stats_node": "NodeId(13)",
+                    "playable_stats": {
+                      "basic_cast_abilities": [
+                        {
+                          "id_node": "NodeId(12)",
+                          "id": "bbbbbbbb-cccc-dddd-eeee-ffffffff0001",
+                          "value": "Cast"
+                        }
+                      ],
+                      "basic_mana_abilities": [],
+                      "basic_play_abilities": [],
+                      "other": []
+                    }
+                  }
+                }
+              ]
+            },
+            "pick_suggests_node": "NodeId(5)",
+            "pick_suggests": [
+              {
+                "rank": 1,
+                "card_id_node": "NodeId(6)",
+                "card_id": "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001",
+                "info": "Best pick",
+                "source": "ranker"
+              }
+            ],
+            "picks_node": "NodeId(7)",
+            "picks": {"entries": []}
+          }
+        }
+        """)
+        let pick = try XCTUnwrap(response.decodeTypedResult(XMageDraftPickResultSnapshot.self))
+        XCTAssertEqual(pick.picking, true)
+        XCTAssertEqual(pick.timeout, 15)
+        XCTAssertEqual(pick.boosterNode, "NodeId(1)")
+
+        let entry = try XCTUnwrap(pick.booster?.entries?.first)
+        XCTAssertEqual(entry.keyUuid, "12345678-9abc-def0-0fed-cba987654321")
+        XCTAssertEqual(entry.cardNode, "NodeId(3)")
+        XCTAssertEqual(entry.card?.cardNumber, "013")
+        XCTAssertEqual(entry.card?.id, "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001")
+        XCTAssertEqual(entry.card?.isChoosable, true)
+        XCTAssertEqual(entry.card?.playableStatsNode, "NodeId(13)")
+        let castAbility = try XCTUnwrap(entry.card?.playableStats?.basicCastAbilities?.first ?? nil)
+        XCTAssertEqual(castAbility.value, "Cast")
+        XCTAssertEqual(castAbility.idNode, "NodeId(12)")
+
+        let suggestion = try XCTUnwrap(pick.pickSuggests?.first ?? nil)
+        XCTAssertEqual(suggestion.rank, 1)
+        XCTAssertEqual(suggestion.cardId, "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001")
+        XCTAssertEqual(suggestion.info, "Best pick")
+        XCTAssertEqual(suggestion.source, "ranker")
+        XCTAssertEqual(pick.picksNode, "NodeId(7)")
+        XCTAssertTrue(pick.picks?.entries?.isEmpty ?? false)
+    }
+
     func testDecodesTypedFinishedMatchListWithUUIDsAndNodeReferences() throws {
         let response = XMageRPCResult(json: """
         {

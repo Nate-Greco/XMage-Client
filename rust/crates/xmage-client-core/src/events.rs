@@ -1137,7 +1137,8 @@ fn project_draft_pick_suggest(graph: &ObjectGraph, node: NodeId) -> Option<Draft
     })
 }
 
-fn project_draft_pick_view(graph: &ObjectGraph, node: NodeId) -> Option<DraftPickView> {
+/// Project the pinned `MageServer.sendDraftCardPick` result.
+pub fn project_draft_pick_view(graph: &ObjectGraph, node: NodeId) -> Option<DraftPickView> {
     const CLASS: &str = "mage.view.DraftPickView";
     if !is_class(graph, node, CLASS) {
         return None;

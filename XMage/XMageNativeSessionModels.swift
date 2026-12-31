@@ -124,6 +124,62 @@ private struct XMageTypedRPCResultEnvelope<Value: Decodable>: Decodable {
     let typedResult: Value?
 }
 
+public struct XMageDraftPickSuggestionResultSnapshot: Decodable, Equatable, Sendable {
+    public let rank: Int?
+    public let cardIdNode: String?
+    public let cardId: String?
+    public let info: String?
+    public let source: String?
+}
+
+public struct XMageDraftPlayableObjectRecordResultSnapshot: Decodable, Equatable, Sendable {
+    public let idNode: String?
+    public let id: String?
+    public let value: String?
+}
+
+public struct XMageDraftPlayableObjectStatsResultSnapshot: Decodable, Equatable, Sendable {
+    public let basicCastAbilities: [XMageDraftPlayableObjectRecordResultSnapshot?]?
+    public let basicManaAbilities: [XMageDraftPlayableObjectRecordResultSnapshot?]?
+    public let basicPlayAbilities: [XMageDraftPlayableObjectRecordResultSnapshot?]?
+    public let other: [XMageDraftPlayableObjectRecordResultSnapshot?]?
+}
+
+public struct XMageDraftSimpleCardResultSnapshot: Decodable, Equatable, Sendable {
+    public let gameObject: Bool?
+    public let isChoosable: Bool?
+    public let isSelected: Bool?
+    public let usesVariousArt: Bool?
+    public let cardNumber: String?
+    public let expansionSetCode: String?
+    public let idNode: String?
+    public let id: String?
+    public let playableStatsNode: String?
+    public let playableStats: XMageDraftPlayableObjectStatsResultSnapshot?
+}
+
+public struct XMageDraftSimpleCardEntryResultSnapshot: Decodable, Equatable, Sendable {
+    public let keyNode: String?
+    public let keyUuid: String?
+    public let cardNode: String?
+    public let card: XMageDraftSimpleCardResultSnapshot?
+}
+
+public struct XMageDraftSimpleCardsResultSnapshot: Decodable, Equatable, Sendable {
+    public let entries: [XMageDraftSimpleCardEntryResultSnapshot]?
+}
+
+public struct XMageDraftPickResultSnapshot: Decodable, Equatable, Sendable {
+    public let picking: Bool?
+    public let timeout: Int?
+    public let boosterNode: String?
+    public let booster: XMageDraftSimpleCardsResultSnapshot?
+    public let pickSuggestsNode: String?
+    public let pickSuggests: [XMageDraftPickSuggestionResultSnapshot?]?
+    public let picksNode: String?
+    public let picks: XMageDraftSimpleCardsResultSnapshot?
+}
+
 public struct XMageRoomUserSnapshot: Decodable, Equatable, Sendable {
     public let constructedRating: Int?
     public let generalRating: Int?
