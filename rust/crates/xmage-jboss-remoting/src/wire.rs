@@ -3206,6 +3206,40 @@ mod tests {
     }
 
     #[test]
+    fn builds_match_start_with_the_generated_mageserver_signature() {
+        let message = InvocationBuilder::new()
+            .build_mage_server_call_from_catalog(
+                "matchStart",
+                &[
+                    RpcArgument::String("player-session".into()),
+                    RpcArgument::Uuid(0x1234),
+                    RpcArgument::Uuid(0x5678),
+                ],
+                "transport-session",
+                &[],
+            )
+            .unwrap();
+        let decoded = xmage_java_ser::decode_stream(
+            &message.encode(DecodeLimits::default()).unwrap(),
+            DecodeLimits::default(),
+        )
+        .unwrap();
+        let request = decode_invocation_request(&decoded.graph, decoded.graph.roots()[0]).unwrap();
+        let invocation = decode_name_based_invocation(
+            &decoded.graph,
+            request.argument.expect("matchStart argument"),
+        )
+        .unwrap();
+
+        assert_eq!(invocation.method_name, "matchStart");
+        assert_eq!(
+            invocation.signature,
+            ["java.lang.String", "java.util.UUID", "java.util.UUID"]
+        );
+        assert_eq!(invocation.parameters.len(), 3);
+    }
+
+    #[test]
     fn builds_ping_call_using_the_generated_mageserver_catalog() {
         let parameters = [
             RpcArgument::String("player".into()),
