@@ -15,7 +15,7 @@ on:
       - "schema/**"
       - ".github/workflows/rust-core.yml"
 
-# Formatter commits push back to this branch. Cancel stale runs so they cannot
+# Deadline-overflow regression tests are included in this branch's verification. Cancel stale runs so they cannot
 # race while rebasing their formatting commit onto a newer source change.
 concurrency:
   group: rust-core-${{ github.ref }}
