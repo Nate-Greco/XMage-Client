@@ -2180,12 +2180,6 @@ struct ContentView: View {
 
     @Environment(\.openWindow) private var openWindow
 
-    private var totalCards: Int {
-        model.selectedCards.reduce(0) {
-            $0 + $1.quantity
-        }
-    }
-
     var body: some View {
         VStack(spacing: 38) {
             Text("Manaforge")
@@ -2412,6 +2406,8 @@ private struct XMageConnectionStatusButton: View {
         Button(action: action) {
             Label(title, systemImage: symbol)
                 .foregroundStyle(status.isConnected ? Color.green : Color.primary)
+                .frame(maxWidth: .infinity)
+                .frame(height: 46)
         }
         .buttonStyle(.bordered)
         .help(status.lastError ?? (status.isConnected
