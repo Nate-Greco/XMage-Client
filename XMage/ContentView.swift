@@ -2654,11 +2654,13 @@ struct CardSearchWindowView: View {
 
     private func artworkReference(for card: Card) -> (url: URL, printingID: PrintingID)? {
         guard let printing = printings(card).first,
-              let imageURL = CardPrintingVisibility.imageURL(
-                cardName: card.name,
-                setCode: printing.setCode,
-                cardNumber: printing.cardNumber
-              ) ?? printing.scryfallImageURL else {
+              let imageURL = printing.imageURLOverride
+                ?? CardPrintingVisibility.imageURL(
+                    cardName: card.name,
+                    setCode: printing.setCode,
+                    cardNumber: printing.cardNumber
+                )
+                ?? printing.scryfallImageURL else {
             return nil
         }
 
@@ -2911,13 +2913,20 @@ struct CardSearchWindowView: View {
             .padding(.top, 12)
 
             if model.isSearching && model.fullSearchResults.isEmpty {
-                ProgressView("Searching card database...")
+                ProgressView("Searching Scryfall...")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let searchError = model.searchError {
                 ContentUnavailableView(
                     "Search failed",
                     systemImage: "exclamationmark.triangle",
                     description: Text(searchError)
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if model.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                ContentUnavailableView(
+                    "Enter a Scryfall query",
+                    systemImage: "magnifyingglass",
+                    description: Text("Use a card name or build a query with the Filters window.")
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if model.fullSearchResults.isEmpty && !model.hasMoreFullSearchResults {
