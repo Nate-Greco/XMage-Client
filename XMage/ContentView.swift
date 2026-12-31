@@ -2108,7 +2108,8 @@ final class DeckAppModel: ObservableObject {
             .debounce(for: .milliseconds(350), scheduler: DispatchQueue.main)
             .sink { [weak self] _ in
                 Task { @MainActor [weak self] in
-                    self?.refreshSearchResults()
+                    guard let self, !self.isFullSearchMode else { return }
+                    self.refreshSearchResults()
                 }
             }
             .store(in: &cancellables)
