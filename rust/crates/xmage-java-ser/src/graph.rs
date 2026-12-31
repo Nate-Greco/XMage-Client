@@ -287,17 +287,17 @@ impl GraphBuilder {
     }
 }
 
-fn valid_object_signature(signature: &str) -> bool {
+fn valid_object_signature(signature: &str, allow_binary_dots: bool) -> bool {
     let bytes = signature.as_bytes();
     bytes.len() > 2
         && bytes[0] == b'L'
         && bytes.last() == Some(&b';')
         && bytes[1..bytes.len() - 1]
             .iter()
-            .all(|byte| !matches!(byte, b'.' | b';' | b'['))
+            .all(|byte| *byte != b';' && *byte != b'[' && (allow_binary_dots || *byte != b'.'))
 }
 
-fn array_component_type(signature: &str) -> Option<u8> {
+fn array_component_type(signature: &str, allow_binary_dots: bool) -> Option<u8> {
     let bytes = signature.as_bytes();
     if bytes.first() != Some(&b'[') {
         return None;
@@ -308,7 +308,7 @@ fn array_component_type(signature: &str) -> Option<u8> {
         && matches!(component.as_bytes()[0], b'B' | b'C' | b'D' | b'F' | b'I' | b'J' | b'S' | b'Z')
     {
         component.as_bytes()[0]
-    } else if valid_object_signature(component) {
+    } else if valid_object_signature(component, allow_binary_dots) {
         b'L'
     } else {
         return None;
@@ -320,8 +320,8 @@ fn array_component_type(signature: &str) -> Option<u8> {
 fn valid_field_descriptor(field: &ClassField) -> bool {
     match (field.type_code, field.signature.as_deref()) {
         (b'B' | b'C' | b'D' | b'F' | b'I' | b'J' | b'S' | b'Z', None) => true,
-        (b'L', Some(signature)) => valid_object_signature(signature),
-        (b'[', Some(signature)) => array_component_type(signature).is_some(),
+        (b'L', Some(signature)) => valid_object_signature(signature, false),
+        (b'[', Some(signature)) => array_component_type(signature, false).is_some(),
         _ => false,
     }
 }
@@ -438,7 +438,7 @@ fn validate_graph(graph: &ObjectGraph) -> Result<(), GraphError> {
                 let descriptor = graph
                     .class(*class)
                     .ok_or(GraphError::InvalidClassId(*class))?;
-                let Some(component) = array_component_type(&descriptor.name) else {
+                let Some(component) = array_component_type(&descriptor.name, true) else {
                     return Err(GraphError::InvalidArrayClassDescriptor(*class));
                 };
 
@@ -976,6 +976,13 @@ mod tests {
                 element_index: 1,
             })
         );
+
+        let object_array = array_graph(
+            "[Ljava.lang.Object;",
+            ArrayElements::References(Vec::new()),
+        )
+        .unwrap();
+        assert!(crate::encode_objects(&object_array, crate::DecodeLimits::default()).is_ok());
 
         let graph = array_graph(
             "[I",
