@@ -76,8 +76,9 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertEqual(entry.card?.id, "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001")
         XCTAssertEqual(entry.card?.isChoosable, true)
         XCTAssertEqual(entry.card?.playableStatsNode, "NodeId(13)")
-        XCTAssertEqual(entry.card?.playableStats?.basicCastAbilities?.first?.value, "Cast")
-        XCTAssertEqual(entry.card?.playableStats?.basicCastAbilities?.first?.idNode, "NodeId(12)")
+        let castAbility = try XCTUnwrap(entry.card?.playableStats?.basicCastAbilities?.first ?? nil)
+        XCTAssertEqual(castAbility.value, "Cast")
+        XCTAssertEqual(castAbility.idNode, "NodeId(12)")
 
         let suggestion = try XCTUnwrap(pick.pickSuggests?.first ?? nil)
         XCTAssertEqual(suggestion.rank, 1)
