@@ -370,7 +370,10 @@ struct XMageLiveAcceptance {
                 var previousMessageID: Int32?
                 let restoreDeadline = ProcessInfo.processInfo.systemUptime + 30
 
-                while !(restoredStartReplay && restoredInit),
+                // The original START_GAME was required before the primary
+                // disconnect to produce activeGame. XMage restores that game
+                // with GAME_INIT; it does not promise to replay START_GAME.
+                while !restoredInit,
                       ProcessInfo.processInfo.systemUptime < restoreDeadline {
                     if let event = try replacement.nextEvent() {
                         guard !event.methodName.isEmpty,
@@ -390,13 +393,13 @@ struct XMageLiveAcceptance {
                             continue
                         }
                         if event.methodName == "START_GAME" {
+                            // Some servers may replay this notification, but the
+                            // replacement listener is only required to restore GAME_INIT.
                             restoredStartReplay = true
                             print("XMAGE_LIVE_ACTIVE_GAME_START_GAME_REPLAYED=true")
                         } else if event.methodName == "GAME_INIT" {
-                            // XMage may send GAME_INIT before START_GAME while replaying
-                            // the restored game. Match both callbacks by game UUID and
-                            // require both before accepting restoration; do not impose
-                            // an ordering the server protocol does not guarantee.
+                            // Match the restored snapshot by game UUID and verify
+                            // both players. A replayed START_GAME is not required.
                             guard let payload = try JSONSerialization.jsonObject(
                                 with: Data(event.payloadJSON.utf8)
                             ) as? [String: Any] else {
@@ -431,13 +434,9 @@ struct XMageLiveAcceptance {
                     }
                 }
 
-                guard restoredStartReplay, restoredInit else {
-                    let missing = [
-                        restoredStartReplay ? nil : "START_GAME replay",
-                        restoredInit ? nil : "GAME_INIT snapshot"
-                    ].compactMap { $0 }.joined(separator: " and ")
+                guard restoredInit else {
                     throw AcceptanceFailure(
-                        message: "Reconnect did not restore the original active game \(activeGame.gameID): missing \(missing) within 30 seconds."
+                        message: "Reconnect did not restore the original active game \(activeGame.gameID): missing GAME_INIT snapshot within 30 seconds."
                     )
                 }
                 print("XMAGE_LIVE_ACTIVE_GAME_START_GAME_REPLAYED=\(restoredStartReplay)")
