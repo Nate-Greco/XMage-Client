@@ -2,7 +2,7 @@ name: XMage native Swift bridge
 
 on:
   push:
-    branches: [main, feat/rust-network-core]
+    branches: [main, feat/rust-network-core, gibbity-changes]
     paths:
       - "rust/**"
       - "XMage/**"
