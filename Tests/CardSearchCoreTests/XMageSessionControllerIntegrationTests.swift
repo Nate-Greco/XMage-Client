@@ -246,6 +246,42 @@ final class XMageSessionControllerIntegrationTests: XCTestCase {
         XCTAssertEqual(driver.shutdownCount, 1)
     }
 
+    func testDisconnectWhileOptionsProviderIsSuspendedPreventsLateStartup() async throws {
+        let driver = FakeSessionDriver(steps: [])
+        let factory = FakeSessionFactory(driver: driver, retryableFailures: 0)
+        let controller = XMageSessionController(sessionFactory: { options in
+            try factory.make(options)
+        })
+        let connectTask = Task { @MainActor in
+            try await controller.connectWithRetry(
+                policy: XMageReconnectPolicy(maxAttempts: 1),
+                optionsProvider: {
+                    try await Task.sleep(nanoseconds: 300_000_000)
+                    return self.makeConnectionOptions()
+                },
+                shouldRetry: XMageNativeSessionError.isRetryableStartupError
+            )
+        }
+
+        let connectingWasPublished = await waitUntil {
+            controller.isConnecting
+        }
+        XCTAssertTrue(connectingWasPublished)
+
+        await controller.disconnect()
+
+        do {
+            try await connectTask.value
+            XCTFail("disconnect must invalidate a connect awaiting its options provider")
+        } catch {
+            XCTAssertTrue(error is CancellationError)
+        }
+        XCTAssertFalse(controller.isConnected)
+        XCTAssertFalse(controller.isConnecting)
+        XCTAssertEqual(factory.attemptCount, 0)
+        XCTAssertEqual(driver.shutdownCount, 0)
+    }
+
     func testOptionsProviderFailureKeepsExistingSessionConnected() async throws {
         let driver = FakeSessionDriver(steps: [.empty])
         let controller = XMageSessionController(sessionFactory: { _ in driver })
