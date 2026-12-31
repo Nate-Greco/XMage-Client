@@ -143,8 +143,9 @@ struct XMageLiveAcceptance {
             // asynchronous table-create and join RPCs are waiting for replies.
             let lastRecoveryMessageID = previousMessageID
             let eventPump = Task.detached(priority: .userInitiated) {
-                () -> (count: Int, lastMessageID: Int32?, failure: String?) in
+                () -> (count: Int, gameStartedCount: Int, lastMessageID: Int32?, failure: String?) in
                 var count = 0
+                var gameStartedCount = 0
                 var previous: Int32? = lastRecoveryMessageID
                 while !Task.isCancelled {
                     do {
@@ -152,13 +153,16 @@ struct XMageLiveAcceptance {
                             guard !event.methodName.isEmpty,
                                   !event.eventKind.isEmpty,
                                   !event.rawWireBytes.isEmpty else {
-                                return (count, previous, "Received an incomplete callback during table acceptance.")
+                                return (count, gameStartedCount, previous, "Received an incomplete callback during table acceptance.")
                             }
                             if let previous, event.messageID <= previous {
-                                return (count, previous, "Callback message IDs were not strictly increasing during table acceptance.")
+                                return (count, gameStartedCount, previous, "Callback message IDs were not strictly increasing during table acceptance.")
                             }
                             previous = event.messageID
                             count += 1
+                            if event.methodName == "ccGameStarted" {
+                                gameStartedCount += 1
+                            }
                         } else {
                             try? await Task.sleep(nanoseconds: 10_000_000)
                         }
@@ -166,10 +170,10 @@ struct XMageLiveAcceptance {
                         // nextEvent() is synchronous, so cancellation cannot
                         // explain a thrown polling error. Preserve it even when
                         // the table workflow is concurrently stopping this task.
-                        return (count, previous, error.localizedDescription)
+                        return (count, gameStartedCount, previous, error.localizedDescription)
                     }
                 }
-                return (count, previous, nil)
+                return (count, gameStartedCount, previous, nil)
             }
             do {
                 try await verifyTableCreateAndJoin(
@@ -205,8 +209,9 @@ struct XMageLiveAcceptance {
                 previousMessageID = lastMessageID
             }
             print("XMAGE_LIVE_TABLE_POLL_CALLBACKS=\(pumpResult.count)")
-            if checkCallbackRecovery && callbacks == 0 {
-                throw AcceptanceFailure(message: "The listener recovered after action-2 loss and the match-start path completed, but no real action-4 callback arrived.")
+            print("XMAGE_LIVE_GAME_STARTED_CALLBACKS=\(pumpResult.gameStartedCount)")
+            if checkCallbackRecovery && pumpResult.gameStartedCount == 0 {
+                throw AcceptanceFailure(message: "The listener recovered and MageServer.matchStart completed, but no ccGameStarted callback arrived over action-4.")
             }
             if checkCallbackRecovery {
                 print("XMAGE_LIVE_ACTION4_CALLBACK_AFTER_RECOVERY=true")
@@ -550,7 +555,7 @@ struct XMageLiveAcceptance {
                         )
                     }
                     throw AcceptanceFailure(
-                        message: "Peer callback probe failed: \(peerFailure). A compensating peer leave was accepted; verifying seat release is still required. Table: \(tableID)."
+                        message: "Peer callback probe failed: \(peerFailure). A compensating peer leave was accepted; owner cleanup will end the test match. Table: \(tableID)."
                     )
                 }
             }
