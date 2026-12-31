@@ -118,6 +118,7 @@ public enum XMageRPCArgument: Encodable, Sendable {
     case integer(Int32)
     case long(Int64)
     case uuid(String)
+    case uuidSet([String])
     case javaEnum(className: String, value: String)
 
     private enum CodingKeys: String, CodingKey {
@@ -146,6 +147,9 @@ public enum XMageRPCArgument: Encodable, Sendable {
         case .uuid(let value):
             try container.encode("uuid", forKey: .type)
             try container.encode(value, forKey: .value)
+        case .uuidSet(let values):
+            try container.encode("uuidSet", forKey: .type)
+            try container.encode(values, forKey: .value)
         case .javaEnum(let className, let value):
             try container.encode("enum", forKey: .type)
             try container.encode(className, forKey: .javaClass)

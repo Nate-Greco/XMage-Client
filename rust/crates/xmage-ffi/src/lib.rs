@@ -40,7 +40,8 @@ const START_ERROR_RETRYABLE_TRANSPORT: i32 = 1;
 const START_ERROR_NON_RETRYABLE: i32 = 2;
 const MAX_PENDING_RPC_CALLS: usize = 64;
 const MAX_RPC_ARGUMENTS: usize = 16;
-const MAX_RPC_ARGUMENT_JSON_BYTES: usize = 64 * 1024;
+const MAX_RPC_SET_ITEMS: usize = 2_048;
+const MAX_RPC_ARGUMENT_JSON_BYTES: usize = 512 * 1024;
 const MAX_RPC_RESULT_JSON_BYTES: usize = 8 * 1024 * 1024;
 const MAX_DECK_CARDS: i32 = 2_000;
 const STOCK_NEW_TABLE_MATCH_TIME_LIMIT: &str = "MIN__25";
@@ -2342,6 +2343,32 @@ fn parse_rpc_arguments_json(value: &str) -> Result<Vec<RpcArgument>, String> {
                 "uuid" if exact_fields(&["type", "value"]) => {
                     Ok(RpcArgument::Uuid(parse_uuid_string(&string_value()?, "value")?))
                 }
+                "uuidSet" if exact_fields(&["type", "value"]) => {
+                    let values = object
+                        .get("value")
+                        .and_then(Value::as_array)
+                        .ok_or_else(|| format!("RPC argument {index} requires an array field 'value'"))?;
+                    if values.len() > MAX_RPC_SET_ITEMS {
+                        return Err(format!(
+                            "RPC argument {index} UUID set exceeds the {MAX_RPC_SET_ITEMS}-item limit"
+                        ));
+                    }
+                    let mut unique = std::collections::HashSet::with_capacity(values.len());
+                    let mut uuids = Vec::with_capacity(values.len());
+                    for (item_index, value) in values.iter().enumerate() {
+                        let value = value.as_str().ok_or_else(|| {
+                            format!("RPC argument {index} UUID set item {item_index} must be a string")
+                        })?;
+                        let uuid = parse_uuid_string(value, "value[]")?;
+                        if !unique.insert(uuid) {
+                            return Err(format!(
+                                "RPC argument {index} UUID set contains duplicate UUID at item {item_index}"
+                            ));
+                        }
+                        uuids.push(uuid);
+                    }
+                    Ok(RpcArgument::UuidSet(uuids))
+                }
                 "enum" if exact_fields(&["type", "class", "value"]) => {
                     let class_name = object
                         .get("class")
@@ -2357,7 +2384,7 @@ fn parse_rpc_arguments_json(value: &str) -> Result<Vec<RpcArgument>, String> {
                         constant,
                     })
                 }
-                "null" | "string" | "boolean" | "integer" | "long" | "uuid" | "enum" => {
+                "null" | "string" | "boolean" | "integer" | "long" | "uuid" | "uuidSet" | "enum" => {
                     Err(format!("RPC argument {index} has missing, invalid, or unexpected fields for type '{kind}'"))
                 }
                 _ => Err(format!("RPC argument {index} has unsupported type '{kind}'")),
@@ -3695,6 +3722,7 @@ mod tests {
                 {"type":"integer","value":-42},
                 {"type":"long","value":9223372036854775807},
                 {"type":"uuid","value":"12345678-9abc-def0-0fed-cba987654321"},
+                {"type":"uuidSet","value":["12345678-9abc-def0-0fed-cba987654321","11112222-3333-4444-5555-666677778888"]},
                 {"type":"enum","class":"mage.players.PlayerType","value":"HUMAN"}
             ]"#,
         )
@@ -3709,6 +3737,10 @@ mod tests {
                 RpcArgument::Integer(-42),
                 RpcArgument::Long(i64::MAX),
                 RpcArgument::Uuid(0x1234_5678_9abc_def0_0fed_cba9_8765_4321),
+                RpcArgument::UuidSet(vec![
+                    0x1234_5678_9abc_def0_0fed_cba9_8765_4321,
+                    0x1111_2222_3333_4444_5555_6666_7777_8888,
+                ]),
                 RpcArgument::Enum {
                     class_name: "mage.players.PlayerType".into(),
                     constant: "HUMAN".into(),
@@ -3726,6 +3758,9 @@ mod tests {
             r#"[{"type":"integer","value":2147483648}]"#,
             r#"[{"type":"long","value":1.5}]"#,
             r#"[{"type":"uuid","value":"not-a-uuid"}]"#,
+            r#"[{"type":"uuidSet","value":["not-a-uuid"]}]"#,
+            r#"[{"type":"uuidSet","value":["12345678-9abc-def0-0fed-cba987654321","12345678-9abc-def0-0fed-cba987654321"]}]"#,
+            r#"[{"type":"uuidSet","value":[1]}]"#,
             r#"[{"type":"enum","class":"mage.players.PlayerType","value":"HUMAN","extra":1}]"#,
             r#"[{"type":"unknown","value":"x"}]"#,
         ] {
@@ -3746,6 +3781,17 @@ mod tests {
         );
         assert!(parse_rpc_arguments_json(&too_many).is_err());
         assert!(parse_rpc_arguments_json(&" ".repeat(MAX_RPC_ARGUMENT_JSON_BYTES + 1)).is_err());
+    }
+
+    #[test]
+    fn rejects_uuid_sets_above_the_item_limit() {
+        let values = (0..=MAX_RPC_SET_ITEMS)
+            .map(|value| format!(r#""{value:032x}""#))
+            .collect::<Vec<_>>()
+            .join(",");
+        let input = format!(r#"[{{"type":"uuidSet","value":[{values}]}}]"#);
+        let error = parse_rpc_arguments_json(&input).unwrap_err();
+        assert!(error.contains("UUID set exceeds"));
     }
 
     #[test]
