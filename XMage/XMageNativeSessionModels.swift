@@ -75,6 +75,21 @@ public struct XMageNativeConnectionOptions: Sendable {
     }
 }
 
+/// JSON envelope returned by a schema-catalogued MageServer RPC.
+public struct XMageRPCResult: Sendable {
+    /// Bounded JSON containing sessionId, result and payload projections.
+    public let json: String
+
+    public init(json: String) {
+        self.json = json
+    }
+
+    /// Decode the result envelope or a caller-defined projection type.
+    public func decode<T: Decodable>(_ type: T.Type) throws -> T {
+        try JSONDecoder().decode(type, from: Data(json.utf8))
+    }
+}
+
 /// A scalar argument for a schema-catalogued MageServer RPC.
 public enum XMageRPCArgument: Encodable, Sendable {
     case null
@@ -288,6 +303,7 @@ public protocol XMageSessionDriving: Sendable {
         playerSessionID: String
     ) async throws
     func invoke(method: String, arguments: [XMageRPCArgument]) async throws
+    func invokeResult(method: String, arguments: [XMageRPCArgument]) async throws -> XMageRPCResult
     func sendPlayerBoolean(gameID: String, playerSessionID: String, value: Bool) async throws
     func sendPlayerInteger(gameID: String, playerSessionID: String, value: Int32) async throws
     func sendPlayerString(gameID: String, playerSessionID: String, value: String) async throws
@@ -303,6 +319,10 @@ public protocol XMageSessionDriving: Sendable {
 public extension XMageSessionDriving {
     func invoke(method: String, arguments: [XMageRPCArgument]) async throws {
         throw XMageNativeSessionError.rpc("generic catalog RPCs are unavailable on this session driver")
+    }
+
+    func invokeResult(method: String, arguments: [XMageRPCArgument]) async throws -> XMageRPCResult {
+        throw XMageNativeSessionError.rpc("generic catalog RPC result polling is unavailable on this session driver")
     }
 
     /// Legacy/test drivers without a lifecycle source are treated as terminal.
