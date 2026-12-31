@@ -4310,12 +4310,12 @@ mod tests {
                 })),
                 RpcArgument::TournamentOptions(Box::new(TournamentOptionsConfig {
                     minimum_rating: 0,
-                    number_rounds: 3,
+                    number_rounds: 0,
                     plane_chase: false,
-                    quit_ratio: 100,
+                    quit_ratio: 0,
                     watching_allowed: true,
                     limited_options: Some(LimitedOptionsConfig {
-                        construction_time: 25,
+                        construction_time: 0,
                         is_jumpstart: false,
                         is_random: false,
                         is_reshuffled: false,
