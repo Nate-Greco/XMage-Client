@@ -19,8 +19,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 use xmage_client_core::jboss_remoting::{
-    ConnectionError, DeckCardEntry, InvocationBuilder, MatchOptionsConfig, RemotingConnection,
-    RpcArgument,
+    ConnectionError, DeckCardEntry, InvocationBuilder, LimitedOptionsConfig, MatchOptionsConfig,
+    RemotingConnection, RpcArgument, TournamentOptionsConfig,
 };
 use xmage_client_core::{
     AbilityPickerView, CallbackLease, CallbackPollError, CallbackTransportConfig,
@@ -1926,6 +1926,104 @@ fn validate_total_deck_size(
 
 #[derive(serde::Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+struct LimitedOptionsArgumentPayload {
+    construction_time: i32,
+    is_jumpstart: bool,
+    is_random: bool,
+    is_reshuffled: bool,
+    is_rich_man: bool,
+    number_boosters: i32,
+    draft_cube_name: Option<String>,
+    jumpstart_packs: Option<String>,
+    sets: Vec<String>,
+}
+
+impl Default for LimitedOptionsArgumentPayload {
+    fn default() -> Self {
+        Self {
+            construction_time: 25,
+            is_jumpstart: false,
+            is_random: false,
+            is_reshuffled: false,
+            is_rich_man: false,
+            number_boosters: 3,
+            draft_cube_name: None,
+            jumpstart_packs: None,
+            sets: Vec::new(),
+        }
+    }
+}
+
+impl From<LimitedOptionsArgumentPayload> for LimitedOptionsConfig {
+    fn from(value: LimitedOptionsArgumentPayload) -> Self {
+        Self {
+            construction_time: value.construction_time,
+            is_jumpstart: value.is_jumpstart,
+            is_random: value.is_random,
+            is_reshuffled: value.is_reshuffled,
+            is_rich_man: value.is_rich_man,
+            number_boosters: value.number_boosters,
+            draft_cube_name: value.draft_cube_name,
+            jumpstart_packs: value.jumpstart_packs,
+            sets: value.sets,
+        }
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+struct TournamentOptionsArgumentPayload {
+    minimum_rating: i32,
+    number_rounds: i32,
+    plane_chase: bool,
+    quit_ratio: i32,
+    watching_allowed: bool,
+    limited_options: Option<LimitedOptionsArgumentPayload>,
+    match_options: MatchOptionsArgumentPayload,
+    name: String,
+    password: Option<String>,
+    player_types: Vec<String>,
+    tournament_type: String,
+}
+
+impl Default for TournamentOptionsArgumentPayload {
+    fn default() -> Self {
+        Self {
+            minimum_rating: 0,
+            number_rounds: 3,
+            plane_chase: false,
+            quit_ratio: 100,
+            watching_allowed: true,
+            limited_options: None,
+            match_options: MatchOptionsArgumentPayload::default(),
+            name: "Untitled".into(),
+            password: None,
+            player_types: vec!["HUMAN".into(), "HUMAN".into()],
+            tournament_type: "SWISS".into(),
+        }
+    }
+}
+
+impl From<TournamentOptionsArgumentPayload> for TournamentOptionsConfig {
+    fn from(value: TournamentOptionsArgumentPayload) -> Self {
+        Self {
+            minimum_rating: value.minimum_rating,
+            number_rounds: value.number_rounds,
+            plane_chase: value.plane_chase,
+            quit_ratio: value.quit_ratio,
+            watching_allowed: value.watching_allowed,
+            limited_options: value.limited_options.map(Into::into),
+            match_options: value.match_options.into(),
+            name: value.name,
+            password: value.password,
+            player_types: value.player_types,
+            tournament_type: value.tournament_type,
+        }
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 struct MatchOptionsArgumentPayload {
     name: String,
     password: Option<String>,
@@ -2652,6 +2750,50 @@ fn parse_rpc_arguments_json(value: &str) -> Result<Vec<RpcArgument>, String> {
                         release_info: text("releaseInfo")?,
                     })
                 }
+                "tournamentOptions" if exact_fields(&["type", "value"]) => {
+                    let value = object
+                        .get("value")
+                        .cloned()
+                        .ok_or_else(|| format!("RPC argument {index} requires object field 'value'"))?;
+                    let payload: TournamentOptionsArgumentPayload =
+                        serde_json::from_value(value).map_err(|error| {
+                            format!("RPC argument {index} has an invalid TournamentOptions payload: {error}")
+                        })?;
+                    if payload.name.trim().is_empty()
+                        || payload.tournament_type.trim().is_empty()
+                        || payload.player_types.is_empty()
+                        || payload.player_types.len() > MAX_RPC_ARGUMENTS
+                    {
+                        return Err(format!("RPC argument {index} has invalid TournamentOptions name, type or playerTypes"));
+                    }
+                    if [
+                        payload.name.as_str(),
+                        payload.tournament_type.as_str(),
+                        payload.match_options.name.as_str(),
+                        payload.match_options.game_type.as_str(),
+                        payload.match_options.deck_type.as_str(),
+                        payload.match_options.skill_level.as_str(),
+                        payload.match_options.match_time_limit.as_str(),
+                        payload.match_options.match_buffer_time.as_str(),
+                        payload.match_options.mulligan_type.as_str(),
+                    ].iter().any(|value| value.len() > 256)
+                        || payload.password.as_ref().is_some_and(|value| value.len() > 256)
+                        || payload.player_types.iter().any(|value| value.is_empty() || value.len() > 256)
+                        || payload.match_options.player_types.is_empty()
+                        || payload.match_options.player_types.len() > MAX_RPC_ARGUMENTS
+                    {
+                        return Err(format!("RPC argument {index} TournamentOptions string or playerTypes field exceeds its limit"));
+                    }
+                    if payload.limited_options.as_ref().is_some_and(|limited| {
+                        limited.sets.len() > 64
+                            || limited.sets.iter().any(|set| set.is_empty() || set.len() > 16)
+                            || limited.draft_cube_name.as_ref().is_some_and(|value| value.len() > 256)
+                            || limited.jumpstart_packs.as_ref().is_some_and(|value| value.len() > 256)
+                    }) {
+                        return Err(format!("RPC argument {index} LimitedOptions exceeds its bounds"));
+                    }
+                    Ok(RpcArgument::TournamentOptions(Box::new(payload.into())))
+                }
                 "matchOptions" if exact_fields(&["type", "value"]) => {
                     let value = object
                         .get("value")
@@ -2741,7 +2883,7 @@ fn parse_rpc_arguments_json(value: &str) -> Result<Vec<RpcArgument>, String> {
                         constant,
                     })
                 }
-                "null" | "string" | "boolean" | "integer" | "long" | "uuid" | "uuidSet" | "mageVersion" | "deckCardLists" | "userData" | "matchOptions" | "enum" => {
+                "null" | "string" | "boolean" | "integer" | "long" | "uuid" | "uuidSet" | "mageVersion" | "deckCardLists" | "userData" | "matchOptions" | "tournamentOptions" | "enum" => {
                     Err(format!("RPC argument {index} has missing, invalid, or unexpected fields for type '{kind}'"))
                 }
                 _ => Err(format!("RPC argument {index} has unsupported type '{kind}'")),
