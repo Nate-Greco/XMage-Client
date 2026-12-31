@@ -75,6 +75,15 @@ jobs:
           java -cp "$RUNNER_TEMP/match-options-fixture:$XMAGE_SERVER_LIB/*" \
             xmage.schema.MatchOptionsFixture "$RUNNER_TEMP/xmage-match-options.ser"
           test -s "$RUNNER_TEMP/xmage-match-options.ser"
+      - name: Generate stock JDK TournamentOptions fixture
+        run: |
+          mkdir -p "$RUNNER_TEMP/tournament-options-fixture"
+          javac --release 17 -cp "$XMAGE_SERVER_LIB/*" \
+            -d "$RUNNER_TEMP/tournament-options-fixture" \
+            tools/schema-extract/src/main/java/xmage/schema/TournamentOptionsFixture.java
+          java -cp "$RUNNER_TEMP/tournament-options-fixture:$XMAGE_SERVER_LIB/*" \
+            xmage.schema.TournamentOptionsFixture "$RUNNER_TEMP/xmage-tournament-options.ser"
+          test -s "$RUNNER_TEMP/xmage-tournament-options.ser"
       - name: Generate stock JDK UUID Set fixture
         run: |
           mkdir -p "$RUNNER_TEMP/uuid-set-fixture"
@@ -114,5 +123,6 @@ jobs:
       - name: Tests
         env:
           XMAGE_MATCH_OPTIONS_FIXTURE: ${{ runner.temp }}/xmage-match-options.ser
+          XMAGE_TOURNAMENT_OPTIONS_FIXTURE: ${{ runner.temp }}/xmage-tournament-options.ser
           XMAGE_UUID_SET_FIXTURE: ${{ runner.temp }}/xmage-uuid-set.ser
         run: cargo test --manifest-path rust/Cargo.toml --workspace
