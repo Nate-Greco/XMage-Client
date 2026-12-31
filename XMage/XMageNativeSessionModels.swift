@@ -210,6 +210,7 @@ public protocol XMageSessionDriving: Sendable {
     func shutdown() throws
     func listTables() async throws -> [XMageLobbyTable]
     func watchTable(tableID: String, playerSessionID: String) async throws
+    func startMatch(tableID: String, playerSessionID: String) async throws
     func createTable(
         tableName: String,
         gameType: String,
@@ -247,6 +248,10 @@ public extension XMageSessionDriving {
 
     func watchTable(tableID: String, playerSessionID: String) async throws {
         throw XMageNativeSessionError.rpc("table watching is unavailable on this session driver")
+    }
+
+    func startMatch(tableID: String, playerSessionID: String) async throws {
+        throw XMageNativeSessionError.rpc("match starting is unavailable on this session driver")
     }
 
     func createTable(
