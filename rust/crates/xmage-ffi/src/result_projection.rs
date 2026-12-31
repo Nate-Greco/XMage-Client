@@ -193,7 +193,7 @@ fn project_class_data(
     let class_name = descriptor
         .map(|value| bounded_text(&value.name, state))
         .unwrap_or(Value::Null);
-    let mut fields = Vec::with_capacity(data.fields.len());
+    let mut fields = Vec::with_capacity(data.fields.len().min(64));
     if let Some(descriptor) = descriptor {
         for (field, value) in descriptor.fields.iter().zip(&data.fields) {
             if !state.take_item() {
@@ -238,10 +238,20 @@ fn project_class_data(
             }
             proxy_interfaces.push(bounded_text(interface, state));
         }
+        let mut class_annotations = Vec::with_capacity(descriptor.annotations.len().min(16));
+        for annotation in &descriptor.annotations {
+            if !state.take_item() {
+                class_annotations.push(truncated("max_items"));
+                break;
+            }
+            class_annotations.push(project_custom_data(graph, annotation, state, depth + 1));
+        }
+
         json!({
             "serialVersionUID": descriptor.serial_version_uid.to_string(),
             "flags": descriptor.flags,
             "proxyInterfaces": proxy_interfaces,
+            "classAnnotations": class_annotations,
         })
     });
 
@@ -392,7 +402,7 @@ mod tests {
                     signature: Some("Ldemo/Node;".to_owned()),
                 }],
                 proxy_interfaces: Vec::new(),
-                annotations: Vec::new(),
+                annotations: vec![CustomData::Block(vec![0xde, 0xad])],
                 superclass: None,
             })
             .unwrap();
@@ -416,6 +426,10 @@ mod tests {
         let projected = project_node(&graph, node, &mut state, 0);
         assert_eq!(projected["kind"], "object");
         assert_eq!(projected["classes"][0]["class"], "demo.Node");
+        assert_eq!(
+            projected["classes"][0]["descriptor"]["classAnnotations"][0]["blockDataHex"],
+            "dead"
+        );
         assert_eq!(projected["classes"][0]["fields"][0]["value"]["$ref"], node.0);
     }
 
@@ -428,16 +442,25 @@ mod tests {
 
     #[test]
     fn output_budgets_truncate_large_values_explicitly() {
-        let mut state = ProjectionState::default();
-        state.text_bytes = MAX_TEXT_BYTES;
+        let mut text_state = ProjectionState {
+            text_bytes: MAX_TEXT_BYTES,
+            ..ProjectionState::default()
+        };
         let text = JavaString::from("too large");
-        assert_eq!(project_java_string(&text, &mut state)["$truncated"], "max_text_bytes");
-        state.block_bytes = MAX_BLOCK_BYTES;
+        assert_eq!(
+            project_java_string(&text, &mut text_state)["$truncated"],
+            "max_text_bytes"
+        );
+
+        let mut block_state = ProjectionState {
+            block_bytes: MAX_BLOCK_BYTES,
+            ..ProjectionState::default()
+        };
         assert_eq!(
             project_custom_data(
                 &ObjectGraph::default(),
                 &CustomData::Block(vec![1]),
-                &mut state,
+                &mut block_state,
                 0,
             )["$truncated"],
             "max_block_bytes"
