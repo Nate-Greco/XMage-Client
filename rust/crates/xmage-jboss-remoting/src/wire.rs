@@ -2439,6 +2439,63 @@ mod tests {
     }
 
     #[test]
+    fn builds_catalogued_connect_admin_with_typed_mage_version() {
+        let arguments = [
+            RpcArgument::String("admin".into()),
+            RpcArgument::String("password".into()),
+            RpcArgument::MageVersion {
+                major: 1,
+                minor: 4,
+                release: 64,
+                build_time: "2026-12-27".into(),
+                release_info: "1.4.64-V1".into(),
+            },
+        ];
+        let builder = InvocationBuilder::new();
+        let message = builder
+            .build_mage_server_call_from_catalog(
+                "connectAdmin",
+                &arguments,
+                "transport-session",
+                &[],
+            )
+            .unwrap();
+        let decoded = xmage_java_ser::decode_stream(
+            &message.encode(DecodeLimits::default()).unwrap(),
+            DecodeLimits::default(),
+        )
+        .unwrap();
+        let request = decode_invocation_request(&decoded.graph, decoded.graph.roots()[0]).unwrap();
+        let invocation = decode_name_based_invocation(
+            &decoded.graph,
+            request.argument.expect("connectAdmin invocation"),
+        )
+        .unwrap();
+        assert_eq!(invocation.method_name, "connectAdmin");
+        assert_eq!(invocation.signature[2], "mage.utils.MageVersion");
+
+        let version = invocation.parameters[2].expect("MageVersion parameter");
+        let ValueNode::Object { class_data } = decoded.graph.node(version).unwrap() else {
+            panic!("MageVersion should be a Java object");
+        };
+        let data = class_data
+            .iter()
+            .find(|data| {
+                decoded
+                    .graph
+                    .class(data.class)
+                    .is_some_and(|class| class.name == "mage.utils.MageVersion")
+            })
+            .expect("MageVersion class data");
+        assert_eq!(data.fields.len(), 5);
+        assert!(data.fields.iter().any(|(name, _)| name == "major"));
+        assert!(data.fields.iter().any(|(name, _)| name == "minor"));
+        assert!(data.fields.iter().any(|(name, _)| name == "release"));
+        assert!(data.fields.iter().any(|(name, _)| name == "buildTime"));
+        assert!(data.fields.iter().any(|(name, _)| name == "releaseInfo"));
+    }
+
+    #[test]
     fn match_options_bytes_match_the_stock_jdk_fixture_when_available() {
         let Ok(fixture_path) = std::env::var("XMAGE_MATCH_OPTIONS_FIXTURE") else {
             return;
