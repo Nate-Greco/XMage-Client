@@ -1,5 +1,45 @@
 import Foundation
 
+struct CardCollection: Codable, Hashable, Identifiable, Sendable {
+    var id: UUID
+    var name: String
+    var cardNames: [String]
+
+    init(id: UUID = UUID(), name: String, cardNames: [String] = []) {
+        self.id = id
+        self.name = name
+        self.cardNames = cardNames
+    }
+
+    var cardCount: Int { cardNames.count }
+
+    func contains(cardNamed name: String) -> Bool {
+        let key = Self.normalizedCardName(name)
+        guard !key.isEmpty else { return false }
+        return cardNames.contains { Self.normalizedCardName($0) == key }
+    }
+
+    mutating func add(cardNamed name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !contains(cardNamed: trimmed) else { return }
+        cardNames.append(trimmed)
+        cardNames.sort {
+            $0.localizedCaseInsensitiveCompare($1) == .orderedAscending
+        }
+    }
+
+    mutating func remove(cardNamed name: String) {
+        let key = Self.normalizedCardName(name)
+        cardNames.removeAll { Self.normalizedCardName($0) == key }
+    }
+
+    static func normalizedCardName(_ name: String) -> String {
+        name.trimmingCharacters(in: .whitespacesAndNewlines)
+            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+            .lowercased()
+    }
+}
+
 struct CardSearchPrinting: Equatable {
     let setCode: String
     let cardNumber: String

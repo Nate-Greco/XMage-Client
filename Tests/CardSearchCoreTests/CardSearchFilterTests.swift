@@ -1642,6 +1642,53 @@ final class TinyLeadersDeckValidatorTests: XCTestCase {
         )
     }
 
+    func testCollectionMembershipIgnoresCaseAndSurroundingWhitespace() {
+        let collection = CardCollection(
+            name: "Commander Staples",
+            cardNames: ["Sol Ring", "Arcane Signet"]
+        )
+
+        XCTAssertTrue(collection.contains(cardNamed: "  sol ring "))
+        XCTAssertTrue(collection.contains(cardNamed: "ARCANE SIGNET"))
+        XCTAssertFalse(collection.contains(cardNamed: "Mana Crypt"))
+    }
+
+    func testCollectionAddDoesNotCreateCaseInsensitiveDuplicates() {
+        var collection = CardCollection(name: "Wishlist")
+
+        collection.add(cardNamed: "Sol Ring")
+        collection.add(cardNamed: " sol ring ")
+        collection.add(cardNamed: "Arcane Signet")
+
+        XCTAssertEqual(collection.cardNames.count, 2)
+        XCTAssertTrue(collection.contains(cardNamed: "SOL RING"))
+    }
+
+    func testCollectionRemoveUsesNormalizedCardName() {
+        var collection = CardCollection(
+            name: "Trade Binder",
+            cardNames: ["Sol Ring", "Arcane Signet"]
+        )
+
+        collection.remove(cardNamed: " sol RING ")
+
+        XCTAssertEqual(collection.cardNames, ["Arcane Signet"])
+        XCTAssertFalse(collection.contains(cardNamed: "Sol Ring"))
+    }
+
+    func testCollectionEncodesAndDecodesWithStableIdentifier() throws {
+        let original = CardCollection(
+            id: UUID(uuidString: "D3D5F3B5-E201-49F1-B97B-52F1D351A6E8")!,
+            name: "Modern Staples",
+            cardNames: ["Lightning Bolt", "Counterspell"]
+        )
+
+        let data = try JSONEncoder().encode(original)
+        let decoded = try JSONDecoder().decode(CardCollection.self, from: data)
+
+        XCTAssertEqual(decoded, original)
+    }
+
     private func makeDeck() -> [TinyLeadersDeckCard] {
         var deck = [
             TinyLeadersDeckCard(

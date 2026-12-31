@@ -23,6 +23,12 @@ struct MyApp: App {
         .defaultSize(width: 820, height: 820)
         .windowResizability(.contentMinSize)
 
+        Window("Collections", id: "collections") {
+            CollectionsWindow(model: model)
+        }
+        .defaultSize(width: 1040, height: 760)
+        .windowResizability(.contentMinSize)
+
         Window("Battlefield Preview", id: "battlefield-preview") {
             XMageBattlefieldWindow()
         }
