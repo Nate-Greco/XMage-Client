@@ -717,7 +717,7 @@ mod tests {
             assert_eq!(first.read(&mut byte).unwrap(), 0);
 
             let (mut second, _) = listener.accept().unwrap();
-            assert_eq!(read_action(&mut second), (2, "listener-reconnect".into()));
+            assert_eq!(read_action(&mut second), (3, "listener-reconnect".into()));
             second.write_all(&[1]).unwrap();
             second.flush().unwrap();
             assert_eq!(second.read(&mut byte).unwrap(), 0);
