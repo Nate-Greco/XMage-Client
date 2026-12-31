@@ -15,7 +15,7 @@ struct BattlefieldInspector: View {
                     .foregroundStyle(.white.opacity(0.48))
                 Spacer()
                 Button {
-                    isInspectorVisible = false
+                    onClose()
                 } label: {
                     Image(systemName: "xmark")
                         .font(.caption.weight(.semibold))
