@@ -182,8 +182,10 @@ included in the normal macOS application library.
   at least one real action-4 callback after listener re-registration.
 - `check_primary_reconnect` abruptly closes the primary RPC socket on its
   owning worker, waits for the negotiated lease renewal to surface
-  `ReconnectRequired`, then starts a fresh authenticated session and verifies
-  a table-list RPC.
+  `ReconnectRequired`, closes the local callback transport, waits six seconds
+  for the beta's five-second stale ClientHolder lease to expire, then starts a
+  fresh authenticated session with new transport/player/lease/pinger/listener
+  IDs and verifies a table-list RPC.
 
 These checks are opt-in because they deliberately disrupt a live session. The
 primary-loss check may be selected independently; callback recovery requires

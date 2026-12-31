@@ -52,7 +52,7 @@ Do not mark the client release-ready until every required item is checked.
 - [x] Continue negotiated callback-lease renewal while callback transport
   recovery is in backoff; service overdue renewals over the primary RPC worker
   and wake on the earlier lease/recovery deadline. The deterministic regression
-  test passed in [Rust core run](https://github.com/Nate-Greco/XMage-Client/actions/runs/52864685009).
+  test passed in [Rust core run](https://github.com/Nate-Greco/XMage-Client/actions/runs/52868273619).
 - [x] Add deterministic gap-deadline tests and loopback worker-priority tests.
 - [x] Wire cancellation and orderly shutdown into Swift login, logout,
   explicit disconnect, connection-window close, system sleep and process
@@ -153,7 +153,7 @@ Do not mark the client release-ready until every required item is checked.
   error propagation and orderly shutdown. These validate the real
   `XMageSessionController` lifecycle without claiming live JBoss transport
   coverage; live server interoperability remains separately gated.
-  [macOS Build and Tests](https://github.com/Nate-Greco/XMage-Client/actions/runs/52866986867)
+  [macOS Build and Tests](https://github.com/Nate-Greco/XMage-Client/actions/runs/52868273625)
   passed all 115 CardSearchCore tests, including all six controller integration
   cases.
 
@@ -200,16 +200,18 @@ Do not mark the client release-ready until every required item is checked.
   expose hooks only in the acceptance artifact; the normal app library remains
   feature-free. CI feature-checks Rust and builds/links the universal test
   artifact plus Swift runner:
-  [Swift bridge run](https://github.com/Nate-Greco/XMage-Client/actions/runs/52866986992).
+  [Swift bridge run](https://github.com/Nate-Greco/XMage-Client/actions/runs/52868273622).
 - [ ] Run `check_callback_recovery` against the beta: abruptly close action-2,
   verify removeListener/reconnect/addListener restores Active, then create/join
   a temporary table and require a real action-4 callback after recovery. The
   harness is compile-verified but this disruptive live scenario has not yet
   been run.
 - [ ] Run `check_primary_reconnect` against the beta: abruptly close the primary
-  RPC socket, require ReconnectRequired after lease renewal, then authenticate
-  a fresh session and verify a table-list RPC. The harness is compile-verified
-  but this live scenario has not yet been run.
+  RPC socket, require ReconnectRequired after lease renewal, allow the 5-second
+  stale ClientHolder lease to expire, then authenticate a fresh session with
+  newly generated transport/player/lease/pinger/listener IDs and verify a
+  table-list RPC. The harness is compile-verified but this live scenario has
+  not yet been run.
 - [ ] Verify reconnect during an active game and confirm no stale or reordered
   prompts are delivered.
 - [ ] Capture and check in sanitized wire fixtures for any protocol shape not
