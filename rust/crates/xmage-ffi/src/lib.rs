@@ -34,6 +34,7 @@ use xmage_client_core::{
     RoomUserSummary, RoomUsersSummary, TournamentGameSummary, TournamentPlayerSummary,
     TournamentRoundSummary, TournamentViewSummary, TableClientMessageView, TypedCallbackPayload,
     UserLoginRequest, UserRequestMessageView, project_lobby_table, project_lobby_table_list,
+    project_match_view_list,
     project_room_users_list, project_tournament_view,
 };
 
@@ -1680,6 +1681,12 @@ unsafe fn poll_catalog_rpc_json(
                             .result()
                             .and_then(|node| project_room_users_list(&response.graph, node));
                         object.insert("typedResult".to_owned(), room_users_list_json(rooms.as_deref()));
+                    }
+                    Some("roomGetFinishedMatches") => {
+                        let matches = response
+                            .result()
+                            .and_then(|node| project_match_view_list(&response.graph, node));
+                        object.insert("typedResult".to_owned(), match_view_list_json(matches.as_deref()));
                     }
                     Some("tournamentFindById") => {
                         let tournament = response
@@ -3542,6 +3549,16 @@ fn mana_pool_json(view: &xmage_client_core::ManaPoolView) -> Value {
     })
 }
 
+fn match_view_list_json(matches: Option<&[Option<MatchViewProjection>]>) -> Value {
+    matches
+        .map(|matches| Value::Array(
+            matches.iter()
+                .map(|view| view.as_ref().map(match_view_json).unwrap_or(Value::Null))
+                .collect(),
+        ))
+        .unwrap_or(Value::Null)
+}
+
 fn room_user_json(user: &RoomUserSummary) -> Value {
     json!({
         "constructed_rating": user.constructed_rating,
@@ -4241,6 +4258,37 @@ mod tests {
         assert_eq!(table["seats"][0]["general_rating"], 1650);
     }
 
+
+    #[test]
+    fn match_view_list_json_preserves_fields_uuid_values_and_nodes() {
+        let view = MatchViewProjection {
+            is_tournament: Some(false),
+            rated: Some(true),
+            replay_available: Some(true),
+            deck_type: Some("Constructed - Freeform".into()),
+            end_time: Some(xmage_client_core::java_serialization::NodeId(1)),
+            game_type: Some("Two Player Duel".into()),
+            games: Some(xmage_client_core::java_serialization::NodeId(2)),
+            games_uuids: Some(vec![Some("aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001".into())]),
+            match_id: Some(xmage_client_core::java_serialization::NodeId(3)),
+            match_id_uuid: Some("12345678-9abc-def0-0fed-cba987654321".into()),
+            match_name: Some("Friday match".into()),
+            players: Some("Alice vs Bob".into()),
+            result: Some("Alice won".into()),
+            start_time: Some(xmage_client_core::java_serialization::NodeId(4)),
+            table_id: Some(xmage_client_core::java_serialization::NodeId(5)),
+            table_id_uuid: Some("11112222-3333-4444-5555-666677778888".into()),
+        };
+        let json = match_view_list_json(Some(&[Some(view)]));
+        assert_eq!(json[0]["match_name"], "Friday match");
+        assert_eq!(json[0]["rated"], true);
+        assert_eq!(json[0]["match_id"], "12345678-9abc-def0-0fed-cba987654321");
+        assert_eq!(json[0]["match_id_node"], "NodeId(3)");
+        assert_eq!(json[0]["table_id"], "11112222-3333-4444-5555-666677778888");
+        assert_eq!(json[0]["games"][0], "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001");
+        assert_eq!(match_view_list_json(Some(&[])), json!([]));
+        assert_eq!(match_view_list_json(None), Value::Null);
+    }
 
     #[test]
     fn tournament_view_json_preserves_nested_players_games_and_source_nodes() {
