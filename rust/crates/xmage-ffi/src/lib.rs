@@ -1943,6 +1943,7 @@ struct DeckSubmissionPayload {
 }
 
 #[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct DeckSubmissionCardPayload {
     amount: i32,
     card_name: String,
@@ -3855,6 +3856,7 @@ mod tests {
             r#"[{"type":"mageVersion","major":2147483648,"minor":4,"release":64,"buildTime":"x","releaseInfo":"y"}]"#,
             r#"[{"type":"deckCardLists","name":"","author":"x","cards":[],"sideboard":[]}]"#,
             r#"[{"type":"deckCardLists","name":"x","author":"x","cards":[{"amount":0,"card_name":"Island","set_code":"M21","card_number":"265"}],"sideboard":[]}]"#,
+            r#"[{"type":"deckCardLists","name":"x","author":"x","cards":[{"amount":1,"card_name":"Island","set_code":"M21","card_number":"265","extra":true}],"sideboard":[]}]"#,
             r#"[{"type":"deckCardLists","name":"x","author":"x","cards":[],"sideboard":[],"extra":true}]"#,
             r#"[{"type":"enum","class":"mage.players.PlayerType","value":"HUMAN","extra":1}]"#,
             r#"[{"type":"unknown","value":"x"}]"#,
