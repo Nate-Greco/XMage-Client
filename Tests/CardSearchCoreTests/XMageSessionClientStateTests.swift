@@ -609,6 +609,7 @@ final class XMageSessionClientStateTests: XCTestCase {
             ),
             matchOptions: XMageRPCMatchOptions(name: "Draft pod"),
             name: "Friday Draft",
+            playerTypes: ["HUMAN", "HUMAN"],
             tournamentType: "SWISS"
         )
         let data = try JSONEncoder().encode(XMageRPCArgument.tournamentOptions(tournament))
