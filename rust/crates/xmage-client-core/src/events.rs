@@ -525,6 +525,7 @@ pub struct PlayerView {
     pub designation_names: Option<NodeId>,
     pub designation_names_typed: Option<Vec<Option<String>>>,
     pub exile: Option<NodeId>,
+    pub exile_cards: Option<CardsViewProjection>,
     pub graveyard: Option<NodeId>,
     pub helper_cards: Option<NodeId>,
     pub mana_pool: Option<NodeId>,
@@ -532,6 +533,9 @@ pub struct PlayerView {
     pub top_card: Option<NodeId>,
     pub top_card_typed: Option<CardViewProjection>,
     pub battlefield_cards: Option<CardsViewProjection>,
+    /// UUID-keyed battlefield map. Values are PermanentView objects, which
+    /// inherit CardView but are not wrapped in a mage.view.CardsView.
+    pub battlefield_permanents: Option<Vec<CardMapEntryView>>,
     pub graveyard_cards: Option<CardsViewProjection>,
     pub sideboard_cards: Option<CardsViewProjection>,
     pub command_list_cards: Option<CardsViewProjection>,
@@ -1074,19 +1078,23 @@ fn project_uuid_string_map(graph: &ObjectGraph, node: NodeId) -> Option<Vec<Abil
     })
 }
 
+fn project_card_map_entries(graph: &ObjectGraph, node: NodeId) -> Option<Vec<CardMapEntryView>> {
+    project_map_entries(graph, node, |key_node, card_node| CardMapEntryView {
+        key_uuid: key_node.and_then(|key| uuid_string_node(graph, key)),
+        key_node,
+        card_node,
+        card: card_node.and_then(|card| project_card_view(graph, card)),
+    })
+}
+
 fn project_cards_view(graph: &ObjectGraph, node: NodeId) -> Option<CardsViewProjection> {
     const CLASS: &str = "mage.view.CardsView";
     if !has_class_data(graph, node, CLASS) {
         return None;
     }
-    // HashMap/LinkedHashMap entries alternate key/value after block metadata.
-    let entries = project_map_entries(graph, node, |key_node, card_node| CardMapEntryView {
-        key_uuid: key_node.and_then(|key| uuid_string_node(graph, key)),
-        key_node,
-        card_node,
-        card: card_node.and_then(|card| project_card_view(graph, card)),
-    })?;
-    Some(CardsViewProjection { entries })
+    Some(CardsViewProjection {
+        entries: project_card_map_entries(graph, node)?,
+    })
 }
 
 fn project_card_view(graph: &ObjectGraph, node: NodeId) -> Option<CardViewProjection> {
@@ -1449,6 +1457,7 @@ fn project_player_view(graph: &ObjectGraph, node: NodeId) -> Option<PlayerView> 
         designation_names_typed: designation_names
             .and_then(|items| project_string_list(graph, items)),
         exile,
+        exile_cards: exile.and_then(|cards| project_cards_view(graph, cards)),
         graveyard,
         helper_cards,
         mana_pool,
@@ -1456,6 +1465,8 @@ fn project_player_view(graph: &ObjectGraph, node: NodeId) -> Option<PlayerView> 
         top_card,
         top_card_typed: top_card.and_then(|card| project_card_view(graph, card)),
         battlefield_cards: battlefield.and_then(|cards| project_cards_view(graph, cards)),
+        battlefield_permanents: battlefield
+            .and_then(|items| project_card_map_entries(graph, items)),
         graveyard_cards: graveyard.and_then(|cards| project_cards_view(graph, cards)),
         sideboard_cards: sideboard.and_then(|cards| project_cards_view(graph, cards)),
         command_list_cards: command_list.and_then(|cards| project_cards_view(graph, cards)),
@@ -3904,6 +3915,354 @@ mod tests {
             view.designation_names_typed,
             Some(vec![Some("Monarch".to_owned())])
         );
+    }
+
+    #[test]
+    fn projects_player_battlefield_as_uuid_keyed_permanent_views() {
+        let mut builder = GraphBuilder::new();
+
+        let simple_card_class = builder
+            .add_class(descriptor(
+                "mage.view.SimpleCardView",
+                &[ClassField {
+                    name: "cardNumber".into(),
+                    type_code: b'L',
+                    signature: Some("Ljava/lang/String;".into()),
+                }],
+            ))
+            .unwrap();
+        let mut card_descriptor = descriptor(
+            "mage.view.CardView",
+            &[ClassField {
+                name: "name".into(),
+                type_code: b'L',
+                signature: Some("Ljava/lang/String;".into()),
+            }],
+        );
+        card_descriptor.superclass = Some(simple_card_class);
+        let card_class = builder.add_class(card_descriptor).unwrap();
+
+        let mut permanent_descriptor = descriptor(
+            "mage.view.PermanentView",
+            &[
+                ClassField {
+                    name: "tapped".into(),
+                    type_code: b'Z',
+                    signature: None,
+                },
+                ClassField {
+                    name: "damage".into(),
+                    type_code: b'I',
+                    signature: None,
+                },
+            ],
+        );
+        permanent_descriptor.superclass = Some(card_class);
+        let permanent_class = builder.add_class(permanent_descriptor).unwrap();
+
+        let card_number = add_string(&mut builder, "014");
+        let card_name = add_string(&mut builder, "Battlefield Permanent");
+        let permanent_node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                permanent_node,
+                ValueNode::Object {
+                    class_data: vec![
+                        ClassData {
+                            class: simple_card_class,
+                            fields: vec![FieldValue::Reference(Some(card_number))],
+                            custom_data: vec![],
+                        },
+                        ClassData {
+                            class: card_class,
+                            fields: vec![FieldValue::Reference(Some(card_name))],
+                            custom_data: vec![],
+                        },
+                        ClassData {
+                            class: permanent_class,
+                            fields: vec![
+                                FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                                FieldValue::Primitive(PrimitiveValue::Int(3)),
+                            ],
+                            custom_data: vec![],
+                        },
+                    ],
+                },
+            )
+            .unwrap();
+
+        let uuid_class = builder
+            .add_class(descriptor(
+                "java.util.UUID",
+                &[
+                    ClassField {
+                        name: "mostSigBits".into(),
+                        type_code: b'J',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "leastSigBits".into(),
+                        type_code: b'J',
+                        signature: None,
+                    },
+                ],
+            ))
+            .unwrap();
+        let key = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                key,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: uuid_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Long(0x1234_5678_9abc_def0)),
+                            FieldValue::Primitive(PrimitiveValue::Long(0x0fed_cba9_8765_4321)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let mut hash_map = descriptor("java.util.HashMap", &[]);
+        hash_map.flags = 0x03;
+        let hash_map_class = builder.add_class(hash_map).unwrap();
+        let mut linked_map = descriptor("java.util.LinkedHashMap", &[]);
+        linked_map.superclass = Some(hash_map_class);
+        let linked_map_class = builder.add_class(linked_map).unwrap();
+
+        let battlefield = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                battlefield,
+                ValueNode::Object {
+                    class_data: vec![
+                        ClassData {
+                            class: hash_map_class,
+                            fields: vec![],
+                            custom_data: vec![
+                                CustomData::Block(vec![0, 0, 0, 1]),
+                                CustomData::Value(key),
+                                CustomData::Value(permanent_node),
+                            ],
+                        },
+                        ClassData {
+                            class: linked_map_class,
+                            fields: vec![],
+                            custom_data: vec![],
+                        },
+                    ],
+                },
+            )
+            .unwrap();
+
+        let player_class = builder
+            .add_class(descriptor(
+                "mage.view.PlayerView",
+                &[ClassField {
+                    name: "battlefield".into(),
+                    type_code: b'L',
+                    signature: Some("Ljava/util/Map;".into()),
+                }],
+            ))
+            .unwrap();
+        let player_node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                player_node,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: player_class,
+                        fields: vec![FieldValue::Reference(Some(battlefield))],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let graph = builder.finish().unwrap();
+        let player = project_player_view(&graph, player_node).unwrap();
+        assert_eq!(player.battlefield, Some(battlefield));
+        assert!(player.battlefield_cards.is_none());
+
+        let entries = player.battlefield_permanents.as_ref().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(
+            entries[0].key_uuid.as_deref(),
+            Some("12345678-9abc-def0-0fed-cba987654321")
+        );
+        let permanent = entries[0].card.as_ref().unwrap();
+        assert_eq!(permanent.class_name.as_deref(), Some("mage.view.PermanentView"));
+        assert_eq!(permanent.name.as_deref(), Some("Battlefield Permanent"));
+        let permanent_state = permanent.permanent.as_ref().unwrap();
+        assert_eq!(permanent_state.tapped, Some(true));
+        assert_eq!(permanent_state.damage, Some(3));
+        assert!(graph.node(battlefield).is_some());
+    }
+
+    #[test]
+    fn projects_player_exile_cards_as_typed_cards_view() {
+        let mut builder = GraphBuilder::new();
+
+        let simple_card_class = builder
+            .add_class(descriptor(
+                "mage.view.SimpleCardView",
+                &[ClassField {
+                    name: "cardNumber".into(),
+                    type_code: b'L',
+                    signature: Some("Ljava/lang/String;".into()),
+                }],
+            ))
+            .unwrap();
+        let mut card_descriptor = descriptor(
+            "mage.view.CardView",
+            &[ClassField {
+                name: "name".into(),
+                type_code: b'L',
+                signature: Some("Ljava/lang/String;".into()),
+            }],
+        );
+        card_descriptor.superclass = Some(simple_card_class);
+        let card_class = builder.add_class(card_descriptor).unwrap();
+
+        let card_number = add_string(&mut builder, "007");
+        let card_name = add_string(&mut builder, "Exiled Dragon");
+        let card_node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                card_node,
+                ValueNode::Object {
+                    class_data: vec![
+                        ClassData {
+                            class: simple_card_class,
+                            fields: vec![FieldValue::Reference(Some(card_number))],
+                            custom_data: vec![],
+                        },
+                        ClassData {
+                            class: card_class,
+                            fields: vec![FieldValue::Reference(Some(card_name))],
+                            custom_data: vec![],
+                        },
+                    ],
+                },
+            )
+            .unwrap();
+
+        let uuid_class = builder
+            .add_class(descriptor(
+                "java.util.UUID",
+                &[
+                    ClassField {
+                        name: "mostSigBits".into(),
+                        type_code: b'J',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "leastSigBits".into(),
+                        type_code: b'J',
+                        signature: None,
+                    },
+                ],
+            ))
+            .unwrap();
+        let key = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                key,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: uuid_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Long(0x1234_5678_9abc_def0)),
+                            FieldValue::Primitive(PrimitiveValue::Long(0x0fed_cba9_8765_4321)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let mut hash_map = descriptor("java.util.HashMap", &[]);
+        hash_map.flags = 0x03;
+        let hash_map_class = builder.add_class(hash_map).unwrap();
+        let mut linked_map = descriptor("java.util.LinkedHashMap", &[]);
+        linked_map.superclass = Some(hash_map_class);
+        let linked_map_class = builder.add_class(linked_map).unwrap();
+        let mut cards_view = descriptor("mage.view.CardsView", &[]);
+        cards_view.superclass = Some(linked_map_class);
+        let cards_view_class = builder.add_class(cards_view).unwrap();
+
+        let cards_node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                cards_node,
+                ValueNode::Object {
+                    class_data: vec![
+                        ClassData {
+                            class: hash_map_class,
+                            fields: vec![],
+                            custom_data: vec![
+                                CustomData::Block(vec![0, 0, 0, 1]),
+                                CustomData::Value(key),
+                                CustomData::Value(card_node),
+                            ],
+                        },
+                        ClassData {
+                            class: linked_map_class,
+                            fields: vec![],
+                            custom_data: vec![],
+                        },
+                        ClassData {
+                            class: cards_view_class,
+                            fields: vec![],
+                            custom_data: vec![],
+                        },
+                    ],
+                },
+            )
+            .unwrap();
+
+        let player_class = builder
+            .add_class(descriptor(
+                "mage.view.PlayerView",
+                &[ClassField {
+                    name: "exile".into(),
+                    type_code: b'L',
+                    signature: Some("Lmage/view/CardsView;".into()),
+                }],
+            ))
+            .unwrap();
+        let player_node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                player_node,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: player_class,
+                        fields: vec![FieldValue::Reference(Some(cards_node))],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let graph = builder.finish().unwrap();
+        let player = project_player_view(&graph, player_node).unwrap();
+        assert_eq!(player.exile, Some(cards_node));
+
+        let exile_cards = player.exile_cards.as_ref().unwrap();
+        assert_eq!(exile_cards.entries.len(), 1);
+        let entry = &exile_cards.entries[0];
+        assert_eq!(
+            entry.key_uuid.as_deref(),
+            Some("12345678-9abc-def0-0fed-cba987654321")
+        );
+        assert_eq!(
+            entry.card.as_ref().and_then(|card| card.name.as_deref()),
+            Some("Exiled Dragon")
+        );
+        assert!(graph.node(cards_node).is_some());
     }
 
     #[test]
