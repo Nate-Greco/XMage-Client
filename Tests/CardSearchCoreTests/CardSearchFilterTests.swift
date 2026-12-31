@@ -196,6 +196,48 @@ final class CardSearchFilterTests: XCTestCase {
         ))
     }
 
+    func testScryfallQueryParsesTypeAndNameAsImplicitAnd() throws {
+        let expression = try XCTUnwrap(
+            ScryfallSearchQueryParser.parse("angel type:creature")
+        )
+        guard case .and(let terms) = expression else {
+            return XCTFail("Expected two implicit-AND terms.")
+        }
+        XCTAssertEqual(terms.count, 2)
+        XCTAssertEqual(
+            ScryfallSearchQueryParser.terms(in: "angel type:creature").map(\.field),
+            ["name", "type"]
+        )
+    }
+
+    func testScryfallQueryParsesNegationComparisonsAndFormatAliases() {
+        let terms = ScryfallSearchQueryParser.terms(
+            in: "type:creature -set:iko mv<=2 legal:edh"
+        )
+        XCTAssertEqual(terms.map(\.field), ["type", "set", "mv", "legal"])
+        XCTAssertTrue(terms[1].isNegated)
+        XCTAssertEqual(terms[2].comparison, "<=")
+        XCTAssertEqual(terms[2].value, "2")
+        XCTAssertEqual(terms[3].value, "edh")
+    }
+
+    func testScryfallQueryParsesGroupedOrExpressions() throws {
+        let expression = try XCTUnwrap(
+            ScryfallSearchQueryParser.parse("(type:instant or type:sorcery) oracle:draw")
+        )
+        guard case .and(let clauses) = expression else {
+            return XCTFail("Expected the grouped OR plus an implicit-AND clause.")
+        }
+        XCTAssertEqual(clauses.count, 2)
+        guard case .or(let alternatives) = clauses[0] else {
+            return XCTFail("Expected an OR expression inside parentheses.")
+        }
+        XCTAssertEqual(alternatives.count, 2)
+        XCTAssertTrue(ScryfallSearchQueryParser.containsDisjunction(
+            in: "(type:instant or type:sorcery) oracle:draw"
+        ))
+    }
+
     func testCompatibilityIncludesLegalAndRestrictedCards() {
         XCTAssertTrue(CardSearchFilter.isCompatible(legality: "legal"))
         XCTAssertTrue(CardSearchFilter.isCompatible(legality: "restricted"))

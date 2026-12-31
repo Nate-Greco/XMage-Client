@@ -321,18 +321,11 @@ enum ScryfallSearchQueryParser {
             "f": "legal", "format": "legal", "legal": "legal",
             "ban": "banned", "banned": "banned",
             "restricted": "restricted",
-            "yr": "year", "year": "year",
-            "date": "date",
-            "st": "settype", "settype": "settype",
-            "lang": "language", "language": "language",
-            "layout": "layout", "border": "border", "frame": "frame",
-            "watermark": "watermark",
-            "otag": "oracletag", "oracletag": "oracletag", "function": "oracletag",
-            "atag": "arttag", "arttag": "arttag", "art": "arttag",
+
             "a": "artist", "artist": "artist",
             "kw": "keyword", "keyword": "keyword", "keywords": "keyword",
             "num": "number", "number": "number", "cn": "number",
-            "is": "is", "has": "has", "produced": "produced", "game": "game"
+            "is": "is", "has": "has"
         ]
 
         guard let field = aliases[rawField] else {
