@@ -1627,6 +1627,10 @@ unsafe fn poll_catalog_rpc_json(
                 return Err(format!("XMAGE_RPC_REJECTED: {summary}"));
             }
 
+            // Graph walking and JSON encoding can be relatively expensive.
+            // Release the shared session lock first so queue/poll operations do
+            // not wait behind response projection.
+            drop(state);
             let projection = project_rpc_response(&response);
             let json = serde_json::to_string(&projection)
                 .map_err(|error| format!("could not encode RPC result projection: {error}"))?;
