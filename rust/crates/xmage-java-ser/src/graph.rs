@@ -173,6 +173,7 @@ pub enum GraphError {
     EmptyObjectClassData,
     InvalidObjectClassDataHierarchy,
     InvalidProxyClassDescriptor,
+    CyclicClassDescriptorHierarchy,
 }
 
 /// Builds graphs in two phases: reserve IDs first, then define nodes. This
@@ -314,6 +315,36 @@ fn validate_graph(graph: &ObjectGraph) -> Result<(), GraphError> {
                     return Err(GraphError::InvalidNodeId(*id));
                 }
             }
+        }
+    }
+
+    // Each descriptor has at most one superclass edge. A three-state walk
+    // validates every chain in O(classes) time and catches cycles even when
+    // no object node happens to reference the cyclic descriptors.
+    let mut class_state = vec![0u8; graph.classes.len()];
+    for start in 0..graph.classes.len() {
+        let mut current = Some(start);
+        while let Some(index) = current {
+            match class_state[index] {
+                1 => return Err(GraphError::CyclicClassDescriptorHierarchy),
+                2 => break,
+                _ => {}
+            }
+            class_state[index] = 1;
+            current = graph.classes[index]
+                .superclass
+                .map(|parent| parent.0 as usize);
+        }
+
+        let mut current = Some(start);
+        while let Some(index) = current {
+            if class_state[index] == 2 {
+                break;
+            }
+            class_state[index] = 2;
+            current = graph.classes[index]
+                .superclass
+                .map(|parent| parent.0 as usize);
         }
     }
 
@@ -477,33 +508,13 @@ mod tests {
 
     fn object_with_class_data(
         class_data: Vec<ClassData>,
-        cyclic: bool,
     ) -> Result<ObjectGraph, GraphError> {
         let mut builder = GraphBuilder::new();
-        if cyclic {
-            let first = builder.reserve_class()?;
-            let second = builder.reserve_class()?;
-            builder.define_class(
-                first,
-                ClassDescriptor {
-                    superclass: Some(second),
-                    ..class("example.First", &[])
-                },
-            )?;
-            builder.define_class(
-                second,
-                ClassDescriptor {
-                    superclass: Some(first),
-                    ..class("example.Second", &[])
-                },
-            )?;
-        } else {
-            let parent = builder.add_class(class("example.Parent", &[]))?;
-            builder.add_class(ClassDescriptor {
-                superclass: Some(parent),
-                ..class("example.Child", &[])
-            })?;
-        }
+        let parent = builder.add_class(class("example.Parent", &[]))?;
+        builder.add_class(ClassDescriptor {
+            superclass: Some(parent),
+            ..class("example.Child", &[])
+        })?;
 
         let node = builder.reserve_node()?;
         builder.define_node(node, ValueNode::Object { class_data })?;
@@ -522,26 +533,20 @@ mod tests {
     #[test]
     fn object_class_data_requires_a_nonempty_complete_superclass_chain() {
         assert_eq!(
-            object_with_class_data(Vec::new(), false),
+            object_with_class_data(Vec::new()),
             Err(GraphError::EmptyObjectClassData)
         );
 
         // The leaf is child (ClassId 1), whose superclass is parent (ClassId 0).
         assert_eq!(
-            object_with_class_data(vec![class_data(ClassId(1))], false),
+            object_with_class_data(vec![class_data(ClassId(1))]),
             Err(GraphError::InvalidObjectClassDataHierarchy)
         );
         assert_eq!(
-            object_with_class_data(
-                vec![class_data(ClassId(1)), class_data(ClassId(0))],
-                false
-            ),
+            object_with_class_data(vec![class_data(ClassId(1)), class_data(ClassId(0))]),
             Err(GraphError::InvalidObjectClassDataHierarchy)
         );
-        let graph = object_with_class_data(
-            vec![class_data(ClassId(0)), class_data(ClassId(1))],
-            false,
-        )
+        let graph = object_with_class_data(vec![class_data(ClassId(0)), class_data(ClassId(1))])
         .unwrap();
         let encoded = crate::encode_objects(&graph, crate::DecodeLimits::default()).unwrap();
         let decoded = crate::decode_objects(&encoded, crate::DecodeLimits::default()).unwrap();
@@ -638,13 +643,58 @@ mod tests {
     }
 
     #[test]
-    fn object_class_data_rejects_cyclic_class_descriptor_hierarchies() {
+    fn class_descriptor_cycles_are_rejected_even_without_object_nodes() {
+        let mut builder = GraphBuilder::new();
+        let first = builder.reserve_class().unwrap();
+        let second = builder.reserve_class().unwrap();
+        builder
+            .define_class(
+                first,
+                ClassDescriptor {
+                    superclass: Some(second),
+                    ..class("example.First", &[])
+                },
+            )
+            .unwrap();
+        builder
+            .define_class(
+                second,
+                ClassDescriptor {
+                    superclass: Some(first),
+                    ..class("example.Second", &[])
+                },
+            )
+            .unwrap();
+        let node = builder.reserve_node().unwrap();
+        builder.define_node(node, ValueNode::Class(first)).unwrap();
+        builder.add_root(node).unwrap();
+
         assert_eq!(
-            object_with_class_data(
-                vec![class_data(ClassId(0)), class_data(ClassId(1))],
-                true
-            ),
-            Err(GraphError::InvalidObjectClassDataHierarchy)
+            builder.finish(),
+            Err(GraphError::CyclicClassDescriptorHierarchy)
+        );
+    }
+
+    #[test]
+    fn self_referential_class_descriptor_is_rejected() {
+        let mut builder = GraphBuilder::new();
+        let class_id = builder.reserve_class().unwrap();
+        builder
+            .define_class(
+                class_id,
+                ClassDescriptor {
+                    superclass: Some(class_id),
+                    ..class("example.SelfReferential", &[])
+                },
+            )
+            .unwrap();
+        let node = builder.reserve_node().unwrap();
+        builder.define_node(node, ValueNode::Class(class_id)).unwrap();
+        builder.add_root(node).unwrap();
+
+        assert_eq!(
+            builder.finish(),
+            Err(GraphError::CyclicClassDescriptorHierarchy)
         );
     }
 
