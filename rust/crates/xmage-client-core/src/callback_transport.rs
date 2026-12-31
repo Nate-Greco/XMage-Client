@@ -324,6 +324,11 @@ impl CallbackTransport {
         self.callback_socket.is_some()
     }
 
+    /// Number of successful client-originated keepalive writes on this control socket.
+    pub fn sent_control_ping_count(&self) -> u64 {
+        self.control.sent_ping_count()
+    }
+
     /// Block for one server control command. PING is reported to the caller.
     /// CREATE_CALLBACK_SOCKET is handled immediately; a newly opened socket
     /// replaces and closes the previous callback socket, supporting server-
