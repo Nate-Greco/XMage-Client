@@ -213,7 +213,7 @@ sequence.
 
 The macOS client now has a read-only Battlefield window wired to the lobby's
 watch-table request. Game snapshot callbacks are projected into typed player,
-battlefield, public graveyard/exile/command-zone, mana-pool, counter, stack,
+battlefield, public graveyard/exile, mana-pool, counter and stack,
 event-history and chat views. Hand faces remain hidden; the spectator view only
 uses the server-reported hand counts and generic card backs. Starting a new watch
 clears the previous snapshot and chat before the watch RPC is sent, and the
