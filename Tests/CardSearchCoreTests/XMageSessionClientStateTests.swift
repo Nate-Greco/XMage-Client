@@ -601,6 +601,30 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertNil(payload["password"])
     }
 
+    func testTournamentOptionsRPCArgumentEncodesNestedLimitedAndMatchOptions() throws {
+        let tournament = XMageRPCTournamentOptions(
+            limitedOptions: XMageRPCLimitedOptions(
+                numberBoosters: 6,
+                sets: ["M21", "KHM"]
+            ),
+            matchOptions: XMageRPCMatchOptions(name: "Draft pod"),
+            name: "Friday Draft",
+            tournamentType: "SWISS"
+        )
+        let data = try JSONEncoder().encode(XMageRPCArgument.tournamentOptions(tournament))
+        let value = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let payload = try XCTUnwrap(value["value"] as? [String: Any])
+        let limited = try XCTUnwrap(payload["limitedOptions"] as? [String: Any])
+        let match = try XCTUnwrap(payload["matchOptions"] as? [String: Any])
+
+        XCTAssertEqual(value["type"] as? String, "tournamentOptions")
+        XCTAssertEqual(payload["name"] as? String, "Friday Draft")
+        XCTAssertEqual(payload["tournamentType"] as? String, "SWISS")
+        XCTAssertEqual(limited["numberBoosters"] as? Int, 6)
+        XCTAssertEqual(limited["sets"] as? [String], ["M21", "KHM"])
+        XCTAssertEqual(match["name"] as? String, "Draft pod")
+    }
+
     func testUnknownEventsRemainVisibleInBoundedRecentHistory() {
         var state = XMageSessionClientState()
         for id in 1...125 {
