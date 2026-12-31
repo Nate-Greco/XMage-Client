@@ -2322,7 +2322,7 @@ mod tests {
             let request =
                 xmage_jboss_remoting::decode_invocation_request(&decoded.graph, payload).unwrap();
             assert_eq!(request.session_id.as_deref(), Some("runtime-session"));
-            assert_eq!(request.subsystem.as_deref(), Some(crate::session::CALLBACK_SUBSYSTEM));
+            assert_eq!(request.subsystem.as_deref(), Some(xmage_jboss_remoting::CALLBACK_SUBSYSTEM));
             assert!(request.argument.is_none());
 
             assert!(
