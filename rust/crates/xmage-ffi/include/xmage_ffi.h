@@ -143,6 +143,23 @@ int32_t xmage_session_send_player_mana_type(
 );
 
 /*
+ * Queue any schema-catalogued MageServer RPC with scalar/enum parameters.
+ * arguments_json is a JSON array of tagged objects: {"type":"string","value":"..."},
+ * {"type":"boolean","value":true}, {"type":"integer","value":1},
+ * {"type":"long","value":1}, {"type":"uuid","value":"..."},
+ * {"type":"enum","class":"mage.players.PlayerType","value":"HUMAN"},
+ * or {"type":"null"}. Complex DTOs use dedicated typed builders.
+ * Poll call_id_out through xmage_session_poll_catalog_rpc.
+ */
+int32_t xmage_session_call_json(
+    XmageSessionHandle *handle,
+    const char *method,
+    const char *arguments_json,
+    uint64_t *call_id_out,
+    char **error_out
+);
+
+/*
  * Return the authenticated server's game/deck/player lobby choices as an
  * allocated UTF-8 JSON object. Release json_out with xmage_string_free.
  */
@@ -277,6 +294,17 @@ int32_t xmage_session_poll_table_list(
 
 /* 0 = pending, 1 = completed successfully, -1 = failed. */
 int32_t xmage_session_poll_rpc(
+    XmageSessionHandle *handle,
+    uint64_t call_id,
+    char **error_out
+);
+
+/*
+ * Poll a schema-catalogued generic RPC. A Boolean false is a valid server
+ * result, not a prompt rejection. Returns 0 while pending, 1 when complete,
+ * or -1 on error. This completion-only API does not yet return result graphs.
+ */
+int32_t xmage_session_poll_catalog_rpc(
     XmageSessionHandle *handle,
     uint64_t call_id,
     char **error_out

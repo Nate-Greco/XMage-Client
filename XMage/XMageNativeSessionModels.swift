@@ -75,6 +75,50 @@ public struct XMageNativeConnectionOptions: Sendable {
     }
 }
 
+/// A scalar argument for a schema-catalogued MageServer RPC.
+public enum XMageRPCArgument: Encodable, Sendable {
+    case null
+    case string(String)
+    case boolean(Bool)
+    case integer(Int32)
+    case long(Int64)
+    case uuid(String)
+    case javaEnum(className: String, value: String)
+
+    private enum CodingKeys: String, CodingKey {
+        case type
+        case value
+        case javaClass = "class"
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .null:
+            try container.encode("null", forKey: .type)
+        case .string(let value):
+            try container.encode("string", forKey: .type)
+            try container.encode(value, forKey: .value)
+        case .boolean(let value):
+            try container.encode("boolean", forKey: .type)
+            try container.encode(value, forKey: .value)
+        case .integer(let value):
+            try container.encode("integer", forKey: .type)
+            try container.encode(value, forKey: .value)
+        case .long(let value):
+            try container.encode("long", forKey: .type)
+            try container.encode(value, forKey: .value)
+        case .uuid(let value):
+            try container.encode("uuid", forKey: .type)
+            try container.encode(value, forKey: .value)
+        case .javaEnum(let className, let value):
+            try container.encode("enum", forKey: .type)
+            try container.encode(className, forKey: .javaClass)
+            try container.encode(value, forKey: .value)
+        }
+    }
+}
+
 public enum XMageManaType: String, CaseIterable, Sendable {
     case black = "BLACK"
     case blue = "BLUE"
@@ -243,6 +287,7 @@ public protocol XMageSessionDriving: Sendable {
         password: String,
         playerSessionID: String
     ) async throws
+    func invoke(method: String, arguments: [XMageRPCArgument]) async throws
     func sendPlayerBoolean(gameID: String, playerSessionID: String, value: Bool) async throws
     func sendPlayerInteger(gameID: String, playerSessionID: String, value: Int32) async throws
     func sendPlayerString(gameID: String, playerSessionID: String, value: String) async throws
@@ -256,6 +301,10 @@ public protocol XMageSessionDriving: Sendable {
 }
 
 public extension XMageSessionDriving {
+    func invoke(method: String, arguments: [XMageRPCArgument]) async throws {
+        throw XMageNativeSessionError.rpc("generic catalog RPCs are unavailable on this session driver")
+    }
+
     /// Legacy/test drivers without a lifecycle source are treated as terminal.
     func lifecycle() throws -> XMageNativeSessionLifecycle { .failed }
 
