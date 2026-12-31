@@ -320,7 +320,7 @@ fn array_component_type(signature: &str, allow_binary_dots: bool) -> Option<u8> 
 fn valid_field_descriptor(field: &ClassField) -> bool {
     match (field.type_code, field.signature.as_deref()) {
         (b'B' | b'C' | b'D' | b'F' | b'I' | b'J' | b'S' | b'Z', None) => true,
-        (b'L', Some(signature)) => valid_object_signature(signature, true),
+        (b'L', Some(signature)) => valid_object_signature(signature, false),
         (b'[', Some(signature)) => array_component_type(signature, false).is_some(),
         _ => false,
     }
@@ -1054,6 +1054,11 @@ mod tests {
                 signature: Some("L;".into()),
             },
             ClassField {
+                name: "dottedObjectName".into(),
+                type_code: b'L',
+                signature: Some("Ldemo.Node;".into()),
+            },
+            ClassField {
                 name: "voidArray".into(),
                 type_code: b'[',
                 signature: Some("[V".into()),
@@ -1081,7 +1086,6 @@ mod tests {
 
         for (type_code, signature) in [
             (b'L', "Ljava/lang/String;"),
-            (b'L', "Ldemo.Node;"),
             (b'[', "[I"),
             (b'[', "[[Ljava/lang/String;"),
         ] {
