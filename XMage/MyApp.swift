@@ -7,7 +7,7 @@ struct MyApp: App {
     @StateObject private var deckSubmission = XMageDeckSubmissionModel()
 
     var body: some Scene {
-        WindowGroup("Manaforge") {
+        WindowGroup("XMage") {
             ContentView(model: model, sessionController: sessionController)
         }
 #if os(macOS)
