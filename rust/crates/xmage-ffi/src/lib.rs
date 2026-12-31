@@ -2018,6 +2018,21 @@ impl Default for UserSkipPriorityStepsArgumentPayload {
     }
 }
 
+impl From<UserSkipPriorityStepsSettings> for UserSkipPriorityStepsArgumentPayload {
+    fn from(value: UserSkipPriorityStepsSettings) -> Self {
+        Self {
+            stop_on_declare_attackers: value.stop_on_declare_attackers,
+            stop_on_declare_blockers_with_zero_permanents: value.stop_on_declare_blockers_with_zero_permanents,
+            stop_on_declare_blockers_with_any_permanents: value.stop_on_declare_blockers_with_any_permanents,
+            stop_on_all_main_phases: value.stop_on_all_main_phases,
+            stop_on_all_end_phases: value.stop_on_all_end_phases,
+            stop_on_stack_new_objects: value.stop_on_stack_new_objects,
+            opponent_turn: value.opponent_turn.into(),
+            your_turn: value.your_turn.into(),
+        }
+    }
+}
+
 impl From<UserSkipPriorityStepsArgumentPayload> for UserSkipPriorityStepsSettings {
     fn from(value: UserSkipPriorityStepsArgumentPayload) -> Self {
         Self {
@@ -2048,6 +2063,20 @@ struct SkipPriorityStepsArgumentPayload {
 impl Default for SkipPriorityStepsArgumentPayload {
     fn default() -> Self {
         let value = SkipPriorityStepsSettings::default();
+        Self {
+            upkeep: value.upkeep,
+            draw: value.draw,
+            main1: value.main1,
+            before_combat: value.before_combat,
+            end_of_combat: value.end_of_combat,
+            main2: value.main2,
+            end_of_turn: value.end_of_turn,
+        }
+    }
+}
+
+impl From<SkipPriorityStepsSettings> for SkipPriorityStepsArgumentPayload {
+    fn from(value: SkipPriorityStepsSettings) -> Self {
         Self {
             upkeep: value.upkeep,
             draw: value.draw,
