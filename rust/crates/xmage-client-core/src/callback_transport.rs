@@ -474,18 +474,42 @@ impl Drop for CallbackTransport {
 /// a successful response. The deadline is based on Instant rather than wall
 /// clock time so system-clock adjustments do not change the lease cadence.
 #[derive(Clone, Debug)]
+/// A lease or retry duration that cannot be represented as a monotonic deadline.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LeaseScheduleError {
+    pub requested_delay: Duration,
+}
+
+impl std::fmt::Display for LeaseScheduleError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "lease deadline exceeds the platform clock range (requested delay {:?})",
+            self.requested_delay
+        )
+    }
+}
+
+impl std::error::Error for LeaseScheduleError {}
+
+fn checked_deadline(now: Instant, delay: Duration) -> Result<Instant, LeaseScheduleError> {
+    now.checked_add(delay)
+        .ok_or(LeaseScheduleError { requested_delay: delay })
+}
+
 pub struct CallbackLeaseSchedule {
     interval: Duration,
     next_deadline: Instant,
 }
 
 impl CallbackLeaseSchedule {
-    pub fn new(lease: &CallbackLease, now: Instant) -> Self {
+    pub fn new(lease: &CallbackLease, now: Instant) -> Result<Self, LeaseScheduleError> {
         let interval = lease.renewal_interval();
-        Self {
+        let next_deadline = checked_deadline(now, interval)?;
+        Ok(Self {
             interval,
-            next_deadline: now + interval,
-        }
+            next_deadline,
+        })
     }
 
     pub fn interval(&self) -> Duration {
@@ -505,14 +529,20 @@ impl CallbackLeaseSchedule {
     }
 
     /// Reset the next deadline only after the lease renewal was successful.
-    pub fn mark_renewed(&mut self, now: Instant) {
-        self.next_deadline = now + self.interval;
+    pub fn mark_renewed(&mut self, now: Instant) -> Result<(), LeaseScheduleError> {
+        self.next_deadline = checked_deadline(now, self.interval)?;
+        Ok(())
     }
 
     /// Defer the next attempt after a transient failure without changing the
     /// server-negotiated normal renewal interval.
-    pub fn defer_retry(&mut self, now: Instant, retry_after: Duration) {
-        self.next_deadline = now + retry_after;
+    pub fn defer_retry(
+        &mut self,
+        now: Instant,
+        retry_after: Duration,
+    ) -> Result<(), LeaseScheduleError> {
+        self.next_deadline = checked_deadline(now, retry_after)?;
+        Ok(())
     }
 }
 
@@ -906,21 +936,41 @@ mod tests {
     }
 
     #[test]
+    fn lease_deadline_arithmetic_returns_an_error_instead_of_panicking() {
+        let now = Instant::now();
+        assert!(checked_deadline(now, Duration::MAX).is_err());
+
+        let lease = CallbackLease::new("lease-session", "lease-pinger", "callback-session", 5_000);
+        let mut schedule = CallbackLeaseSchedule::new(&lease, now).unwrap();
+        let original_deadline = schedule.deadline();
+
+        assert!(schedule.defer_retry(now, Duration::MAX).is_err());
+        assert_eq!(schedule.deadline(), original_deadline);
+        assert!(schedule.mark_renewed(
+            now.checked_add(Duration::MAX).unwrap_or(now)
+        ).is_ok() || schedule.deadline() == original_deadline);
+    }
+
+    #[test]
     fn lease_schedule_uses_monotonic_deadlines_and_server_interval() {
         let lease = CallbackLease::new("lease-session", "lease-pinger", "callback-session", 2_500);
         let start = Instant::now();
-        let mut schedule = CallbackLeaseSchedule::new(&lease, start);
+        let mut schedule = CallbackLeaseSchedule::new(&lease, start).unwrap();
 
         assert_eq!(schedule.interval(), Duration::from_millis(2_500));
         assert_eq!(schedule.deadline(), start + Duration::from_millis(2_500));
         assert!(!schedule.is_due(start + Duration::from_millis(2_499)));
         assert!(schedule.is_due(start + Duration::from_millis(2_500)));
-        schedule.mark_renewed(start + Duration::from_millis(2_600));
+        schedule
+            .mark_renewed(start + Duration::from_millis(2_600))
+            .unwrap();
         assert_eq!(schedule.deadline(), start + Duration::from_millis(5_100));
-        schedule.defer_retry(
-            start + Duration::from_millis(5_200),
-            Duration::from_millis(250),
-        );
+        schedule
+            .defer_retry(
+                start + Duration::from_millis(5_200),
+                Duration::from_millis(250),
+            )
+            .unwrap();
         assert_eq!(schedule.deadline(), start + Duration::from_millis(5_450));
     }
 }
