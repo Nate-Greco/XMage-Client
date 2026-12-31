@@ -2466,6 +2466,41 @@ mod tests {
     }
 
     #[test]
+    fn accepts_concrete_typed_values_for_object_rpc_parameters() {
+        let arguments = [
+            RpcArgument::Enum {
+                class_name: "mage.constants.PlayerAction".into(),
+                constant: "CONCEDE".into(),
+            },
+            RpcArgument::Uuid(0x1234),
+            RpcArgument::String("player-session".into()),
+            RpcArgument::Null,
+        ];
+        let message = InvocationBuilder::new()
+            .build_mage_server_call_from_catalog(
+                "sendPlayerAction",
+                &arguments,
+                "transport-session",
+                &[],
+            )
+            .unwrap();
+        let decoded = xmage_java_ser::decode_stream(
+            &message.encode(DecodeLimits::default()).unwrap(),
+            DecodeLimits::default(),
+        )
+        .unwrap();
+        let request = decode_invocation_request(&decoded.graph, decoded.graph.roots()[0]).unwrap();
+        let invocation = decode_name_based_invocation(
+            &decoded.graph,
+            request.argument.expect("sendPlayerAction invocation"),
+        )
+        .unwrap();
+        assert_eq!(invocation.method_name, "sendPlayerAction");
+        assert_eq!(invocation.signature[3], "java.lang.Object");
+        assert!(invocation.parameters[3].is_none());
+    }
+
+    #[test]
     fn builds_catalogued_room_create_table_with_typed_match_options() {
         let options = MatchOptionsConfig {
             name: "Fixture".into(),
