@@ -464,7 +464,8 @@ struct XMageLiveAcceptance {
                 // back to the recovered owner. A solo owner joining their own
                 // table is not a reliable source of server callbacks.
                 var peerOptions = options
-                peerOptions.username += "peer"
+                let peerSuffix = String(runID.filter { $0.isNumber }.suffix(8))
+                peerOptions.username = "peer" + (peerSuffix.isEmpty ? UUID().uuidString.prefix(8) : peerSuffix)
                 peerOptions.transportSessionID = UUID().uuidString
                 peerOptions.playerSessionID = UUID().uuidString
                 peerOptions.restoreSessionID = nil
