@@ -36,6 +36,8 @@ const START_ERROR_NONE: i32 = 0;
 const START_ERROR_RETRYABLE_TRANSPORT: i32 = 1;
 const START_ERROR_NON_RETRYABLE: i32 = 2;
 const MAX_PENDING_RPC_CALLS: usize = 64;
+const MAX_RPC_ARGUMENTS: usize = 16;
+const MAX_RPC_ARGUMENT_JSON_BYTES: usize = 64 * 1024;
 const MAX_DECK_CARDS: i32 = 2_000;
 const STOCK_NEW_TABLE_MATCH_TIME_LIMIT: &str = "MIN__25";
 
@@ -500,6 +502,48 @@ pub unsafe extern "C" fn xmage_session_send_player_mana_type(
                     )
                 })
             }
+        },
+    )
+}
+
+/// Queue one schema-catalogued MageServer call without a one-off C wrapper
+/// for every scalar RPC. The worker validates method and argument types against
+/// the pinned XMage catalog before writing the request.
+///
+/// arguments_json is a bounded JSON array of tagged objects:
+/// {"type":"string","value":"..."}, {"type":"boolean","value":true},
+/// {"type":"integer","value":1}, {"type":"long","value":1},
+/// {"type":"uuid","value":"canonical-or-32-hex-uuid"},
+/// {"type":"enum","class":"mage.players.PlayerType","value":"HUMAN"},
+/// or {"type":"null"}.
+///
+/// Complex DTO parameters remain on explicit typed builders. Poll call_id_out
+/// via xmage_session_poll_rpc.
+///
+/// # Safety
+/// handle, method, and arguments_json must be valid for the duration of this
+/// call. String pointers must be NUL-terminated UTF-8. Output pointers must be
+/// writable; error_out may be null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_call_json(
+    handle: *mut XmageSessionHandle,
+    method: *const c_char,
+    arguments_json: *const c_char,
+    call_id_out: *mut u64,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    queue_prompt_rpc_ffi(
+        call_id_out,
+        error_out,
+        "Rust networking core panicked while queuing catalog RPC",
+        || {
+            let method = required_string(method, "method")?;
+            if method.is_empty() || method.len() > 128 {
+                return Err("method must contain 1 to 128 UTF-8 bytes".to_owned());
+            }
+            let arguments_json = required_string(arguments_json, "arguments_json")?;
+            let arguments = parse_rpc_arguments_json(&arguments_json)?;
+            unsafe { enqueue_prompt_rpc(handle, |runtime| runtime.call(method, arguments)) }
         },
     )
 }
@@ -2034,6 +2078,98 @@ unsafe fn poll_table_list_rpc(
     }
 }
 
+fn parse_rpc_arguments_json(value: &str) -> Result<Vec<RpcArgument>, String> {
+    if value.len() > MAX_RPC_ARGUMENT_JSON_BYTES {
+        return Err(format!(
+            "arguments_json exceeds the {}-byte limit",
+            MAX_RPC_ARGUMENT_JSON_BYTES
+        ));
+    }
+    let values: Vec<Value> = serde_json::from_str(value)
+        .map_err(|error| format!("arguments_json must be a JSON array: {error}"))?;
+    if values.len() > MAX_RPC_ARGUMENTS {
+        return Err(format!(
+            "RPC argument count exceeds the {MAX_RPC_ARGUMENTS}-argument limit"
+        ));
+    }
+
+    values
+        .into_iter()
+        .enumerate()
+        .map(|(index, value)| {
+            let object = value.as_object().ok_or_else(|| {
+                format!("RPC argument {index} must be a tagged JSON object")
+            })?;
+            let kind = object
+                .get("type")
+                .and_then(Value::as_str)
+                .ok_or_else(|| format!("RPC argument {index} is missing string field 'type'"))?;
+            let exact_fields = |expected: &[&str]| {
+                object.len() == expected.len()
+                    && expected.iter().all(|field| object.contains_key(*field))
+            };
+            let string_value = || {
+                object
+                    .get("value")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                    .ok_or_else(|| format!("RPC argument {index} requires string field 'value'"))
+            };
+
+            match kind {
+                "null" if exact_fields(&["type"]) => Ok(RpcArgument::Null),
+                "string" if exact_fields(&["type", "value"]) => {
+                    Ok(RpcArgument::String(string_value()?))
+                }
+                "boolean" if exact_fields(&["type", "value"]) => {
+                    let value = object
+                        .get("value")
+                        .and_then(Value::as_bool)
+                        .ok_or_else(|| format!("RPC argument {index} requires Boolean field 'value'"))?;
+                    Ok(RpcArgument::Boolean(value))
+                }
+                "integer" if exact_fields(&["type", "value"]) => {
+                    let value = object
+                        .get("value")
+                        .and_then(Value::as_i64)
+                        .and_then(|value| i32::try_from(value).ok())
+                        .ok_or_else(|| format!("RPC argument {index} requires a 32-bit integer 'value'"))?;
+                    Ok(RpcArgument::Integer(value))
+                }
+                "long" if exact_fields(&["type", "value"]) => {
+                    let value = object
+                        .get("value")
+                        .and_then(Value::as_i64)
+                        .ok_or_else(|| format!("RPC argument {index} requires a 64-bit integer 'value'"))?;
+                    Ok(RpcArgument::Long(value))
+                }
+                "uuid" if exact_fields(&["type", "value"]) => {
+                    Ok(RpcArgument::Uuid(parse_uuid_string(&string_value()?, "value")?))
+                }
+                "enum" if exact_fields(&["type", "class", "value"]) => {
+                    let class_name = object
+                        .get("class")
+                        .and_then(Value::as_str)
+                        .filter(|value| !value.is_empty() && value.len() <= 256)
+                        .ok_or_else(|| format!("RPC argument {index} requires non-empty string field 'class'"))?;
+                    let constant = string_value()?;
+                    if constant.is_empty() || constant.len() > 256 {
+                        return Err(format!("RPC argument {index} enum value must contain 1 to 256 UTF-8 bytes"));
+                    }
+                    Ok(RpcArgument::Enum {
+                        class_name: class_name.to_owned(),
+                        constant,
+                    })
+                }
+                "null" | "string" | "boolean" | "integer" | "long" | "uuid" | "enum" => {
+                    Err(format!("RPC argument {index} has missing, invalid, or unexpected fields for type '{kind}'"))
+                }
+                _ => Err(format!("RPC argument {index} has unsupported type '{kind}'")),
+            }
+        })
+        .collect()
+}
+
 fn parse_mana_type(value: &str) -> Result<ManaType, String> {
     ManaType::from_java_constant(value)
         .ok_or_else(|| format!("unsupported XMage ManaType constant {value:?}"))
@@ -3333,6 +3469,99 @@ mod tests {
         assert!(!is_retryable_primary_connect_error(
             &ConnectionError::InvalidStreamHeader
         ));
+    }
+
+    #[test]
+    fn parses_strict_tagged_catalog_rpc_arguments() {
+        let parsed = parse_rpc_arguments_json(
+            r#"[
+                {"type":"null"},
+                {"type":"string","value":"hello"},
+                {"type":"boolean","value":true},
+                {"type":"integer","value":-42},
+                {"type":"long","value":9223372036854775807},
+                {"type":"uuid","value":"12345678-9abc-def0-0fed-cba987654321"},
+                {"type":"enum","class":"mage.players.PlayerType","value":"HUMAN"}
+            ]"#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            parsed,
+            vec![
+                RpcArgument::Null,
+                RpcArgument::String("hello".into()),
+                RpcArgument::Boolean(true),
+                RpcArgument::Integer(-42),
+                RpcArgument::Long(i64::MAX),
+                RpcArgument::Uuid(0x1234_5678_9abc_def0_0fed_cba9_8765_4321),
+                RpcArgument::Enum {
+                    class_name: "mage.players.PlayerType".into(),
+                    constant: "HUMAN".into(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn rejects_untyped_or_malformed_catalog_rpc_arguments() {
+        for invalid in [
+            r#"null"#,
+            r#"[1]"#,
+            r#"[{"type":"boolean","value":"true"}]"#,
+            r#"[{"type":"integer","value":2147483648}]"#,
+            r#"[{"type":"long","value":1.5}]"#,
+            r#"[{"type":"uuid","value":"not-a-uuid"}]"#,
+            r#"[{"type":"enum","class":"mage.players.PlayerType","value":"HUMAN","extra":1}]"#,
+            r#"[{"type":"unknown","value":"x"}]"#,
+        ] {
+            assert!(
+                parse_rpc_arguments_json(invalid).is_err(),
+                "expected invalid tagged args to be rejected: {invalid}"
+            );
+        }
+    }
+
+    #[test]
+    fn enforces_catalog_rpc_argument_and_json_size_limits() {
+        let too_many = format!(
+            "[{}]",
+            std::iter::repeat_n(r#"{"type":"null"}"#, MAX_RPC_ARGUMENTS + 1)
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+        assert!(parse_rpc_arguments_json(&too_many).is_err());
+        assert!(parse_rpc_arguments_json(&" ".repeat(MAX_RPC_ARGUMENT_JSON_BYTES + 1)).is_err());
+    }
+
+    #[test]
+    fn catalog_rpc_parser_feeds_schema_validated_enum_arguments() {
+        let args = parse_rpc_arguments_json(
+            r#"[{"type":"enum","class":"mage.players.PlayerType","value":"HUMAN"}]"#,
+        )
+        .unwrap();
+        assert!(matches!(args.as_slice(), [RpcArgument::Enum { .. }]));
+
+        let invalid = parse_rpc_arguments_json(
+            r#"[{"type":"enum","class":"mage.players.PlayerType","value":"NOT_A_PLAYER"}]"#,
+        )
+        .unwrap();
+        let result = InvocationBuilder::new().build_mage_server_call_from_catalog(
+            "roomJoinTournament",
+            &[
+                RpcArgument::String("player-session".into()),
+                RpcArgument::Uuid(0x1234),
+                RpcArgument::Uuid(0x5678),
+                RpcArgument::String("Alice".into()),
+                invalid.into_iter().next().unwrap(),
+                RpcArgument::Integer(0),
+                RpcArgument::Null,
+                RpcArgument::String(String::new()),
+            ],
+            "transport-session",
+            &[],
+        );
+        assert!(result.is_err());
     }
 
     #[test]
