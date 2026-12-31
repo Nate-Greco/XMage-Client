@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - gibbity-changes
   pull_request:
     branches:
       - main
