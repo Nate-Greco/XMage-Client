@@ -137,31 +137,6 @@ struct XMageLiveAcceptance {
             guard playerSessionValid else {
                 throw AcceptanceFailure(message: "Action-2 callback recovery completed, but MageServer.ping no longer recognizes the authenticated player session.")
             }
-            let callbackSocketDeadline = ProcessInfo.processInfo.systemUptime + 15
-            var callbackSocketReady = try session.liveAcceptanceCallbackSocketReady()
-            while !callbackSocketReady,
-                  ProcessInfo.processInfo.systemUptime < callbackSocketDeadline {
-                if let event = try session.nextEvent() {
-                    guard !event.methodName.isEmpty,
-                          !event.eventKind.isEmpty,
-                          !event.rawWireBytes.isEmpty else {
-                        throw AcceptanceFailure(message: "Received an incomplete callback while waiting for the action-4 socket.")
-                    }
-                    if let previousMessageID, event.messageID <= previousMessageID {
-                        throw AcceptanceFailure(message: "Callback message IDs were not strictly increasing while waiting for the action-4 socket.")
-                    }
-                    previousMessageID = event.messageID
-                    callbacks += 1
-                }
-                callbackSocketReady = try session.liveAcceptanceCallbackSocketReady()
-                if !callbackSocketReady {
-                    try await Task.sleep(nanoseconds: 10_000_000)
-                }
-            }
-            print("XMAGE_LIVE_ACTION4_SOCKET_READY=\(callbackSocketReady)")
-            guard callbackSocketReady else {
-                throw AcceptanceFailure(message: "The action-2 control stream and callback stream-open RPC recovered, but the server did not establish an action-4 callback socket within 15 seconds.")
-            }
         }
         if checkTableJoin || checkCallbackRecovery {
             // Keep the runtime's callback/control polling alive while the
@@ -204,6 +179,19 @@ struct XMageLiveAcceptance {
                     verifyPeerCallback: checkCallbackRecovery
                 )
                 if checkCallbackRecovery {
+                    // JBoss opens action-4 on demand when a push callback is sent,
+                    // so check readiness only after the peer join has stimulated it.
+                    let callbackSocketDeadline = ProcessInfo.processInfo.systemUptime + 15
+                    var callbackSocketReady = try session.liveAcceptanceCallbackSocketReady()
+                    while !callbackSocketReady,
+                          ProcessInfo.processInfo.systemUptime < callbackSocketDeadline {
+                        try await Task.sleep(nanoseconds: 10_000_000)
+                        callbackSocketReady = try session.liveAcceptanceCallbackSocketReady()
+                    }
+                    print("XMAGE_LIVE_ACTION4_SOCKET_READY=\(callbackSocketReady)")
+                    guard callbackSocketReady else {
+                        throw AcceptanceFailure(message: "Peer table activity completed, but the server did not establish an action-4 callback socket within 15 seconds.")
+                    }
                     try await Task.sleep(
                         nanoseconds: UInt64(callbackTimeout) * 1_000_000_000
                     )
