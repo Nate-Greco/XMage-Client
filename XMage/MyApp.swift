@@ -17,6 +17,12 @@ struct MyApp: App {
         .defaultSize(width: 1040, height: 920)
         .windowResizability(.contentMinSize)
 
+        Window("Scryfall Search Filters", id: "scryfall-search-filters") {
+            ScryfallSearchFiltersWindow(model: model)
+        }
+        .defaultSize(width: 820, height: 820)
+        .windowResizability(.contentMinSize)
+
         Window("Battlefield Preview", id: "battlefield-preview") {
             XMageBattlefieldWindow()
         }
