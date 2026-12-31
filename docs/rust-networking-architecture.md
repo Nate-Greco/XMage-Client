@@ -354,14 +354,22 @@ callback-socket failures stay on the current session; ambiguous primary-RPC fail
 require a fresh authenticated session; malformed protocol/control data and exhausted
 retries are terminal for the active runtime.
 
-## Session-start retry policy
+## Session retry and primary-connection restoration
 
-`XMageSessionController.connectWithRetry` is a bounded app-level primitive for
-creating a new session. It invokes the caller's options provider on every attempt,
-uses capped exponential delays, and delegates transient-error classification to
-the application. The controller does not persist credentials. Disconnect, sleep,
-a newer connect, and task cancellation invalidate the retry operation.
+`XMageSessionController.connectWithRetry` provides bounded app-level startup retries
+and automatic recovery when the Rust runtime enters `ReconnectRequired`. The controller
+reads the stable runtime lifecycle through the C ABI; it does not infer recoverability
+from transport error strings. Terminal poll, authentication and protocol failures do
+not start a replacement session.
 
-This policy is intentionally separate from callback-channel recovery inside the
-Rust runtime. It also does not replay an RPC after an ambiguous transport failure:
-the server may already have processed that request.
+For primary-connection loss, the controller invokes the caller's options provider,
+passes the previous authenticated player-session ID as `restoreSessionID`, and creates
+fresh transport, player, lease, pinger and listener IDs. It keeps the last game/draft/chat
+projection visible, clears stale prompt and callback history, and waits for the previous
+poller/event consumer to stop before publishing the replacement session. The restore
+token is retained if automatic attempts fail so a later manual retry can still restore
+the same XMage player session.
+
+The policy uses capped exponential delays and remains cancellable by disconnect, sleep,
+a newer connect, or task cancellation. It does not replay an RPC after an ambiguous
+transport failure: the server may already have processed that request.
