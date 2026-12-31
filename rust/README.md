@@ -207,8 +207,8 @@ should not substitute guessed maps, strings, or serialized Java objects.
 
 The Rust runtime resolves ordinary MageServer calls against the pinned 1.4.64-V1
 method catalog and validates argument types before serialization. The Swift native
-session now exposes that path through `invoke(method:arguments:)`, so scalar RPCs
-do not need a bespoke C symbol for each server method.
+session now exposes that path through `invoke(method:arguments:)`, so catalogued
+RPCs do not need a bespoke C symbol for each server method.
 
 Arguments are explicit tagged values: null, String, Boolean, 32-bit Integer,
 64-bit Long, UUID, bounded UUID sets (serialized as Java LinkedHashSet),
@@ -229,8 +229,9 @@ marked explicitly. The core still retains the original lossless Java graph.
 Existing typed table/lobby APIs remain useful where callers want a stable,
 domain-specific Swift model rather than the generic graph projection.
 
-Object parameters accept only the concrete supported argument variants (or null);
-arbitrary JSON object maps are never serialized as guessed Java DTOs. UUID Set,
+The typed variants cover every parameter type declared by the pinned 70-method
+MageServer catalog. Object parameters accept only concrete supported values (or
+null); arbitrary JSON maps are never serialized as guessed Java DTOs. UUID Set,
 MageVersion, DeckCardLists, UserData, MatchOptions, and TournamentOptions are
 represented as their actual Java object types and checked against the method catalog.
 Object-valued prompt actions still need schema-verified DTO construction and
