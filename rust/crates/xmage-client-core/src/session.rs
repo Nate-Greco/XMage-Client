@@ -3667,7 +3667,9 @@ mod tests {
             limits(),
         )
         .unwrap();
-        let mut session = MageServerRpcSession::new(primary, "transport-session");
+        // After callback-first login, the primary MageServer client and
+        // callback listener share the authenticated player session ID.
+        let mut session = MageServerRpcSession::new(primary, "callback-session");
         let config = crate::callback_transport::CallbackTransportConfig::new(
             secondary_address,
             "listener-recover",
