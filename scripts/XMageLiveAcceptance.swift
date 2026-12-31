@@ -20,6 +20,16 @@ private actor StartGameCapture {
     }
 }
 
+private struct LiveActiveGame {
+    let peerSession: XMageNativeSession
+    let peerEventPump: Task<String?, Never>
+    let peerPlayerSessionID: String
+    let ownerName: String
+    let peerName: String
+    let gameID: String
+    let tableID: String
+}
+
 @main
 struct XMageLiveAcceptance {
     static func main() async {
@@ -55,6 +65,7 @@ struct XMageLiveAcceptance {
         let checkTableJoin = flag("XMAGE_LIVE_CHECK_TABLE_JOIN", in: environment)
         let checkCallbackRecovery = flag("XMAGE_LIVE_CHECK_CALLBACK_RECOVERY", in: environment)
         let checkPrimaryReconnect = flag("XMAGE_LIVE_CHECK_PRIMARY_RECONNECT", in: environment)
+        let checkActiveGameReconnect = flag("XMAGE_LIVE_CHECK_ACTIVE_GAME_RECONNECT", in: environment)
 
         guard idleSeconds >= 6 else {
             throw AcceptanceFailure(message: "XMAGE_LIVE_IDLE_SECONDS must be at least 6 to cross a lease-renewal deadline.")
@@ -92,10 +103,15 @@ struct XMageLiveAcceptance {
         print("XMAGE_LIVE_CONNECTING=true")
 
         let session = try XMageNativeSession(options: options)
+        var activeGame: LiveActiveGame?
         var shutdownAttempted = false
         defer {
             if !shutdownAttempted {
                 try? session.shutdown()
+            }
+            if let activeGame {
+                activeGame.peerEventPump.cancel()
+                try? activeGame.peerSession.shutdown()
             }
         }
 
@@ -154,7 +170,7 @@ struct XMageLiveAcceptance {
                 throw AcceptanceFailure(message: "Action-2 callback recovery completed, but MageServer.ping no longer recognizes the authenticated player session.")
             }
         }
-        if checkTableJoin || checkCallbackRecovery {
+        if checkTableJoin || checkCallbackRecovery || checkActiveGameReconnect {
             // Keep the runtime's callback/control polling alive while the
             // asynchronous table-create and join RPCs are waiting for replies.
             let lastRecoveryMessageID = previousMessageID
@@ -196,11 +212,12 @@ struct XMageLiveAcceptance {
                 return (count, startGameCount, previous, nil)
             }
             do {
-                try await verifyTableCreateAndJoin(
+                activeGame = try await verifyTableCreateAndJoin(
                     using: session,
                     options: options,
                     runID: environment["GITHUB_RUN_ID"] ?? "local",
-                    verifyPeerCallback: checkCallbackRecovery,
+                    verifyPeerCallback: checkCallbackRecovery || checkActiveGameReconnect,
+                    keepGameActiveForReconnect: checkActiveGameReconnect,
                     startGameCapture: startGameCapture
                 )
                 if checkCallbackRecovery {
@@ -279,7 +296,7 @@ struct XMageLiveAcceptance {
         print("XMAGE_LIVE_CALLBACK_COUNT=\(callbacks)")
         print("XMAGE_LIVE_POLL_SECONDS=\(pollSeconds)")
 
-        if checkPrimaryReconnect {
+        if checkPrimaryReconnect || checkActiveGameReconnect {
             try session.dropPrimaryConnectionForLiveAcceptance()
             print("XMAGE_LIVE_PRIMARY_RPC_DISCONNECTED=true")
             let reconnectDeadline = ProcessInfo.processInfo.systemUptime + 15
@@ -324,6 +341,7 @@ struct XMageLiveAcceptance {
                 callbackPort: options.callbackPort,
                 username: options.username,
                 password: options.password,
+                restoreSessionID: activeGame == nil ? nil : options.playerSessionID,
                 clientMajor: options.clientMajor,
                 clientMinor: options.clientMinor,
                 clientRelease: options.clientRelease,
@@ -341,10 +359,120 @@ struct XMageLiveAcceptance {
                 throw AcceptanceFailure(message: "Fresh primary reconnect options reused an identifier from the disconnected session.")
             }
             let replacement = try XMageNativeSession(options: replacementOptions)
+            defer { try? replacement.shutdown() }
             _ = try await replacement.listTables()
-            try replacement.shutdown()
             print("XMAGE_LIVE_FRESH_AUTHENTICATION_OK=true")
             print("XMAGE_LIVE_FRESH_PRIMARY_RPC_OK=true")
+
+            if let activeGame {
+                var restoredStart = false
+                var restoredInit = false
+                var previousMessageID: Int32?
+                let restoreDeadline = ProcessInfo.processInfo.systemUptime + 30
+
+                while !(restoredStart && restoredInit),
+                      ProcessInfo.processInfo.systemUptime < restoreDeadline {
+                    if let event = try replacement.nextEvent() {
+                        guard !event.methodName.isEmpty,
+                              !event.eventKind.isEmpty,
+                              !event.rawWireBytes.isEmpty else {
+                            throw AcceptanceFailure(message: "Reconnect delivered an incomplete callback.")
+                        }
+                        if let previousMessageID, event.messageID <= previousMessageID {
+                            throw AcceptanceFailure(message: "Reconnect callback message IDs were not strictly increasing.")
+                        }
+                        previousMessageID = event.messageID
+
+                        guard event.objectID == activeGame.gameID else {
+                            continue
+                        }
+                        if event.methodName == "START_GAME" {
+                            restoredStart = true
+                            print("XMAGE_LIVE_ACTIVE_GAME_START_GAME_RESTORED=true")
+                        } else if event.methodName == "GAME_INIT" {
+                            // XMage may send GAME_INIT before START_GAME while replaying
+                            // the restored game. Match both callbacks by game UUID and
+                            // require both before accepting restoration; do not impose
+                            // an ordering the server protocol does not guarantee.
+                            guard let payload = try JSONSerialization.jsonObject(
+                                with: Data(event.payloadJSON.utf8)
+                            ) as? [String: Any] else {
+                                throw AcceptanceFailure(message: "GAME_INIT payload was not a JSON object.")
+                            }
+                            guard payload["type"] as? String == "game_snapshot",
+                                  let players = payload["player_views"] as? [[String: Any]],
+                                  players.count >= 2 else {
+                                let keys = payload.keys.sorted().joined(separator: ",")
+                                let payloadType = payload["type"] as? String ?? "missing"
+                                let playersType = payload["player_views"].map { String(describing: type(of: $0)) } ?? "missing"
+                                throw AcceptanceFailure(
+                                    message: "GAME_INIT projection mismatch: eventKind=\(event.eventKind), payloadType=\(payloadType), keys=[\(keys)], playerViewsType=\(playersType)."
+                                )
+                            }
+                            let restoredPlayerNames = Set(
+                                players.compactMap { $0["name"] as? String }
+                                    .map { $0.lowercased() }
+                            )
+                            guard restoredPlayerNames.isSuperset(of: [
+                                activeGame.ownerName.lowercased(),
+                                activeGame.peerName.lowercased()
+                            ]) else {
+                                throw AcceptanceFailure(message: "Restored GameView did not contain both expected players: \(restoredPlayerNames.sorted()).")
+                            }
+                            restoredInit = true
+                            print("XMAGE_LIVE_ACTIVE_GAME_SNAPSHOT_RESTORED=true")
+                            print("XMAGE_LIVE_ACTIVE_GAME_PLAYER_COUNT=\(players.count)")
+                        }
+                    } else {
+                        try await Task.sleep(nanoseconds: 10_000_000)
+                    }
+                }
+
+                guard restoredStart && restoredInit else {
+                    throw AcceptanceFailure(message: "Reconnect did not restore START_GAME and a two-player GAME_INIT snapshot for game \(activeGame.gameID) within 30 seconds.")
+                }
+
+                try await activeGame.peerSession.quitMatch(
+                    gameID: activeGame.gameID,
+                    playerSessionID: activeGame.peerPlayerSessionID
+                )
+                activeGame.peerEventPump.cancel()
+                if let failure = await activeGame.peerEventPump.value {
+                    throw AcceptanceFailure(message: "Peer callback polling failed during active-game reconnect: \(failure)")
+                }
+                print("XMAGE_LIVE_ACTIVE_GAME_PEER_QUIT_OK=true")
+                try await replacement.quitMatch(
+                    gameID: activeGame.gameID,
+                    playerSessionID: replacementOptions.playerSessionID
+                )
+                print("XMAGE_LIVE_ACTIVE_GAME_OWNER_QUIT_OK=true")
+
+                let gameEndDeadline = ProcessInfo.processInfo.systemUptime + 15
+                var gameEnded = false
+                while ProcessInfo.processInfo.systemUptime < gameEndDeadline {
+                    let tables = try await replacement.listTables()
+                    if let table = tables.first(where: { $0.tableId == activeGame.tableID }) {
+                        let state = (table.tableState ?? "UNKNOWN").uppercased()
+                        if state == "FINISHED" || state == "SIDEBOARDING" {
+                            gameEnded = true
+                            break
+                        }
+                    } else {
+                        gameEnded = true
+                        break
+                    }
+                    try await Task.sleep(nanoseconds: 250_000_000)
+                }
+                guard gameEnded else {
+                    throw AcceptanceFailure(message: "The restored game did not leave its active state after both players quit.")
+                }
+                try await cleanupAcceptedTable(
+                    replacement,
+                    tableID: activeGame.tableID,
+                    playerSessionID: replacementOptions.playerSessionID
+                )
+                print("XMAGE_LIVE_ACTIVE_GAME_RECONNECT_PASSED=true")
+            }
         } else {
             try session.shutdown()
             shutdownAttempted = true
@@ -367,8 +495,9 @@ struct XMageLiveAcceptance {
         options: XMageNativeConnectionOptions,
         runID: String,
         verifyPeerCallback: Bool,
+        keepGameActiveForReconnect: Bool,
         startGameCapture: StartGameCapture
-    ) async throws {
+    ) async throws -> LiveActiveGame? {
         let lobby = try session.lobbyOptions()
         guard lobby.playerTypes.contains("HUMAN") else {
             throw AcceptanceFailure(message: "The live server did not advertise the HUMAN player type.")
@@ -500,7 +629,24 @@ struct XMageLiveAcceptance {
                 peerOptions.userID = nil
 
                 let peerSession = try XMageNativeSession(options: peerOptions)
-                defer { try? peerSession.shutdown() }
+                let peerEventPump = Task.detached(priority: .userInitiated) { () -> String? in
+                    while !Task.isCancelled {
+                        do {
+                            _ = try peerSession.nextEvent()
+                        } catch {
+                            return error.localizedDescription
+                        }
+                        try? await Task.sleep(nanoseconds: 10_000_000)
+                    }
+                    return nil
+                }
+                var keepPeerSessionAlive = false
+                defer {
+                    if !keepPeerSessionAlive {
+                        peerEventPump.cancel()
+                        try? peerSession.shutdown()
+                    }
+                }
                 print("XMAGE_LIVE_TABLE_PEER_LOGIN_OK=true")
                 // Each session resolves its own main-room UUID before table RPCs.
                 _ = try await peerSession.listTables()
@@ -591,6 +737,20 @@ struct XMageLiveAcceptance {
                         throw AcceptanceFailure(message: "The callback socket opened after matchStart, but no START_GAME event with a game UUID was received.")
                     }
                     print("XMAGE_LIVE_START_GAME_ID=\(startedGameID)")
+
+                    if keepGameActiveForReconnect {
+                        keepPeerSessionAlive = true
+                        print("XMAGE_LIVE_ACTIVE_GAME_READY_FOR_RECONNECT=true")
+                        return LiveActiveGame(
+                            peerSession: peerSession,
+                            peerEventPump: peerEventPump,
+                            peerPlayerSessionID: peerOptions.playerSessionID,
+                            ownerName: options.username,
+                            peerName: peerOptions.username,
+                            gameID: startedGameID,
+                            tableID: tableID
+                        )
+                    }
 
                     // A running match must be left with MageServer.matchQuit;
                     // roomLeaveTableOrTournament is invalid after match start.
@@ -700,6 +860,7 @@ struct XMageLiveAcceptance {
             playerSessionID: options.playerSessionID
         )
         print("XMAGE_LIVE_TABLE_ACCEPTANCE_PASSED=true")
+        return nil
     }
 
     private static func inspectAndCleanupUnreportedTable(
