@@ -1940,7 +1940,7 @@ mod tests {
         });
 
         let stream = TcpStream::connect(address).unwrap();
-        let observer = stream.try_clone().unwrap();
+        let mut observer = stream.try_clone().unwrap();
         let connection =
             RemotingConnection::handshake(stream, Duration::from_secs(2), limits()).unwrap();
         let mut session = MageServerRpcSession::new(connection, "close-session");
