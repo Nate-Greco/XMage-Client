@@ -1493,7 +1493,10 @@ impl SessionRuntime {
                 // An application RPC is already queued or being written. Keep
                 // callback polling active and retry shortly instead of queueing
                 // an unbounded backlog ahead of lease traffic.
-                self.lease_schedule.defer_retry(now, RPC_QUEUE_BUSY_RETRY)?;
+                if let Err(error) = self.lease_schedule.defer_retry(now, RPC_QUEUE_BUSY_RETRY) {
+                    self.lifecycle = SessionRuntimeLifecycle::Failed;
+                    return Err(error.into());
+                }
                 Ok(None)
             }
             Err(TrySendError::Disconnected(_)) => {
