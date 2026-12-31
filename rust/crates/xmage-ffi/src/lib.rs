@@ -4084,6 +4084,7 @@ mod tests {
                 {"type":"deckCardLists","name":"Fixture","author":"Tester","cards":[{"amount":2,"card_name":"Island","set_code":"M21","card_number":"265"}],"sideboard":[]},
                 {"type":"userData","value":{"avatarId":5,"flagName":"custom.png","userSkipPrioritySteps":{"stopOnDeclareAttackers":false}}},
                 {"type":"matchOptions","value":{"name":"Fixture","gameType":"Two Player Duel","deckType":"Constructed - Freeform","playerTypes":["HUMAN","HUMAN"],"skillLevel":"CASUAL","matchTimeLimit":"MIN__25","matchBufferTime":"NONE","mulliganType":"GAME_DEFAULT","rated":false,"spectatorsAllowed":true,"limited":false,"multiPlayer":false,"winsNeeded":2}},
+                {"type":"matchOptions","value":{"name":"Defaulted"}},
                 {"type":"enum","class":"mage.players.PlayerType","value":"HUMAN"}
             ]"#,
         )
@@ -4131,6 +4132,22 @@ mod tests {
                 })),
                 RpcArgument::MatchOptions(MatchOptionsConfig {
                     name: "Fixture".into(),
+                    password: None,
+                    game_type: "Two Player Duel".into(),
+                    deck_type: "Constructed - Freeform".into(),
+                    player_types: vec!["HUMAN".into(), "HUMAN".into()],
+                    skill_level: "CASUAL".into(),
+                    match_time_limit: STOCK_NEW_TABLE_MATCH_TIME_LIMIT.into(),
+                    match_buffer_time: "NONE".into(),
+                    mulligan_type: "GAME_DEFAULT".into(),
+                    rated: false,
+                    spectators_allowed: true,
+                    limited: false,
+                    multi_player: false,
+                    wins_needed: 2,
+                }),
+                RpcArgument::MatchOptions(MatchOptionsConfig {
+                    name: "Defaulted".into(),
                     password: None,
                     game_type: "Two Player Duel".into(),
                     deck_type: "Constructed - Freeform".into(),
