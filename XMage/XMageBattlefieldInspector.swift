@@ -207,7 +207,4 @@ struct BattlefieldInspector: View {
         }
     }
 }
-
-
-}
 #endif
