@@ -39,7 +39,11 @@ struct CardCollection: Codable, Hashable, Identifiable, Sendable {
     var cardCount: Int { cardNames.count }
 
     var totalQuantity: Int {
-        cardSelections.reduce(0) { $0 + $1.quantity }
+        let selectedNames = Set(cardSelections.map { Self.normalizedCardName($0.cardName) })
+        let legacyNameCount = cardNames.filter {
+            !selectedNames.contains(Self.normalizedCardName($0))
+        }.count
+        return cardSelections.reduce(0) { $0 + $1.quantity } + legacyNameCount
     }
 
     func contains(cardNamed name: String) -> Bool {
@@ -61,15 +65,31 @@ struct CardCollection: Codable, Hashable, Identifiable, Sendable {
         cardSelections.removeAll { Self.normalizedCardName($0.cardName) == key }
     }
 
-    mutating func setCardSelections(_ selections: [CollectionCardSelection]) {
+    mutating func setCardSelections(
+        _ selections: [CollectionCardSelection],
+        preservingCardNames: [String] = []
+    ) {
         cardSelections = selections.filter { $0.quantity > 0 }
-        cardNames = Self.uniqueNames(cardSelections.map(\.cardName))
+        cardNames = Self.uniqueNames(
+            preservingCardNames + cardSelections.map(\.cardName)
+        )
     }
 
     static func normalizedCardName(_ name: String) -> String {
-        name.trimmingCharacters(in: .whitespacesAndNewlines)
-            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+        let folded = name
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .folding(
+                options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
+                locale: Locale(identifier: "en_US_POSIX")
+            )
             .lowercased()
+        let alphanumericWords = folded.unicodeScalars.map { scalar in
+            CharacterSet.alphanumerics.contains(scalar) ? String(scalar) : " "
+        }
+        return alphanumericWords
+            .joined()
+            .split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
     }
 
     private static func uniqueNames(_ names: [String]) -> [String] {

@@ -1676,6 +1676,39 @@ final class TinyLeadersDeckValidatorTests: XCTestCase {
         XCTAssertFalse(collection.contains(cardNamed: "Sol Ring"))
     }
 
+    func testCollectionNameMatchingNormalizesPunctuationAndWhitespace() {
+        var collection = CardCollection(name: "Split Cards")
+        collection.add(cardNamed: "Fire // Ice")
+        collection.add(cardNamed: "Sisay’s Ring")
+
+        XCTAssertTrue(collection.contains(cardNamed: "Fire/Ice"))
+        XCTAssertTrue(collection.contains(cardNamed: "Sisay's Ring"))
+    }
+
+    func testCollectionUpdatesPreserveUnresolvedLegacyNames() {
+        var collection = CardCollection(
+            name: "Older Binder",
+            cardNames: ["Legacy Card", "Lightning Bolt"]
+        )
+
+        collection.setCardSelections(
+            [
+                CollectionCardSelection(
+                    cardName: "Lightning Bolt",
+                    quantity: 2,
+                    setCode: "M11",
+                    cardNumber: "146"
+                )
+            ],
+            preservingCardNames: ["Legacy Card"]
+        )
+
+        XCTAssertTrue(collection.contains(cardNamed: "Legacy Card"))
+        XCTAssertTrue(collection.contains(cardNamed: "Lightning Bolt"))
+        XCTAssertEqual(collection.cardCount, 2)
+        XCTAssertEqual(collection.totalQuantity, 3)
+    }
+
     func testCollectionEncodesAndDecodesWithStableIdentifier() throws {
         let original = CardCollection(
             id: UUID(uuidString: "D3D5F3B5-E201-49F1-B97B-52F1D351A6E8")!,

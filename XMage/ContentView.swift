@@ -2233,7 +2233,11 @@ final class DeckAppModel: ObservableObject {
         saveCollections()
     }
 
-    func updateCollectionCards(id: UUID, selectedCards: [SelectedCard]) {
+    func updateCollectionCards(
+        id: UUID,
+        selectedCards: [SelectedCard],
+        preservingCardNames: [String] = []
+    ) {
         guard let index = collections.firstIndex(where: { $0.id == id }) else { return }
         let selections = selectedCards
             .filter { $0.quantity > 0 && !$0.isSideboard && !$0.isCommander }
@@ -2245,7 +2249,10 @@ final class DeckAppModel: ObservableObject {
                     cardNumber: $0.selectedCardNumber
                 )
             }
-        collections[index].setCardSelections(selections)
+        collections[index].setCardSelections(
+            selections,
+            preservingCardNames: preservingCardNames
+        )
         saveCollections()
     }
 
@@ -2607,6 +2614,7 @@ private struct CollectionDeckBuilderEditor: View {
     @State private var hasLoadedCollection = false
     @State private var loadError: String?
     @State private var loadWarning: String?
+    @State private var preservedCardNames: [String] = []
 
     private var selectedCardsBinding: Binding<[SelectedCard]> {
         Binding(
@@ -2614,7 +2622,11 @@ private struct CollectionDeckBuilderEditor: View {
             set: { newCards in
                 selectedCards = newCards
                 guard hasLoadedCollection else { return }
-                model.updateCollectionCards(id: collectionID, selectedCards: newCards)
+                model.updateCollectionCards(
+                    id: collectionID,
+                    selectedCards: newCards,
+                    preservingCardNames: preservedCardNames
+                )
             }
         )
     }
@@ -2703,9 +2715,13 @@ private struct CollectionDeckBuilderEditor: View {
         }
 
         collectionName = collection.name
-        let storedSelections = collection.cardSelections.isEmpty
-            ? collection.cardNames.map { CollectionCardSelection(cardName: $0) }
-            : collection.cardSelections
+        let selectedNameKeys = Set(
+            collection.cardSelections.map { CardCollection.normalizedCardName($0.cardName) }
+        )
+        let legacySelections = collection.cardNames
+            .filter { !selectedNameKeys.contains(CardCollection.normalizedCardName($0)) }
+            .map { CollectionCardSelection(cardName: $0) }
+        let storedSelections = collection.cardSelections + legacySelections
 
         var resolvedCards: [SelectedCard] = []
         var unresolvedNames: [String] = []
@@ -2743,12 +2759,24 @@ private struct CollectionDeckBuilderEditor: View {
         quantityDrafts = Dictionary(
             uniqueKeysWithValues: resolvedCards.map { ($0.id, String($0.quantity)) }
         )
+        preservedCardNames = unresolvedNames
         hasLoadedCollection = true
 
         if !unresolvedNames.isEmpty {
-            loadWarning = "Could not load card data for: \(unresolvedNames.joined(separator: ", ")). Those entries were kept in the saved collection."
-        } else if collection.cardSelections.isEmpty && !resolvedCards.isEmpty {
-            model.updateCollectionCards(id: collectionID, selectedCards: resolvedCards)
+            loadWarning = "Could not load card data for: \(unresolvedNames.joined(separator: ", ")). Those entries remain saved and can still match the collection filter."
+        }
+        if !resolvedCards.isEmpty && collection.cardSelections.isEmpty {
+            model.updateCollectionCards(
+                id: collectionID,
+                selectedCards: resolvedCards,
+                preservingCardNames: unresolvedNames
+            )
+        } else if !resolvedCards.isEmpty && !legacySelections.isEmpty {
+            model.updateCollectionCards(
+                id: collectionID,
+                selectedCards: resolvedCards,
+                preservingCardNames: unresolvedNames
+            )
         }
 
         model.refreshSearchResults()
