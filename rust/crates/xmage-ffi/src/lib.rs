@@ -25,15 +25,13 @@ use xmage_client_core::jboss_remoting::{
 use xmage_client_core::{
     AbilityPickerView, CallbackLease, CallbackPollError, CallbackTransportConfig,
     CallbackTransportError, CardViewProjection, ChatMessageView, ClientEvent, ClientEventKind,
-    ClientMageVersion, DraftClientMessageView, DraftPickSuggestView, DraftPickView,
-    GameClientMessageView, GameEndView,
+    ClientMageVersion, DraftClientMessageView, DraftPickView, GameClientMessageView, GameEndView,
     GameSnapshotView, GameTypeOption, LobbyTableSummary, MageServerConnectionConfig,
     MageServerRpcSession, MageUserData, ManaType, SkipPriorityStepsSettings,
-    UserSkipPriorityStepsSettings,
-    MatchViewProjection, MultiAmountMessageView, PermanentViewProjection, PlayerView, RpcCallHandle, ServerStateView,
+    UserSkipPriorityStepsSettings, MatchViewProjection, MultiAmountMessageView,
+    PermanentViewProjection, PlayerView, RpcCallHandle, ServerStateView,
     SessionRuntime, SessionRuntimeConfig, SessionRuntimeError, SessionRuntimeLifecycle,
-    PlayableObjectRecordView, PlayableObjectStatsProjection, RoomUserSummary, RoomUsersSummary,
-    SimpleCardMapEntryView, SimpleCardViewProjection, SimpleCardsViewProjection, TournamentGameSummary, TournamentPlayerSummary,
+    RoomUserSummary, RoomUsersSummary, TournamentGameSummary, TournamentPlayerSummary,
     TournamentRoundSummary, TournamentViewSummary, TableClientMessageView, TypedCallbackPayload,
     UserLoginRequest, UserRequestMessageView, project_lobby_table, project_lobby_table_list,
     project_match_view_list,
@@ -4256,6 +4254,10 @@ pub unsafe extern "C" fn xmage_session_test_lifecycle(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use xmage_client_core::{
+        DraftPickSuggestView, PlayableObjectRecordView, PlayableObjectStatsProjection,
+        SimpleCardMapEntryView, SimpleCardViewProjection, SimpleCardsViewProjection,
+    };
 
 
 
