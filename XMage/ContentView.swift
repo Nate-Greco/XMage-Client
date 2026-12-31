@@ -1866,7 +1866,7 @@ struct DeckDocument: FileDocument {
 }
 // MARK: - Shared App Data
 
-private struct ScryfallSearchPage: Decodable {
+private struct ScryfallSearchPage: Decodable, Sendable {
     let data: [ScryfallSearchCard]
     let totalCards: Int
     let hasMore: Bool
@@ -1880,7 +1880,7 @@ private struct ScryfallSearchPage: Decodable {
     }
 }
 
-private struct ScryfallSearchCard: Decodable {
+private struct ScryfallSearchCard: Decodable, Sendable {
     let name: String
     let manaCost: String?
     let manaValue: Double?
@@ -1931,6 +1931,7 @@ private struct ScryfallSearchCard: Decodable {
             .filter { !$0.isEmpty }
             .joined(separator: "\n//\n") ?? ""
         let resolvedRules = oracleText ?? rulesFromFaces
+        let resolvedManaCost = manaCost ?? cardFaces?.first?.manaCost ?? ""
         let normalizedLayout = (layout ?? "").lowercased()
         let requiresFaceValueCheck = [
             "split", "adventure", "transform", "modal_dfc", "meld", "flip"
@@ -1975,7 +1976,7 @@ private struct ScryfallSearchCard: Decodable {
         return Card(
             id: name,
             name: name,
-            manaCost: manaCost ?? "",
+            manaCost: resolvedManaCost,
             manaValue: integerManaValue,
             requiresFaceManaValueCheck: requiresFaceValueCheck,
             typeLine: resolvedTypeLine,
@@ -1988,15 +1989,17 @@ private struct ScryfallSearchCard: Decodable {
     }
 }
 
-private struct ScryfallSearchCardFace: Decodable {
+private struct ScryfallSearchCardFace: Decodable, Sendable {
     let oracleText: String?
+    let manaCost: String?
 
     enum CodingKeys: String, CodingKey {
         case oracleText = "oracle_text"
+        case manaCost = "mana_cost"
     }
 }
 
-private struct ScryfallAPIError: Decodable {
+private struct ScryfallAPIError: Decodable, Sendable {
     let details: String?
 }
 
@@ -2577,7 +2580,7 @@ struct CardSearchWindowView: View {
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if model.isSearching && model.quickSearchResults.isEmpty {
-                ProgressView("Searching card database...")
+                ProgressView("Searching Scryfall...")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let searchError = model.searchError {
                 ContentUnavailableView(
@@ -3039,7 +3042,7 @@ private enum ScryfallSearchFilterCatalog {
         ScryfallSearchFilterGroup(title: "Colour", fields: [
             .init(label: "Card colour", token: "color", placeholder: "WU", detail: "Use W U B R G, c for colourless, m for multicolour."),
             .init(label: "Colour identity", token: "id", placeholder: "<=WU", detail: "Commander colour identity, independent of card colour."),
-            .init(label: "Mana produced", token: "produced", placeholder: "W or C", detail: "Filter by colours a card can produce.")
+            .init(label: "Mana produced", token: "produced", placeholder: "W", detail: "Filter by colours a card can produce.")
         ]),
         ScryfallSearchFilterGroup(title: "Mana and stats", fields: [
             .init(label: "Mana cost", token: "mana", placeholder: "{2}{W}{U}", detail: "Search mana-cost symbols."),
