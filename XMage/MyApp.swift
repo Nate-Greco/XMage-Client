@@ -14,6 +14,12 @@ struct MyApp: App {
         Window("XMage Network", id: "xmage-network") {
             XMageConnectionView(controller: sessionController, deckSubmission: deckSubmission)
         }
+
+        Window("Battlefield Preview", id: "battlefield-preview") {
+            XMageBattlefieldWindow()
+        }
+        .defaultSize(width: 1500, height: 960)
+        .windowResizability(.contentMinSize)
 #endif
 
         Window("Deck Builder", id: "deck-builder") {
