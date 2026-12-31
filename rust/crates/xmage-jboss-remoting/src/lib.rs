@@ -31,8 +31,9 @@ pub use frame::{
 };
 pub use wire::{
     DeckCardEntry, InternalInvocationView, InvocationBuilder, InvocationRequestView,
-    InvocationResponseView, InvokerLocatorView, MageUserData, MatchOptionsConfig,
-    NameBasedInvocationView, RemotingMessage, RpcArgument,
+    InvocationResponseView, InvokerLocatorView, LimitedOptionsConfig, MageUserData,
+    MatchOptionsConfig, NameBasedInvocationView, RemotingMessage, RpcArgument,
+    TournamentOptionsConfig,
     SkipPriorityStepsSettings, UserSkipPriorityStepsSettings, WireError,
     decode_internal_invocation, decode_invocation_request, decode_invocation_response,
     decode_invoker_locator, decode_name_based_invocation,
