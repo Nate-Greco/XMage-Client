@@ -486,6 +486,30 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertNil(state.draftSnapshot)
     }
 
+    func testUUIDSetRPCArgumentEncodesAsAnExplicitTaggedArray() throws {
+        let arguments: [XMageRPCArgument] = [
+            .uuid("12345678-9abc-def0-0fed-cba987654321"),
+            .uuidSet([
+                "12345678-9abc-def0-0fed-cba987654321",
+                "11112222-3333-4444-5555-666677778888"
+            ])
+        ]
+
+        let data = try JSONEncoder().encode(arguments)
+        let values = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [[String: Any]])
+
+        XCTAssertEqual(values[0]["type"] as? String, "uuid")
+        XCTAssertEqual(values[0]["value"] as? String, "12345678-9abc-def0-0fed-cba987654321")
+        XCTAssertEqual(values[1]["type"] as? String, "uuidSet")
+        XCTAssertEqual(
+            values[1]["value"] as? [String],
+            [
+                "12345678-9abc-def0-0fed-cba987654321",
+                "11112222-3333-4444-5555-666677778888"
+            ]
+        )
+    }
+
     func testUnknownEventsRemainVisibleInBoundedRecentHistory() {
         var state = XMageSessionClientState()
         for id in 1...125 {
