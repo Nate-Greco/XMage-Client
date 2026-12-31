@@ -5,17 +5,18 @@
 //! gap deadlines, and schedule lease renewals. No async runtime is required.
 //! Callers should invoke poll_at regularly from their event loop.
 //!
-//! Explicit shutdown performs removeListener -> local socket shutdown ->
-//! ClientHolder/lease disconnect -> primary RPC close. Dropping the runtime
-//! closes local callback sockets and releases the worker channel; use shutdown
-//! when server-side cleanup is required.
+//! Explicit shutdown removes the listener -> closes local callback sockets ->
+//! disconnects ClientHolder/lease -> closes the primary RPC stream when that
+//! stream is still usable. Ambiguous exchanges skip further RPC cleanup and
+//! let the server-side lease expire. Dropping the runtime only closes local
+//! callback sockets and releases the worker channel.
 
 use std::io;
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use xmage_jboss_remoting::{BisocketError, ConnectionError, InvocationBuilder, RpcArgument};
+use xmage_jboss_remoting::{BisocketError, InvocationBuilder, RpcArgument};
 
 use crate::callback_decode::{CallbackReceiveError, DecodedClientCallback};
 use crate::callback_dispatch::{
@@ -174,23 +175,11 @@ pub enum RuntimeRpcFailureClass {
 /// Classify errors without guessing that a failed network request is safe to replay.
 pub fn classify_rpc_failure(error: &RpcError) -> RuntimeRpcFailureClass {
     match error {
-        RpcError::ServerClosed => RuntimeRpcFailureClass::ReconnectRequired,
-        RpcError::Connection(ConnectionError::Closed) => RuntimeRpcFailureClass::ReconnectRequired,
-        RpcError::Connection(ConnectionError::Io(error)) => match error.kind() {
-            io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted => {
-                RuntimeRpcFailureClass::Transient
-            }
-            // A blocking read may have consumed part of a response before the
-            // timeout. Reusing the persistent stream could mistake its late
-            // response for the next request's response, so require reconnect.
-            io::ErrorKind::TimedOut => RuntimeRpcFailureClass::ReconnectRequired,
-            io::ErrorKind::ConnectionReset
-            | io::ErrorKind::ConnectionAborted
-            | io::ErrorKind::BrokenPipe
-            | io::ErrorKind::UnexpectedEof
-            | io::ErrorKind::NotConnected => RuntimeRpcFailureClass::ReconnectRequired,
-            _ => RuntimeRpcFailureClass::Terminal,
-        },
+        // Every failed primary exchange is treated as ambiguous: even a
+        // WouldBlock/Interrupted error can follow a partial write or read.
+        RpcError::ServerClosed | RpcError::Connection(_) => {
+            RuntimeRpcFailureClass::ReconnectRequired
+        }
         RpcError::AuthenticationRejected | RpcError::VersionMismatch { .. } => {
             RuntimeRpcFailureClass::Terminal
         }
@@ -205,8 +194,7 @@ pub fn classify_rpc_failure(error: &RpcError) -> RuntimeRpcFailureClass {
         | RpcError::InvalidBooleanResult { .. }
         | RpcError::SessionIdMismatch { .. }
         | RpcError::Wire(_)
-        | RpcError::Bisocket(_)
-        | RpcError::Connection(_) => RuntimeRpcFailureClass::Terminal,
+        | RpcError::Bisocket(_) => RuntimeRpcFailureClass::Terminal,
     }
 }
 
@@ -539,13 +527,23 @@ fn server_response_result(operation: &'static str, response: RpcResponse) -> Res
 }
 
 fn execute_rpc_command(session: &mut MageServerRpcSession, command: RpcCommand) -> bool {
+    fn stop_after_ambiguous<T>(result: &Result<T, RpcError>) -> bool {
+        result
+            .as_ref()
+            .is_err_and(RpcError::has_ambiguous_primary_exchange)
+    }
     match command {
         RpcCommand::Call {
             method,
             arguments,
             reply,
         } => {
-            let _ = reply.send(session.call(&method, &arguments));
+            let result = session.call(&method, &arguments);
+            let stop = stop_after_ambiguous(&result);
+            let _ = reply.send(result);
+            if stop {
+                return false;
+            }
         }
         RpcCommand::CallWithBuilder {
             builder,
@@ -553,7 +551,12 @@ fn execute_rpc_command(session: &mut MageServerRpcSession, command: RpcCommand) 
             arguments,
             reply,
         } => {
-            let _ = reply.send(session.call_with_builder(builder, &method, &arguments));
+            let result = session.call_with_builder(builder, &method, &arguments);
+            let stop = stop_after_ambiguous(&result);
+            let _ = reply.send(result);
+            if stop {
+                return false;
+            }
         }
         RpcCommand::ApplicationBarrier { reply } => {
             let _ = reply.send(());
@@ -567,23 +570,37 @@ fn execute_rpc_command(session: &mut MageServerRpcSession, command: RpcCommand) 
                 .renew_callback_lease(&lease, timestamp_ms)
                 .and_then(|response| server_response_result("$PING$", response))
                 .map(|()| Instant::now());
+            let stop = stop_after_ambiguous(&result);
             let _ = reply.send(result);
+            if stop {
+                return false;
+            }
         }
         RpcCommand::RemoveListener {
             listener_id,
             callback_session_id,
             reply,
         } => {
-            let _ = reply.send(session.remove_callback_listener(
+            let result = session.remove_callback_listener(
                 &listener_id,
                 &callback_session_id,
-            ));
+            );
+            let stop = stop_after_ambiguous(&result);
+            let _ = reply.send(result);
+            if stop {
+                return false;
+            }
         }
         RpcCommand::OpenCallbackStream {
             callback_session_id,
             reply,
         } => {
-            let _ = reply.send(session.open_callback_stream(&callback_session_id));
+            let result = session.open_callback_stream(&callback_session_id);
+            let stop = stop_after_ambiguous(&result);
+            let _ = reply.send(result);
+            if stop {
+                return false;
+            }
         }
         RpcCommand::DisconnectLease { lease, reply } => {
             let result =
@@ -593,7 +610,11 @@ fn execute_rpc_command(session: &mut MageServerRpcSession, command: RpcCommand) 
                         server_response_result("ClientHolder disconnect", holder)?;
                         server_response_result("$DISCONNECT$", lease_response)
                     });
+            let stop = stop_after_ambiguous(&result);
             let _ = reply.send(result);
+            if stop {
+                return false;
+            }
         }
         #[cfg(feature = "live-acceptance-fault-injection")]
         RpcCommand::DisconnectPrimaryForLiveAcceptance { reply } => {
@@ -696,6 +717,7 @@ pub struct SessionRuntime {
     lease_schedule: CallbackLeaseSchedule,
     config: SessionRuntimeConfig,
     lifecycle: SessionRuntimeLifecycle,
+    primary_rpc_usable: bool,
     rpc_commands: SyncSender<RpcCommand>,
     rpc_control_commands: SyncSender<RpcCommand>,
     rpc_worker: Option<JoinHandle<()>>,
@@ -755,6 +777,7 @@ impl SessionRuntime {
             lease,
             config,
             lifecycle: SessionRuntimeLifecycle::Active,
+            primary_rpc_usable: true,
             rpc_commands: command_tx,
             rpc_control_commands: control_tx,
             rpc_worker: Some(worker),
@@ -1448,43 +1471,72 @@ impl SessionRuntime {
     pub fn shutdown(mut self) -> Result<(), SessionRuntimeShutdownError> {
         self.lifecycle = SessionRuntimeLifecycle::ShuttingDown;
         let mut issues = Vec::new();
+        let mut primary_rpc_usable = self.primary_rpc_usable;
 
         if let Some(receiver) = self.renewal_in_flight.take() {
             match receiver.recv() {
                 Ok(Ok(_completed_at)) => {}
-                Ok(Err(error)) => issues.push(SessionRuntimeShutdownIssue {
-                    operation: "finish in-flight lease renewal",
-                    message: error.to_string(),
-                }),
-                Err(_) => issues.push(SessionRuntimeShutdownIssue {
-                    operation: "finish in-flight lease renewal",
-                    message: "RPC worker stopped before returning a result".to_owned(),
-                }),
+                Ok(Err(error)) => {
+                    if error.has_ambiguous_primary_exchange() {
+                        primary_rpc_usable = false;
+                    }
+                    issues.push(SessionRuntimeShutdownIssue {
+                        operation: "finish in-flight lease renewal",
+                        message: error.to_string(),
+                    });
+                }
+                Err(_) => {
+                    primary_rpc_usable = false;
+                    issues.push(SessionRuntimeShutdownIssue {
+                        operation: "finish in-flight lease renewal",
+                        message: "RPC worker stopped before returning a result".to_owned(),
+                    });
+                }
             }
         }
+        primary_rpc_usable &= !self
+            .rpc_worker
+            .as_ref()
+            .is_some_and(JoinHandle::is_finished);
 
-        // The worker gives control commands priority. Place a barrier in the
-        // application FIFO before cleanup so every previously accepted side
-        // effect completes before listener removal, lease disconnect, and close.
-        if let Err(message) = self.wait_application_barrier() {
+        if primary_rpc_usable {
+            // The worker gives control commands priority. Place a barrier in the
+            // application FIFO before cleanup so every previously accepted side
+            // effect completes before listener removal, lease disconnect, and close.
+            if let Err(message) = self.wait_application_barrier() {
+                primary_rpc_usable = false;
+                issues.push(SessionRuntimeShutdownIssue {
+                    operation: "drain queued application RPCs",
+                    message,
+                });
+            }
+        }
+        if !primary_rpc_usable {
             issues.push(SessionRuntimeShutdownIssue {
-                operation: "drain queued application RPCs",
-                message,
+                operation: "primary RPC cleanup",
+                message: "skipped because the primary response stream is unavailable or ambiguous; the server listener and lease will expire normally".to_owned(),
             });
         }
 
-        let listener_to_remove = self.connected.as_ref().and_then(|connected| {
-            connected.callback_transport.listener_registered().then(|| {
-                (
-                    connected.callback_transport.listener_id().to_owned(),
-                    connected
-                        .callback_transport
-                        .callback_session_id()
-                        .to_owned(),
-                )
+        let listener_to_remove = if primary_rpc_usable {
+            self.connected.as_ref().and_then(|connected| {
+                connected.callback_transport.listener_registered().then(|| {
+                    (
+                        connected.callback_transport.listener_id().to_owned(),
+                        connected
+                            .callback_transport
+                            .callback_session_id()
+                            .to_owned(),
+                    )
+                })
             })
-        });
-        let listener_removed = if let Some((listener_id, callback_session_id)) = listener_to_remove {
+        } else {
+            None
+        };
+        let listener_was_registered = listener_to_remove.is_some();
+        let listener_removed = if !primary_rpc_usable {
+            false
+        } else if let Some((listener_id, callback_session_id)) = listener_to_remove {
             let result = self.wait_response_command(|reply| RpcCommand::RemoveListener {
                 listener_id,
                 callback_session_id,
@@ -1507,6 +1559,7 @@ impl SessionRuntime {
                     true
                 }
                 Err(message) => {
+                    primary_rpc_usable = false;
                     issues.push(SessionRuntimeShutdownIssue {
                         operation: "removeListener",
                         message,
@@ -1531,18 +1584,25 @@ impl SessionRuntime {
                     message,
                 });
             }
-        } else {
+        } else if primary_rpc_usable {
             issues.push(SessionRuntimeShutdownIssue {
                 operation: "disconnect callback lease",
                 message: "skipped because removeListener response was ambiguous; the server lease will expire normally".to_owned(),
             });
+        } else if listener_was_registered {
+            issues.push(SessionRuntimeShutdownIssue {
+                operation: "disconnect callback lease",
+                message: "skipped because listener removal was not confirmed; the server lease will expire normally".to_owned(),
+            });
         }
 
-        if let Err(message) = self.wait_unit_command(|reply| RpcCommand::Close { reply }) {
-            issues.push(SessionRuntimeShutdownIssue {
-                operation: "close primary RPC connection",
-                message,
-            });
+        if primary_rpc_usable {
+            if let Err(message) = self.wait_unit_command(|reply| RpcCommand::Close { reply }) {
+                issues.push(SessionRuntimeShutdownIssue {
+                    operation: "close primary RPC connection",
+                    message,
+                });
+            }
         }
 
         if let Some(worker) = self.rpc_worker.take() {
@@ -1563,6 +1623,9 @@ impl SessionRuntime {
     }
 
     fn apply_rpc_failure_state(&mut self, error: &RpcError) {
+        if error.has_ambiguous_primary_exchange() {
+            self.primary_rpc_usable = false;
+        }
         match classify_rpc_failure(error) {
             RuntimeRpcFailureClass::Transient => {}
             RuntimeRpcFailureClass::ReconnectRequired => {
@@ -1662,6 +1725,9 @@ impl SessionRuntime {
     }
 
     fn handle_renewal_error(&mut self, now: Instant, error: RpcError) -> LeaseRenewalEvent {
+        if error.has_ambiguous_primary_exchange() {
+            self.primary_rpc_usable = false;
+        }
         let message = error.to_string();
         match classify_rpc_failure(&error) {
             RuntimeRpcFailureClass::Transient => {
@@ -1783,6 +1849,11 @@ impl SessionRuntime {
             Ok(response) => Ok(response),
             Err(error) => {
                 self.apply_rpc_failure_state(&error);
+                if error.has_ambiguous_primary_exchange() {
+                    if let Some(connected) = self.connected.as_mut() {
+                        connected.callback_transport.shutdown();
+                    }
+                }
                 Err(SessionRuntimeError::Rpc(error))
             }
         }
@@ -2009,6 +2080,7 @@ mod tests {
     use std::net::{TcpListener, TcpStream};
     use std::thread;
     use xmage_java_ser::ObjectGraph;
+    use xmage_jboss_remoting::ConnectionError;
 
     use crate::callback::CallbackEnvelope;
     use crate::callback_dispatch::CallbackDispatchErrorKind;
@@ -2108,10 +2180,10 @@ mod tests {
             ));
             assert!(
                 matches!(
-                    connection.receive_record().unwrap(),
-                    xmage_jboss_remoting::RemotingRecord::Closing { .. }
+                    connection.receive_record(),
+                    Err(xmage_jboss_remoting::ConnectionError::Closed)
                 ),
-                "lease-disconnect RPC must not follow an ambiguous removeListener response"
+                "no follow-up lease-disconnect RPC may be sent after an ambiguous removeListener response"
             );
         });
 
@@ -2194,8 +2266,169 @@ mod tests {
         assert!(
             shutdown.issues.iter().any(|issue| {
                 issue.operation == "disconnect callback lease"
-                    && issue.message.contains("skipped because removeListener response was ambiguous")
+                    && issue.message.contains("skipped because listener removal was not confirmed")
             })
+        );
+
+        primary_server.join().unwrap();
+        callback_server.join().unwrap();
+    }
+
+    #[test]
+    fn callback_recovery_timeout_closes_primary_and_shutdown_skips_rpc_cleanup() {
+        fn empty_response(session_id: &str) -> RpcResponse {
+            let builder = InvocationBuilder::new();
+            let message = builder
+                .build_response(Some(session_id), false, None, None)
+                .unwrap();
+            let envelope = xmage_jboss_remoting::decode_invocation_response(
+                &message.graph,
+                message.root,
+            )
+            .unwrap();
+            RpcResponse {
+                graph: message.graph,
+                envelope,
+            }
+        }
+
+        fn read_action(stream: &mut TcpStream) -> (u8, String) {
+            let mut header = [0u8; 3];
+            stream.read_exact(&mut header).unwrap();
+            let length = u16::from_be_bytes([header[1], header[2]]) as usize;
+            let mut listener_id = vec![0u8; length];
+            stream.read_exact(&mut listener_id).unwrap();
+            (header[0], String::from_utf8(listener_id).unwrap())
+        }
+
+        let primary_listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let primary_address = primary_listener.local_addr().unwrap();
+        let primary_server = thread::spawn(move || {
+            let (stream, _) = primary_listener.accept().unwrap();
+            let mut connection = xmage_jboss_remoting::RemotingConnection::handshake(
+                stream,
+                Duration::from_secs(2),
+                xmage_java_ser::DecodeLimits::default(),
+            )
+            .unwrap();
+            connection
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+
+            let xmage_jboss_remoting::RemotingRecord::Message {
+                payload, decoded, ..
+            } = connection.receive_record().unwrap()
+            else {
+                panic!("expected callback stream-open RPC");
+            };
+            let request =
+                xmage_jboss_remoting::decode_invocation_request(&decoded.graph, payload).unwrap();
+            assert_eq!(request.session_id.as_deref(), Some("runtime-session"));
+            assert_eq!(request.subsystem.as_deref(), Some(xmage_jboss_remoting::CALLBACK_SUBSYSTEM));
+            assert!(request.argument.is_none());
+
+            assert!(
+                matches!(
+                    connection.receive_record(),
+                    Err(xmage_jboss_remoting::ConnectionError::Closed)
+                ),
+                "shutdown must not send removeListener or lease-disconnect after the timed-out stream-open RPC"
+            );
+        });
+
+        let callback_listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let callback_address = callback_listener.local_addr().unwrap();
+        let callback_server = thread::spawn(move || {
+            let (mut control, _) = callback_listener.accept().unwrap();
+            assert_eq!(read_action(&mut control), (2, "runtime-listener".into()));
+            let mut byte = [0u8; 1];
+            assert_eq!(control.read(&mut byte).unwrap(), 0);
+        });
+
+        let mut callback_transport = CallbackTransport::connect(
+            CallbackTransportConfig::new(
+                callback_address,
+                "runtime-listener",
+                "127.0.0.1",
+                45678,
+                "runtime-session",
+            )
+            .with_timeouts(Duration::from_secs(2), Duration::from_secs(2)),
+        )
+        .unwrap();
+        callback_transport.set_listener_registered(true);
+        let connected = ConnectedUserSession {
+            callback_transport,
+            callback_registration: CallbackTransportRegistration {
+                add_listener_response: empty_response("runtime-session"),
+                stream_open_response: empty_response("runtime-session"),
+            },
+            login: UserLoginResult {
+                connect_user_response: empty_response("runtime-session"),
+                server_state_response: empty_response("runtime-session"),
+                server_state: ServerStateView {
+                    cards_content_version: 0,
+                    expansions_content_version: 0,
+                    test_mode: false,
+                    deck_types: Vec::new(),
+                    draft_cubes: Vec::new(),
+                    game_types: None,
+                    game_type_options: None,
+                    player_types: None,
+                    player_type_names: None,
+                    tournament_types: None,
+                    tournament_type_options: None,
+                    version: ClientMageVersion::new(1, 4, 64, "", "V1"),
+                },
+                user_data_response: empty_response("runtime-session"),
+                user_data_accepted: Some(true),
+            },
+        };
+
+        let primary_connection = xmage_jboss_remoting::RemotingConnection::connect(
+            primary_address,
+            Duration::from_secs(2),
+            Duration::from_millis(100),
+            xmage_java_ser::DecodeLimits::default(),
+        )
+        .unwrap();
+        let primary_rpc = MageServerRpcSession::new(primary_connection, "runtime-session");
+        let lease = CallbackLease::new(
+            "runtime-lease",
+            "runtime-pinger",
+            "runtime-session",
+            60_000,
+        );
+        let mut runtime = SessionRuntime::start(
+            primary_rpc,
+            connected,
+            lease,
+            SessionRuntimeConfig::default(),
+            Instant::now(),
+        )
+        .unwrap();
+
+        let error = runtime
+            .request_open_callback_stream("runtime-session".to_owned())
+            .unwrap_err();
+        assert!(
+            matches!(error, SessionRuntimeError::Rpc(RpcError::Connection(_))),
+            "expected primary transport failure, got {error:?}"
+        );
+        assert_eq!(runtime.lifecycle(), SessionRuntimeLifecycle::ReconnectRequired);
+        assert!(!runtime.primary_rpc_usable);
+
+        let shutdown = runtime.shutdown().unwrap_err();
+        assert!(shutdown.issues.iter().any(|issue| {
+            issue.operation == "primary RPC cleanup"
+                && issue.message.contains("primary response stream is unavailable or ambiguous")
+        }));
+        assert!(
+            !shutdown.issues.iter().any(|issue| {
+                issue.operation == "removeListener"
+                    || issue.operation == "disconnect callback lease"
+            }),
+            "no RPC cleanup command should be queued on the desynchronized stream"
         );
 
         primary_server.join().unwrap();
@@ -2758,6 +2991,7 @@ mod tests {
             lease,
             config: SessionRuntimeConfig::default(),
             lifecycle: SessionRuntimeLifecycle::CallbackNeedsRecovery,
+            primary_rpc_usable: true,
             rpc_commands: application_tx,
             rpc_control_commands: control_tx,
             rpc_worker: None,
@@ -2812,6 +3046,7 @@ mod tests {
             lease_schedule: CallbackLeaseSchedule::new(&lease, lease_established_at).unwrap(),
             config: SessionRuntimeConfig::default(),
             lifecycle: SessionRuntimeLifecycle::CallbackNeedsRecovery,
+            primary_rpc_usable: true,
             rpc_commands: application_tx,
             rpc_control_commands: control_tx,
             rpc_worker: None,
@@ -2917,22 +3152,24 @@ mod tests {
 
     #[test]
     fn primary_rpc_failures_are_classified_without_unsafe_replay() {
-        let transient = RpcError::Connection(ConnectionError::Io(io::Error::new(
+        let would_block = RpcError::Connection(ConnectionError::Io(io::Error::new(
             io::ErrorKind::WouldBlock,
             "test would-block",
+        )));
+        let interrupted = RpcError::Connection(ConnectionError::Io(io::Error::new(
+            io::ErrorKind::Interrupted,
+            "test interrupted",
         )));
         let timed_out = RpcError::Connection(ConnectionError::Io(io::Error::new(
             io::ErrorKind::TimedOut,
             "test timeout",
         )));
-        assert_eq!(
-            classify_rpc_failure(&transient),
-            RuntimeRpcFailureClass::Transient
-        );
-        assert_eq!(
-            classify_rpc_failure(&timed_out),
-            RuntimeRpcFailureClass::ReconnectRequired
-        );
+        for error in [&would_block, &interrupted, &timed_out] {
+            assert_eq!(
+                classify_rpc_failure(error),
+                RuntimeRpcFailureClass::ReconnectRequired
+            );
+        }
         assert_eq!(
             classify_rpc_failure(&RpcError::ServerClosed),
             RuntimeRpcFailureClass::ReconnectRequired
