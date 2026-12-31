@@ -3542,26 +3542,49 @@ mod tests {
         .unwrap();
         assert!(matches!(args.as_slice(), [RpcArgument::Enum { .. }]));
 
+        let mut valid_arguments = vec![
+            RpcArgument::String("player-session".into()),
+            RpcArgument::Uuid(0x1234),
+            RpcArgument::Uuid(0x5678),
+            RpcArgument::String("Alice".into()),
+        ];
+        valid_arguments.extend(args);
+        valid_arguments.extend([
+            RpcArgument::Integer(0),
+            RpcArgument::Null,
+            RpcArgument::String(String::new()),
+        ]);
+        let valid = InvocationBuilder::new().build_mage_server_call_from_catalog(
+            "roomJoinTournament",
+            &valid_arguments,
+            "transport-session",
+            &[],
+        );
+        assert!(valid.is_ok(), "pinned PlayerType.HUMAN should serialize");
+
         let invalid = parse_rpc_arguments_json(
             r#"[{"type":"enum","class":"mage.players.PlayerType","value":"NOT_A_PLAYER"}]"#,
         )
         .unwrap();
-        let result = InvocationBuilder::new().build_mage_server_call_from_catalog(
+        let mut invalid_arguments = vec![
+            RpcArgument::String("player-session".into()),
+            RpcArgument::Uuid(0x1234),
+            RpcArgument::Uuid(0x5678),
+            RpcArgument::String("Alice".into()),
+        ];
+        invalid_arguments.extend(invalid);
+        invalid_arguments.extend([
+            RpcArgument::Integer(0),
+            RpcArgument::Null,
+            RpcArgument::String(String::new()),
+        ]);
+        let invalid = InvocationBuilder::new().build_mage_server_call_from_catalog(
             "roomJoinTournament",
-            &[
-                RpcArgument::String("player-session".into()),
-                RpcArgument::Uuid(0x1234),
-                RpcArgument::Uuid(0x5678),
-                RpcArgument::String("Alice".into()),
-                invalid.into_iter().next().unwrap(),
-                RpcArgument::Integer(0),
-                RpcArgument::Null,
-                RpcArgument::String(String::new()),
-            ],
+            &invalid_arguments,
             "transport-session",
             &[],
         );
-        assert!(result.is_err());
+        assert!(invalid.is_err(), "unknown Java enum constants must be rejected");
     }
 
     #[test]
