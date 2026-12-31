@@ -416,6 +416,9 @@ actor CardDatabase {
 
         switch term.field {
         case "name":
+            if term.comparison == "!" {
+                return ("c.name = ? COLLATE NOCASE", [.text(value)])
+            }
             let folded = Self.normalizedSearchText(value)
             let grams = Self.trigrams(folded)
             guard !grams.isEmpty else {
@@ -437,7 +440,7 @@ actor CardDatabase {
         case "type":
             return textSearch(value, fields: ["SUPERTYPES", "TYPES", "SUBTYPES"])
 
-        case "oracle", "keyword":
+        case "oracle", "keyword", "produced":
             return textSearch(value, fields: ["RULES"])
 
         case "flavor":
@@ -515,7 +518,7 @@ actor CardDatabase {
                     []
                 )
             default:
-                return textSearch(value, fields: ["TYPES", "SUPERTYPES", "RULES"])
+                return ("1 = 0", [])
             }
 
         case "has":
@@ -527,17 +530,11 @@ actor CardDatabase {
             case "watermark":
                 return ("COALESCE(json_extract(c.raw_json, '$.WATERMARK'), '') <> ''", [])
             default:
-                return ("1 = 1", [])
+                return ("1 = 0", [])
             }
 
         case "legal", "banned", "restricted":
             // Evaluated against current Scryfall legality after local search.
-            return ("1 = 1", [])
-
-        case "game", "oracletag", "arttag", "year", "date", "settype",
-             "language", "layout", "border", "frame", "watermark":
-            // These fields are accepted by the syntax parser. The app only
-            // compiles fields backed by its bundled card database.
             return ("1 = 1", [])
 
         default:
@@ -607,6 +604,19 @@ actor CardDatabase {
         }
         if normalized == "mono" || normalized == "monocolor" {
             return ("(SELECT COUNT(*) FROM \(table) cc WHERE cc.card_id = c.id) = 1", [])
+        }
+        if let requestedCount = Int(normalized) {
+            let comparisonSQL: String
+            switch comparison {
+            case "<", "<=", ">", ">=", "!=":
+                comparisonSQL = comparison == "!=" ? "<>" : comparison
+            default:
+                comparisonSQL = "="
+            }
+            return (
+                "(SELECT COUNT(*) FROM \(table) cc WHERE cc.card_id = c.id) \(comparisonSQL) ?",
+                [.integer(requestedCount)]
+            )
         }
 
         let guilds: [String: String] = [
