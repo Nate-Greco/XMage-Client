@@ -2779,8 +2779,11 @@ fn parse_rpc_arguments_json(value: &str) -> Result<Vec<RpcArgument>, String> {
                     ].iter().any(|value| value.len() > 256)
                         || payload.password.as_ref().is_some_and(|value| value.len() > 256)
                         || payload.player_types.iter().any(|value| value.is_empty() || value.len() > 256)
+                        || payload.match_options.name.trim().is_empty()
+                        || payload.match_options.password.as_ref().is_some_and(|value| value.len() > 256)
                         || payload.match_options.player_types.is_empty()
                         || payload.match_options.player_types.len() > MAX_RPC_ARGUMENTS
+                        || payload.match_options.player_types.iter().any(|value| value.is_empty() || value.len() > 256)
                     {
                         return Err(format!("RPC argument {index} TournamentOptions string or playerTypes field exceeds its limit"));
                     }
