@@ -315,6 +315,24 @@ public final class XMageNativeSession: XMageSessionDriving, @unchecked Sendable 
         }
     }
 
+    /// Quit a running match through MageServer.matchQuit. Lobby leaveTable
+    /// is invalid once the server has moved the table to STARTING/DUELING.
+    public func quitMatch(gameID: String, playerSessionID: String) async throws {
+        try await sendPromptRPC {
+            try self.queueRPC { handle, callIDOut, errorOut in
+                withCStringPointers([gameID, playerSessionID]) { pointers in
+                    xmage_session_match_quit(
+                        handle,
+                        pointers[0],
+                        pointers[1],
+                        callIDOut,
+                        errorOut
+                    )
+                }
+            }
+        }
+    }
+
     /// Ask the server to watch a table in the resolved main room.
     public func watchTable(tableID: String, playerSessionID: String) async throws {
         try await sendPromptRPC {
