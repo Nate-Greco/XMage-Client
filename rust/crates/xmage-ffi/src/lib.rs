@@ -5,6 +5,9 @@
 //! thread: a CREATE_CALLBACK_SOCKET command can perform a bounded connect and
 //! Java ObjectStream handshake.
 
+mod result_projection;
+
+use result_projection::project_rpc_response;
 use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char};
 use std::io::ErrorKind;
@@ -38,6 +41,7 @@ const START_ERROR_NON_RETRYABLE: i32 = 2;
 const MAX_PENDING_RPC_CALLS: usize = 64;
 const MAX_RPC_ARGUMENTS: usize = 16;
 const MAX_RPC_ARGUMENT_JSON_BYTES: usize = 64 * 1024;
+const MAX_RPC_RESULT_JSON_BYTES: usize = 8 * 1024 * 1024;
 const MAX_DECK_CARDS: i32 = 2_000;
 const STOCK_NEW_TABLE_MATCH_TIME_LIMIT: &str = "MIN__25";
 
@@ -868,6 +872,54 @@ pub unsafe extern "C" fn xmage_session_poll_catalog_rpc(
     }
 }
 
+/// Poll a schema-catalogued RPC and return a bounded JSON projection of
+/// its Java result graph. The returned string is allocated by Rust and must
+/// be released with xmage_string_free. Boolean false is preserved as a value.
+///
+/// Returns 0 while pending, 1 when json_out is populated, or -1 on error.
+///
+/// # Safety
+/// handle must be live and not concurrently destroyed. json_out must be
+/// writable; error_out may be null or point to writable char-pointer storage.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_poll_catalog_rpc_json(
+    handle: *mut XmageSessionHandle,
+    call_id: u64,
+    json_out: *mut *mut c_char,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    clear_error(error_out);
+    if json_out.is_null() {
+        set_error(error_out, "json_out must not be null");
+        return -1;
+    }
+    unsafe { *json_out = ptr::null_mut() };
+    let result = catch_unwind(AssertUnwindSafe(|| unsafe {
+        poll_catalog_rpc_json(handle, call_id)
+    }));
+    match result {
+        Ok(Ok(None)) => 0,
+        Ok(Ok(Some(value))) => match CString::new(value) {
+            Ok(value) => {
+                unsafe { *json_out = value.into_raw() };
+                1
+            }
+            Err(_) => {
+                set_error(error_out, "RPC result JSON unexpectedly contained a NUL byte");
+                -1
+            }
+        },
+        Ok(Err(error)) => {
+            set_error(error_out, error);
+            -1
+        }
+        Err(_) => {
+            set_error(error_out, "Rust networking core panicked while projecting catalog RPC result");
+            -1
+        }
+    }
+}
+
 /// Poll a queued roomCreateTable request. Returns 0 while pending, 1 when
 /// table_id_out contains an allocated UUID string, or -1 on error.
 /// Release table_id_out with xmage_string_free.
@@ -1530,6 +1582,60 @@ unsafe fn poll_catalog_rpc(
                 // envelope indicates invocation failure at this layer.
                 Ok(Some(()))
             }
+        }
+        Ok(Some(Err(error))) => {
+            state.pending_rpc_calls.remove(&call_id);
+            state.runtime.report_rpc_failure(&error);
+            Err(error.to_string())
+        }
+        Err(error) => {
+            state.pending_rpc_calls.remove(&call_id);
+            Err(poll_rpc_worker_failure(&mut state, error))
+        }
+    }
+}
+
+unsafe fn poll_catalog_rpc_json(
+    handle: *mut XmageSessionHandle,
+    call_id: u64,
+) -> Result<Option<String>, String> {
+    if handle.is_null() {
+        return Err("session handle must not be null".to_owned());
+    }
+    let handle = unsafe { &*handle };
+    let mut state = handle
+        .state
+        .lock()
+        .map_err(|_| "session handle is poisoned".to_owned())?;
+
+    let completion = {
+        let call = state
+            .pending_rpc_calls
+            .get_mut(&call_id)
+            .ok_or_else(|| format!("unknown or already completed catalog RPC call {call_id}"))?;
+        call.try_complete()
+    };
+
+    match completion {
+        Ok(None) => Ok(None),
+        Ok(Some(Ok(response))) => {
+            state.pending_rpc_calls.remove(&call_id);
+            if response.is_exception() {
+                let summary = response
+                    .exception_summary()
+                    .unwrap_or_else(|| "server returned an unspecified exception".to_owned());
+                return Err(format!("XMAGE_RPC_REJECTED: {summary}"));
+            }
+
+            let projection = project_rpc_response(&response);
+            let json = serde_json::to_string(&projection)
+                .map_err(|error| format!("could not encode RPC result projection: {error}"))?;
+            if json.len() > MAX_RPC_RESULT_JSON_BYTES {
+                return Err(format!(
+                    "RPC result projection exceeds the {MAX_RPC_RESULT_JSON_BYTES}-byte limit"
+                ));
+            }
+            Ok(Some(json))
         }
         Ok(Some(Err(error))) => {
             state.pending_rpc_calls.remove(&call_id);
