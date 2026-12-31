@@ -18,6 +18,7 @@ use crate::connection::{ConnectionError, RemotingConnection};
 use crate::frame::{CallbackRecord, RemotingRecord};
 
 const ACTION_CONTROL_SOCKET: u8 = 2;
+const ACTION_RECREATE_CONTROL_SOCKET: u8 = 3;
 const ACTION_CALLBACK_SOCKET: u8 = 4;
 
 const SERVER_PING: u8 = 1;
@@ -102,9 +103,46 @@ impl BisocketControl {
         io_timeout: Duration,
         limits: DecodeLimits,
     ) -> Result<Self, BisocketError> {
-        let listener_id = listener_id.into();
-        let identify = action_frame(ACTION_CONTROL_SOCKET, &listener_id)?;
+        Self::connect_with_action(
+            secondary_addr,
+            listener_id.into(),
+            connect_timeout,
+            io_timeout,
+            limits,
+            ACTION_CONTROL_SOCKET,
+        )
+    }
 
+    /// Replace an existing server-side callback control socket for this listener.
+    ///
+    /// JBoss action 3 is not equivalent to action 2: the server uses it to
+    /// replace the control stream held by the active callback ClientInvoker.
+    pub fn reconnect(
+        secondary_addr: SocketAddr,
+        listener_id: impl Into<String>,
+        connect_timeout: Duration,
+        io_timeout: Duration,
+        limits: DecodeLimits,
+    ) -> Result<Self, BisocketError> {
+        Self::connect_with_action(
+            secondary_addr,
+            listener_id.into(),
+            connect_timeout,
+            io_timeout,
+            limits,
+            ACTION_RECREATE_CONTROL_SOCKET,
+        )
+    }
+
+    fn connect_with_action(
+        secondary_addr: SocketAddr,
+        listener_id: String,
+        connect_timeout: Duration,
+        io_timeout: Duration,
+        limits: DecodeLimits,
+        action: u8,
+    ) -> Result<Self, BisocketError> {
+        let identify = action_frame(action, &listener_id)?;
         let mut stream = TcpStream::connect_timeout(&secondary_addr, connect_timeout)?;
         stream.set_nodelay(true)?;
         stream.set_read_timeout(Some(io_timeout))?;
