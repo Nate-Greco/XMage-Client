@@ -32,7 +32,19 @@ final class XMageSessionClientStateTests: XCTestCase {
                     "expansion_set_code": "M21",
                     "id_node": "NodeId(4)",
                     "id": "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001",
-                    "playable_stats_node": null
+                    "playable_stats_node": "NodeId(13)",
+                    "playable_stats": {
+                      "basic_cast_abilities": [
+                        {
+                          "id_node": "NodeId(12)",
+                          "id": "bbbbbbbb-cccc-dddd-eeee-ffffffff0001",
+                          "value": "Cast"
+                        }
+                      ],
+                      "basic_mana_abilities": [],
+                      "basic_play_abilities": [],
+                      "other": []
+                    }
                   }
                 }
               ]
@@ -63,6 +75,9 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertEqual(entry.card?.cardNumber, "013")
         XCTAssertEqual(entry.card?.id, "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001")
         XCTAssertEqual(entry.card?.isChoosable, true)
+        XCTAssertEqual(entry.card?.playableStatsNode, "NodeId(13)")
+        XCTAssertEqual(entry.card?.playableStats?.basicCastAbilities?.first?.value, "Cast")
+        XCTAssertEqual(entry.card?.playableStats?.basicCastAbilities?.first?.idNode, "NodeId(12)")
 
         let suggestion = try XCTUnwrap(pick.pickSuggests?.first ?? nil)
         XCTAssertEqual(suggestion.rank, 1)

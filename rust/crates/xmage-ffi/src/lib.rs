@@ -32,8 +32,8 @@ use xmage_client_core::{
     UserSkipPriorityStepsSettings,
     MatchViewProjection, MultiAmountMessageView, PermanentViewProjection, PlayerView, RpcCallHandle, ServerStateView,
     SessionRuntime, SessionRuntimeConfig, SessionRuntimeError, SessionRuntimeLifecycle,
-    RoomUserSummary, RoomUsersSummary, SimpleCardMapEntryView, SimpleCardViewProjection,
-    SimpleCardsViewProjection, TournamentGameSummary, TournamentPlayerSummary,
+    PlayableObjectRecordView, PlayableObjectStatsProjection, RoomUserSummary, RoomUsersSummary,
+    SimpleCardMapEntryView, SimpleCardViewProjection, SimpleCardsViewProjection, TournamentGameSummary, TournamentPlayerSummary,
     TournamentRoundSummary, TournamentViewSummary, TableClientMessageView, TypedCallbackPayload,
     UserLoginRequest, UserRequestMessageView, project_lobby_table, project_lobby_table_list,
     project_match_view_list,
@@ -4315,6 +4315,15 @@ mod tests {
                         expansion_set_code: Some("M21".into()),
                         id: Some(xmage_client_core::java_serialization::NodeId(4)),
                         id_uuid: Some("aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001".into()),
+                        playable_stats: Some(xmage_client_core::java_serialization::NodeId(13)),
+                        playable_stats_typed: Some(PlayableObjectStatsProjection {
+                            basic_cast_abilities: Some(vec![Some(PlayableObjectRecordView {
+                                id: Some(xmage_client_core::java_serialization::NodeId(12)),
+                                id_uuid: Some("bbbbbbbb-cccc-dddd-eeee-ffffffff0001".into()),
+                                value: Some("Cast".into()),
+                            })]),
+                            ..Default::default()
+                        }),
                         ..Default::default()
                     }),
                 }],
@@ -4337,6 +4346,15 @@ mod tests {
         assert_eq!(json["booster"]["entries"][0]["key_uuid"], "12345678-9abc-def0-0fed-cba987654321");
         assert_eq!(json["booster"]["entries"][0]["card"]["card_number"], "013");
         assert_eq!(json["booster"]["entries"][0]["card"]["id_node"], "NodeId(4)");
+        assert_eq!(json["booster"]["entries"][0]["card"]["playable_stats_node"], "NodeId(13)");
+        assert_eq!(
+            json["booster"]["entries"][0]["card"]["playable_stats"]["basic_cast_abilities"][0]["value"],
+            "Cast"
+        );
+        assert_eq!(
+            json["booster"]["entries"][0]["card"]["playable_stats"]["basic_cast_abilities"][0]["id_node"],
+            "NodeId(12)"
+        );
         assert_eq!(json["pick_suggests_node"], "NodeId(5)");
         assert_eq!(json["pick_suggests"][0]["rank"], 1);
         assert_eq!(json["pick_suggests"][0]["card_id"], "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001");

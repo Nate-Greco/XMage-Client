@@ -132,6 +132,19 @@ public struct XMageDraftPickSuggestionResultSnapshot: Decodable, Equatable, Send
     public let source: String?
 }
 
+public struct XMageDraftPlayableObjectRecordResultSnapshot: Decodable, Equatable, Sendable {
+    public let idNode: String?
+    public let id: String?
+    public let value: String?
+}
+
+public struct XMageDraftPlayableObjectStatsResultSnapshot: Decodable, Equatable, Sendable {
+    public let basicCastAbilities: [XMageDraftPlayableObjectRecordResultSnapshot?]?
+    public let basicManaAbilities: [XMageDraftPlayableObjectRecordResultSnapshot?]?
+    public let basicPlayAbilities: [XMageDraftPlayableObjectRecordResultSnapshot?]?
+    public let other: [XMageDraftPlayableObjectRecordResultSnapshot?]?
+}
+
 public struct XMageDraftSimpleCardResultSnapshot: Decodable, Equatable, Sendable {
     public let gameObject: Bool?
     public let isChoosable: Bool?
@@ -142,6 +155,7 @@ public struct XMageDraftSimpleCardResultSnapshot: Decodable, Equatable, Sendable
     public let idNode: String?
     public let id: String?
     public let playableStatsNode: String?
+    public let playableStats: XMageDraftPlayableObjectStatsResultSnapshot?
 }
 
 public struct XMageDraftSimpleCardEntryResultSnapshot: Decodable, Equatable, Sendable {
