@@ -609,17 +609,27 @@ actor CardDatabase {
             return ("(SELECT COUNT(*) FROM \(table) cc WHERE cc.card_id = c.id) = 1", [])
         }
 
+        let guilds: [String: String] = [
+            "azorius": "wu", "dimir": "ub", "rakdos": "br", "gruul": "rg",
+            "selesnya": "gw", "orzhov": "wb", "izzet": "ur", "golgari": "bg",
+            "boros": "rw", "simic": "gu",
+            "esper": "wub", "grixis": "ubr", "jund": "brg", "naya": "rgw",
+            "bant": "gwu", "abzan": "wbg", "jeskai": "urw", "sultai": "ubg",
+            "mardu": "brw", "temur": "gur",
+            "fivecolor": "wubrg", "five-colour": "wubrg", "five-color": "wubrg"
+        ]
+        let colorValue = guilds[normalized] ?? normalized
         var colors = Set<String>()
-        if let exactColor = names[normalized] {
+        if let exactColor = names[colorValue] {
             colors.insert(exactColor)
         } else {
-            for character in normalized {
+            for character in colorValue {
                 if let color = names[String(character)] {
                     colors.insert(color)
                 }
             }
             if colors.isEmpty {
-                let words = normalized.split(whereSeparator: { !$0.isLetter }).map(String.init)
+                let words = colorValue.split(whereSeparator: { !$0.isLetter }).map(String.init)
                 for word in words {
                     if let color = names[word] { colors.insert(color) }
                 }
@@ -650,8 +660,8 @@ actor CardDatabase {
             let excluded = allColors.filter { !colors.contains($0) }
             let placeholders = Array(repeating: "?", count: excluded.count).joined(separator: ", ")
             return (
-                "(\(anySelected) AND NOT EXISTS (SELECT 1 FROM \(table) cc WHERE cc.card_id = c.id AND cc.color IN (\(placeholders))))",
-                selected.map(Value.text) + excluded.map(Value.text)
+                "(\(anySelected) AND \(count) < ? AND NOT EXISTS (SELECT 1 FROM \(table) cc WHERE cc.card_id = c.id AND cc.color IN (\(placeholders))))",
+                selected.map(Value.text) + [.integer(selected.count)] + excluded.map(Value.text)
             )
         case "=":
             return ("(\(allSelected) AND \(count) = ?)", requiredValues + [.integer(selected.count)])
