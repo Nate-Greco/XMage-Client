@@ -216,8 +216,8 @@ Arguments are explicit tagged values: null, String, Boolean, 32-bit Integer,
 integer overflow and unsupported argument types. The ordinary per-session RPC
 queue, response polling and callback delivery behavior are shared with typed
 prompt operations. This first bridge is completion-only: it reports transport
-and server exceptions and treats an explicit Boolean false as a rejected
-operation, but it does not yet return arbitrary Java result graphs to Swift.
+and server exceptions; Boolean false remains a valid result for query and status
+methods. It does not yet return arbitrary Java result graphs to Swift.
 Use the existing typed table/lobby query APIs where a decoded result is needed;
 general RPC-result projection is a separate milestone.
 
