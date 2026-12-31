@@ -285,7 +285,7 @@ pub enum RpcArgument {
         cards: Vec<DeckCardEntry>,
         sideboard: Vec<DeckCardEntry>,
     },
-    UserData(MageUserData),
+    UserData(Box<MageUserData>),
     /// A Java object node already created by the same InvocationBuilder.
     Existing(NodeId),
 }
