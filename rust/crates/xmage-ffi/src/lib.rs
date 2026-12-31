@@ -1926,6 +1926,67 @@ fn validate_total_deck_size(
 
 #[derive(serde::Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+struct MatchOptionsArgumentPayload {
+    name: String,
+    password: Option<String>,
+    game_type: String,
+    deck_type: String,
+    player_types: Vec<String>,
+    skill_level: String,
+    match_time_limit: String,
+    match_buffer_time: String,
+    mulligan_type: String,
+    rated: bool,
+    spectators_allowed: bool,
+    limited: bool,
+    multi_player: bool,
+    wins_needed: i32,
+}
+
+impl Default for MatchOptionsArgumentPayload {
+    fn default() -> Self {
+        Self {
+            name: "Untitled".into(),
+            password: None,
+            game_type: "Two Player Duel".into(),
+            deck_type: "Constructed - Freeform".into(),
+            player_types: vec!["HUMAN".into(), "HUMAN".into()],
+            skill_level: "CASUAL".into(),
+            match_time_limit: STOCK_NEW_TABLE_MATCH_TIME_LIMIT.into(),
+            match_buffer_time: "NONE".into(),
+            mulligan_type: "GAME_DEFAULT".into(),
+            rated: false,
+            spectators_allowed: true,
+            limited: false,
+            multi_player: false,
+            wins_needed: 2,
+        }
+    }
+}
+
+impl From<MatchOptionsArgumentPayload> for MatchOptionsConfig {
+    fn from(value: MatchOptionsArgumentPayload) -> Self {
+        Self {
+            name: value.name,
+            password: value.password,
+            game_type: value.game_type,
+            deck_type: value.deck_type,
+            player_types: value.player_types,
+            skill_level: value.skill_level,
+            match_time_limit: value.match_time_limit,
+            match_buffer_time: value.match_buffer_time,
+            mulligan_type: value.mulligan_type,
+            rated: value.rated,
+            spectators_allowed: value.spectators_allowed,
+            limited: value.limited,
+            multi_player: value.multi_player,
+            wins_needed: value.wins_needed,
+        }
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 struct UserDataArgumentPayload {
     avatar_id: i32,
     allow_request_show_hand_cards: bool,
@@ -2591,6 +2652,37 @@ fn parse_rpc_arguments_json(value: &str) -> Result<Vec<RpcArgument>, String> {
                         release_info: text("releaseInfo")?,
                     })
                 }
+                "matchOptions" if exact_fields(&["type", "value"]) => {
+                    let value = object
+                        .get("value")
+                        .cloned()
+                        .ok_or_else(|| format!("RPC argument {index} requires object field 'value'"))?;
+                    let payload: MatchOptionsArgumentPayload =
+                        serde_json::from_value(value).map_err(|error| {
+                            format!("RPC argument {index} has an invalid MatchOptions payload: {error}")
+                        })?;
+                    if payload.name.trim().is_empty()
+                        || payload.player_types.is_empty()
+                        || payload.player_types.len() > MAX_RPC_ARGUMENTS
+                    {
+                        return Err(format!("RPC argument {index} has invalid MatchOptions name or playerTypes"));
+                    }
+                    if [
+                        payload.name.as_str(),
+                        payload.game_type.as_str(),
+                        payload.deck_type.as_str(),
+                        payload.skill_level.as_str(),
+                        payload.match_time_limit.as_str(),
+                        payload.match_buffer_time.as_str(),
+                        payload.mulligan_type.as_str(),
+                    ].iter().any(|value| value.len() > 256)
+                        || payload.password.as_ref().is_some_and(|value| value.len() > 256)
+                        || payload.player_types.iter().any(|value| value.is_empty() || value.len() > 256)
+                    {
+                        return Err(format!("RPC argument {index} MatchOptions string field exceeds its limit"));
+                    }
+                    Ok(RpcArgument::MatchOptions(payload.into()))
+                }
                 "userData" if exact_fields(&["type", "value"]) => {
                     let payload = object
                         .get("value")
@@ -2649,7 +2741,7 @@ fn parse_rpc_arguments_json(value: &str) -> Result<Vec<RpcArgument>, String> {
                         constant,
                     })
                 }
-                "null" | "string" | "boolean" | "integer" | "long" | "uuid" | "uuidSet" | "mageVersion" | "deckCardLists" | "userData" | "enum" => {
+                "null" | "string" | "boolean" | "integer" | "long" | "uuid" | "uuidSet" | "mageVersion" | "deckCardLists" | "userData" | "matchOptions" | "enum" => {
                     Err(format!("RPC argument {index} has missing, invalid, or unexpected fields for type '{kind}'"))
                 }
                 _ => Err(format!("RPC argument {index} has unsupported type '{kind}'")),
