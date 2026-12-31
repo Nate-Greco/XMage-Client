@@ -1259,7 +1259,7 @@ fn queue_rpc_result(
         Ok(call) => Ok(call),
         Err(error) => {
             if is_rpc_worker_stopped(&error) {
-                state.runtime.mark_failed();
+                state.runtime.mark_rpc_worker_stopped();
             }
             Err(format!("{context}: {error}"))
         }
@@ -1268,7 +1268,7 @@ fn queue_rpc_result(
 
 fn poll_rpc_worker_failure(state: &mut SessionState, error: SessionRuntimeError) -> String {
     if is_rpc_worker_stopped(&error) {
-        state.runtime.mark_failed();
+        state.runtime.mark_rpc_worker_stopped();
     }
     error.to_string()
 }

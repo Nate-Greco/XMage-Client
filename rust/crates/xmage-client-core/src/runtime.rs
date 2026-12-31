@@ -798,18 +798,21 @@ impl SessionRuntime {
     /// The application must rebuild the authenticated session; continuing would
     /// silently move past a callback that could not be placed in message order.
     pub fn mark_failed(&mut self) {
-        // Worker shutdown can be a consequence of an ambiguous primary RPC.
-        // Preserve ReconnectRequired so the FFI does not downgrade a recoverable
-        // transport failure to a terminal callback-dispatch failure.
-        if matches!(
-            self.lifecycle,
-            SessionRuntimeLifecycle::Active | SessionRuntimeLifecycle::CallbackNeedsRecovery
-        ) {
-            self.lifecycle = SessionRuntimeLifecycle::Failed;
-            self.callback_recovery_retry_at = None;
-            self.gap_deadline_expected = None;
-            self.gap_deadline = None;
-        }
+        self.lifecycle = SessionRuntimeLifecycle::Failed;
+        self.callback_recovery_retry_at = None;
+        self.gap_deadline_expected = None;
+        self.gap_deadline = None;
+    }
+
+    /// The serialized RPC worker is the sole owner of the primary stream.
+    /// Once it exits, callers must rebuild the session rather than treating
+    /// its disconnected response channels as callback-dispatch failures.
+    pub fn mark_rpc_worker_stopped(&mut self) {
+        self.lifecycle = SessionRuntimeLifecycle::ReconnectRequired;
+        self.primary_rpc_usable = false;
+        self.callback_recovery_retry_at = None;
+        self.gap_deadline_expected = None;
+        self.gap_deadline = None;
     }
 
     /// Verify that XMage still recognizes the authenticated player session
@@ -2426,11 +2429,14 @@ mod tests {
         assert_eq!(runtime.lifecycle(), SessionRuntimeLifecycle::ReconnectRequired);
         assert!(!runtime.primary_rpc_usable);
 
-        // The FFI calls mark_failed when a later pending RPC observes that the
-        // worker exited after the transport failure. This must not erase the
-        // automatic-reconnect signal already established by the first error.
-        runtime.mark_failed();
+        // Polling another pending call can discover the worker exit before the
+        // failed call's own transport error is polled. Worker-stop handling must
+        // request reconnect even while the lifecycle is still Active.
+        runtime.lifecycle = SessionRuntimeLifecycle::Active;
+        runtime.primary_rpc_usable = true;
+        runtime.mark_rpc_worker_stopped();
         assert_eq!(runtime.lifecycle(), SessionRuntimeLifecycle::ReconnectRequired);
+        assert!(!runtime.primary_rpc_usable);
 
         let shutdown = runtime.shutdown().unwrap_err();
         assert!(shutdown.issues.iter().any(|issue| {
