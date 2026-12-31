@@ -529,6 +529,34 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertEqual(value["releaseInfo"] as? String, "1.4.64-V1")
     }
 
+    func testDeckCardListsRPCArgumentUsesXMageFieldNames() throws {
+        let deck = XMageRPCDeckCardLists(
+            name: "Fixture",
+            author: "Tester",
+            cards: [
+                XMageDeckCardEntry(
+                    amount: 2,
+                    cardName: "Island",
+                    setCode: "M21",
+                    cardNumber: "265"
+                )
+            ],
+            sideboard: []
+        )
+        let data = try JSONEncoder().encode(XMageRPCArgument.deckCardLists(deck))
+        let value = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let cards = try XCTUnwrap(value["cards"] as? [[String: Any]])
+
+        XCTAssertEqual(value["type"] as? String, "deckCardLists")
+        XCTAssertEqual(value["name"] as? String, "Fixture")
+        XCTAssertEqual(value["author"] as? String, "Tester")
+        XCTAssertEqual(cards.first?["amount"] as? Int, 2)
+        XCTAssertEqual(cards.first?["card_name"] as? String, "Island")
+        XCTAssertEqual(cards.first?["set_code"] as? String, "M21")
+        XCTAssertEqual(cards.first?["card_number"] as? String, "265")
+        XCTAssertNil(cards.first?["cardName"])
+    }
+
     func testUnknownEventsRemainVisibleInBoundedRecentHistory() {
         var state = XMageSessionClientState()
         for id in 1...125 {
