@@ -287,12 +287,41 @@ impl GraphBuilder {
     }
 }
 
+fn valid_object_signature(signature: &str) -> bool {
+    let bytes = signature.as_bytes();
+    bytes.len() > 2
+        && bytes[0] == b'L'
+        && bytes.last() == Some(&b';')
+        && bytes[1..bytes.len() - 1]
+            .iter()
+            .all(|byte| !matches!(byte, b'.' | b';' | b'['))
+}
+
+fn array_component_type(signature: &str) -> Option<u8> {
+    let bytes = signature.as_bytes();
+    if bytes.first() != Some(&b'[') {
+        return None;
+    }
+    let dimensions = bytes.iter().take_while(|byte| **byte == b'[').count();
+    let component = &signature[dimensions..];
+    let component_type = if component.len() == 1
+        && matches!(component.as_bytes()[0], b'B' | b'C' | b'D' | b'F' | b'I' | b'J' | b'S' | b'Z')
+    {
+        component.as_bytes()[0]
+    } else if valid_object_signature(component) {
+        b'L'
+    } else {
+        return None;
+    };
+
+    Some(if dimensions == 1 { component_type } else { b'[' })
+}
+
 fn valid_field_descriptor(field: &ClassField) -> bool {
-    match field.type_code {
-        b'B' | b'C' | b'D' | b'F' | b'I' | b'J' | b'S' | b'Z' => {
-            field.signature.is_none()
-        }
-        b'L' | b'[' => field.signature.is_some(),
+    match (field.type_code, field.signature.as_deref()) {
+        (b'B' | b'C' | b'D' | b'F' | b'I' | b'J' | b'S' | b'Z', None) => true,
+        (b'L', Some(signature)) => valid_object_signature(signature),
+        (b'[', Some(signature)) => array_component_type(signature).is_some(),
         _ => false,
     }
 }
@@ -409,9 +438,7 @@ fn validate_graph(graph: &ObjectGraph) -> Result<(), GraphError> {
                 let descriptor = graph
                     .class(*class)
                     .ok_or(GraphError::InvalidClassId(*class))?;
-                let name = descriptor.name.as_bytes();
-                let Some(component) = name.get(1).copied().filter(|_| name.first() == Some(&b'['))
-                else {
+                let Some(component) = array_component_type(&descriptor.name) else {
                     return Err(GraphError::InvalidArrayClassDescriptor(*class));
                 };
 
@@ -929,6 +956,14 @@ mod tests {
             Err(GraphError::InvalidArrayClassDescriptor(ClassId(0)))
         );
         assert_eq!(
+            array_graph("[L", ArrayElements::References(Vec::new())),
+            Err(GraphError::InvalidArrayClassDescriptor(ClassId(0)))
+        );
+        assert_eq!(
+            array_graph("[V", ArrayElements::Primitive(Vec::new())),
+            Err(GraphError::InvalidArrayClassDescriptor(ClassId(0)))
+        );
+        assert_eq!(
             array_graph(
                 "[I",
                 ArrayElements::Primitive(vec![
@@ -990,6 +1025,70 @@ mod tests {
                 builder.finish(),
                 Err(GraphError::InvalidClassFieldDescriptor(_))
             ));
+        }
+    }
+
+    #[test]
+    fn field_signatures_must_match_the_declared_type_code() {
+        let invalid_fields = [
+            ClassField {
+                name: "objectWithArraySignature".into(),
+                type_code: b'L',
+                signature: Some("[I".into()),
+            },
+            ClassField {
+                name: "arrayWithObjectSignature".into(),
+                type_code: b'[',
+                signature: Some("Ljava/lang/String;".into()),
+            },
+            ClassField {
+                name: "emptyObjectName".into(),
+                type_code: b'L',
+                signature: Some("L;".into()),
+            },
+            ClassField {
+                name: "voidArray".into(),
+                type_code: b'[',
+                signature: Some("[V".into()),
+            },
+            ClassField {
+                name: "unterminatedObject".into(),
+                type_code: b'[',
+                signature: Some("[Ljava/lang/String".into()),
+            },
+        ];
+
+        for field in invalid_fields {
+            let mut builder = GraphBuilder::new();
+            builder
+                .add_class(ClassDescriptor {
+                    fields: vec![field],
+                    ..class("example.InvalidSignature", &[])
+                })
+                .unwrap();
+            assert!(matches!(
+                builder.finish(),
+                Err(GraphError::InvalidClassFieldDescriptor(_))
+            ));
+        }
+
+        for (type_code, signature) in [
+            (b'L', "Ljava/lang/String;"),
+            (b'[', "[I"),
+            (b'[', "[[Ljava/lang/String;"),
+        ] {
+            let mut builder = GraphBuilder::new();
+            builder
+                .add_class(ClassDescriptor {
+                    fields: vec![ClassField {
+                        name: "valid".into(),
+                        type_code,
+                        signature: Some(signature.into()),
+                    }],
+                    ..class("example.ValidSignature", &[])
+                })
+                .unwrap();
+            assert!(builder.finish().is_ok());
         }
     }
 
