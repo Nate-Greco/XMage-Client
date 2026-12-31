@@ -199,6 +199,17 @@ int32_t xmage_session_join_table(
     char **error_out
 );
 
+/* Queue MageServer.matchStart after all seats are occupied. The owner must
+ * explicitly start the waiting match; poll with xmage_session_poll_rpc.
+ */
+int32_t xmage_session_start_match(
+    XmageSessionHandle *handle,
+    const char *player_session_id,
+    const char *table_id,
+    uint64_t *call_id_out,
+    char **error_out
+);
+
 /* Queue MageServer.tableRemove after a failed owner join to roll back
  * the table created moments earlier. Poll with xmage_session_poll_rpc.
  */
