@@ -293,6 +293,11 @@ pub enum RpcArgument {
 
 impl RpcArgument {
     fn matches_java_type(&self, java_type: &str) -> bool {
+        // Every supported variant is serialized as its concrete Java object
+        // type, so it is assignable to Object without losing type information.
+        if java_type == "java.lang.Object" {
+            return true;
+        }
         match self {
             Self::Null => !matches!(
                 java_type,
@@ -2394,7 +2399,7 @@ mod tests {
         let builder = InvocationBuilder::new();
         assert!(builder.argument_matches_java_type(&arguments[3], "java.util.Set"));
         assert!(builder.argument_matches_java_type(&arguments[3], "java.util.Collection"));
-        assert!(!builder.argument_matches_java_type(&arguments[3], "java.lang.Object"));
+        assert!(builder.argument_matches_java_type(&arguments[3], "java.lang.Object"));
         assert!(!builder.argument_matches_java_type(&arguments[3], "java.util.UUID"));
 
         let message = builder
