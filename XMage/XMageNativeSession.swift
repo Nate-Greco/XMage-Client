@@ -1,5 +1,6 @@
 #if os(macOS)
 import Darwin
+import Dispatch
 import Foundation
 import XmageFFI
 
@@ -1006,6 +1007,9 @@ public final class XMageNativeSession: XMageSessionDriving, @unchecked Sendable 
 
     /// Consumes the native handle and attempts removeListener, lease release,
     /// callback socket shutdown, and primary RPC close.
+    ///
+    /// This call blocks while the Rust RPC worker drains and exits. Async
+    /// callers should use shutdownAsync() to keep the wait off interactive QoS.
     public func shutdown() throws {
         operationGate.closeAndWait()
         lock.lock()
@@ -1021,7 +1025,12 @@ public final class XMageNativeSession: XMageSessionDriving, @unchecked Sendable 
 
     deinit {
         if let handle {
-            _ = xmage_session_shutdown(handle, nil)
+            // Deinitialization can occur on a user-initiated task. Teardown
+            // blocks while Rust drains and joins its RPC worker, so never do
+            // that wait synchronously on the releasing thread.
+            DispatchQueue.global(qos: .utility).async {
+                _ = xmage_session_shutdown(handle, nil)
+            }
         }
     }
 }

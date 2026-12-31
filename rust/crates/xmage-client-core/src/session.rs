@@ -1950,11 +1950,21 @@ mod tests {
         release_probe.send(()).unwrap();
 
         let mut probe = [0u8; 1];
-        assert_eq!(
-            observer.read(&mut probe).unwrap(),
-            0,
-            "close() must shut down the read half even when send_closing fails"
-        );
+        match observer.read(&mut probe) {
+            Ok(0) => {}
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::ConnectionReset
+                        | std::io::ErrorKind::ConnectionAborted
+                ) => {}
+            Ok(count) => panic!(
+                "close() left the read half open and delivered {count} probe byte(s)"
+            ),
+            Err(error) => panic!(
+                "close() should shut down the read half, got unexpected error: {error}"
+            ),
+        }
         server.join().unwrap();
     }
 

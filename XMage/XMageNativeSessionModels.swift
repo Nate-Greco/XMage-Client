@@ -1,4 +1,5 @@
 #if os(macOS)
+import Dispatch
 import Foundation
 
 /// Swift-owned connection settings. Session credentials are copied into Rust
@@ -668,6 +669,26 @@ public protocol XMageSessionDriving: Sendable {
 }
 
 public extension XMageSessionDriving {
+    /// Runs synchronous session teardown away from interactive executors.
+    ///
+    /// Rust shutdown drains queued RPCs and joins its dedicated worker. Blocking
+    /// a user-initiated callback task on that default-QoS worker can trigger a
+    /// Darwin priority-inversion warning, so async owners should use this method.
+    /// The worker keeps its natural QoS; only the blocking cleanup moves to utility.
+    func shutdownAsync() async throws {
+        try await withCheckedThrowingContinuation {
+            (continuation: CheckedContinuation<Void, Error>) in
+            DispatchQueue.global(qos: .utility).async {
+                do {
+                    try self.shutdown()
+                    continuation.resume()
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
     func invoke(method: String, arguments: [XMageRPCArgument]) async throws {
         throw XMageNativeSessionError.rpc("generic catalog RPCs are unavailable on this session driver")
     }

@@ -159,7 +159,7 @@ public final class XMageSessionController: ObservableObject {
             // Rust is connecting/authenticating. If logout, sleep, or a newer
             // connect happened meanwhile, close this late session immediately.
             guard generation == connectionGeneration, !Task.isCancelled else {
-                try? session.shutdown()
+                try? await session.shutdownAsync()
                 throw CancellationError()
             }
 
@@ -171,7 +171,7 @@ public final class XMageSessionController: ObservableObject {
                 try session.lobbyOptions()
             }.value
             guard generation == connectionGeneration, !Task.isCancelled else {
-                try? session.shutdown()
+                try? await session.shutdownAsync()
                 throw CancellationError()
             }
 
@@ -258,12 +258,8 @@ public final class XMageSessionController: ObservableObject {
             }
 
             pollTask = Task.detached(priority: .userInitiated) {
-                // Every exit path must release the native callback listener and
-                // lease, including the early return after a dropped stream event.
-                defer {
-                    stream.continuation.finish()
-                    try? session.shutdown()
-                }
+                // Native teardown can wait for the default-QoS RPC worker,
+                // so finish event delivery first, then suspend during cleanup.
                 do {
                     while !Task.isCancelled {
                         if let event = try session.nextEvent() {
@@ -274,7 +270,7 @@ public final class XMageSessionController: ObservableObject {
                                         "The XMage event consumer fell behind and callbacks were dropped. The session was closed to avoid continuing with incomplete game state."
                                     ))
                                 }
-                                return
+                                break
                             }
                         } else {
                             // poll() is nonblocking when no network data is
@@ -296,6 +292,8 @@ public final class XMageSessionController: ObservableObject {
                         stream.continuation.yield(event)
                     }
                 }
+                stream.continuation.finish()
+                try? await session.shutdownAsync()
             }
         } catch {
             if generation == connectionGeneration {
