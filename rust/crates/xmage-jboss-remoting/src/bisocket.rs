@@ -1,11 +1,11 @@
 //! Client side of the JBoss Remoting 2 Bisocket callback transport.
 //!
-//! The secondary control connection is a raw TCP stream. The client identifies
-//! it with action byte 2 and Java writeUTF(listenerId). The server sends raw
-//! command bytes on that stream; command 4 asks the client to open a fresh
-//! callback socket, identified with action byte 4 before the Java stream
-//! handshake. Callback messages then use the normal Remoting record codec plus
-//! the callback transport-ACK exchange.
+//! The secondary control connection is a raw TCP stream. Initial registration
+//! uses action byte 2; recovery replaces the server's existing control socket
+//! with action byte 3. Both carry Java writeUTF(listenerId). Server command 4
+//! asks the client to open a fresh callback socket, identified with action byte
+//! 4 before the Java stream handshake. Callback messages then use the normal
+//! Remoting record codec plus the callback transport-ACK exchange.
 
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -17,9 +17,9 @@ use xmage_java_ser::{DecodeLimits, ObjectGraph, StreamItem};
 use crate::connection::{ConnectionError, RemotingConnection};
 use crate::frame::{CallbackRecord, RemotingRecord};
 
-const ACTION_CONTROL_SOCKET: u8 = 2;
-const ACTION_RECREATE_CONTROL_SOCKET: u8 = 3;
-const ACTION_CALLBACK_SOCKET: u8 = 4;
+const ACTION_CONTROL_SOCKET: u8 = 2; // JBoss CREATE_CONTROL_SOCKET
+const ACTION_RECREATE_CONTROL_SOCKET: u8 = 3; // JBoss RECREATE_CONTROL_SOCKET
+const ACTION_CALLBACK_SOCKET: u8 = 4; // JBoss CREATE_ORDINARY_SOCKET
 
 const SERVER_PING: u8 = 1;
 const SERVER_CREATE_CALLBACK_SOCKET: u8 = 4;
