@@ -286,7 +286,7 @@ pub enum RpcArgument {
         sideboard: Vec<DeckCardEntry>,
     },
     UserData(Box<MageUserData>),
-    MatchOptions(MatchOptionsConfig),
+    MatchOptions(Box<MatchOptionsConfig>),
     /// A Java object node already created by the same InvocationBuilder.
     Existing(NodeId),
 }
