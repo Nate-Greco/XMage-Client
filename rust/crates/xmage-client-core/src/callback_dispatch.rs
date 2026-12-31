@@ -27,8 +27,9 @@ pub struct CallbackDispatchLimits {
     /// Maximum raw serialized/projection bytes retained across both queues.
     /// A gap-filler may exceed the remaining budget by its own bounded size.
     pub max_queued_wire_bytes: usize,
-    /// Estimated heap bytes retained by parsed callback object graphs. A gap-filler
-    /// may similarly exceed the remaining budget to release buffered callbacks.
+    /// Estimated heap bytes retained by parsed callback object graphs, based on
+    /// allocation capacities (excluding allocator metadata). A gap-filler may
+    /// similarly exceed the remaining budget to release buffered callbacks.
     pub max_queued_graph_bytes: usize,
     /// Limits for callbacks waiting on an earlier message ID.
     pub reorder: ReorderLimits,
@@ -160,7 +161,7 @@ pub struct CallbackDispatchResult {
     pub ready_callbacks: usize,
     /// Total number of callbacks retained by this dispatcher.
     pub queued_callbacks: usize,
-    /// Serialized/decompressed wire bytes currently retained.
+    /// Raw wire/projection bytes currently retained.
     pub queued_wire_bytes: usize,
     /// Estimated heap bytes retained by parsed callback object graphs.
     pub queued_graph_bytes: usize,
@@ -278,9 +279,13 @@ impl CallbackDispatcher {
     ) -> Result<CallbackDispatchResult, CallbackDispatchError> {
         let message_id = callback.envelope.message_id();
         let incoming_bytes = callback.retained_wire_bytes();
-        let incoming_graph_bytes = callback.payload_graph.estimated_heap_bytes();
         let will_retain = self.reorder.would_retain(message_id);
         let releases_gap = self.reorder.would_release_pending(message_id);
+        let incoming_graph_bytes = if will_retain {
+            callback.payload_graph.estimated_heap_bytes()
+        } else {
+            0
+        };
 
         // Stale and duplicate messages do not consume capacity. One missing
         // message ID may bypass the limits to release callbacks already held
@@ -347,7 +352,7 @@ impl CallbackDispatcher {
         if will_retain {
             self.queued_callbacks += 1;
             self.queued_wire_bytes += incoming_bytes;
-            self.queued_graph_bytes += incoming_graph_bytes;
+            self.queued_graph_bytes = self.queued_graph_bytes.saturating_add(incoming_graph_bytes);
         }
 
         let disposition = match offered.disposition {
