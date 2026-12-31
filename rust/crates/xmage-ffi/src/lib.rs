@@ -3961,6 +3961,7 @@ mod tests {
                 {"type":"uuidSet","value":["12345678-9abc-def0-0fed-cba987654321","11112222-3333-4444-5555-666677778888"]},
                 {"type":"mageVersion","major":1,"minor":4,"release":64,"buildTime":"2026-12-27","releaseInfo":"1.4.64-V1"},
                 {"type":"deckCardLists","name":"Fixture","author":"Tester","cards":[{"amount":2,"card_name":"Island","set_code":"M21","card_number":"265"}],"sideboard":[]},
+                {"type":"userData","value":{"avatarId":5,"flagName":"custom.png","userSkipPrioritySteps":{"stopOnDeclareAttackers":false}}},
                 {"type":"enum","class":"mage.players.PlayerType","value":"HUMAN"}
             ]"#,
         )
@@ -3997,6 +3998,13 @@ mod tests {
                     }],
                     sideboard: vec![],
                 },
+                {
+                    let mut expected = MageUserData::default();
+                    expected.avatar_id = 5;
+                    expected.flag_name = "custom.png".into();
+                    expected.user_skip_priority_steps.stop_on_declare_attackers = false;
+                    RpcArgument::UserData(expected)
+                },
                 RpcArgument::Enum {
                     class_name: "mage.players.PlayerType".into(),
                     constant: "HUMAN".into(),
@@ -4023,6 +4031,8 @@ mod tests {
             r#"[{"type":"deckCardLists","name":"x","author":"x","cards":[{"amount":0,"card_name":"Island","set_code":"M21","card_number":"265"}],"sideboard":[]}]"#,
             r#"[{"type":"deckCardLists","name":"x","author":"x","cards":[{"amount":1,"card_name":"Island","set_code":"M21","card_number":"265","extra":true}],"sideboard":[]}]"#,
             r#"[{"type":"deckCardLists","name":"x","author":"x","cards":[],"sideboard":[],"extra":true}]"#,
+            r#"[{"type":"userData","value":{"unexpected":true}}]"#,
+            r#"[{"type":"userData","value":"not-an-object"}]"#,
             r#"[{"type":"enum","class":"mage.players.PlayerType","value":"HUMAN","extra":1}]"#,
             r#"[{"type":"unknown","value":"x"}]"#,
         ] {
