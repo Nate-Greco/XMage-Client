@@ -518,7 +518,7 @@ pub unsafe extern "C" fn xmage_session_send_player_mana_type(
 /// or {"type":"null"}.
 ///
 /// Complex DTO parameters remain on explicit typed builders. Poll call_id_out
-/// via xmage_session_poll_rpc.
+/// via xmage_session_poll_catalog_rpc.
 ///
 /// # Safety
 /// handle, method, and arguments_json must be valid for the duration of this
