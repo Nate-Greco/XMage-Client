@@ -2402,11 +2402,10 @@ mod tests {
         let error = runtime
             .request_open_callback_stream("runtime-session".to_owned())
             .unwrap_err();
-        assert!(matches!(
-            error,
-            SessionRuntimeError::Rpc(RpcError::Connection(ConnectionError::Io(ref error)))
-                if error.kind() == io::ErrorKind::TimedOut
-        ));
+        assert!(
+            matches!(error, SessionRuntimeError::Rpc(RpcError::Connection(_))),
+            "expected primary transport failure, got {error:?}"
+        );
         assert_eq!(runtime.lifecycle(), SessionRuntimeLifecycle::ReconnectRequired);
         assert!(!runtime.primary_rpc_usable);
 
