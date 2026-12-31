@@ -148,13 +148,13 @@ impl WriterState {
 
     fn write_utf_string(&mut self, value: &str) -> Result<(), JavaSerError> {
         let byte_len = modified_utf8_len(value.encode_utf16())?;
-        self.budget.charge_string_bytes(byte_len)?;
+        self.budget.charge_string_bytes(value.len())?;
         self.write_utf_bytes(value, byte_len)
     }
 
     fn write_utf_field_name(&mut self, value: &str) -> Result<(), JavaSerError> {
         let byte_len = modified_utf8_len(value.encode_utf16())?;
-        self.budget.charge_field_name_bytes(byte_len)?;
+        self.budget.charge_field_name_bytes(value.len())?;
         self.write_utf_bytes(value, byte_len)
     }
 
@@ -640,6 +640,18 @@ mod tests {
             encode_objects(&graph, limits),
             Err(JavaSerError::Budget(_))
         ));
+    }
+
+    #[test]
+    fn class_name_budget_matches_decoded_utf8_length_for_supplementary_characters() {
+        let graph = empty_serializable_object("example.🧙");
+        let limits = DecodeLimits {
+            max_total_string_bytes: "example.🧙".len(),
+            ..DecodeLimits::default()
+        };
+
+        let bytes = encode_objects(&graph, limits).unwrap();
+        assert!(crate::decode_objects(&bytes, limits).is_ok());
     }
 
     #[test]
