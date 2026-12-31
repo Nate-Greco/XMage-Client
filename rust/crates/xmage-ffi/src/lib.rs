@@ -1682,6 +1682,15 @@ unsafe fn poll_catalog_rpc_json(
                             .and_then(|node| project_room_users_list(&response.graph, node));
                         object.insert("typedResult".to_owned(), room_users_list_json(rooms.as_deref()));
                     }
+                    Some("roomGetTableById") => {
+                        let table = response
+                            .result()
+                            .and_then(|node| project_lobby_table(&response.graph, node));
+                        object.insert(
+                            "typedResult".to_owned(),
+                            table.as_ref().map(lobby_table_json).unwrap_or(Value::Null),
+                        );
+                    }
                     Some("roomGetFinishedMatches") => {
                         let matches = response
                             .result()
@@ -2539,55 +2548,55 @@ unsafe fn enqueue_create_table_rpc(
     Ok(call_id)
 }
 
-fn lobby_tables_json(tables: &[LobbyTableSummary]) -> Result<String, String> {
-    let values = tables
+fn lobby_table_json(table: &LobbyTableSummary) -> Value {
+    let seats: Vec<Value> = table
+        .seats
         .iter()
-        .map(|table| {
-            let seats: Vec<Value> = table
-                .seats
-                .iter()
-                .map(|seat| match seat {
-                    None => Value::Null,
-                    Some(seat) => json!({
-                        "player_id": seat.player_id,
-                        "player_id_node": node_id(seat.player_id_node),
-                        "player_name": seat.player_name,
-                        "player_type": seat.player_type,
-                        "flag_name": seat.flag_name,
-                        "history": seat.history,
-                        "general_rating": seat.general_rating,
-                        "limited_rating": seat.limited_rating,
-                        "constructed_rating": seat.constructed_rating,
-                    }),
-                })
-                .collect();
-            json!({
-                "table_id": table.table_id,
-                "table_id_node": node_id(table.table_id_node),
-                "table_name": table.table_name,
-                "table_state": table.table_state,
-                "table_state_text": table.table_state_text,
-                "game_type": table.game_type,
-                "deck_type": table.deck_type,
-                "controller_name": table.controller_name,
-                "additional_info_full": table.additional_info_full,
-                "additional_info_short": table.additional_info_short,
-                "create_time_node": node_id(table.create_time),
-                "games_node": node_id(table.games),
-                "games": table.games_uuids,
-                "minimum_rating": table.minimum_rating,
-                "quit_ratio": table.quit_ratio,
-                "seats_info": table.seats_info,
-                "skill_level": table.skill_level,
-                "is_tournament": table.is_tournament,
-                "limited": table.limited,
-                "passworded": table.passworded,
-                "rated": table.rated,
-                "spectators_allowed": table.spectators_allowed,
-                "seats": seats,
-            })
+        .map(|seat| match seat {
+            None => Value::Null,
+            Some(seat) => json!({
+                "player_id": seat.player_id,
+                "player_id_node": node_id(seat.player_id_node),
+                "player_name": seat.player_name,
+                "player_type": seat.player_type,
+                "flag_name": seat.flag_name,
+                "history": seat.history,
+                "general_rating": seat.general_rating,
+                "limited_rating": seat.limited_rating,
+                "constructed_rating": seat.constructed_rating,
+            }),
         })
-        .collect::<Vec<_>>();
+        .collect();
+
+    json!({
+        "table_id": table.table_id,
+        "table_id_node": node_id(table.table_id_node),
+        "table_name": table.table_name,
+        "table_state": table.table_state,
+        "table_state_text": table.table_state_text,
+        "game_type": table.game_type,
+        "deck_type": table.deck_type,
+        "controller_name": table.controller_name,
+        "additional_info_full": table.additional_info_full,
+        "additional_info_short": table.additional_info_short,
+        "create_time_node": node_id(table.create_time),
+        "games_node": node_id(table.games),
+        "games": table.games_uuids,
+        "minimum_rating": table.minimum_rating,
+        "quit_ratio": table.quit_ratio,
+        "seats_info": table.seats_info,
+        "skill_level": table.skill_level,
+        "is_tournament": table.is_tournament,
+        "limited": table.limited,
+        "passworded": table.passworded,
+        "rated": table.rated,
+        "spectators_allowed": table.spectators_allowed,
+        "seats": seats,
+    })
+}
+
+fn lobby_tables_json(tables: &[LobbyTableSummary]) -> Result<String, String> {
+    let values = tables.iter().map(lobby_table_json).collect::<Vec<_>>();
     serde_json::to_string(&values)
         .map_err(|error| format!("could not encode XMage table list: {error}"))
 }
@@ -4258,6 +4267,55 @@ mod tests {
         assert_eq!(table["seats"][0]["general_rating"], 1650);
     }
 
+
+    #[test]
+    fn lobby_table_json_preserves_complete_table_and_seat_fields() {
+        let table = LobbyTableSummary {
+            table_id: Some("12345678-9abc-def0-0fed-cba987654321".into()),
+            table_id_node: Some(xmage_client_core::java_serialization::NodeId(1)),
+            table_name: Some("Friday Commander".into()),
+            table_state: Some("WAITING".into()),
+            table_state_text: Some("Waiting for players".into()),
+            game_type: Some("Commander".into()),
+            deck_type: Some("Commander".into()),
+            controller_name: Some("Alice".into()),
+            additional_info_full: Some("Bring a casual deck".into()),
+            additional_info_short: Some("Casual".into()),
+            create_time: Some(xmage_client_core::java_serialization::NodeId(2)),
+            games: Some(xmage_client_core::java_serialization::NodeId(3)),
+            games_uuids: Some(vec![Some("aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001".into())]),
+            minimum_rating: Some("1600".into()),
+            quit_ratio: Some("2%".into()),
+            seats_info: Some("1/4".into()),
+            skill_level: Some("CASUAL".into()),
+            is_tournament: Some(false),
+            limited: Some(false),
+            passworded: Some(false),
+            rated: Some(true),
+            spectators_allowed: Some(true),
+            seats: vec![Some(xmage_client_core::LobbySeatSummary {
+                player_id: Some("11112222-3333-4444-5555-666677778888".into()),
+                player_id_node: Some(xmage_client_core::java_serialization::NodeId(4)),
+                player_name: Some("Alice".into()),
+                player_type: Some("HUMAN".into()),
+                flag_name: Some("CA".into()),
+                history: Some("Won 3 of the last 5 matches".into()),
+                general_rating: Some(1650),
+                limited_rating: Some(1550),
+                constructed_rating: Some(1700),
+            })],
+        };
+        let json = lobby_table_json(&table);
+        assert_eq!(json["table_id"], "12345678-9abc-def0-0fed-cba987654321");
+        assert_eq!(json["table_id_node"], "NodeId(1)");
+        assert_eq!(json["additional_info_full"], "Bring a casual deck");
+        assert_eq!(json["create_time_node"], "NodeId(2)");
+        assert_eq!(json["games"][0], "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001");
+        assert_eq!(json["minimum_rating"], "1600");
+        assert_eq!(json["quit_ratio"], "2%");
+        assert_eq!(json["seats"][0]["player_id"], "11112222-3333-4444-5555-666677778888");
+        assert_eq!(json["seats"][0]["history"], "Won 3 of the last 5 matches");
+    }
 
     #[test]
     fn match_view_list_json_preserves_fields_uuid_values_and_nodes() {
