@@ -288,11 +288,16 @@ public struct XMageSessionClientState: Equatable, Sendable {
             }
             phase = .draft
         case "table.start_game":
+            let restoredSnapshotArrivedFirst = phase == .game && gameSnapshot != nil
             draftSnapshot = nil
-            gameSnapshot = nil
             gameResult = nil
             latestPrompt = nil
-            phase = .startingGame
+            if restoredSnapshotArrivedFirst {
+                phase = .game
+            } else {
+                gameSnapshot = nil
+                phase = .startingGame
+            }
         case "table.watch_game":
             if payloadType == "game_snapshot" {
                 phase = .game
