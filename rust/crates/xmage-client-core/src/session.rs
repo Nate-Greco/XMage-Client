@@ -1718,16 +1718,17 @@ impl MageServerRpcSession {
 
     /// Send the JBoss closing marker and close this one primary RPC socket.
     pub fn close(&mut self) -> Result<(), RpcError> {
-        self.connection.send_closing()?;
+        let result = self.connection.send_closing().map_err(RpcError::from);
         self.connection.shutdown();
-        Ok(())
+        result
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::TcpListener;
+    use std::io::{Read, Write};
+    use std::net::{Shutdown, TcpListener, TcpStream};
     use std::thread;
     use xmage_jboss_remoting::InvocationBuilder;
 
@@ -1912,6 +1913,48 @@ mod tests {
         };
 
         assert_eq!(response.result_uuid(), Some(expected));
+    }
+
+    #[test]
+    fn close_shuts_down_read_half_when_closing_marker_write_fails() {
+        const STREAM_HEADER: [u8; 4] = [0xac, 0xed, 0x00, 0x05];
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut header = [0u8; 4];
+            stream.read_exact(&mut header).unwrap();
+            assert_eq!(header, STREAM_HEADER);
+            stream.write_all(&STREAM_HEADER).unwrap();
+            stream.flush().unwrap();
+
+            // The test shuts down only the client's write half to force the
+            // close-marker write to fail. Keep the server's write half alive
+            // so we can detect whether close() also shuts down the client read
+            // half after that failure.
+            let mut byte = [0u8; 1];
+            assert_eq!(stream.read(&mut byte).unwrap(), 0);
+            stream.write_all(b"probe").unwrap();
+            stream.flush().unwrap();
+        });
+
+        let stream = TcpStream::connect(address).unwrap();
+        let observer = stream.try_clone().unwrap();
+        let connection =
+            RemotingConnection::handshake(stream, Duration::from_secs(2), limits()).unwrap();
+        let mut session = MageServerRpcSession::new(connection, "close-session");
+
+        observer.shutdown(Shutdown::Write).unwrap();
+        assert!(session.close().is_err());
+
+        let mut probe = [0u8; 1];
+        assert_eq!(
+            observer.read(&mut probe).unwrap(),
+            0,
+            "close() must shut down the read half even when send_closing fails"
+        );
+        server.join().unwrap();
     }
 
     #[test]
