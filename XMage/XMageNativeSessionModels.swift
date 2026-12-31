@@ -110,7 +110,29 @@ private struct XMageRPCResultEnvelope<Value: Decodable>: Decodable {
     let payload: Value?
 }
 
-/// A scalar argument for a schema-catalogued MageServer RPC.
+public struct XMageRPCMageVersion: Encodable, Sendable, Equatable {
+    public let major: Int32
+    public let minor: Int32
+    public let release: Int32
+    public let buildTime: String
+    public let releaseInfo: String
+
+    public init(
+        major: Int32,
+        minor: Int32,
+        release: Int32,
+        buildTime: String,
+        releaseInfo: String
+    ) {
+        self.major = major
+        self.minor = minor
+        self.release = release
+        self.buildTime = buildTime
+        self.releaseInfo = releaseInfo
+    }
+}
+
+/// A typed argument for a schema-catalogued MageServer RPC.
 public enum XMageRPCArgument: Encodable, Sendable {
     case null
     case string(String)
@@ -119,12 +141,18 @@ public enum XMageRPCArgument: Encodable, Sendable {
     case long(Int64)
     case uuid(String)
     case uuidSet([String])
+    case mageVersion(XMageRPCMageVersion)
     case javaEnum(className: String, value: String)
 
     private enum CodingKeys: String, CodingKey {
         case type
         case value
         case javaClass = "class"
+        case major
+        case minor
+        case release
+        case buildTime
+        case releaseInfo
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -150,6 +178,13 @@ public enum XMageRPCArgument: Encodable, Sendable {
         case .uuidSet(let values):
             try container.encode("uuidSet", forKey: .type)
             try container.encode(values, forKey: .value)
+        case .mageVersion(let version):
+            try container.encode("mageVersion", forKey: .type)
+            try container.encode(version.major, forKey: .major)
+            try container.encode(version.minor, forKey: .minor)
+            try container.encode(version.release, forKey: .release)
+            try container.encode(version.buildTime, forKey: .buildTime)
+            try container.encode(version.releaseInfo, forKey: .releaseInfo)
         case .javaEnum(let className, let value):
             try container.encode("enum", forKey: .type)
             try container.encode(className, forKey: .javaClass)
