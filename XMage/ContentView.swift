@@ -1945,8 +1945,9 @@ final class DeckAppModel: ObservableObject {
                     throw Self.searchError("The Scryfall query could not be parsed. Check quotes, parentheses, and OR terms.")
                 }
                 if !legalityTerms.isEmpty,
-                   ScryfallSearchQueryParser.containsDisjunction(in: searchText) {
-                    throw Self.searchError("Legality filters must be combined with other filters using spaces, not OR. For example: type:creature legal:commander.")
+                   (ScryfallSearchQueryParser.containsDisjunction(in: searchText)
+                    || ScryfallSearchQueryParser.containsNegatedGroup(in: searchText)) {
+                    throw Self.searchError("Legality filters must be combined with other filters using spaces, not OR or a negated group. For example: type:creature -legal:commander.")
                 }
                 if let unsupported = ScryfallSearchQueryParser.unsupportedTerms(in: searchText).first {
                     throw Self.searchError("The Scryfall operator '\(unsupported.field):' is not supported by the local search database yet.")
@@ -2028,7 +2029,10 @@ final class DeckAppModel: ObservableObject {
         let databaseFilter = CardDatabaseSearch(filter: filter)
         let legalityTerms = ScryfallSearchQueryParser.legalityTerms(in: searchText)
         guard ScryfallSearchQueryParser.unsupportedTerms(in: searchText).isEmpty,
-              !(!legalityTerms.isEmpty && ScryfallSearchQueryParser.containsDisjunction(in: searchText)) else {
+              !(!legalityTerms.isEmpty && (
+                ScryfallSearchQueryParser.containsDisjunction(in: searchText)
+                    || ScryfallSearchQueryParser.containsNegatedGroup(in: searchText)
+              )) else {
             isLoadingMoreSearchResults = false
             return
         }

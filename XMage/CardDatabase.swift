@@ -668,10 +668,13 @@ actor CardDatabase {
             )
         case "<":
             let excluded = allColors.filter { !colors.contains($0) }
+            guard !excluded.isEmpty else {
+                return ("\(count) < ?", [.integer(selected.count)])
+            }
             let placeholders = Array(repeating: "?", count: excluded.count).joined(separator: ", ")
             return (
-                "(\(anySelected) AND \(count) < ? AND NOT EXISTS (SELECT 1 FROM \(table) cc WHERE cc.card_id = c.id AND cc.color IN (\(placeholders))))",
-                selected.map(Value.text) + [.integer(selected.count)] + excluded.map(Value.text)
+                "(\(count) < ? AND NOT EXISTS (SELECT 1 FROM \(table) cc WHERE cc.card_id = c.id AND cc.color IN (\(placeholders))))",
+                [.integer(selected.count)] + excluded.map(Value.text)
             )
         case "=":
             return ("(\(allSelected) AND \(count) = ?)", requiredValues + [.integer(selected.count)])
@@ -681,6 +684,7 @@ actor CardDatabase {
             return (allSelected, requiredValues)
         case ">":
             let extras = allColors.filter { !colors.contains($0) }
+            guard !extras.isEmpty else { return ("1 = 0", []) }
             let placeholders = Array(repeating: "?", count: extras.count).joined(separator: ", ")
             return (
                 "(\(allSelected) AND EXISTS (SELECT 1 FROM \(table) cc WHERE cc.card_id = c.id AND cc.color IN (\(placeholders))))",

@@ -251,6 +251,19 @@ final class CardSearchFilterTests: XCTestCase {
         XCTAssertTrue(ScryfallSearchQueryParser.unsupportedTerms(in: "type:creature").isEmpty)
     }
 
+    func testScryfallPrintingFiltersRespectGroupedOrExpressions() {
+        let filter = CardSearchFilter(query: "set:mh3 or set:woe")
+        let printings = [
+            CardSearchPrinting(setCode: "MH3", cardNumber: "1", rarity: "rare"),
+            CardSearchPrinting(setCode: "WOE", cardNumber: "2", rarity: "common"),
+            CardSearchPrinting(setCode: "M21", cardNumber: "3", rarity: "mythic")
+        ]
+        XCTAssertEqual(
+            filter.matchingPrintings(printings).map(\.setCode),
+            ["MH3", "WOE"]
+        )
+    }
+
     func testCompatibilityIncludesLegalAndRestrictedCards() {
         XCTAssertTrue(CardSearchFilter.isCompatible(legality: "legal"))
         XCTAssertTrue(CardSearchFilter.isCompatible(legality: "restricted"))
