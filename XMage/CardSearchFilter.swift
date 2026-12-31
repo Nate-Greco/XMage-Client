@@ -236,11 +236,28 @@ enum ScryfallSearchQueryParser {
     static func unsupportedTerms(in query: String) -> [ScryfallSearchTerm] {
         let supported: Set<String> = [
             "name", "type", "oracle", "flavor", "keyword", "artist",
-            "color", "identity", "produced", "mana", "mv", "power",
+            "color", "identity", "mana", "mv", "power",
             "toughness", "loyalty", "set", "rarity", "number",
             "legal", "banned", "restricted", "is", "has"
         ]
-        return terms(in: query).filter { !supported.contains($0.field) }
+        let supportedIsValues: Set<String> = [
+            "legendary", "creature", "instant", "sorcery", "artifact",
+            "enchantment", "planeswalker", "land", "battle", "permanent",
+            "spell", "split", "dfc", "transform", "token", "commander",
+            "vanilla"
+        ]
+        let supportedHasValues: Set<String> = ["image", "art", "flavor", "watermark"]
+
+        return terms(in: query).filter { term in
+            guard supported.contains(term.field) else { return true }
+            if term.field == "is" {
+                return !supportedIsValues.contains(term.value.lowercased())
+            }
+            if term.field == "has" {
+                return !supportedHasValues.contains(term.value.lowercased())
+            }
+            return false
+        }
     }
 
     private static func collectTerms(
@@ -351,7 +368,7 @@ enum ScryfallSearchQueryParser {
             "a": "artist", "artist": "artist",
             "kw": "keyword", "keyword": "keyword", "keywords": "keyword",
             "num": "number", "number": "number", "cn": "number",
-            "is": "is", "has": "has", "produced": "produced"
+            "is": "is", "has": "has"
         ]
 
         let field = aliases[rawField] ?? rawField
