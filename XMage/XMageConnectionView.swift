@@ -87,7 +87,7 @@ public struct XMageConnectionView: View {
         HStack(alignment: .center, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("XMage Server")
-                    .font(.largeTitle.weight(.bold))
+                    .font(.title2.weight(.semibold))
                 Text("Choose your player name, configure the server, and manage your session.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -142,33 +142,36 @@ public struct XMageConnectionView: View {
 
     private var accountSettingsCard: some View {
         GroupBox {
-            VStack(alignment: .leading, spacing: 13) {
+            VStack(alignment: .leading, spacing: 15) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("USERNAME")
-                        .font(.caption.weight(.bold))
-                        .tracking(1)
-                        .foregroundStyle(.secondary)
+                    Text("Player username")
+                        .font(.subheadline.weight(.semibold))
 
-                    TextField("Enter your XMage username", text: $username)
-                        .font(.title2.weight(.semibold))
+                    TextField("Enter your player name", text: $username)
+                        .font(.body.weight(.medium))
                         .textFieldStyle(.roundedBorder)
                         .disabled(connectionSettingsLocked)
                         .accessibilityLabel("XMage username")
+
+                    Text("This is the name other players will see.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("PASSWORD")
-                        .font(.caption.weight(.semibold))
+                    Text("Password")
+                        .font(.subheadline.weight(.medium))
                         .foregroundStyle(.secondary)
 
                     SecureField("Leave blank for the public beta", text: $password)
+                        .font(.body)
                         .textFieldStyle(.roundedBorder)
                         .disabled(connectionSettingsLocked)
                 }
 
                 Text(connectionSettingsLocked
-                    ? "Disconnect before changing account details."
-                    : "Your username is saved on this Mac. It is the name other players will see.")
+                    ? "Disconnect to edit your account details."
+                    : "Your player name is saved on this Mac.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
@@ -195,15 +198,13 @@ public struct XMageConnectionView: View {
     private var serverSettingsCard: some View {
         GroupBox {
             VStack(alignment: .leading, spacing: 13) {
-                Text("PRIMARY SERVER")
-                    .font(.caption.weight(.bold))
-                    .tracking(1)
-                    .foregroundStyle(.secondary)
+                Text("Primary server")
+                    .font(.subheadline.weight(.semibold))
 
                 HStack(alignment: .bottom, spacing: 10) {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Host")
-                            .font(.caption)
+                            .font(.subheadline.weight(.medium))
                             .foregroundStyle(.secondary)
                         TextField("beta.xmage.today", text: $primaryHost)
                             .textFieldStyle(.roundedBorder)
@@ -213,7 +214,7 @@ public struct XMageConnectionView: View {
 
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Port")
-                            .font(.caption)
+                            .font(.subheadline.weight(.medium))
                             .foregroundStyle(.secondary)
                         TextField("17171", text: $primaryPort)
                             .textFieldStyle(.roundedBorder)
@@ -392,11 +393,8 @@ public struct XMageConnectionView: View {
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 } label: {
-                    Label(
-                        isShowingSessionEvents ? "Hide callback details" : "Show callback details",
-                        systemImage: "chevron.right"
-                    )
-                    .font(.caption.weight(.semibold))
+                    Text("Callback details")
+                        .font(.subheadline.weight(.medium))
                 }
 
                 if let diagnosticsExportMessage {
