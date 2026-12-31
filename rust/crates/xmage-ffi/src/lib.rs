@@ -1941,12 +1941,12 @@ struct LimitedOptionsArgumentPayload {
 impl Default for LimitedOptionsArgumentPayload {
     fn default() -> Self {
         Self {
-            construction_time: 25,
+            construction_time: 0,
             is_jumpstart: false,
             is_random: false,
             is_reshuffled: false,
             is_rich_man: false,
-            number_boosters: 3,
+            number_boosters: 0,
             draft_cube_name: None,
             jumpstart_packs: None,
             sets: Vec::new(),
