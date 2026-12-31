@@ -702,7 +702,7 @@ public final class XMageSessionController: ObservableObject {
             playerSessionID: playerSessionID,
             value: response
         )
-        clientState.dismissPrompt(messageID: prompt.messageID)
+        clientState.dismissPrompt(prompt)
     }
 
     /// Answer the stock Yes/No GAME_ASK prompt with the corresponding Boolean.
@@ -722,7 +722,7 @@ public final class XMageSessionController: ObservableObject {
             playerSessionID: playerSessionID,
             value: value
         )
-        clientState.dismissPrompt(messageID: prompt.messageID)
+        clientState.dismissPrompt(prompt)
     }
 
     /// Cancel a numeric prompt using XMage's stock Boolean-false response.
@@ -739,7 +739,7 @@ public final class XMageSessionController: ObservableObject {
             playerSessionID: playerSessionID,
             value: false
         )
-        clientState.dismissPrompt(messageID: prompt.messageID)
+        clientState.dismissPrompt(prompt)
     }
 
     public func sendPlayerBoolean(

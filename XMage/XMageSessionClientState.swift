@@ -210,14 +210,14 @@ public struct XMageSessionClientState: Equatable, Sendable {
         recentEvents.removeAll(keepingCapacity: false)
     }
 
-    public mutating func dismissPrompt(messageID: Int32) {
-        guard latestPrompt?.messageID == messageID else { return }
+    public mutating func dismissPrompt(_ prompt: XMageGamePromptSnapshot) {
+        guard latestPrompt == prompt else { return }
         latestPrompt = nil
     }
 
     public mutating func consume(
         _ event: XMageApplicationEvent,
-        sessionGeneration: UInt64 = 0
+        sessionGeneration: UInt64
     ) {
         let payloadType = event.payloadType
         let summary = XMageClientEventSummary(
