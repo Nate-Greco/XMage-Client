@@ -521,14 +521,33 @@ struct XMageLiveAcceptance {
 
                     let callbackSocketDeadline = ProcessInfo.processInfo.systemUptime + 15
                     var callbackSocketReady = try session.liveAcceptanceCallbackSocketReady()
+                    var lastObservedTableState = "NOT_OBSERVED"
+                    var nextTableStatePoll = ProcessInfo.processInfo.systemUptime
                     while !callbackSocketReady,
                           ProcessInfo.processInfo.systemUptime < callbackSocketDeadline {
+                        let now = ProcessInfo.processInfo.systemUptime
+                        if now >= nextTableStatePoll {
+                            do {
+                                let tables = try await session.listTables()
+                                if let liveTable = tables.first(where: { $0.tableId == tableID }) {
+                                    lastObservedTableState = liveTable.tableState ?? "UNKNOWN"
+                                } else {
+                                    lastObservedTableState = "NOT_IN_MAIN_ROOM"
+                                }
+                                print("XMAGE_LIVE_TABLE_STATE_AFTER_MATCH_START=\(lastObservedTableState)")
+                            } catch {
+                                lastObservedTableState = "LIST_ERROR: \(error.localizedDescription)"
+                                print("XMAGE_LIVE_TABLE_STATE_POLL_ERROR=\(error.localizedDescription)")
+                            }
+                            nextTableStatePoll = now + 0.5
+                        }
                         try await Task.sleep(nanoseconds: 10_000_000)
                         callbackSocketReady = try session.liveAcceptanceCallbackSocketReady()
                     }
+                    print("XMAGE_LIVE_TABLE_FINAL_STATE_AFTER_MATCH_START=\(lastObservedTableState)")
                     print("XMAGE_LIVE_ACTION4_SOCKET_READY=\(callbackSocketReady)")
                     guard callbackSocketReady else {
-                        throw AcceptanceFailure(message: "MageServer.matchStart was accepted, but the server did not establish an action-4 callback socket within 15 seconds.")
+                        throw AcceptanceFailure(message: "MageServer.matchStart was accepted, but action-4 was not established within 15 seconds (last table state: \(lastObservedTableState)).")
                     }
 
                     try await peerSession.leaveTable(
@@ -677,12 +696,44 @@ struct XMageLiveAcceptance {
         playerSessionID: String
     ) async throws {
         // A player that successfully joined must first use the stock
-        // PlayerActions.leaveTable operation.
-        try await session.leaveTable(
-            tableID: tableID,
-            playerSessionID: playerSessionID
-        )
-        print("XMAGE_LIVE_TABLE_LEAVE_OK=true")
+        // PlayerActions.leaveTable operation. If the server has already
+        // discarded a failed start, or the match is still active, use the
+        // owner-only tableRemove as a test-owned cleanup fallback.
+        do {
+            try await session.leaveTable(
+                tableID: tableID,
+                playerSessionID: playerSessionID
+            )
+            print("XMAGE_LIVE_TABLE_LEAVE_OK=true")
+        } catch {
+            let leaveFailure = error.localizedDescription
+            print("XMAGE_LIVE_TABLE_LEAVE_FAILED=\(leaveFailure)")
+            do {
+                try await session.removeTable(
+                    tableID: tableID,
+                    playerSessionID: playerSessionID
+                )
+                print("XMAGE_LIVE_TABLE_OWNER_REMOVE_FALLBACK=true")
+                let removalDeadline = ProcessInfo.processInfo.systemUptime + 12
+                while ProcessInfo.processInfo.systemUptime < removalDeadline {
+                    let remaining = try await session.listTables()
+                    if !remaining.contains(where: { $0.tableId == tableID }) {
+                        print("XMAGE_LIVE_TABLE_CLEANUP_OK=true")
+                        return
+                    }
+                    try await Task.sleep(nanoseconds: 250_000_000)
+                }
+                throw AcceptanceFailure(
+                    message: "Owner tableRemove succeeded after leaveTable failed (\(leaveFailure)), but table \(tableID) remained in the lobby."
+                )
+            } catch let cleanupError as AcceptanceFailure {
+                throw cleanupError
+            } catch {
+                throw AcceptanceFailure(
+                    message: "leaveTable failed (\(leaveFailure)) and owner tableRemove fallback failed (\(error.localizedDescription)); table \(tableID) may need manual cleanup."
+                )
+            }
+        }
 
         let deadline = ProcessInfo.processInfo.systemUptime + 12
         while ProcessInfo.processInfo.systemUptime < deadline {
