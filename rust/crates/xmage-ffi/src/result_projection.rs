@@ -574,7 +574,7 @@ mod tests {
 
     #[test]
     fn invalid_utf16_strings_preserve_the_original_code_units() {
-        let value = JavaString::from(vec![0xd800, 0x0041]);
+        let value = JavaString::from_utf16_units(vec![0xd800, 0x0041]);
         let mut state = ProjectionState::default();
         assert_eq!(
             project_java_string(&value, &mut state)["utf16Hex"],
