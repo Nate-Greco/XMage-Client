@@ -245,6 +245,34 @@ pub struct MatchOptionsConfig {
     pub wins_needed: i32,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LimitedOptionsConfig {
+    pub construction_time: i32,
+    pub is_jumpstart: bool,
+    pub is_random: bool,
+    pub is_reshuffled: bool,
+    pub is_rich_man: bool,
+    pub number_boosters: i32,
+    pub draft_cube_name: Option<String>,
+    pub jumpstart_packs: Option<String>,
+    pub sets: Vec<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TournamentOptionsConfig {
+    pub minimum_rating: i32,
+    pub number_rounds: i32,
+    pub plane_chase: bool,
+    pub quit_ratio: i32,
+    pub watching_allowed: bool,
+    pub limited_options: Option<LimitedOptionsConfig>,
+    pub match_options: MatchOptionsConfig,
+    pub name: String,
+    pub password: Option<String>,
+    pub player_types: Vec<String>,
+    pub tournament_type: String,
+}
+
 /// One schema-backed entry in Mage's DeckCardLists DTO.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DeckCardEntry {
@@ -287,6 +315,7 @@ pub enum RpcArgument {
     },
     UserData(Box<MageUserData>),
     MatchOptions(Box<MatchOptionsConfig>),
+    TournamentOptions(Box<TournamentOptionsConfig>),
     /// A Java object node already created by the same InvocationBuilder.
     Existing(NodeId),
 }
@@ -317,6 +346,7 @@ impl RpcArgument {
             Self::DeckCardLists { .. } => java_type == "mage.cards.decks.DeckCardLists",
             Self::UserData(_) => java_type == "mage.players.net.UserData",
             Self::MatchOptions(_) => java_type == "mage.game.match.MatchOptions",
+            Self::TournamentOptions(_) => java_type == "mage.game.tournament.TournamentOptions",
         }
     }
 
@@ -334,6 +364,7 @@ impl RpcArgument {
             Self::DeckCardLists { .. } => "DeckCardLists",
             Self::UserData(_) => "UserData",
             Self::MatchOptions(_) => "MatchOptions",
+            Self::TournamentOptions(_) => "TournamentOptions",
             Self::Existing(_) => "existing object",
         }
     }
@@ -827,6 +858,82 @@ impl InvocationBuilder {
         )
     }
 
+    pub fn add_tournament_options(
+        &mut self,
+        options: &TournamentOptionsConfig,
+    ) -> Result<NodeId, WireError> {
+        let limited_options = options
+            .limited_options
+            .as_ref()
+            .map(|value| self.add_limited_options(value))
+            .transpose()?;
+        let match_options = self.add_match_options(&options.match_options)?;
+        let name = self.add_string(&options.name)?;
+        let password = self.add_string(options.password.as_deref().unwrap_or_default())?;
+        let tournament_type = self.add_string(&options.tournament_type)?;
+        let player_types = options
+            .player_types
+            .iter()
+            .map(|value| self.add_enum("mage.players.PlayerType", value))
+            .collect::<Result<Vec<_>, _>>()?;
+        let player_types = self.add_array_list(&player_types)?;
+
+        self.add_object(
+            "mage.game.tournament.TournamentOptions",
+            vec![ClassValues {
+                name: "mage.game.tournament.TournamentOptions".into(),
+                fields: HashMap::from([
+                    ("minimumRating".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(options.minimum_rating))),
+                    ("numberRounds".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(options.number_rounds.max(1)))),
+                    ("planeChase".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(options.plane_chase))),
+                    ("quitRatio".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(options.quit_ratio))),
+                    ("watchingAllowed".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(options.watching_allowed))),
+                    ("limitedOptions".to_owned(), FieldValue::Reference(limited_options)),
+                    ("matchOptions".to_owned(), FieldValue::Reference(Some(match_options))),
+                    ("name".to_owned(), FieldValue::Reference(Some(name))),
+                    ("password".to_owned(), FieldValue::Reference(Some(password))),
+                    ("playerTypes".to_owned(), FieldValue::Reference(Some(player_types))),
+                    ("tournamentType".to_owned(), FieldValue::Reference(Some(tournament_type))),
+                ]),
+                custom_data: vec![],
+            }],
+        )
+    }
+
+    fn add_limited_options(
+        &mut self,
+        options: &LimitedOptionsConfig,
+    ) -> Result<NodeId, WireError> {
+        let draft_cube_name = self.add_string(options.draft_cube_name.as_deref().unwrap_or_default())?;
+        let jumpstart_packs = self.add_string(options.jumpstart_packs.as_deref().unwrap_or_default())?;
+        let sets = options
+            .sets
+            .iter()
+            .map(|value| self.add_string(value))
+            .collect::<Result<Vec<_>, _>>()?;
+        let sets = self.add_array_list(&sets)?;
+        self.add_object(
+            "mage.game.tournament.LimitedOptions",
+            vec![ClassValues {
+                name: "mage.game.tournament.LimitedOptions".into(),
+                fields: HashMap::from([
+                    ("constructionTime".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(options.construction_time))),
+                    ("isJumpstart".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(options.is_jumpstart))),
+                    ("isRandom".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(options.is_random))),
+                    ("isReshuffled".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(options.is_reshuffled))),
+                    ("isRichMan".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(options.is_rich_man))),
+                    ("numberBoosters".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(options.number_boosters))),
+                    ("cubeFromDeck".to_owned(), FieldValue::Reference(None)),
+                    ("draftCube".to_owned(), FieldValue::Reference(None)),
+                    ("draftCubeName".to_owned(), FieldValue::Reference(Some(draft_cube_name))),
+                    ("jumpstartPacks".to_owned(), FieldValue::Reference(Some(jumpstart_packs))),
+                    ("sets".to_owned(), FieldValue::Reference(Some(sets))),
+                ]),
+                custom_data: vec![],
+            }],
+        )
+    }
+
     /// Build a DeckCardLists value from selected main-deck and sideboard cards.
     /// The unavailable DeckCardLayout helper remains null, matching the server's
     /// optional object field; card records and their container types are exact.
@@ -1223,6 +1330,7 @@ impl InvocationBuilder {
                 .map(Some),
             RpcArgument::UserData(settings) => self.add_user_data(settings).map(Some),
             RpcArgument::MatchOptions(options) => self.add_match_options(options).map(Some),
+            RpcArgument::TournamentOptions(options) => self.add_tournament_options(options).map(Some),
             RpcArgument::Existing(value) => Ok(Some(*value)),
         }
     }
@@ -1585,6 +1693,7 @@ impl InvocationBuilder {
                 RpcArgument::DeckCardLists { .. } => "mage.cards.decks.DeckCardLists",
                 RpcArgument::UserData(_) => "mage.players.net.UserData",
                 RpcArgument::MatchOptions(_) => "mage.game.match.MatchOptions",
+                RpcArgument::TournamentOptions(_) => "mage.game.tournament.TournamentOptions",
                 RpcArgument::Enum { class_name, .. } => class_name.as_str(),
                 RpcArgument::Existing(_) => "java.lang.Object",
             };
