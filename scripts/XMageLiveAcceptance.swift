@@ -179,19 +179,8 @@ struct XMageLiveAcceptance {
                     verifyPeerCallback: checkCallbackRecovery
                 )
                 if checkCallbackRecovery {
-                    // JBoss opens action-4 on demand when a push callback is sent,
-                    // so check readiness only after the peer join has stimulated it.
-                    let callbackSocketDeadline = ProcessInfo.processInfo.systemUptime + 15
-                    var callbackSocketReady = try session.liveAcceptanceCallbackSocketReady()
-                    while !callbackSocketReady,
-                          ProcessInfo.processInfo.systemUptime < callbackSocketDeadline {
-                        try await Task.sleep(nanoseconds: 10_000_000)
-                        callbackSocketReady = try session.liveAcceptanceCallbackSocketReady()
-                    }
-                    print("XMAGE_LIVE_ACTION4_SOCKET_READY=\(callbackSocketReady)")
-                    guard callbackSocketReady else {
-                        throw AcceptanceFailure(message: "Peer table activity completed, but the server did not establish an action-4 callback socket within 15 seconds.")
-                    }
+                    // matchStart above must have provoked a server push before
+                    // player cleanup; keep polling briefly for the event payload.
                     try await Task.sleep(
                         nanoseconds: UInt64(callbackTimeout) * 1_000_000_000
                     )
@@ -353,16 +342,15 @@ struct XMageLiveAcceptance {
         let gameOptions = lobby.gameTypes.map {
             XMageTableGameType(name: $0.name, minPlayers: $0.minPlayers, maxPlayers: $0.maxPlayers)
         }
-        let requiredPlayerCount = verifyPeerCallback ? 3 : 2
-        // Keep the callback probe below the format's minimum player threshold:
-        // joining a second player to a two-player duel can immediately start a
-        // game and make the cleanup path exercise game-leave semantics instead
-        // of a simple lobby-seat release.
+        let requiredPlayerCount = 2
+        // A real game-start callback is generated only after the owner explicitly
+        // starts a fully seated match. Restrict the peer probe to formats that
+        // accept two players, then issue MageServer.matchStart after both joins.
         let eligibleGameOptions = verifyPeerCallback
-            ? gameOptions.filter { $0.minPlayers >= requiredPlayerCount }
+            ? gameOptions.filter { $0.minPlayers <= requiredPlayerCount && $0.maxPlayers >= requiredPlayerCount }
             : gameOptions
         let advertisedPeerFormats = gameOptions
-            .filter { $0.minPlayers >= 3 && $0.maxPlayers >= 3 }
+            .filter { $0.minPlayers <= requiredPlayerCount && $0.maxPlayers >= requiredPlayerCount }
             .map { "\($0.name) [\($0.minPlayers)-\($0.maxPlayers)]" }
             .joined(separator: "; ")
         if verifyPeerCallback {
@@ -374,7 +362,7 @@ struct XMageLiveAcceptance {
             playerCount: requiredPlayerCount
         ) else {
             let reason = verifyPeerCallback
-                ? "The live server does not advertise a three-or-more-player non-variant game compatible with Constructed - Freeform (available: \(advertisedPeerFormats))."
+                ? "The live server does not advertise a two-player non-variant game compatible with Constructed - Freeform (available: \(advertisedPeerFormats))."
                 : "The live server does not advertise a non-variant two-player game compatible with Constructed - Freeform."
             throw AcceptanceFailure(message: reason + " Refusing to send an invalid table request.")
         }
@@ -516,6 +504,28 @@ struct XMageLiveAcceptance {
                         )
                     }
                     print("XMAGE_LIVE_TABLE_PEER_SEAT_VERIFIED=true")
+
+                    // Joining fills the seats but does not start an XMage match.
+                    // The stock client sends MageServer.matchStart explicitly;
+                    // startGame emits ccGameStarted and creates the real push
+                    // callback needed to exercise the recovered action-4 socket.
+                    try await session.startMatch(
+                        tableID: tableID,
+                        playerSessionID: options.playerSessionID
+                    )
+                    print("XMAGE_LIVE_TABLE_MATCH_START_ACCEPTED=true")
+
+                    let callbackSocketDeadline = ProcessInfo.processInfo.systemUptime + 15
+                    var callbackSocketReady = try session.liveAcceptanceCallbackSocketReady()
+                    while !callbackSocketReady,
+                          ProcessInfo.processInfo.systemUptime < callbackSocketDeadline {
+                        try await Task.sleep(nanoseconds: 10_000_000)
+                        callbackSocketReady = try session.liveAcceptanceCallbackSocketReady()
+                    }
+                    print("XMAGE_LIVE_ACTION4_SOCKET_READY=\(callbackSocketReady)")
+                    guard callbackSocketReady else {
+                        throw AcceptanceFailure(message: "MageServer.matchStart was accepted, but the server did not establish an action-4 callback socket within 15 seconds.")
+                    }
 
                     try await peerSession.leaveTable(
                         tableID: tableID,
