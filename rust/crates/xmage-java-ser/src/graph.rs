@@ -178,6 +178,7 @@ pub enum GraphError {
     InvalidObjectFieldValue { class: ClassId, field_index: usize },
     InvalidArrayClassDescriptor(ClassId),
     InvalidArrayElementValue { class: ClassId, element_index: usize },
+    InvalidEnumClassDescriptor(ClassId),
 }
 
 /// Builds graphs in two phases: reserve IDs first, then define nodes. This
@@ -391,7 +392,18 @@ fn validate_graph(graph: &ObjectGraph) -> Result<(), GraphError> {
     for node in &graph.nodes {
         match node {
             ValueNode::String(_) => {}
-            ValueNode::Enum { class, .. } | ValueNode::Class(class) => {
+            ValueNode::Enum { class, .. } => {
+                let descriptor = graph
+                    .class(*class)
+                    .ok_or(GraphError::InvalidClassId(*class))?;
+                if descriptor.serial_version_uid != 0
+                    || descriptor.flags != 0x12
+                    || !descriptor.fields.is_empty()
+                {
+                    return Err(GraphError::InvalidEnumClassDescriptor(*class));
+                }
+            }
+            ValueNode::Class(class) => {
                 if !class_exists(*class) {
                     return Err(GraphError::InvalidClassId(*class));
                 }
@@ -770,6 +782,100 @@ mod tests {
             builder.finish(),
             Err(GraphError::CyclicClassDescriptorHierarchy)
         );
+    }
+
+    #[test]
+    fn enum_nodes_require_canonical_java_enum_descriptors() {
+        let invalid = [
+            ClassDescriptor {
+                name: "example.Color".into(),
+                serial_version_uid: 1,
+                flags: 0x12,
+                fields: Vec::new(),
+                proxy_interfaces: Vec::new(),
+                annotations: Vec::new(),
+                superclass: None,
+            },
+            ClassDescriptor {
+                name: "example.Color".into(),
+                serial_version_uid: 0,
+                flags: 0x02,
+                fields: Vec::new(),
+                proxy_interfaces: Vec::new(),
+                annotations: Vec::new(),
+                superclass: None,
+            },
+            ClassDescriptor {
+                name: "example.Color".into(),
+                serial_version_uid: 0,
+                flags: 0x12,
+                fields: vec![ClassField {
+                    name: "value".into(),
+                    type_code: b'I',
+                    signature: None,
+                }],
+                proxy_interfaces: Vec::new(),
+                annotations: Vec::new(),
+                superclass: None,
+            },
+        ];
+
+        for descriptor in invalid {
+            let mut builder = GraphBuilder::new();
+            let class = builder.add_class(descriptor).unwrap();
+            let node = builder.reserve_node().unwrap();
+            builder
+                .define_node(
+                    node,
+                    ValueNode::Enum {
+                        class,
+                        constant: JavaString::from("RED"),
+                    },
+                )
+                .unwrap();
+            builder.add_root(node).unwrap();
+            assert_eq!(
+                builder.finish(),
+                Err(GraphError::InvalidEnumClassDescriptor(class))
+            );
+        }
+    }
+
+    #[test]
+    fn canonical_enum_node_round_trips() {
+        let mut builder = GraphBuilder::new();
+        let enum_class = builder
+            .add_class(ClassDescriptor {
+                name: "example.Color".into(),
+                serial_version_uid: 0,
+                flags: 0x12,
+                fields: Vec::new(),
+                proxy_interfaces: Vec::new(),
+                annotations: Vec::new(),
+                superclass: None,
+            })
+            .unwrap();
+        let node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                node,
+                ValueNode::Enum {
+                    class: enum_class,
+                    constant: JavaString::from("RED"),
+                },
+            )
+            .unwrap();
+        builder.add_root(node).unwrap();
+
+        let graph = builder.finish().unwrap();
+        let bytes = crate::encode_objects(&graph, crate::DecodeLimits::default()).unwrap();
+        let decoded = crate::decode_objects(&bytes, crate::DecodeLimits::default()).unwrap();
+        let Some(ValueNode::Enum { class, constant }) = decoded.node(decoded.roots()[0]) else {
+            panic!("expected enum node");
+        };
+        assert_eq!(decoded.class(*class).unwrap().serial_version_uid, 0);
+        assert_eq!(decoded.class(*class).unwrap().flags, 0x12);
+        assert_eq!(constant.try_to_string().as_deref(), Some("RED"));
     }
 
     #[test]
