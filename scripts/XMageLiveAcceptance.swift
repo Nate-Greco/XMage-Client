@@ -342,13 +342,25 @@ struct XMageLiveAcceptance {
         print("XMAGE_LIVE_TABLE_DECK_TYPE=\(deckType)")
         print("XMAGE_LIVE_TABLE_CREATE_REQUESTED=true")
 
-        let tableID = try await session.createTable(
-            tableName: tableName,
-            gameType: gameType.name,
-            deckType: deckType,
-            password: nil,
-            playerSessionID: options.playerSessionID
-        )
+        let tableID: String
+        do {
+            tableID = try await session.createTable(
+                tableName: tableName,
+                gameType: gameType.name,
+                deckType: deckType,
+                password: nil,
+                playerSessionID: options.playerSessionID
+            )
+        } catch {
+            print("XMAGE_LIVE_TABLE_CREATE_RPC_FAILED=true")
+            await inspectAndCleanupUnreportedTable(
+                using: session,
+                tableName: tableName,
+                controllerName: options.username,
+                playerSessionID: options.playerSessionID
+            )
+            throw error
+        }
         guard !tableID.isEmpty else {
             throw AcceptanceFailure(message: "The server returned an empty UUID for the live acceptance table.")
         }
@@ -428,6 +440,57 @@ struct XMageLiveAcceptance {
             playerSessionID: options.playerSessionID
         )
         print("XMAGE_LIVE_TABLE_ACCEPTANCE_PASSED=true")
+    }
+
+    private static func inspectAndCleanupUnreportedTable(
+        using session: XMageNativeSession,
+        tableName: String,
+        controllerName: String,
+        playerSessionID: String
+    ) async {
+        let deadline = ProcessInfo.processInfo.systemUptime + 8
+        var matchingTable: XMageLobbyTable?
+        while ProcessInfo.processInfo.systemUptime < deadline {
+            do {
+                let tables = try await session.listTables()
+                matchingTable = tables.first { $0.tableName == tableName }
+                if matchingTable != nil {
+                    break
+                }
+            } catch {
+                print("XMAGE_LIVE_UNREPORTED_TABLE_INSPECTION_FAILED=\(error.localizedDescription)")
+                return
+            }
+            try? await Task.sleep(nanoseconds: 250_000_000)
+        }
+
+        guard let table = matchingTable else {
+            print("XMAGE_LIVE_UNREPORTED_TABLE_FOUND=false")
+            return
+        }
+        guard let tableID = table.tableId, !tableID.isEmpty else {
+            print("XMAGE_LIVE_UNREPORTED_TABLE_FOUND=true")
+            print("XMAGE_LIVE_UNREPORTED_TABLE_ID_MISSING=true")
+            return
+        }
+
+        print("XMAGE_LIVE_UNREPORTED_TABLE_FOUND=true")
+        print("XMAGE_LIVE_UNREPORTED_TABLE_ID=\(tableID)")
+        let isController = table.controllerName?.caseInsensitiveCompare(controllerName) == .orderedSame
+        guard isController, table.occupiedSeats.isEmpty else {
+            print("XMAGE_LIVE_UNREPORTED_TABLE_AUTO_CLEANUP=skipped")
+            print("XMAGE_LIVE_UNREPORTED_TABLE_REQUIRES_MANUAL_CLEANUP=\(tableID)")
+            return
+        }
+
+        do {
+            try await session.removeTable(tableID: tableID, playerSessionID: playerSessionID)
+            print("XMAGE_LIVE_UNREPORTED_TABLE_AUTO_CLEANUP=passed")
+        } catch {
+            print("XMAGE_LIVE_UNREPORTED_TABLE_AUTO_CLEANUP=failed")
+            print("XMAGE_LIVE_UNREPORTED_TABLE_REQUIRES_MANUAL_CLEANUP=\(tableID)")
+            print("XMAGE_LIVE_UNREPORTED_TABLE_CLEANUP_ERROR=\(error.localizedDescription)")
+        }
     }
 
     private static func cleanupAcceptedTable(

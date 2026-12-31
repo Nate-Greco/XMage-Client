@@ -1306,9 +1306,13 @@ unsafe fn poll_created_table_rpc(
                     .unwrap_or_else(|| "server returned an unspecified exception".to_owned());
                 return Err(format!("XMage roomCreateTable failed: {summary}"));
             }
-            let result = response
-                .result()
-                .ok_or_else(|| "XMage roomCreateTable returned no TableView".to_owned())?;
+            let Some(result) = response.result() else {
+                return Err(format!(
+                    "XMage roomCreateTable returned no TableView (result=null, payload_present={}, response_session_present={})",
+                    response.payload().is_some(),
+                    response.envelope.session_id.is_some()
+                ));
+            };
             let table = project_lobby_table(&response.graph, result)
                 .ok_or_else(|| "XMage roomCreateTable returned an unsupported TableView".to_owned())?;
             let table_id = table
