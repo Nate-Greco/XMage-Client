@@ -2081,6 +2081,95 @@ mod tests {
     }
 
     #[test]
+    fn rpc_worker_rechecks_control_queue_after_receiving_an_app_call() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut connection = xmage_jboss_remoting::RemotingConnection::handshake(
+                stream,
+                Duration::from_secs(2),
+                xmage_java_ser::DecodeLimits::default(),
+            )
+            .unwrap();
+
+            assert_eq!(
+                read_rpc_method_and_first_string(&mut connection),
+                "late-control"
+            );
+            send_rpc_ack(&mut connection);
+            assert_eq!(
+                read_rpc_method_and_first_string(&mut connection),
+                "waiting-app"
+            );
+            send_rpc_ack(&mut connection);
+        });
+
+        let connection = xmage_jboss_remoting::RemotingConnection::connect(
+            address,
+            Duration::from_secs(2),
+            Duration::from_secs(2),
+            xmage_java_ser::DecodeLimits::default(),
+        )
+        .unwrap();
+        let mut session = MageServerRpcSession::new(connection, "worker-session");
+        let (control_tx, control_rx) = mpsc::sync_channel(RPC_CONTROL_QUEUE_CAPACITY);
+        let mut control_open = true;
+
+        // Model recv_timeout() already returning this app command. A lease
+        // renewal arrives just before the worker starts writing it.
+        let (app_reply, app_result) = mpsc::channel();
+        let app_command = RpcCommand::Call {
+            method: "ping".to_owned(),
+            arguments: vec![
+                RpcArgument::String("waiting-app".to_owned()),
+                RpcArgument::String("session".to_owned()),
+            ],
+            reply: app_reply,
+        };
+
+        let (control_reply, control_result) = mpsc::channel();
+        control_tx
+            .send(RpcCommand::Call {
+                method: "ping".to_owned(),
+                arguments: vec![
+                    RpcArgument::String("late-control".to_owned()),
+                    RpcArgument::String("session".to_owned()),
+                ],
+                reply: control_reply,
+            })
+            .unwrap();
+
+        assert!(execute_application_command(
+            &mut session,
+            &control_rx,
+            &mut control_open,
+            app_command,
+        ));
+        assert_eq!(
+            control_result
+                .recv_timeout(Duration::from_secs(3))
+                .unwrap()
+                .unwrap()
+                .result_string()
+                .as_deref(),
+            Some("ack")
+        );
+        assert_eq!(
+            app_result
+                .recv_timeout(Duration::from_secs(3))
+                .unwrap()
+                .unwrap()
+                .result_string()
+                .as_deref(),
+            Some("ack")
+        );
+
+        drop(control_tx);
+        server.join().unwrap();
+    }
+
+    #[test]
     fn gap_deadline_restarts_when_the_missing_message_id_changes() {
         let start = Instant::now();
         let timeout = Duration::from_secs(2);
