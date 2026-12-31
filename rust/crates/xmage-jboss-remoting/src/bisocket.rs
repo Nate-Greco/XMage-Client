@@ -457,7 +457,7 @@ mod tests {
             );
 
             control
-                .write_all(&[SERVER_PING, SERVER_CREATE_CALLBACK_SOCKET])
+                .write_all(&[CONTROL_PING, SERVER_CREATE_CALLBACK_SOCKET])
                 .unwrap();
             control.flush().unwrap();
 
