@@ -24,11 +24,11 @@ pub struct CallbackDispatchLimits {
     /// queue and reorder buffer. One additional callback may be admitted when
     /// it fills a gap, preventing a full queue of later IDs from deadlocking.
     pub max_queued_callbacks: usize,
-    /// Maximum serialized wire bytes retained across both queues. A gap-filler
-    /// may exceed this by its own bounded size to release already-retained work.
-    /// Compressed callbacks also count their bounded decompressed stream size.
+    /// Maximum raw serialized/projection bytes retained across both queues.
+    /// A gap-filler may exceed the remaining budget by its own bounded size.
     pub max_queued_wire_bytes: usize,
-    /// Estimated heap bytes retained by parsed callback object graphs.
+    /// Estimated heap bytes retained by parsed callback object graphs. A gap-filler
+    /// may similarly exceed the remaining budget to release buffered callbacks.
     pub max_queued_graph_bytes: usize,
     /// Limits for callbacks waiting on an earlier message ID.
     pub reorder: ReorderLimits,
@@ -654,22 +654,16 @@ mod tests {
     }
 
     #[test]
-    fn queue_byte_budget_includes_raw_and_decompressed_payload_bytes() {
+    fn wire_byte_budget_counts_only_storage_retained_after_decode() {
         let mut dispatcher = CallbackDispatcher::new(1, limits(8, 8));
-        let mut large = callback(1, b"raw!!");
-        large.decompressed_payload_bytes = 4;
+        let mut decoded = callback(1, b"raw!!");
+        decoded.decompressed_payload_bytes = 4;
 
-        let error = dispatcher.offer(large).unwrap_err();
-        assert_eq!(
-            error.kind,
-            CallbackDispatchErrorKind::WireByteBudgetExceeded {
-                limit: 8,
-                retained: 0,
-                incoming: 9,
-            }
-        );
-        assert_eq!(error.callback.envelope.message_id(), 1);
-        assert!(dispatcher.is_empty());
+        let result = dispatcher.offer(decoded).unwrap();
+        assert_eq!(result.queued_wire_bytes, 5);
+        assert_eq!(dispatcher.queued_wire_bytes(), 5);
+        assert_eq!(dispatcher.pop_ready().unwrap().decompressed_payload_bytes, 4);
+        assert_eq!(dispatcher.queued_wire_bytes(), 0);
     }
 
     #[test]
