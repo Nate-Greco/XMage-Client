@@ -621,6 +621,29 @@ pub unsafe extern "C" fn xmage_session_start_match(
     )
 }
 
+/// Queue MageServer.matchQuit for an authenticated player in a running game.
+/// This is the stock post-start quit operation; roomLeaveTableOrTournament is
+/// rejected once a table has left WAITING/READY_TO_START.
+///
+/// # Safety
+/// handle must be live and not concurrently destroyed. Both string pointers
+/// must refer to NUL-terminated UTF-8 strings. call_id_out must be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_match_quit(
+    handle: *mut XmageSessionHandle,
+    game_id: *const c_char,
+    player_session_id: *const c_char,
+    call_id_out: *mut u64,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    queue_prompt_rpc_ffi(
+        call_id_out,
+        error_out,
+        "Rust networking core panicked while queuing matchQuit",
+        || unsafe { enqueue_match_quit_rpc(handle, game_id, player_session_id) },
+    )
+}
+
 /// Queue the stock PlayerActions.leaveTable operation after a successful
 /// owner join. This calls roomLeaveTableOrTournament; tableRemove is reserved
 /// for rolling back a newly created table whose owner never joined.
@@ -1426,6 +1449,38 @@ unsafe fn enqueue_start_match_rpc(
         ],
     );
     let call = queue_rpc_result(&mut state, result, "could not queue XMage matchStart")?;
+    let call_id = allocate_pending_call_id(&mut state);
+    state.pending_rpc_calls.insert(call_id, call);
+    Ok(call_id)
+}
+
+unsafe fn enqueue_match_quit_rpc(
+    handle: *mut XmageSessionHandle,
+    game_id: *const c_char,
+    player_session_id: *const c_char,
+) -> Result<u64, String> {
+    if handle.is_null() {
+        return Err("session handle must not be null".to_owned());
+    }
+    let (game_id, player_session_id) = prompt_identity(game_id, player_session_id)?;
+    let handle = unsafe { &*handle };
+    let mut state = handle
+        .state
+        .lock()
+        .map_err(|_| "session handle is poisoned".to_owned())?;
+    if state.pending_rpc_calls.len() + state.pending_table_queries.len() >= MAX_PENDING_RPC_CALLS {
+        return Err(format!(
+            "too many outstanding session RPCs (limit {MAX_PENDING_RPC_CALLS})"
+        ));
+    }
+    let result = state.runtime.call(
+        "matchQuit",
+        vec![
+            RpcArgument::Uuid(game_id),
+            RpcArgument::String(player_session_id),
+        ],
+    );
+    let call = queue_rpc_result(&mut state, result, "could not queue XMage matchQuit")?;
     let call_id = allocate_pending_call_id(&mut state);
     state.pending_rpc_calls.insert(call_id, call);
     Ok(call_id)
