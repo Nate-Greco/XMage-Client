@@ -179,13 +179,37 @@ impl BisocketControl {
         Ok(())
     }
 
-    /// Read one raw command from the long-lived control socket. PING is a
-    /// liveness event; CREATE_CALLBACK_SOCKET requires open_callback_socket.
+    /// Read one raw command while keeping the control socket alive during idle waits.
+    /// The timeout wakes this blocking path at each ping deadline.
     pub fn receive_command(&mut self) -> Result<BisocketCommand, BisocketError> {
-        self.send_ping_if_due()?;
-        let mut command = [0u8; 1];
-        self.stream.read_exact(&mut command)?;
-        decode_command(command[0])
+        loop {
+            self.send_ping_if_due()?;
+            let until_ping = CONTROL_PING_INTERVAL.saturating_sub(self.last_ping_at.elapsed());
+            let read_timeout = self.io_timeout.min(until_ping.max(Duration::from_millis(1)));
+            self.stream.set_read_timeout(Some(read_timeout))?;
+
+            let mut command = [0u8; 1];
+            match self.stream.read(&mut command) {
+                Ok(0) => {
+                    return Err(BisocketError::Io(io::Error::from(
+                        io::ErrorKind::UnexpectedEof,
+                    )));
+                }
+                Ok(_) => {
+                    self.stream.set_read_timeout(Some(self.io_timeout))?;
+                    return decode_command(command[0]);
+                }
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
+                    ) =>
+                {
+                    continue;
+                }
+                Err(error) => return Err(BisocketError::Io(error)),
+            }
+        }
     }
 
     /// Try to read one server control command without blocking.
