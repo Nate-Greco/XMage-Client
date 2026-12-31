@@ -2273,6 +2273,167 @@ mod tests {
     }
 
     #[test]
+    fn callback_recovery_timeout_closes_primary_and_shutdown_skips_rpc_cleanup() {
+        fn empty_response(session_id: &str) -> RpcResponse {
+            let builder = InvocationBuilder::new();
+            let message = builder
+                .build_response(Some(session_id), false, None, None)
+                .unwrap();
+            let envelope = xmage_jboss_remoting::decode_invocation_response(
+                &message.graph,
+                message.root,
+            )
+            .unwrap();
+            RpcResponse {
+                graph: message.graph,
+                envelope,
+            }
+        }
+
+        fn read_action(stream: &mut TcpStream) -> (u8, String) {
+            let mut header = [0u8; 3];
+            stream.read_exact(&mut header).unwrap();
+            let length = u16::from_be_bytes([header[1], header[2]]) as usize;
+            let mut listener_id = vec![0u8; length];
+            stream.read_exact(&mut listener_id).unwrap();
+            (header[0], String::from_utf8(listener_id).unwrap())
+        }
+
+        let primary_listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let primary_address = primary_listener.local_addr().unwrap();
+        let primary_server = thread::spawn(move || {
+            let (stream, _) = primary_listener.accept().unwrap();
+            let mut connection = xmage_jboss_remoting::RemotingConnection::handshake(
+                stream,
+                Duration::from_secs(2),
+                xmage_java_ser::DecodeLimits::default(),
+            )
+            .unwrap();
+            connection
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+
+            let xmage_jboss_remoting::RemotingRecord::Message {
+                payload, decoded, ..
+            } = connection.receive_record().unwrap()
+            else {
+                panic!("expected callback stream-open RPC");
+            };
+            let request =
+                xmage_jboss_remoting::decode_invocation_request(&decoded.graph, payload).unwrap();
+            assert_eq!(request.session_id.as_deref(), Some("runtime-session"));
+            assert_eq!(request.subsystem.as_deref(), Some(crate::session::CALLBACK_SUBSYSTEM));
+            assert!(request.argument.is_none());
+
+            assert!(
+                matches!(
+                    connection.receive_record(),
+                    Err(xmage_jboss_remoting::ConnectionError::Closed)
+                ),
+                "shutdown must not send removeListener or lease-disconnect after the timed-out stream-open RPC"
+            );
+        });
+
+        let callback_listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let callback_address = callback_listener.local_addr().unwrap();
+        let callback_server = thread::spawn(move || {
+            let (mut control, _) = callback_listener.accept().unwrap();
+            assert_eq!(read_action(&mut control), (2, "runtime-listener".into()));
+            let mut byte = [0u8; 1];
+            assert_eq!(control.read(&mut byte).unwrap(), 0);
+        });
+
+        let callback_transport = CallbackTransport::connect(
+            CallbackTransportConfig::new(
+                callback_address,
+                "runtime-listener",
+                "127.0.0.1",
+                45678,
+                "runtime-session",
+            )
+            .with_timeouts(Duration::from_secs(2), Duration::from_secs(2)),
+        )
+        .unwrap();
+        let connected = ConnectedUserSession {
+            callback_transport,
+            callback_registration: CallbackTransportRegistration {
+                add_listener_response: empty_response("runtime-session"),
+                stream_open_response: empty_response("runtime-session"),
+            },
+            login: UserLoginResult {
+                connect_user_response: empty_response("runtime-session"),
+                server_state_response: empty_response("runtime-session"),
+                server_state: ServerStateView {
+                    cards_content_version: 0,
+                    expansions_content_version: 0,
+                    test_mode: false,
+                    deck_types: Vec::new(),
+                    draft_cubes: Vec::new(),
+                    game_types: None,
+                    game_type_options: None,
+                    player_types: None,
+                    player_type_names: None,
+                    tournament_types: None,
+                    tournament_type_options: None,
+                    version: ClientMageVersion::new(1, 4, 64, "", "V1"),
+                },
+                user_data_response: empty_response("runtime-session"),
+                user_data_accepted: Some(true),
+            },
+        };
+
+        let primary_connection = xmage_jboss_remoting::RemotingConnection::connect(
+            primary_address,
+            Duration::from_secs(2),
+            Duration::from_millis(100),
+            xmage_java_ser::DecodeLimits::default(),
+        )
+        .unwrap();
+        let primary_rpc = MageServerRpcSession::new(primary_connection, "runtime-session");
+        let lease = CallbackLease::new(
+            "runtime-lease",
+            "runtime-pinger",
+            "runtime-session",
+            60_000,
+        );
+        let mut runtime = SessionRuntime::start(
+            primary_rpc,
+            connected,
+            lease,
+            SessionRuntimeConfig::default(),
+            Instant::now(),
+        )
+        .unwrap();
+
+        let error = runtime
+            .request_open_callback_stream("runtime-session".to_owned())
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            SessionRuntimeError::Rpc(RpcError::Connection(ConnectionError::Io(ref error)))
+                if error.kind() == io::ErrorKind::TimedOut
+        ));
+        assert_eq!(runtime.lifecycle(), SessionRuntimeLifecycle::ReconnectRequired);
+        assert!(!runtime.primary_rpc_usable);
+
+        let shutdown = runtime.shutdown().unwrap_err();
+        assert!(shutdown.issues.iter().any(|issue| {
+            issue.operation == "primary RPC cleanup"
+                && issue.message.contains("primary response stream is ambiguous")
+        }));
+        assert!(
+            !shutdown.issues.iter().any(|issue| {
+                issue.operation == "removeListener"
+                    || issue.operation == "disconnect callback lease"
+            }),
+            "no RPC cleanup command should be queued on the desynchronized stream"
+        );
+
+        primary_server.join().unwrap();
+        callback_server.join().unwrap();
+    }
+
+    #[test]
     fn rpc_worker_application_barrier_waits_for_queued_calls() {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let address = listener.local_addr().unwrap();
