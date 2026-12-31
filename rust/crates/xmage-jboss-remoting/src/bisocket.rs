@@ -669,6 +669,7 @@ mod tests {
         ).unwrap();
         control.last_ping_at = std::time::Instant::now() - CONTROL_PING_INTERVAL;
         assert_eq!(control.try_receive_command().unwrap(), None);
+        assert_eq!(control.sent_ping_count(), 1);
         server.join().unwrap();
     }
 
@@ -700,6 +701,7 @@ mod tests {
             control.receive_command().unwrap(),
             BisocketCommand::CreateCallbackSocket
         );
+        assert_eq!(control.sent_ping_count(), 1);
         server.join().unwrap();
     }
 }
