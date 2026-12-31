@@ -936,14 +936,20 @@ mod tests {
     }
 
     #[test]
-    fn lease_schedule_rejects_an_unrepresentable_server_period() {
+    fn lease_schedule_handles_an_extreme_server_period_without_panicking() {
         let lease = CallbackLease::new(
             "lease-session",
             "lease-pinger",
             "callback-session",
             i64::MAX,
         );
-        assert!(CallbackLeaseSchedule::new(&lease, Instant::now()).is_err());
+        let now = Instant::now();
+
+        // The platform clock may represent this deadline (Linux does) or
+        // reject it (some Apple clocks do). Both outcomes must be non-panicking.
+        if let Ok(schedule) = CallbackLeaseSchedule::new(&lease, now) {
+            assert!(schedule.deadline() >= now);
+        }
     }
 
     #[test]
