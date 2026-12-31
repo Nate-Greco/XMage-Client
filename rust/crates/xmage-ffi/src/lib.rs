@@ -2964,6 +2964,30 @@ pub unsafe extern "C" fn xmage_session_test_callback_socket_ready(
     status
 }
 
+/// Return successful client-originated keepalive writes on the current control socket.
+#[cfg(feature = "live-acceptance-fault-injection")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_test_control_ping_count(
+    handle: *mut XmageSessionHandle,
+    ping_count_out: *mut u64,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    clear_error(error_out);
+    if ping_count_out.is_null() {
+        set_error(error_out, "ping_count_out must not be null");
+        return -1;
+    }
+    let mut count = 0;
+    let status = run_live_acceptance_hook(handle, error_out, |runtime| {
+        count = runtime.callback_transport().sent_control_ping_count();
+        Ok(())
+    });
+    if status == 0 {
+        unsafe { *ping_count_out = count };
+    }
+    status
+}
+
 /// Abruptly close the current action-2 channel. The next event poll should
 /// reconnect the channel and re-register the callback listener over primary RPC.
 #[cfg(feature = "live-acceptance-fault-injection")]
