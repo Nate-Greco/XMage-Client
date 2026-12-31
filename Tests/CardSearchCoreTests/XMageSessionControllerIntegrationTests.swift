@@ -186,6 +186,37 @@ final class XMageSessionControllerIntegrationTests: XCTestCase {
         XCTAssertEqual(driver.shutdownCount, 1)
     }
 
+    func testConnectingStateIsPublishedWhileOptionsProviderIsSuspended() async throws {
+        let driver = FakeSessionDriver(steps: [])
+        let controller = XMageSessionController(sessionFactory: { _ in driver })
+        let connectTask = Task { @MainActor in
+            try await controller.connectWithRetry(
+                policy: XMageReconnectPolicy(
+                    maxAttempts: 1,
+                    initialDelayMilliseconds: 1,
+                    maximumDelayMilliseconds: 1
+                ),
+                optionsProvider: {
+                    try await Task.sleep(nanoseconds: 200_000_000)
+                    return self.makeConnectionOptions()
+                },
+                shouldRetry: XMageNativeSessionError.isRetryableStartupError
+            )
+        }
+
+        let connectingWasPublished = await waitUntil {
+            controller.isConnecting
+        }
+        XCTAssertTrue(connectingWasPublished)
+        XCTAssertFalse(controller.isConnected)
+
+        try await connectTask.value
+        XCTAssertTrue(controller.isConnected)
+        XCTAssertFalse(controller.isConnecting)
+
+        await controller.disconnect()
+    }
+
     func testRetryBuildsFreshSessionAndRequestsFreshOptions() async throws {
         let driver = FakeSessionDriver(steps: [.empty])
         let factory = FakeSessionFactory(driver: driver, retryableFailures: 1)
@@ -211,6 +242,70 @@ final class XMageSessionControllerIntegrationTests: XCTestCase {
         XCTAssertEqual(optionsRequests, 2)
         XCTAssertTrue(controller.isConnected)
 
+        await controller.disconnect()
+        XCTAssertEqual(driver.shutdownCount, 1)
+    }
+
+    func testDisconnectWhileOptionsProviderIsSuspendedPreventsLateStartup() async throws {
+        let driver = FakeSessionDriver(steps: [])
+        let factory = FakeSessionFactory(driver: driver, retryableFailures: 0)
+        let controller = XMageSessionController(sessionFactory: { options in
+            try factory.make(options)
+        })
+        let connectTask = Task { @MainActor in
+            try await controller.connectWithRetry(
+                policy: XMageReconnectPolicy(maxAttempts: 1),
+                optionsProvider: {
+                    try await Task.sleep(nanoseconds: 300_000_000)
+                    return self.makeConnectionOptions()
+                },
+                shouldRetry: XMageNativeSessionError.isRetryableStartupError
+            )
+        }
+
+        let connectingWasPublished = await waitUntil {
+            controller.isConnecting
+        }
+        XCTAssertTrue(connectingWasPublished)
+
+        await controller.disconnect()
+
+        do {
+            try await connectTask.value
+            XCTFail("disconnect must invalidate a connect awaiting its options provider")
+        } catch {
+            XCTAssertTrue(error is CancellationError)
+        }
+        XCTAssertFalse(controller.isConnected)
+        XCTAssertFalse(controller.isConnecting)
+        XCTAssertEqual(factory.attemptCount, 0)
+        XCTAssertEqual(driver.shutdownCount, 0)
+    }
+
+    func testOptionsProviderFailureKeepsExistingSessionConnected() async throws {
+        let driver = FakeSessionDriver(steps: [.empty])
+        let controller = XMageSessionController(sessionFactory: { _ in driver })
+        try await controller.connect(options: makeConnectionOptions())
+
+        do {
+            try await controller.connectWithRetry(
+                policy: XMageReconnectPolicy(maxAttempts: 1),
+                optionsProvider: {
+                    throw XMageNativeSessionError.classifiedStart(
+                        "unable to refresh connection options",
+                        .nonRetryable
+                    )
+                },
+                shouldRetry: XMageNativeSessionError.isRetryableStartupError
+            )
+            XCTFail("the options provider should fail before replacing the current session")
+        } catch {
+            XCTAssertTrue(controller.isConnected)
+            XCTAssertFalse(controller.isConnecting)
+            XCTAssertTrue(controller.lastError?.contains("unable to refresh connection options") == true)
+        }
+
+        XCTAssertEqual(driver.shutdownCount, 0)
         await controller.disconnect()
         XCTAssertEqual(driver.shutdownCount, 1)
     }
