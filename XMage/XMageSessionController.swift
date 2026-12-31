@@ -353,7 +353,10 @@ public final class XMageSessionController: ObservableObject {
                 guard attempt < configuration.policy.maxAttempts,
                       configuration.shouldRetry(error) else {
                     status.isConnecting = false
-                    status.isConnected = false
+                    // An options-provider failure happens before connectInternal
+                    // replaces the current session. Preserve any existing live
+                    // connection; native startup failures update this state
+                    // themselves in connectInternal's catch path.
                     status.lastError = error.localizedDescription
                     throw error
                 }
