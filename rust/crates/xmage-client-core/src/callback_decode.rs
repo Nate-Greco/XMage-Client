@@ -820,6 +820,77 @@ mod tests {
     }
 
     #[test]
+    fn callback_graph_walk_does_not_revisit_shared_remote_invocations() {
+        let mut builder = GraphBuilder::new();
+        let remote_invocation = add_class(
+            &mut builder,
+            REMOTE_INVOCATION,
+            vec![ClassField {
+                name: "params".into(),
+                type_code: b'[',
+                signature: Some("[Ljava/lang/Object;".into()),
+            }],
+            0x02,
+            None,
+        );
+        let object_array = add_class(&mut builder, "[Ljava.lang.Object;", vec![], 0x02, None);
+
+        // A binary DAG with only 32 objects would require billions of visits
+        // under a naive recursive walk that follows both shared references.
+        const DEPTH: usize = 32;
+        let objects: Vec<_> = (0..DEPTH)
+            .map(|_| builder.reserve_node().unwrap())
+            .collect();
+        let arrays: Vec<_> = (0..DEPTH)
+            .map(|_| builder.reserve_node().unwrap())
+            .collect();
+
+        for index in 0..DEPTH {
+            let elements = if index == 0 {
+                Vec::new()
+            } else {
+                vec![Some(objects[index - 1]), Some(objects[index - 1])]
+            };
+            builder
+                .define_node(
+                    arrays[index],
+                    ValueNode::Array {
+                        class: object_array,
+                        elements: ArrayElements::References(elements),
+                    },
+                )
+                .unwrap();
+            builder
+                .define_node(
+                    objects[index],
+                    ValueNode::Object {
+                        class_data: vec![ClassData {
+                            class: remote_invocation,
+                            fields: vec![FieldValue::Reference(Some(arrays[index]))],
+                            custom_data: vec![],
+                        }],
+                    },
+                )
+                .unwrap();
+        }
+
+        let graph = builder.finish().unwrap();
+        let mut visited = HashSet::new();
+        assert_eq!(
+            find_client_callback(
+                &graph,
+                objects[DEPTH - 1],
+                0,
+                DecodeLimits::default().max_depth,
+                &mut visited,
+            )
+            .unwrap(),
+            None
+        );
+        assert_eq!(visited.len(), DEPTH * 2);
+    }
+
+    #[test]
     fn java_byte_array_reader_preserves_unsigned_values_without_a_copy() {
         let values = [
             PrimitiveValue::Byte(-1),
