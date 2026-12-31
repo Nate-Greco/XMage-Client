@@ -798,10 +798,18 @@ impl SessionRuntime {
     /// The application must rebuild the authenticated session; continuing would
     /// silently move past a callback that could not be placed in message order.
     pub fn mark_failed(&mut self) {
-        self.lifecycle = SessionRuntimeLifecycle::Failed;
-        self.callback_recovery_retry_at = None;
-        self.gap_deadline_expected = None;
-        self.gap_deadline = None;
+        // Worker shutdown can be a consequence of an ambiguous primary RPC.
+        // Preserve ReconnectRequired so the FFI does not downgrade a recoverable
+        // transport failure to a terminal callback-dispatch failure.
+        if matches!(
+            self.lifecycle,
+            SessionRuntimeLifecycle::Active | SessionRuntimeLifecycle::CallbackNeedsRecovery
+        ) {
+            self.lifecycle = SessionRuntimeLifecycle::Failed;
+            self.callback_recovery_retry_at = None;
+            self.gap_deadline_expected = None;
+            self.gap_deadline = None;
+        }
     }
 
     /// Verify that XMage still recognizes the authenticated player session
@@ -2417,6 +2425,12 @@ mod tests {
         );
         assert_eq!(runtime.lifecycle(), SessionRuntimeLifecycle::ReconnectRequired);
         assert!(!runtime.primary_rpc_usable);
+
+        // The FFI calls mark_failed when a later pending RPC observes that the
+        // worker exited after the transport failure. This must not erase the
+        // automatic-reconnect signal already established by the first error.
+        runtime.mark_failed();
+        assert_eq!(runtime.lifecycle(), SessionRuntimeLifecycle::ReconnectRequired);
 
         let shutdown = runtime.shutdown().unwrap_err();
         assert!(shutdown.issues.iter().any(|issue| {
