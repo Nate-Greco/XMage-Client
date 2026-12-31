@@ -2603,7 +2603,7 @@ fn parse_rpc_arguments_json(value: &str) -> Result<Vec<RpcArgument>, String> {
                     if payload.flag_name.len() > 256 || payload.user_id_str.len() > 256 {
                         return Err(format!("RPC argument {index} UserData string field exceeds 256 bytes"));
                     }
-                    Ok(RpcArgument::UserData(payload.into()))
+                    Ok(RpcArgument::UserData(Box::new(payload.into())))
                 }
                 "deckCardLists" if exact_fields(&["type", "name", "author", "cards", "sideboard"]) => {
                     let payload: DeckCardListsArgumentPayload =
@@ -4027,7 +4027,7 @@ mod tests {
                     }],
                     sideboard: vec![],
                 },
-                RpcArgument::UserData(MageUserData {
+                RpcArgument::UserData(Box::new(MageUserData {
                     avatar_id: 5,
                     flag_name: "custom.png".into(),
                     user_skip_priority_steps: UserSkipPriorityStepsSettings {
@@ -4035,7 +4035,7 @@ mod tests {
                         ..UserSkipPriorityStepsSettings::default()
                     },
                     ..MageUserData::default()
-                }),
+                })),
                 RpcArgument::Enum {
                     class_name: "mage.players.PlayerType".into(),
                     constant: "HUMAN".into(),
