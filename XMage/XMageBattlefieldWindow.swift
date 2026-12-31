@@ -288,7 +288,7 @@ struct XMageBattlefieldWindow: View {
 
     private var waitingPhase: some View {
         HStack {
-            Label("WATCH REQUEST", systemImage: "eye")
+            Label("GAME STATE", systemImage: "eye")
                 .font(.system(size: 10, weight: .bold, design: .rounded))
                 .tracking(0.8)
                 .foregroundStyle(.white.opacity(0.48))
