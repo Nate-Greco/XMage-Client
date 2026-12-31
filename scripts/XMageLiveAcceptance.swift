@@ -22,6 +22,7 @@ private actor StartGameCapture {
 
 private struct LiveActiveGame {
     let peerSession: XMageNativeSession
+    let peerEventPump: Task<String?, Never>
     let peerPlayerSessionID: String
     let gameID: String
     let tableID: String
@@ -106,8 +107,9 @@ struct XMageLiveAcceptance {
             if !shutdownAttempted {
                 try? session.shutdown()
             }
-            if let peerSession = activeGame?.peerSession {
-                try? peerSession.shutdown()
+            if let activeGame {
+                activeGame.peerEventPump.cancel()
+                try? activeGame.peerSession.shutdown()
             }
         }
 
@@ -412,6 +414,10 @@ struct XMageLiveAcceptance {
                     gameID: activeGame.gameID,
                     playerSessionID: activeGame.peerPlayerSessionID
                 )
+                activeGame.peerEventPump.cancel()
+                if let failure = await activeGame.peerEventPump.value {
+                    throw AcceptanceFailure(message: "Peer callback polling failed during active-game reconnect: \(failure)")
+                }
                 print("XMAGE_LIVE_ACTIVE_GAME_PEER_QUIT_OK=true")
                 try await replacement.quitMatch(
                     gameID: activeGame.gameID,
@@ -601,9 +607,21 @@ struct XMageLiveAcceptance {
                 peerOptions.userID = nil
 
                 let peerSession = try XMageNativeSession(options: peerOptions)
+                let peerEventPump = Task.detached(priority: .userInitiated) { () -> String? in
+                    while !Task.isCancelled {
+                        do {
+                            _ = try peerSession.nextEvent()
+                        } catch {
+                            return error.localizedDescription
+                        }
+                        try? await Task.sleep(nanoseconds: 10_000_000)
+                    }
+                    return nil
+                }
                 var keepPeerSessionAlive = false
                 defer {
                     if !keepPeerSessionAlive {
+                        peerEventPump.cancel()
                         try? peerSession.shutdown()
                     }
                 }
@@ -703,6 +721,7 @@ struct XMageLiveAcceptance {
                         print("XMAGE_LIVE_ACTIVE_GAME_READY_FOR_RECONNECT=true")
                         return LiveActiveGame(
                             peerSession: peerSession,
+                            peerEventPump: peerEventPump,
                             peerPlayerSessionID: peerOptions.playerSessionID,
                             gameID: startedGameID,
                             tableID: tableID
