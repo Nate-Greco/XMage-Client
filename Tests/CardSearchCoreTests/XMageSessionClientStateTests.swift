@@ -560,11 +560,11 @@ final class XMageSessionClientStateTests: XCTestCase {
     func testUserDataRPCArgumentEncodesXMageSettingsAndDefaults() throws {
         let userData = XMageRPCUserData(
             avatarId: 7,
-            flagName: "custom.png",
             userSkipPrioritySteps: XMageRPCUserSkipPrioritySteps(
                 stopOnDeclareAttackers: false,
                 yourTurn: XMageRPCSkipPrioritySteps(main1: false)
-            )
+            ),
+            flagName: "custom.png"
         )
         let data = try JSONEncoder().encode(XMageRPCArgument.userData(userData))
         let value = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
