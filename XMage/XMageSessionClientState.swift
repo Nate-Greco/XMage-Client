@@ -256,6 +256,18 @@ public struct XMageSessionClientState: Equatable, Sendable {
 
     public init() {}
 
+    public mutating func beginWatchingGame() {
+        gameSnapshot = nil
+        draftSnapshot = nil
+        gameResult = nil
+        latestPrompt = nil
+        latestChat = nil
+        recentChats = []
+        latestTableEvent = nil
+        recentEvents = []
+        phase = .startingGame
+    }
+
     public mutating func dismissPrompt(messageID: Int32) {
         guard latestPrompt?.messageID == messageID else { return }
         latestPrompt = nil
