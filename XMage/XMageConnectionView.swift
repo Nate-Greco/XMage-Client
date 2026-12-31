@@ -19,7 +19,8 @@ public struct XMageConnectionView: View {
     @AppStorage("xmage.connection.username") private var username = ""
     @State private var password = ""
     @State private var restoreSessionID = ""
-    @State private var diagnosticsExportMessage: String?\n    @State private var isShowingSessionEvents = false
+    @State private var diagnosticsExportMessage: String?
+    @State private var isShowingSessionEvents = false
 
     public init(
         controller: XMageSessionController,
