@@ -683,6 +683,26 @@ pub struct AbilityPickerView {
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct MatchViewProjection {
+    pub is_tournament: Option<bool>,
+    pub rated: Option<bool>,
+    pub replay_available: Option<bool>,
+    pub deck_type: Option<String>,
+    pub end_time: Option<NodeId>,
+    pub game_type: Option<String>,
+    pub games: Option<NodeId>,
+    pub games_uuids: Option<Vec<Option<String>>>,
+    pub match_id: Option<NodeId>,
+    pub match_id_uuid: Option<String>,
+    pub match_name: Option<String>,
+    pub players: Option<String>,
+    pub result: Option<String>,
+    pub start_time: Option<NodeId>,
+    pub table_id: Option<NodeId>,
+    pub table_id_uuid: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct GameEndView {
     pub loses: Option<i32>,
     pub wins: Option<i32>,
@@ -690,11 +710,14 @@ pub struct GameEndView {
     pub won: Option<bool>,
     pub additional_info: Option<String>,
     pub client_player: Option<NodeId>,
+    pub client_player_typed: Option<PlayerView>,
     pub end_time: Option<NodeId>,
     pub game_info: Option<String>,
     pub match_info: Option<String>,
     pub match_view: Option<NodeId>,
+    pub match_view_typed: Option<MatchViewProjection>,
     pub players: Option<NodeId>,
+    pub players_typed: Option<Vec<Option<PlayerView>>>,
     pub start_time: Option<NodeId>,
 }
 
@@ -1779,19 +1802,54 @@ fn project_game_end(graph: &ObjectGraph, node: NodeId) -> Option<GameEndView> {
     if !is_class(graph, node, CLASS) {
         return None;
     }
+
+    let client_player = reference_field(graph, node, CLASS, "clientPlayer");
+    let match_view = reference_field(graph, node, CLASS, "matchView");
+    let players = reference_field(graph, node, CLASS, "players");
     Some(GameEndView {
         loses: int_field(graph, node, CLASS, "loses"),
         wins: int_field(graph, node, CLASS, "wins"),
         wins_needed: int_field(graph, node, CLASS, "winsNeeded"),
         won: bool_field(graph, node, CLASS, "won"),
         additional_info: string_field(graph, node, CLASS, "additionalInfo"),
-        client_player: reference_field(graph, node, CLASS, "clientPlayer"),
+        client_player,
+        client_player_typed: client_player.and_then(|player| project_player_view(graph, player)),
         end_time: reference_field(graph, node, CLASS, "endTime"),
         game_info: string_field(graph, node, CLASS, "gameInfo"),
         match_info: string_field(graph, node, CLASS, "matchInfo"),
-        match_view: reference_field(graph, node, CLASS, "matchView"),
-        players: reference_field(graph, node, CLASS, "players"),
+        match_view,
+        match_view_typed: match_view.and_then(|view| project_match_view(graph, view)),
+        players,
+        players_typed: players.and_then(|items| project_collection(graph, items, project_player_view)),
         start_time: reference_field(graph, node, CLASS, "startTime"),
+    })
+}
+
+fn project_match_view(graph: &ObjectGraph, node: NodeId) -> Option<MatchViewProjection> {
+    const CLASS: &str = "mage.view.MatchView";
+    if !is_class(graph, node, CLASS) {
+        return None;
+    }
+    let games = reference_field(graph, node, CLASS, "games");
+    let match_id = reference_field(graph, node, CLASS, "matchId");
+    let table_id = reference_field(graph, node, CLASS, "tableId");
+    Some(MatchViewProjection {
+        is_tournament: bool_field(graph, node, CLASS, "isTournament"),
+        rated: bool_field(graph, node, CLASS, "rated"),
+        replay_available: bool_field(graph, node, CLASS, "replayAvailable"),
+        deck_type: string_field(graph, node, CLASS, "deckType"),
+        end_time: reference_field(graph, node, CLASS, "endTime"),
+        game_type: string_field(graph, node, CLASS, "gameType"),
+        games,
+        games_uuids: games.and_then(|items| project_uuid_collection(graph, items)),
+        match_id,
+        match_id_uuid: match_id.and_then(|id| uuid_string_node(graph, id)),
+        match_name: string_field(graph, node, CLASS, "matchName"),
+        players: string_field(graph, node, CLASS, "players"),
+        result: string_field(graph, node, CLASS, "result"),
+        start_time: reference_field(graph, node, CLASS, "startTime"),
+        table_id,
+        table_id_uuid: table_id.and_then(|id| uuid_string_node(graph, id)),
     })
 }
 
