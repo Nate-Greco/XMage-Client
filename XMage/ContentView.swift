@@ -2182,7 +2182,7 @@ struct ContentView: View {
 
     var body: some View {
         VStack(spacing: 38) {
-            Text("Manaforge")
+            Text("XMage")
                 .font(.system(size: 44, weight: .bold, design: .rounded))
                 .accessibilityAddTraits(.isHeader)
 
