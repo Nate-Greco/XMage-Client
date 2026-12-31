@@ -835,6 +835,39 @@ pub unsafe extern "C" fn xmage_session_poll_rpc(
     }
 }
 
+/// Poll a schema-catalogued generic RPC. Unlike prompt-response polling,
+/// a Boolean false result is a valid result value, not a transport rejection.
+/// This completion-only API does not yet expose arbitrary result graphs.
+///
+/// Returns 0 while pending, 1 when the response completed, or -1 on error.
+///
+/// # Safety
+/// handle must be live and not concurrently destroyed. error_out must be null
+/// or point to writable char-pointer storage.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_poll_catalog_rpc(
+    handle: *mut XmageSessionHandle,
+    call_id: u64,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    clear_error(error_out);
+    let result = catch_unwind(AssertUnwindSafe(|| unsafe {
+        poll_catalog_rpc(handle, call_id)
+    }));
+    match result {
+        Ok(Ok(None)) => 0,
+        Ok(Ok(Some(()))) => 1,
+        Ok(Err(error)) => {
+            set_error(error_out, error);
+            -1
+        }
+        Err(_) => {
+            set_error(error_out, "Rust networking core panicked while polling catalog RPC");
+            -1
+        }
+    }
+}
+
 /// Poll a queued roomCreateTable request. Returns 0 while pending, 1 when
 /// table_id_out contains an allocated UUID string, or -1 on error.
 /// Release table_id_out with xmage_string_free.
@@ -1457,6 +1490,55 @@ unsafe fn poll_created_table_rpc(
                 .table_id
                 .ok_or_else(|| "XMage created a table without returning its UUID".to_owned())?;
             Ok(Some(table_id))
+        }
+    }
+}
+
+unsafe fn poll_catalog_rpc(
+    handle: *mut XmageSessionHandle,
+    call_id: u64,
+) -> Result<Option<()>, String> {
+    if handle.is_null() {
+        return Err("session handle must not be null".to_owned());
+    }
+    let handle = unsafe { &*handle };
+    let mut state = handle
+        .state
+        .lock()
+        .map_err(|_| "session handle is poisoned".to_owned())?;
+
+    let completion = {
+        let call = state
+            .pending_rpc_calls
+            .get_mut(&call_id)
+            .ok_or_else(|| format!("unknown or already completed catalog RPC call {call_id}"))?;
+        call.try_complete()
+    };
+
+    match completion {
+        Ok(None) => Ok(None),
+        Ok(Some(Ok(response))) => {
+            state.pending_rpc_calls.remove(&call_id);
+            if response.is_exception() {
+                let summary = response
+                    .exception_summary()
+                    .unwrap_or_else(|| "server returned an unspecified exception".to_owned());
+                Err(format!("XMAGE_RPC_REJECTED: {summary}"))
+            } else {
+                // A Boolean false is a legitimate MageServer result for query,
+                // permission and status methods; only the server exception
+                // envelope indicates invocation failure at this layer.
+                Ok(Some(()))
+            }
+        }
+        Ok(Some(Err(error))) => {
+            state.pending_rpc_calls.remove(&call_id);
+            state.runtime.report_rpc_failure(&error);
+            Err(error.to_string())
+        }
+        Err(error) => {
+            state.pending_rpc_calls.remove(&call_id);
+            Err(poll_rpc_worker_failure(&mut state, error))
         }
     }
 }
