@@ -191,9 +191,10 @@ included in the normal macOS application library.
 - `check_active_game_reconnect` creates a two-player match, keeps the peer's
   callback lease renewed, then drops the owner's primary socket. It reconnects
   the same XMage user with fresh connection IDs and the previous player-session
-  ID as `restoreSessionID`. The check requires `START_GAME` and `GAME_INIT`
-  for the original game UUID, and verifies that the restored GameView contains
-  both players before quitting the match and removing the temporary table.
+  ID as `restoreSessionID`. The check requires both `START_GAME` and
+  `GAME_INIT` for the original game UUID, without assuming callback arrival
+  order, and verifies that the restored GameView contains both players before
+  quitting the match and removing the temporary table.
 
 These checks are opt-in because they deliberately disrupt a live session. The
 primary-loss checks may be selected independently; active-game reconnect also
