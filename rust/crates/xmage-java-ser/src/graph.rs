@@ -1,6 +1,7 @@
 //! Lossless arena representation for a Java serialization object graph.
 
 use std::borrow::Borrow;
+use std::mem::size_of;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct NodeId(pub u32);
@@ -91,6 +92,11 @@ impl JavaString {
     pub fn try_to_string(&self) -> Option<String> {
         String::from_utf16(&self.0).ok()
     }
+
+    /// Capacity of the UTF-16 backing allocation, excluding the inline Vec header.
+    pub fn estimated_heap_bytes(&self) -> usize {
+        self.0.capacity().saturating_mul(size_of::<u16>())
+    }
 }
 
 impl From<&str> for JavaString {
@@ -157,6 +163,74 @@ impl ObjectGraph {
 
     pub fn class(&self, id: ClassId) -> Option<&ClassDescriptor> {
         self.classes.get(id.0 as usize)
+    }
+
+    /// Estimate heap bytes owned by this graph using Vec/String capacities.
+    ///
+    /// This includes nested descriptor, field, annotation, object and array
+    /// allocations. It excludes allocator metadata and the inline ObjectGraph
+    /// value, so it is a bounded accounting estimate rather than an RSS reading.
+    pub fn estimated_heap_bytes(&self) -> usize {
+        let mut bytes = self
+            .classes
+            .capacity()
+            .saturating_mul(size_of::<ClassDescriptor>())
+            .saturating_add(self.nodes.capacity().saturating_mul(size_of::<ValueNode>()))
+            .saturating_add(self.roots.capacity().saturating_mul(size_of::<NodeId>()));
+
+        for descriptor in &self.classes {
+            bytes = bytes
+                .saturating_add(descriptor.name.capacity())
+                .saturating_add(descriptor.fields.capacity().saturating_mul(size_of::<ClassField>()))
+                .saturating_add(descriptor.proxy_interfaces.capacity().saturating_mul(size_of::<String>()))
+                .saturating_add(custom_data_heap_bytes(&descriptor.annotations));
+
+            for field in &descriptor.fields {
+                bytes = bytes
+                    .saturating_add(field.name.capacity())
+                    .saturating_add(field.signature.as_ref().map_or(0, String::capacity));
+            }
+            for interface in &descriptor.proxy_interfaces {
+                bytes = bytes.saturating_add(interface.capacity());
+            }
+        }
+
+        for node in &self.nodes {
+            bytes = bytes.saturating_add(value_node_heap_bytes(node));
+        }
+        bytes
+    }
+}
+
+fn custom_data_heap_bytes(values: &[CustomData]) -> usize {
+    values.capacity().saturating_mul(size_of::<CustomData>())
+        .saturating_add(values.iter().fold(0usize, |bytes, value| {
+            bytes.saturating_add(match value {
+                CustomData::Block(block) => block.capacity(),
+                CustomData::Value(_) | CustomData::Null => 0,
+            })
+        }))
+}
+
+fn class_data_heap_bytes(values: &[ClassData]) -> usize {
+    values.capacity().saturating_mul(size_of::<ClassData>())
+        .saturating_add(values.iter().fold(0usize, |bytes, value| {
+            bytes
+                .saturating_add(value.fields.capacity().saturating_mul(size_of::<FieldValue>()))
+                .saturating_add(custom_data_heap_bytes(&value.custom_data))
+        }))
+}
+
+fn value_node_heap_bytes(node: &ValueNode) -> usize {
+    match node {
+        ValueNode::String(value) => value.estimated_heap_bytes(),
+        ValueNode::Enum { constant, .. } => constant.estimated_heap_bytes(),
+        ValueNode::Object { class_data } => class_data_heap_bytes(class_data),
+        ValueNode::Array { elements, .. } => match elements {
+            ArrayElements::Primitive(values) => values.capacity().saturating_mul(size_of::<PrimitiveValue>()),
+            ArrayElements::References(values) => values.capacity().saturating_mul(size_of::<Option<NodeId>>()),
+        },
+        ValueNode::Class(_) => 0,
     }
 }
 
@@ -1218,6 +1292,30 @@ mod tests {
         let graph = builder.finish().unwrap();
         assert_eq!(graph.class(child).unwrap().superclass, Some(parent));
         assert_eq!(graph.class(parent).unwrap().name, "example.Parent");
+    }
+
+    #[test]
+    fn estimated_heap_bytes_include_arena_and_string_backing_allocations() {
+        let mut builder = GraphBuilder::new();
+        let node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                node,
+                ValueNode::String(JavaString::from("retained graph payload".to_owned())),
+            )
+            .unwrap();
+        builder.add_root(node).unwrap();
+
+        let graph = builder.finish().unwrap();
+        let arena_bytes = graph.nodes.capacity().saturating_mul(size_of::<ValueNode>())
+            .saturating_add(graph.roots.capacity().saturating_mul(size_of::<NodeId>()));
+        let string_bytes = match graph.node(node).unwrap() {
+            ValueNode::String(value) => value.estimated_heap_bytes(),
+            _ => unreachable!(),
+        };
+
+        assert!(string_bytes >= "retained graph payload".len() * size_of::<u16>());
+        assert!(graph.estimated_heap_bytes() >= arena_bytes + string_bytes);
     }
 
     #[test]
