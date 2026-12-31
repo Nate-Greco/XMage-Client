@@ -2084,7 +2084,8 @@ final class DeckAppModel: ObservableObject {
                 .lowercased()
             guard let cardData = data[key] else { return false }
 
-            return resolvedTerms.allSatisfy { term, format in
+            return resolvedTerms.allSatisfy { resolvedTerm in
+                let (term, format) = resolvedTerm
                 guard let legality = cardData.legalities[format]?.lowercased() else {
                     return false
                 }
@@ -2894,14 +2895,14 @@ private enum ScryfallSearchFilterCatalog {
     static let groups: [ScryfallSearchFilterGroup] = [
         ScryfallSearchFilterGroup(title: "Card identity and text", fields: [
             .init(label: "Card name", token: "name", placeholder: "sol ring", detail: "Search the card name."),
-            .init(label: "Type line", token: "type", placeholder: "creature, legendary creature", detail: "Type, supertype, or subtype. Multiword phrases are quoted."),
+            .init(label: "Type line", token: "type", placeholder: "creature", detail: "Type, supertype, or subtype. Multiword phrases are quoted."),
             .init(label: "Oracle text", token: "oracle", placeholder: "draw a card", detail: "Search current rules text."),
             .init(label: "Flavor text", token: "flavor", placeholder: "ancient dragon", detail: "Search flavor text."),
             .init(label: "Keyword", token: "keyword", placeholder: "flying", detail: "Search keyword abilities."),
             .init(label: "Artist", token: "artist", placeholder: "nielsen", detail: "Search artist metadata when present in the XMage data.")
         ]),
         ScryfallSearchFilterGroup(title: "Colour", fields: [
-            .init(label: "Card colour", token: "color", placeholder: "WU or <=WU", detail: "Use W U B R G, c for colourless, m for multicolour."),
+            .init(label: "Card colour", token: "color", placeholder: "WU", detail: "Use W U B R G, c for colourless, m for multicolour."),
             .init(label: "Colour identity", token: "id", placeholder: "<=WU", detail: "Commander colour identity, independent of card colour.")
         ]),
         ScryfallSearchFilterGroup(title: "Mana and stats", fields: [
@@ -2999,7 +3000,7 @@ struct ScryfallSearchFiltersWindow: View {
                                 .buttonStyle(.bordered)
                                 .disabled(advancedQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         }
-                        Text("Use this for other Scryfall operators and grouped expressions.")
+                        Text("Use this for grouped expressions, including AND/OR queries in parentheses.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -5171,7 +5172,6 @@ struct DeckBuilderView: View {
     artworkPreloadTask = Task {
       await AppCardImageStorage.preload(for: cardsToPreload)
     }
-    isAddingToSideboard = false
     quantityDrafts.removeAll()
 
     for card in importedCards {
