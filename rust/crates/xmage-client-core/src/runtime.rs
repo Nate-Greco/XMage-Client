@@ -1321,8 +1321,7 @@ impl SessionRuntime {
                         } else {
                             let attempt = self.callback_recovery_attempts;
                             let delay = self.config.callback_recovery_retry_delay(attempt);
-                            let retry_at = now.checked_add(delay).unwrap_or(now);
-                            self.callback_recovery_retry_at = Some(retry_at);
+                            let retry_at = self.schedule_callback_recovery_retry(now, delay)?;
                             Ok(CallbackRecoveryEvent::RetryScheduled {
                                 attempt,
                                 retry_at,
@@ -1341,6 +1340,27 @@ impl SessionRuntime {
                         Ok(CallbackRecoveryEvent::TerminalFailure { error: message })
                     }
                 }
+            }
+        }
+    }
+
+    fn schedule_callback_recovery_retry(
+        &mut self,
+        now: Instant,
+        delay: Duration,
+    ) -> Result<Instant, SessionRuntimeError> {
+        match now.checked_add(delay) {
+            Some(retry_at) => {
+                self.callback_recovery_retry_at = Some(retry_at);
+                Ok(retry_at)
+            }
+            None => {
+                self.lifecycle = SessionRuntimeLifecycle::Failed;
+                self.callback_recovery_retry_at = None;
+                Err(LeaseScheduleError {
+                    requested_delay: delay,
+                }
+                .into())
             }
         }
     }
@@ -1660,14 +1680,18 @@ impl SessionRuntime {
     ) -> Result<Option<CallbackGapResult>, SessionRuntimeError> {
         let pending = self.callback_transport().pending_len();
         let expected_message_id = self.callback_transport().expected_message_id();
-        refresh_gap_deadline(
+        if let Err(error) = refresh_gap_deadline(
             pending,
             expected_message_id,
             self.config.callback_gap_timeout,
             now,
             &mut self.gap_deadline_expected,
             &mut self.gap_deadline,
-        );
+        ) {
+            self.lifecycle = SessionRuntimeLifecycle::Failed;
+            self.gap_deadline = None;
+            return Err(error.into());
+        }
 
         if !self.gap_deadline.is_some_and(|deadline| now >= deadline) {
             return Ok(None);
@@ -1786,14 +1810,18 @@ fn refresh_gap_deadline(
     now: Instant,
     tracked_expected: &mut Option<i64>,
     deadline: &mut Option<Instant>,
-) {
+) -> Result<(), LeaseScheduleError> {
     if pending_callbacks == 0 {
         *tracked_expected = None;
         *deadline = None;
     } else if *tracked_expected != Some(expected_message_id) || deadline.is_none() {
+        let next_deadline = now.checked_add(timeout).ok_or(LeaseScheduleError {
+            requested_delay: timeout,
+        })?;
         *tracked_expected = Some(expected_message_id);
-        *deadline = Some(now.checked_add(timeout).unwrap_or(now));
+        *deadline = Some(next_deadline);
     }
+    Ok(())
 }
 
 fn is_transient_callback_io(error: &io::Error) -> bool {
@@ -2285,7 +2313,7 @@ mod tests {
         let mut tracked_expected = None;
         let mut deadline = None;
 
-        refresh_gap_deadline(1, 1, timeout, start, &mut tracked_expected, &mut deadline);
+        refresh_gap_deadline(1, 1, timeout, start, &mut tracked_expected, &mut deadline).unwrap();
         assert_eq!(tracked_expected, Some(1));
         assert_eq!(deadline, Some(start + timeout));
 
@@ -2297,7 +2325,7 @@ mod tests {
             start + Duration::from_millis(500),
             &mut tracked_expected,
             &mut deadline,
-        );
+        ).unwrap();
         assert_eq!(deadline, Some(start + timeout));
 
         // When the old missing ID arrives and exposes a new gap, start a full
@@ -2309,7 +2337,7 @@ mod tests {
             start + Duration::from_millis(500),
             &mut tracked_expected,
             &mut deadline,
-        );
+        ).unwrap();
         assert_eq!(tracked_expected, Some(3));
         assert_eq!(deadline, Some(start + Duration::from_millis(2_500)));
 
@@ -2320,7 +2348,28 @@ mod tests {
             start + Duration::from_secs(1),
             &mut tracked_expected,
             &mut deadline,
-        );
+        ).unwrap();
+        assert_eq!(tracked_expected, None);
+        assert_eq!(deadline, None);
+    }
+
+    #[test]
+    fn gap_deadline_overflow_is_reported_without_skipping_the_gap() {
+        let now = Instant::now();
+        let mut tracked_expected = None;
+        let mut deadline = None;
+
+        let error = refresh_gap_deadline(
+            1,
+            7,
+            Duration::MAX,
+            now,
+            &mut tracked_expected,
+            &mut deadline,
+        )
+        .unwrap_err();
+
+        assert_eq!(error.requested_delay, Duration::MAX);
         assert_eq!(tracked_expected, None);
         assert_eq!(deadline, None);
     }
@@ -2511,6 +2560,38 @@ mod tests {
             custom.callback_recovery_retry_delay(3),
             Duration::from_millis(300)
         );
+    }
+
+    #[test]
+    fn callback_recovery_retry_deadline_overflow_fails_runtime() {
+        let now = Instant::now();
+        let lease = CallbackLease::new("lease-session", "lease-pinger", "callback-session", 5_000);
+        let (application_tx, _application_rx) = mpsc::sync_channel(RPC_QUEUE_CAPACITY);
+        let (control_tx, _control_rx) = mpsc::sync_channel(RPC_CONTROL_QUEUE_CAPACITY);
+        let mut runtime = SessionRuntime {
+            connected: None,
+            lease_schedule: CallbackLeaseSchedule::new(&lease, now).unwrap(),
+            lease,
+            config: SessionRuntimeConfig::default(),
+            lifecycle: SessionRuntimeLifecycle::CallbackNeedsRecovery,
+            rpc_commands: application_tx,
+            rpc_control_commands: control_tx,
+            rpc_worker: None,
+            renewal_in_flight: None,
+            renewal_attempts: 0,
+            callback_recovery_attempts: 1,
+            callback_recovery_retry_at: None,
+            gap_deadline_expected: None,
+            gap_deadline: None,
+        };
+
+        let error = runtime
+            .schedule_callback_recovery_retry(now, Duration::MAX)
+            .unwrap_err();
+
+        assert!(matches!(error, SessionRuntimeError::LeaseSchedule(_)));
+        assert_eq!(runtime.lifecycle(), SessionRuntimeLifecycle::Failed);
+        assert_eq!(runtime.callback_recovery_deadline(), None);
     }
 
     #[test]
