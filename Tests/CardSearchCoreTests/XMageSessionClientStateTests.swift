@@ -1,8 +1,13 @@
 import XCTest
 @testable import CardSearchCore
 
+private struct XMageRawRPCArrayResult: Decodable {
+    let kind: String
+    let values: [String]
+}
+
 final class XMageSessionClientStateTests: XCTestCase {
-    func testDecodesTypedRoomUsersRPCResultWithoutChangingRawResultAccess() throws {
+    func testDecodesTypedRoomUsersRPCResultAndRetainsRawResultAccess() throws {
         let response = XMageRPCResult(json: """
         {
           "sessionId": "server-session",
@@ -37,6 +42,10 @@ final class XMageSessionClientStateTests: XCTestCase {
           ]
         }
         """)
+        let raw = try XCTUnwrap(response.decodeResult(XMageRawRPCArrayResult.self))
+        XCTAssertEqual(raw.kind, "array")
+        XCTAssertTrue(raw.values.isEmpty)
+
         let rooms = try XCTUnwrap(response.decodeTypedResult([XMageRoomUsersSnapshot?].self))
         let room = try XCTUnwrap(rooms.first ?? nil)
         XCTAssertEqual(room.numberActiveGames, 4)
