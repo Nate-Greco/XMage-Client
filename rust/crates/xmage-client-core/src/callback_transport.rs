@@ -446,6 +446,10 @@ impl CallbackTransport {
         self.dispatcher.queued_wire_bytes()
     }
 
+    pub fn queued_graph_bytes(&self) -> usize {
+        self.dispatcher.queued_graph_bytes()
+    }
+
     pub fn expected_message_id(&self) -> i64 {
         self.dispatcher.expected_message_id()
     }
