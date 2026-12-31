@@ -2805,9 +2805,7 @@ pub unsafe extern "C" fn xmage_session_test_player_session_valid(
         set_error(error_out, "valid_out must not be null");
         return -1;
     }
-    let player_session_id = match unsafe {
-        required_string(player_session_id, "player_session_id")
-    } {
+    let player_session_id = match required_string(player_session_id, "player_session_id") {
         Ok(value) => value,
         Err(error) => {
             set_error(error_out, error);
