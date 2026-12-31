@@ -23,7 +23,7 @@ use crate::callback_dispatch::{
 };
 use crate::callback_order::ReorderError;
 use crate::callback_transport::{
-    CallbackLeaseSchedule, CallbackTransportError, CallbackTransportPoll,
+    CallbackLeaseSchedule, CallbackTransportError, CallbackTransportPoll, LeaseScheduleError,
 };
 use crate::events::ClientEvent;
 use crate::session::{
@@ -288,6 +288,7 @@ pub enum SessionRuntimeError {
     InvalidSessionOwnership,
     InvalidLifecycle(SessionRuntimeLifecycle),
     CallbackTransport(CallbackTransportError),
+    LeaseSchedule(LeaseScheduleError),
     CallbackSocketRecovery(BisocketError),
     CallbackRecoveryPending { retry_at: Instant, message: String },
     CallbackRecoveryStopped(String),
@@ -308,6 +309,7 @@ impl std::fmt::Display for SessionRuntimeError {
                 write!(formatter, "session runtime cannot perform this operation in state {state:?}")
             }
             Self::CallbackTransport(error) => write!(formatter, "callback transport: {error}"),
+            Self::LeaseSchedule(error) => write!(formatter, "callback lease schedule: {error}"),
             Self::CallbackSocketRecovery(error) => {
                 write!(formatter, "callback socket recovery: {error}")
             }
@@ -327,6 +329,12 @@ impl std::fmt::Display for SessionRuntimeError {
 }
 
 impl std::error::Error for SessionRuntimeError {}
+
+impl From<LeaseScheduleError> for SessionRuntimeError {
+    fn from(value: LeaseScheduleError) -> Self {
+        Self::LeaseSchedule(value)
+    }
+}
 
 impl From<CallbackTransportError> for SessionRuntimeError {
     fn from(value: CallbackTransportError) -> Self {
@@ -350,6 +358,7 @@ impl From<RpcError> for SessionRuntimeError {
 #[derive(Debug)]
 pub enum SessionRuntimeStartError {
     InvalidSessionOwnership,
+    LeaseSchedule(LeaseScheduleError),
     WorkerSpawn(io::Error),
 }
 
@@ -359,8 +368,15 @@ impl std::fmt::Display for SessionRuntimeStartError {
             Self::InvalidSessionOwnership => formatter.write_str(
                 "connected callback transport and callback lease do not belong to the same registered session",
             ),
+            Self::LeaseSchedule(error) => write!(formatter, "could not schedule callback lease renewal: {error}"),
             Self::WorkerSpawn(error) => write!(formatter, "could not start MageServer RPC worker: {error}"),
         }
+    }
+}
+
+impl From<LeaseScheduleError> for SessionRuntimeStartError {
+    fn from(value: LeaseScheduleError) -> Self {
+        Self::LeaseSchedule(value)
     }
 }
 
@@ -647,6 +663,9 @@ impl SessionRuntime {
             return Err(SessionRuntimeStartError::InvalidSessionOwnership);
         }
 
+        // Validate the first deadline before starting a worker or moving the
+        // primary socket. Server-provided lease periods must never panic clock math.
+        let lease_schedule = CallbackLeaseSchedule::new(&lease, lease_established_at)?;
         let (command_tx, command_rx) = mpsc::sync_channel(RPC_QUEUE_CAPACITY);
         let (control_tx, control_rx) = mpsc::sync_channel(RPC_CONTROL_QUEUE_CAPACITY);
         let worker = thread::Builder::new()
@@ -656,7 +675,7 @@ impl SessionRuntime {
 
         Ok(Self {
             connected: Some(connected),
-            lease_schedule: CallbackLeaseSchedule::new(&lease, lease_established_at),
+            lease_schedule,
             lease,
             config,
             lifecycle: SessionRuntimeLifecycle::Active,
@@ -1474,7 +1493,7 @@ impl SessionRuntime {
                 // An application RPC is already queued or being written. Keep
                 // callback polling active and retry shortly instead of queueing
                 // an unbounded backlog ahead of lease traffic.
-                self.lease_schedule.defer_retry(now, RPC_QUEUE_BUSY_RETRY);
+                self.lease_schedule.defer_retry(now, RPC_QUEUE_BUSY_RETRY)?;
                 Ok(None)
             }
             Err(TrySendError::Disconnected(_)) => {
@@ -1507,8 +1526,11 @@ impl SessionRuntime {
         self.renewal_in_flight = None;
         match completion {
             Ok(completed_at) => {
+                if let Err(error) = self.lease_schedule.mark_renewed(completed_at) {
+                    self.lifecycle = SessionRuntimeLifecycle::Failed;
+                    return Err(error.into());
+                }
                 self.renewal_attempts = 0;
-                self.lease_schedule.mark_renewed(completed_at);
                 Ok(Some(LeaseRenewalEvent::Succeeded))
             }
             Err(error) => Ok(Some(self.handle_renewal_error(now, error))),
@@ -1528,10 +1550,15 @@ impl SessionRuntime {
                     }
                 } else {
                     let delay = self.config.retry_delay(self.renewal_attempts);
-                    self.lease_schedule.defer_retry(now, delay);
+                    if let Err(schedule_error) = self.lease_schedule.defer_retry(now, delay) {
+                        self.lifecycle = SessionRuntimeLifecycle::Failed;
+                        return LeaseRenewalEvent::TerminalFailure {
+                            error: format!("{message}; retry deadline could not be represented: {schedule_error}"),
+                        };
+                    }
                     LeaseRenewalEvent::RetryScheduled {
                         attempt: self.renewal_attempts,
-                        retry_at: now.checked_add(delay).unwrap_or(now),
+                        retry_at: self.lease_schedule.deadline(),
                         error: message,
                     }
                 }
@@ -1649,7 +1676,10 @@ impl SessionRuntime {
         };
         match receiver.recv() {
             Ok(Ok(completed_at)) => {
-                self.lease_schedule.mark_renewed(completed_at);
+                if let Err(error) = self.lease_schedule.mark_renewed(completed_at) {
+                    self.lifecycle = SessionRuntimeLifecycle::Failed;
+                    return Err(error.into());
+                }
                 self.renewal_attempts = 0;
                 Ok(())
             }
@@ -2435,7 +2465,7 @@ mod tests {
         let mut runtime = SessionRuntime {
             connected: None,
             lease: lease.clone(),
-            lease_schedule: CallbackLeaseSchedule::new(&lease, lease_established_at),
+            lease_schedule: CallbackLeaseSchedule::new(&lease, lease_established_at).unwrap(),
             config: SessionRuntimeConfig::default(),
             lifecycle: SessionRuntimeLifecycle::CallbackNeedsRecovery,
             rpc_commands: application_tx,
