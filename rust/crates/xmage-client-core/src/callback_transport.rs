@@ -466,13 +466,36 @@ impl Drop for CallbackTransport {
     }
 }
 
+/// A lease or retry duration that cannot be represented as a monotonic deadline.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LeaseScheduleError {
+    pub requested_delay: Duration,
+}
+
+impl std::fmt::Display for LeaseScheduleError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "lease deadline exceeds the platform clock range (requested delay {:?})",
+            self.requested_delay
+        )
+    }
+}
+
+impl std::error::Error for LeaseScheduleError {}
+
+fn checked_deadline(now: Instant, delay: Duration) -> Result<Instant, LeaseScheduleError> {
+    now.checked_add(delay)
+        .ok_or(LeaseScheduleError { requested_delay: delay })
+}
+
 /// Monotonic lease-renewal deadline policy for an application-owned timer.
 ///
 /// The networking core does not spawn a timer thread or assume Tokio/async-std.
 /// An application timer can sleep until deadline(), test is_due(), invoke
 /// MageServerRpcSession::renew_callback_lease, then call mark_renewed() after
-/// a successful response. The deadline is based on Instant rather than wall
-/// clock time so system-clock adjustments do not change the lease cadence.
+/// a successful response. The deadline is based on Instant rather than wall-clock
+/// time so system-clock adjustments do not change the lease cadence.
 #[derive(Clone, Debug)]
 pub struct CallbackLeaseSchedule {
     interval: Duration,
@@ -480,12 +503,13 @@ pub struct CallbackLeaseSchedule {
 }
 
 impl CallbackLeaseSchedule {
-    pub fn new(lease: &CallbackLease, now: Instant) -> Self {
+    pub fn new(lease: &CallbackLease, now: Instant) -> Result<Self, LeaseScheduleError> {
         let interval = lease.renewal_interval();
-        Self {
+        let next_deadline = checked_deadline(now, interval)?;
+        Ok(Self {
             interval,
-            next_deadline: now + interval,
-        }
+            next_deadline,
+        })
     }
 
     pub fn interval(&self) -> Duration {
@@ -505,14 +529,20 @@ impl CallbackLeaseSchedule {
     }
 
     /// Reset the next deadline only after the lease renewal was successful.
-    pub fn mark_renewed(&mut self, now: Instant) {
-        self.next_deadline = now + self.interval;
+    pub fn mark_renewed(&mut self, now: Instant) -> Result<(), LeaseScheduleError> {
+        self.next_deadline = checked_deadline(now, self.interval)?;
+        Ok(())
     }
 
     /// Defer the next attempt after a transient failure without changing the
     /// server-negotiated normal renewal interval.
-    pub fn defer_retry(&mut self, now: Instant, retry_after: Duration) {
-        self.next_deadline = now + retry_after;
+    pub fn defer_retry(
+        &mut self,
+        now: Instant,
+        retry_after: Duration,
+    ) -> Result<(), LeaseScheduleError> {
+        self.next_deadline = checked_deadline(now, retry_after)?;
+        Ok(())
     }
 }
 
@@ -906,21 +936,55 @@ mod tests {
     }
 
     #[test]
+    fn lease_schedule_handles_an_extreme_server_period_without_panicking() {
+        let lease = CallbackLease::new(
+            "lease-session",
+            "lease-pinger",
+            "callback-session",
+            i64::MAX,
+        );
+        let now = Instant::now();
+
+        // The platform clock may represent this deadline (Linux does) or
+        // reject it (some Apple clocks do). Both outcomes must be non-panicking.
+        if let Ok(schedule) = CallbackLeaseSchedule::new(&lease, now) {
+            assert!(schedule.deadline() >= now);
+        }
+    }
+
+    #[test]
+    fn lease_deadline_arithmetic_returns_an_error_instead_of_panicking() {
+        let now = Instant::now();
+        assert!(checked_deadline(now, Duration::MAX).is_err());
+
+        let lease = CallbackLease::new("lease-session", "lease-pinger", "callback-session", 5_000);
+        let mut schedule = CallbackLeaseSchedule::new(&lease, now).unwrap();
+        let original_deadline = schedule.deadline();
+
+        assert!(schedule.defer_retry(now, Duration::MAX).is_err());
+        assert_eq!(schedule.deadline(), original_deadline);
+    }
+
+    #[test]
     fn lease_schedule_uses_monotonic_deadlines_and_server_interval() {
         let lease = CallbackLease::new("lease-session", "lease-pinger", "callback-session", 2_500);
         let start = Instant::now();
-        let mut schedule = CallbackLeaseSchedule::new(&lease, start);
+        let mut schedule = CallbackLeaseSchedule::new(&lease, start).unwrap();
 
         assert_eq!(schedule.interval(), Duration::from_millis(2_500));
         assert_eq!(schedule.deadline(), start + Duration::from_millis(2_500));
         assert!(!schedule.is_due(start + Duration::from_millis(2_499)));
         assert!(schedule.is_due(start + Duration::from_millis(2_500)));
-        schedule.mark_renewed(start + Duration::from_millis(2_600));
+        schedule
+            .mark_renewed(start + Duration::from_millis(2_600))
+            .unwrap();
         assert_eq!(schedule.deadline(), start + Duration::from_millis(5_100));
-        schedule.defer_retry(
-            start + Duration::from_millis(5_200),
-            Duration::from_millis(250),
-        );
+        schedule
+            .defer_retry(
+                start + Duration::from_millis(5_200),
+                Duration::from_millis(250),
+            )
+            .unwrap();
         assert_eq!(schedule.deadline(), start + Duration::from_millis(5_450));
     }
 }
