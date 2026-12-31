@@ -396,10 +396,7 @@ fn validate_graph(graph: &ObjectGraph) -> Result<(), GraphError> {
                 let descriptor = graph
                     .class(*class)
                     .ok_or(GraphError::InvalidClassId(*class))?;
-                if descriptor.serial_version_uid != 0
-                    || descriptor.flags != 0x12
-                    || !descriptor.fields.is_empty()
-                {
+                if descriptor.flags != 0x12 || !descriptor.fields.is_empty() {
                     return Err(GraphError::InvalidEnumClassDescriptor(*class));
                 }
             }
@@ -789,15 +786,6 @@ mod tests {
         let invalid = [
             ClassDescriptor {
                 name: "example.Color".into(),
-                serial_version_uid: 1,
-                flags: 0x12,
-                fields: Vec::new(),
-                proxy_interfaces: Vec::new(),
-                annotations: Vec::new(),
-                superclass: None,
-            },
-            ClassDescriptor {
-                name: "example.Color".into(),
                 serial_version_uid: 0,
                 flags: 0x02,
                 fields: Vec::new(),
@@ -839,6 +827,34 @@ mod tests {
                 Err(GraphError::InvalidEnumClassDescriptor(class))
             );
         }
+    }
+
+    #[test]
+    fn enum_descriptors_allow_xmage_schema_uids() {
+        let mut builder = GraphBuilder::new();
+        let class = builder
+            .add_class(ClassDescriptor {
+                name: "org.xmage.client.callback.ClientCallbackMethod".into(),
+                serial_version_uid: 1,
+                flags: 0x12,
+                fields: Vec::new(),
+                proxy_interfaces: Vec::new(),
+                annotations: Vec::new(),
+                superclass: None,
+            })
+            .unwrap();
+        let node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                node,
+                ValueNode::Enum {
+                    class,
+                    constant: JavaString::from("GAME_SELECT"),
+                },
+            )
+            .unwrap();
+        builder.add_root(node).unwrap();
+        assert!(builder.finish().is_ok());
     }
 
     #[test]
