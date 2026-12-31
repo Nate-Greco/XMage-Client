@@ -43,7 +43,6 @@ final class XMageSessionControllerIntegrationTests: XCTestCase {
     }
 
     func testReconnectRequiredRestoresWithFreshIDsAndPreservesPreviousSessionState() async throws {
-        let firstSessionID = makeConnectionOptions().playerSessionID
         let originalEvent = makeChatEvent()
         let disconnectedDriver = FakeSessionDriver(steps: [
             .callback(originalEvent),
@@ -301,7 +300,7 @@ private final class FakeSessionFactory: @unchecked Sendable {
     private let retryableFailures: Int
     private let terminalFailure: Bool
     private var attempts = 0
-    private var optionsHistory: [XMageNativeConnectionOptions] = []
+    private var requestedOptions: [XMageNativeConnectionOptions] = []
 
     init(
         driver: any XMageSessionDriving,
@@ -329,14 +328,14 @@ private final class FakeSessionFactory: @unchecked Sendable {
     var optionsHistory: [XMageNativeConnectionOptions] {
         lock.lock()
         defer { lock.unlock() }
-        return optionsHistory
+        return requestedOptions
     }
 
     func make(_ options: XMageNativeConnectionOptions) throws -> any XMageSessionDriving {
         lock.lock()
         attempts += 1
         let attempt = attempts
-        optionsHistory.append(options)
+        requestedOptions.append(options)
         let driver = drivers[min(attempt - 1, drivers.count - 1)]
         lock.unlock()
 
