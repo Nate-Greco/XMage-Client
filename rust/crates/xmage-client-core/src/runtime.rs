@@ -2171,10 +2171,10 @@ mod tests {
             ));
             assert!(
                 matches!(
-                    connection.receive_record().unwrap(),
-                    xmage_jboss_remoting::RemotingRecord::Closing { .. }
+                    connection.receive_record(),
+                    Err(xmage_jboss_remoting::ConnectionError::Closed)
                 ),
-                "lease-disconnect RPC must not follow an ambiguous removeListener response"
+                "no follow-up lease-disconnect RPC may be sent after an ambiguous removeListener response"
             );
         });
 
@@ -2336,7 +2336,7 @@ mod tests {
             assert_eq!(control.read(&mut byte).unwrap(), 0);
         });
 
-        let callback_transport = CallbackTransport::connect(
+        let mut callback_transport = CallbackTransport::connect(
             CallbackTransportConfig::new(
                 callback_address,
                 "runtime-listener",
@@ -2347,6 +2347,7 @@ mod tests {
             .with_timeouts(Duration::from_secs(2), Duration::from_secs(2)),
         )
         .unwrap();
+        callback_transport.set_listener_registered(true);
         let connected = ConnectedUserSession {
             callback_transport,
             callback_registration: CallbackTransportRegistration {
