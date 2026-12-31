@@ -906,7 +906,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_an_object_graph_with_missing_class_data() {
+    fn graph_builder_rejects_objects_without_class_data() {
         let mut builder = GraphBuilder::new();
         builder
             .add_class(descriptor("example.Empty", &[], SC_SERIALIZABLE))
@@ -917,10 +917,6 @@ mod tests {
             .unwrap();
         builder.add_root(id).unwrap();
 
-        let graph = builder.finish().unwrap();
-        assert_eq!(
-            encode_objects(&graph, DecodeLimits::default()),
-            Err(JavaSerError::MissingClassDescriptor)
-        );
+        assert_eq!(builder.finish(), Err(GraphError::EmptyObjectClassData));
     }
 }

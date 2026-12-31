@@ -536,10 +536,11 @@ mod tests {
         let Some(ValueNode::Object { class_data }) = decoded.node(decoded.roots()[0]) else {
             panic!("expected object");
         };
-        assert_eq!(
-            class_data.iter().map(|data| data.class).collect::<Vec<_>>(),
-            [ClassId(0), ClassId(1)]
-        );
+        let hierarchy: Vec<_> = class_data
+            .iter()
+            .map(|data| decoded.class(data.class).unwrap().name.as_str())
+            .collect();
+        assert_eq!(hierarchy, ["example.Parent", "example.Child"]);
     }
 
     #[test]
