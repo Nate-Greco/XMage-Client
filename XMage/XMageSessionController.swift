@@ -723,6 +723,45 @@ public final class XMageSessionController: ObservableObject {
         clientState.dismissPrompt(prompt)
     }
 
+    /// Submit one of the UUID-keyed choices advertised by GAME_CHOOSE_ABILITY.
+    public func chooseAbilityPrompt(
+        _ prompt: XMageGamePromptSnapshot,
+        choiceID: String
+    ) async throws {
+        guard prompt.sessionGeneration == connectionGeneration,
+              clientState.latestPrompt == prompt,
+              prompt.supportsAbilityResponse,
+              let gameID = prompt.gameID,
+              let playerSessionID,
+              prompt.abilityChoices.contains(where: { $0.id == choiceID }),
+              UUID(uuidString: choiceID) != nil else {
+            throw XMageNativeSessionError.rpc("ability choice is invalid or the prompt is no longer active")
+        }
+        try await sendPlayerUUID(
+            gameID: gameID,
+            playerSessionID: playerSessionID,
+            valueUUID: choiceID
+        )
+        clientState.dismissPrompt(prompt)
+    }
+
+    /// Cancel the stock ability picker using its Boolean-false cancellation response.
+    public func cancelAbilityPrompt(_ prompt: XMageGamePromptSnapshot) async throws {
+        guard prompt.sessionGeneration == connectionGeneration,
+              clientState.latestPrompt == prompt,
+              prompt.supportsAbilityResponse,
+              let gameID = prompt.gameID,
+              let playerSessionID else {
+            throw XMageNativeSessionError.rpc("ability prompt is no longer active")
+        }
+        try await sendPlayerBoolean(
+            gameID: gameID,
+            playerSessionID: playerSessionID,
+            value: false
+        )
+        clientState.dismissPrompt(prompt)
+    }
+
     /// Cancel a numeric prompt using XMage's stock Boolean-false response.
     public func cancelAmountPrompt(_ prompt: XMageGamePromptSnapshot) async throws {
         guard prompt.sessionGeneration == connectionGeneration,

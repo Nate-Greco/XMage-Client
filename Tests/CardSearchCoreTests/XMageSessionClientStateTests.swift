@@ -534,6 +534,102 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertTrue(state.latestPrompt?.supportsAmountResponse == true)
     }
 
+    func testAbilityPickerPromptDecodesAdvertisedUUIDChoices() {
+        var state = XMageSessionClientState()
+        state.consume(event(
+            id: 65,
+            method: "GAME_CHOOSE_ABILITY",
+            kind: "prompt.choose_ability",
+            objectID: "12345678-1234-5678-9abc-def012345678",
+            payload: """
+            {
+              "type": "ability_picker",
+              "message": "Choose a mode",
+              "choices_node": "NodeId(1)",
+              "choices": [
+                {
+                  "id_node": "NodeId(2)",
+                  "id": "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001",
+                  "label_node": "NodeId(3)",
+                  "label": "Draw a card"
+                },
+                {
+                  "id_node": "NodeId(4)",
+                  "id": "bbbbbbbb-cccc-dddd-eeee-ffff00000002",
+                  "label_node": "NodeId(5)",
+                  "label": "Create a token"
+                }
+              ]
+            }
+            """
+        ))
+
+        let prompt = state.latestPrompt
+        XCTAssertEqual(prompt?.kind, "prompt.choose_ability")
+        XCTAssertEqual(prompt?.message, "Choose a mode")
+        XCTAssertTrue(prompt?.supportsAbilityResponse == true)
+        XCTAssertEqual(prompt?.abilityChoices.map(\.id), [
+            "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001",
+            "bbbbbbbb-cccc-dddd-eeee-ffff00000002"
+        ])
+        XCTAssertEqual(prompt?.abilityChoices.map(\.label), ["Draw a card", "Create a token"])
+        XCTAssertEqual(prompt?.abilityChoices.first?.idNode, "NodeId(2)")
+    }
+
+    func testAbilityPickerRejectsMalformedOrDuplicateChoicesAndMissingGameID() {
+        var state = XMageSessionClientState()
+        state.consume(event(
+            id: 66,
+            method: "GAME_CHOOSE_ABILITY",
+            kind: "prompt.choose_ability",
+            objectID: "12345678-1234-5678-9abc-def012345678",
+            payload: """
+            {
+              "type": "ability_picker",
+              "choices": [
+                {"id": "not-a-uuid", "label": "Invalid UUID"}
+              ]
+            }
+            """
+        ))
+        XCTAssertFalse(state.latestPrompt?.supportsAbilityResponse ?? true)
+        XCTAssertTrue(state.latestPrompt?.abilityChoices.isEmpty ?? false)
+
+        state.consume(event(
+            id: 67,
+            method: "GAME_CHOOSE_ABILITY",
+            kind: "prompt.choose_ability",
+            objectID: "12345678-1234-5678-9abc-def012345678",
+            payload: """
+            {
+              "type": "ability_picker",
+              "choices": [
+                {"id": "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001", "label": "First"},
+                {"id": "AAAAAAAA-BBBB-CCCC-DDDD-EEEEFFFF0001", "label": "Duplicate"}
+              ]
+            }
+            """
+        ))
+        XCTAssertFalse(state.latestPrompt?.supportsAbilityResponse ?? true)
+        XCTAssertTrue(state.latestPrompt?.abilityChoices.isEmpty ?? false)
+
+        state.consume(event(
+            id: 68,
+            method: "GAME_CHOOSE_ABILITY",
+            kind: "prompt.choose_ability",
+            payload: """
+            {
+              "type": "ability_picker",
+              "choices": [
+                {"id": "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001", "label": "First"}
+              ]
+            }
+            """
+        ))
+        XCTAssertNil(state.latestPrompt?.gameID)
+        XCTAssertFalse(state.latestPrompt?.supportsAbilityResponse ?? true)
+    }
+
     func testPromptIdentityIncludesSessionGenerationWhenCallbackIDIsReused() {
         var state = XMageSessionClientState()
         let callback = event(
