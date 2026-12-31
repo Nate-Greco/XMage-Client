@@ -4066,7 +4066,6 @@ mod tests {
     }
 
     #[test]
-    fn game_end_json_includes_nested_match_and_player_summaries() {    #[test]
     fn game_end_json_includes_nested_match_and_player_summaries() {
         let player = PlayerView {
             name: Some("Alice".into()),
