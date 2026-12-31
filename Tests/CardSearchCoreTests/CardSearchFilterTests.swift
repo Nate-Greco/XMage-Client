@@ -8,6 +8,42 @@ final class CardSearchFilterTests: XCTestCase {
         CardSearchPrinting(setCode: "DOM", cardNumber: "12", rarity: "Common")
     ]
 
+    func testScryfallImageURLUsesImageAPIEndpoint() throws {
+        let url = try XCTUnwrap(
+            ScryfallCardImageURLBuilder.imageURL(
+                setCode: "M21",
+                collectorNumber: "1",
+                isBackFace: false
+            )
+        )
+        let components = try XCTUnwrap(
+            URLComponents(url: url, resolvingAgainstBaseURL: false)
+        )
+
+        XCTAssertEqual(components.host, "api.scryfall.com")
+        XCTAssertEqual(components.percentEncodedPath, "/cards/m21/1/en")
+        XCTAssertEqual(components.queryItems?.first(where: { $0.name == "format" })?.value, "image")
+        XCTAssertEqual(components.queryItems?.first(where: { $0.name == "version" })?.value, "normal")
+        XCTAssertNil(components.queryItems?.first(where: { $0.name == "face" }))
+    }
+
+    func testScryfallImageURLEncodesCollectorNumberAndSelectsBackFace() throws {
+        let url = try XCTUnwrap(
+            ScryfallCardImageURLBuilder.imageURL(
+                setCode: "PMEI",
+                collectorNumber: "2026*",
+                isBackFace: true
+            )
+        )
+        let components = try XCTUnwrap(
+            URLComponents(url: url, resolvingAgainstBaseURL: false)
+        )
+
+        XCTAssertEqual(components.host, "api.scryfall.com")
+        XCTAssertEqual(components.percentEncodedPath, "/cards/pmei/2026%E2%98%85/en")
+        XCTAssertEqual(components.queryItems?.first(where: { $0.name == "face" })?.value, "back")
+    }
+
     func testCanonicalPrintingMapsPMEICardReferenceToHulkingRaptorPrinting() {
         XCTAssertEqual(
             CardPrintingVisibility.canonicalReference(

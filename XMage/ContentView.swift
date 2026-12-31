@@ -89,22 +89,10 @@ struct CardPrinting: Identifiable, Hashable, Sendable {
   let isNightCard: Bool
 
   var scryfallImageURL: URL? {
-    // XMage uses an ASCII asterisk for Scryfall's star collector-number
-    // suffix. Preserve that identity instead of collapsing it to another
-    // printing with the same numeric prefix.
-    let collectorNumber = cardNumber
-      .replacingOccurrences(of: "*", with: "★")
-      .replacingOccurrences(of: "†", with: "")
-      .lowercased()
-    guard let encodedNumber = collectorNumber.addingPercentEncoding(
-      withAllowedCharacters: .urlPathAllowed
-    ) else {
-      return nil
-    }
-
-    let face = isNightCard ? "&face=back" : ""
-    return URL(
-      string: "https://scryfall.com/card/\(setCode.lowercased())/\(encodedNumber)?format=image&version=normal\(face)"
+    ScryfallCardImageURLBuilder.imageURL(
+      setCode: setCode,
+      collectorNumber: cardNumber,
+      isBackFace: isNightCard
     )
   }
 }
