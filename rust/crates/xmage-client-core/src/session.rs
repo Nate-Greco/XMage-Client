@@ -62,6 +62,20 @@ pub enum RpcError {
     },
 }
 
+impl RpcError {
+    /// Whether another request can safely use the primary request/response stream.
+    fn has_ambiguous_primary_exchange(&self) -> bool {
+        match self {
+            Self::Connection(_) | Self::ServerClosed | Self::CallbackRegistrationIncomplete { .. } => true,
+            Self::CallbackRegistrationCleanupFailed { failure, cleanup, .. } => {
+                failure.has_ambiguous_primary_exchange()
+                    || cleanup.has_ambiguous_primary_exchange()
+            }
+            _ => false,
+        }
+    }
+}
+
 impl fmt::Display for RpcError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -236,6 +250,14 @@ pub enum UserSessionStartFailure {
 pub struct UserSessionStartError {
     pub failure: UserSessionStartFailure,
     pub cleanup_error: Option<Box<RpcError>>,
+    primary_rpc_usable: bool,
+}
+
+impl UserSessionStartError {
+    /// Whether callers may issue further cleanup RPCs on the primary connection.
+    pub fn can_continue_primary_rpc(&self) -> bool {
+        self.primary_rpc_usable
+    }
 }
 
 impl fmt::Display for UserSessionStartError {
@@ -260,6 +282,11 @@ impl fmt::Display for UserSessionStartError {
             write!(
                 formatter,
                 "; callback listener cleanup also failed: {cleanup}"
+            )?;
+        }
+        if !self.primary_rpc_usable {
+            formatter.write_str(
+                "; further cleanup RPCs were skipped because the primary response stream may be desynchronized"
             )?;
         }
         Ok(())
@@ -1112,15 +1139,22 @@ impl MageServerRpcSession {
             return Err(UserSessionStartError {
                 failure: UserSessionStartFailure::CallbackSessionIdMismatch,
                 cleanup_error: None,
+                primary_rpc_usable: true,
             });
         }
 
-        let (callback_transport, callback_registration) = self
-            .establish_callback_transport(config)
-            .map_err(|error| UserSessionStartError {
-                failure: UserSessionStartFailure::CallbackRegistration(Box::new(error)),
-                cleanup_error: None,
-            })?;
+        let (mut callback_transport, callback_registration) =
+            match self.establish_callback_transport(config) {
+                Ok(connected) => connected,
+                Err(error) => {
+                    let primary_rpc_usable = !error.has_ambiguous_primary_exchange();
+                    return Err(UserSessionStartError {
+                        failure: UserSessionStartFailure::CallbackRegistration(Box::new(error)),
+                        cleanup_error: None,
+                        primary_rpc_usable,
+                    });
+                }
+            };
 
         // SessionImpl uses the callback client's JBoss session ID for all
         // subsequent MageServer calls. Save the previous ID so failed login
@@ -1134,14 +1168,29 @@ impl MageServerRpcSession {
                 login,
             }),
             Err(error) => {
-                let cleanup_error = self
-                    .close_callback_transport(callback_transport)
-                    .err()
-                    .map(Box::new);
+                let mut primary_rpc_usable = !error.has_ambiguous_primary_exchange();
+                let cleanup_error = if primary_rpc_usable {
+                    self.close_callback_transport(callback_transport)
+                        .err()
+                        .map(Box::new)
+                } else {
+                    // The preceding login exchange may still produce a response.
+                    // Close only local sockets; do not put removeListener onto the
+                    // same stream and risk consuming the login response.
+                    callback_transport.shutdown();
+                    None
+                };
+                if cleanup_error
+                    .as_deref()
+                    .is_some_and(RpcError::has_ambiguous_primary_exchange)
+                {
+                    primary_rpc_usable = false;
+                }
                 self.session_id = previous_session_id;
                 Err(UserSessionStartError {
                     failure: UserSessionStartFailure::Login(Box::new(error)),
                     cleanup_error,
+                    primary_rpc_usable,
                 })
             }
         }
@@ -1182,6 +1231,7 @@ impl MageServerRpcSession {
                 error,
             ))),
             cleanup_error: None,
+            primary_rpc_usable: false,
         })?;
 
         // The callback client's new JBoss session ID becomes the primary
@@ -1645,6 +1695,137 @@ mod tests {
 
     fn limits() -> xmage_java_ser::DecodeLimits {
         xmage_java_ser::DecodeLimits::default()
+    }
+
+    #[test]
+    fn ambiguous_login_response_skips_remove_listener_cleanup_rpc() {
+        use std::io::{Read, Write};
+        use std::net::TcpStream;
+
+        fn read_action(stream: &mut TcpStream) -> (u8, String) {
+            let mut header = [0u8; 3];
+            stream.read_exact(&mut header).unwrap();
+            let length = u16::from_be_bytes([header[1], header[2]]) as usize;
+            let mut listener_id = vec![0u8; length];
+            stream.read_exact(&mut listener_id).unwrap();
+            (header[0], String::from_utf8(listener_id).unwrap())
+        }
+
+        let primary_listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let primary_address = primary_listener.local_addr().unwrap();
+        let secondary_listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let secondary_address = secondary_listener.local_addr().unwrap();
+
+        let primary_server = thread::spawn(move || {
+            let (stream, _) = primary_listener.accept().unwrap();
+            let mut connection =
+                RemotingConnection::handshake(stream, Duration::from_secs(2), limits()).unwrap();
+            connection.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+
+            for expected in ["addListener", "open-stream", "connectUser"] {
+                let RemotingRecord::Message { payload, decoded, .. } =
+                    connection.receive_record().unwrap()
+                else {
+                    panic!("expected {expected} request");
+                };
+                let request =
+                    xmage_jboss_remoting::decode_invocation_request(&decoded.graph, payload)
+                        .unwrap();
+                assert_eq!(request.session_id.as_deref(), Some("callback-session"));
+
+                if expected == "open-stream" {
+                    assert_eq!(request.subsystem.as_deref(), Some(CALLBACK_SUBSYSTEM));
+                    assert!(request.argument.is_none());
+                } else if expected == "addListener" {
+                    assert_eq!(request.subsystem.as_deref(), Some(CALLBACK_SUBSYSTEM));
+                    let invocation = xmage_jboss_remoting::decode_internal_invocation(
+                        &decoded.graph,
+                        request.argument.unwrap(),
+                    )
+                    .unwrap();
+                    assert_eq!(invocation.method_name, "addListener");
+                } else {
+                    assert_eq!(
+                        request.subsystem.as_deref(),
+                        Some(xmage_jboss_remoting::MAGE_SUBSYSTEM)
+                    );
+                    let invocation = xmage_jboss_remoting::decode_name_based_invocation(
+                        &decoded.graph,
+                        request.argument.unwrap(),
+                    )
+                    .unwrap();
+                    assert_eq!(invocation.method_name, "connectUser");
+                }
+
+                if expected != "connectUser" {
+                    InvocationBuilder::new()
+                        .build_response(Some("callback-session"), false, None, None)
+                        .unwrap()
+                        .send(&mut connection)
+                        .unwrap();
+                }
+            }
+
+            // Withhold connectUser's response. The next record must be the
+            // closing marker, never removeListener or lease cleanup.
+            assert!(matches!(
+                connection.receive_record().unwrap(),
+                RemotingRecord::Closing { .. }
+            ));
+        });
+
+        let secondary_server = thread::spawn(move || {
+            let (mut control, _) = secondary_listener.accept().unwrap();
+            assert_eq!(read_action(&mut control), (2, "startup-listener".to_owned()));
+            let mut byte = [0u8; 1];
+            assert_eq!(control.read(&mut byte).unwrap(), 0);
+        });
+
+        let primary = RemotingConnection::connect(
+            primary_address,
+            Duration::from_secs(2),
+            Duration::from_millis(100),
+            limits(),
+        )
+        .unwrap();
+        let mut session = MageServerRpcSession::new(primary, "transport-session");
+        let version = ClientMageVersion::new(1, 4, 64, "client-build", "V1");
+        let user_data = MageUserData::default();
+        let config = CallbackTransportConfig::new(
+            secondary_address,
+            "startup-listener",
+            "127.0.0.1",
+            45678,
+            "callback-session",
+        )
+        .with_timeouts(Duration::from_secs(2), Duration::from_secs(2));
+
+        let error = match session.login_user_with_callback_transport(
+            config,
+            UserLoginRequest {
+                username: "guest",
+                password: "password",
+                player_session_id: "callback-session",
+                restore_session_id: None,
+                version: &version,
+                user_id_str: None,
+                user_data: &user_data,
+            },
+        ) {
+            Err(error) => error,
+            Ok(_) => panic!("withheld connectUser response must time out"),
+        };
+
+        assert!(!error.can_continue_primary_rpc());
+        assert!(matches!(
+            error.failure,
+            UserSessionStartFailure::Login(_)
+        ));
+        assert!(error.to_string().contains("response stream may be desynchronized"));
+
+        session.close().unwrap();
+        primary_server.join().unwrap();
+        secondary_server.join().unwrap();
     }
 
     #[test]

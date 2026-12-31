@@ -1176,7 +1176,9 @@ unsafe fn start_session(
     ) {
         Ok(connected) => connected,
         Err(error) => {
-            let _ = session.disconnect_callback_lease(&lease);
+            if error.can_continue_primary_rpc() {
+                let _ = session.disconnect_callback_lease(&lease);
+            }
             return Err(format!("callback-first XMage user login failed: {error}"));
         }
     };
