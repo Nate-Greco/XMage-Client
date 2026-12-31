@@ -168,6 +168,56 @@ final class XMageSessionControllerIntegrationTests: XCTestCase {
         XCTAssertEqual(replacementDriver.shutdownCount, 0)
     }
 
+    func testSecondTransportLossCanReconnectAfterFirstRestoration() async throws {
+        let disconnectedDriver = FakeSessionDriver(steps: [
+            .reconnectRequired("initial primary connection loss")
+        ])
+        let firstReplacementDriver = FakeSessionDriver(steps: [
+            .reconnectRequired("replacement primary connection loss")
+        ])
+        let secondReplacementDriver = FakeSessionDriver(steps: [])
+        let factory = FakeSessionFactory(drivers: [
+            disconnectedDriver,
+            firstReplacementDriver,
+            secondReplacementDriver
+        ])
+        let controller = XMageSessionController(sessionFactory: { options in
+            try factory.make(options)
+        })
+        var optionsRequests = 0
+
+        try await controller.connectWithRetry(
+            policy: XMageReconnectPolicy(
+                maxAttempts: 2,
+                initialDelayMilliseconds: 1,
+                maximumDelayMilliseconds: 1
+            ),
+            optionsProvider: {
+                optionsRequests += 1
+                return self.makeConnectionOptions(username: "reconnect-\(optionsRequests)")
+            },
+            shouldRetry: XMageNativeSessionError.isRetryableStartupError
+        )
+
+        let restoredTwice = await waitUntil(attempts: 300) {
+            factory.attemptCount == 3 && controller.isConnected
+        }
+        XCTAssertTrue(restoredTwice)
+        XCTAssertEqual(optionsRequests, 3)
+        XCTAssertEqual(disconnectedDriver.shutdownCount, 1)
+        XCTAssertEqual(firstReplacementDriver.shutdownCount, 1)
+
+        let attempts = factory.optionsHistory
+        XCTAssertEqual(attempts.count, 3)
+        XCTAssertEqual(attempts[1].restoreSessionID, attempts[0].playerSessionID)
+        XCTAssertEqual(attempts[2].restoreSessionID, attempts[1].playerSessionID)
+        XCTAssertNotEqual(attempts[1].playerSessionID, attempts[0].playerSessionID)
+        XCTAssertNotEqual(attempts[2].playerSessionID, attempts[1].playerSessionID)
+
+        await controller.disconnect()
+        XCTAssertEqual(secondReplacementDriver.shutdownCount, 1)
+    }
+
     func testManualReconnectCancelsAutomaticRecoveryAndTakesOwnership() async throws {
         let disconnectedDriver = FakeSessionDriver(steps: [
             .reconnectRequired("primary connection was lost")

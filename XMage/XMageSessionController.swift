@@ -181,6 +181,13 @@ public final class XMageSessionController: ObservableObject {
             playerName = options.username
             status.lobbyOptions = lobbyOptions
             streamContinuation = stream.continuation
+            if preservingClientState {
+                // The replacement is authenticated. Release the previous
+                // recovery task before its new event consumer can observe a
+                // second transport loss and schedule another restoration.
+                automaticReconnectTask = nil
+                automaticReconnectTaskID = nil
+            }
             status.isConnecting = false
             status.isConnected = true
 
