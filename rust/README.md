@@ -203,7 +203,7 @@ Arbitrary object-valued actions such as `sendPlayerAction` are not yet exposed. 
 require schema-verified Java DTO construction and legal-response modeling; callers
 should not substitute guessed maps, strings, or serialized Java objects.
 
-## Schema-catalogued scalar RPCs
+## Schema-catalogued RPC arguments
 
 The Rust runtime resolves ordinary MageServer calls against the pinned 1.4.64-V1
 method catalog and validates argument types before serialization. The Swift native
@@ -211,23 +211,24 @@ session now exposes that path through `invoke(method:arguments:)`, so scalar RPC
 do not need a bespoke C symbol for each server method.
 
 Arguments are explicit tagged values: null, String, Boolean, 32-bit Integer,
-64-bit Long, UUID, and schema-pinned Java enums. The C ABI input is bounded to
-64 KiB and 16 arguments and rejects ambiguous JSON, unknown fields, invalid UUIDs,
-integer overflow and unsupported argument types. The ordinary per-session RPC
-queue, response polling and callback delivery behavior are shared with typed
-prompt operations. `invokeResult(method:arguments:)` returns a bounded JSON
-envelope for the server result and payload. The projection preserves Java
+64-bit Long, UUID, bounded UUID sets (serialized as Java LinkedHashSet), and
+schema-pinned Java enums. The C ABI input is bounded to 512 KiB and 16 arguments;
+UUID sets are limited to 2,048 unique members. It rejects ambiguous JSON, unknown
+fields, invalid/duplicate UUIDs, integer overflow and unsupported argument types. The ordinary per-session RPC queue, response polling and callback delivery
+behavior are shared with typed prompt operations. `invokeResult(method:arguments:)`
+returns a bounded JSON envelope for the server result and payload. The projection preserves Java
 primitive types, 64-bit integer precision, class/field names, UTF-16 strings,
 custom block data, and shared/cyclic object references using `$id`/`$ref`.
 A Boolean false remains a value rather than an invocation failure. Traversal,
 depth, text, block-data and final JSON sizes are bounded; truncated values are
 marked explicitly. The core still retains the original lossless Java graph.
 Existing typed table/lobby APIs remain useful where callers want a stable,
-domain-specific Swift model rather than the generic Java graph projection.
+domain-specific Swift model rather than the generic graph projection.
 
 Methods requiring complex values such as MatchOptions, TournamentOptions,
-DeckCardLists, UserData, sets or arbitrary Object parameters remain on explicit
-typed builders. In particular, the generic scalar API does not pretend that
+DeckCardLists, UserData, or arbitrary Object parameters remain on explicit
+typed builders. UUID Set arguments are now represented as Java LinkedHashSet
+objects and schema-checked for methods such as `sendDraftCardPick`. In particular, the generic scalar/UUID-set API does not pretend that
 arbitrary JSON maps are valid Java serialized DTOs. Object-valued prompt actions
 still need schema-verified DTO construction and legal-response modeling.
 
