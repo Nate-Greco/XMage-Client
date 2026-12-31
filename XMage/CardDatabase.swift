@@ -440,7 +440,7 @@ actor CardDatabase {
         case "type":
             return textSearch(value, fields: ["SUPERTYPES", "TYPES", "SUBTYPES"])
 
-        case "oracle", "keyword", "produced":
+        case "oracle", "keyword":
             return textSearch(value, fields: ["RULES"])
 
         case "flavor":
@@ -504,13 +504,28 @@ actor CardDatabase {
                 return ("(json_extract(c.raw_json, '$.DOUBLEFACED') = 1 OR json_extract(c.raw_json, '$.DOUBLEFACEDCARD') = 1)", [])
             case "token":
                 return textSearch("token", fields: ["TYPES"])
+            case "permanent":
+                let permanentTypes = [
+                    "creature", "artifact", "enchantment", "planeswalker", "land", "battle"
+                ].map { textSearch($0, fields: ["TYPES"]) }
+                return (
+                    "(" + permanentTypes.map { $0.sql }.joined(separator: " OR ") + ")",
+                    permanentTypes.flatMap { $0.values }
+                )
+            case "spell":
+                let instant = textSearch("instant", fields: ["TYPES"])
+                let sorcery = textSearch("sorcery", fields: ["TYPES"])
+                return (
+                    "(\(instant.sql) OR \(sorcery.sql))",
+                    instant.values + sorcery.values
+                )
             case "commander":
                 let creature = textSearch("creature", fields: ["TYPES"])
                 let legendary = textSearch("legendary", fields: ["SUPERTYPES"])
-                let planeswalker = textSearch("planeswalker", fields: ["TYPES"])
+                let commanderRule = textSearch("can be your commander", fields: ["RULES"])
                 return (
-                    "((\(creature.sql) AND \(legendary.sql)) OR \(planeswalker.sql))",
-                    creature.values + legendary.values + planeswalker.values
+                    "((\(creature.sql) AND \(legendary.sql)) OR \(commanderRule.sql))",
+                    creature.values + legendary.values + commanderRule.values
                 )
             case "vanilla":
                 return (
@@ -652,8 +667,6 @@ actor CardDatabase {
             "EXISTS (SELECT 1 FROM \(table) cc WHERE cc.card_id = c.id AND cc.color = ? COLLATE NOCASE)"
         }
         let requiredValues = selected.map(Value.text)
-        let anySelected = "EXISTS (SELECT 1 FROM \(table) cc WHERE cc.card_id = c.id AND cc.color IN ("
-            + Array(repeating: "?", count: selected.count).joined(separator: ", ") + "))"
         let count = "(SELECT COUNT(*) FROM \(table) cc WHERE cc.card_id = c.id)"
         let allSelected = "(" + required.joined(separator: " AND ") + ")"
 

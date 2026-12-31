@@ -264,6 +264,22 @@ final class CardSearchFilterTests: XCTestCase {
         )
     }
 
+    func testScryfallUnsupportedFieldAndPropertyValuesAreReported() {
+        XCTAssertEqual(
+            ScryfallSearchQueryParser.unsupportedTerms(in: "produced:c").first?.field,
+            "produced"
+        )
+        XCTAssertEqual(
+            ScryfallSearchQueryParser.unsupportedTerms(in: "is:foil").first?.value,
+            "foil"
+        )
+        XCTAssertEqual(
+            ScryfallSearchQueryParser.unsupportedTerms(in: "has:indicator").first?.value,
+            "indicator"
+        )
+        XCTAssertTrue(ScryfallSearchQueryParser.unsupportedTerms(in: "is:permanent").isEmpty)
+    }
+
     func testCompatibilityIncludesLegalAndRestrictedCards() {
         XCTAssertTrue(CardSearchFilter.isCompatible(legality: "legal"))
         XCTAssertTrue(CardSearchFilter.isCompatible(legality: "restricted"))
