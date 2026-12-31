@@ -2587,6 +2587,106 @@ mod tests {
     }
 
     #[test]
+    fn typed_rpc_arguments_cover_every_catalogued_parameter_type() {
+        let match_options = MatchOptionsConfig {
+            name: String::new(),
+            password: None,
+            game_type: "Two Player Duel".into(),
+            deck_type: "Constructed - Freeform".into(),
+            player_types: vec!["HUMAN".into(), "HUMAN".into()],
+            skill_level: "CASUAL".into(),
+            match_time_limit: "MIN__25".into(),
+            match_buffer_time: "NONE".into(),
+            mulligan_type: "GAME_DEFAULT".into(),
+            rated: false,
+            spectators_allowed: true,
+            limited: false,
+            multi_player: false,
+            wins_needed: 2,
+        };
+        let arguments = [
+            (RpcArgument::String("value".into()), "java.lang.String"),
+            (RpcArgument::Boolean(true), "boolean"),
+            (RpcArgument::Long(1), "long"),
+            (RpcArgument::Uuid(1), "java.util.UUID"),
+            (RpcArgument::Integer(1), "int"),
+            (RpcArgument::Boolean(true), "java.lang.Boolean"),
+            (RpcArgument::Integer(1), "java.lang.Integer"),
+            (RpcArgument::UuidSet(vec![1]), "java.util.Set"),
+            (
+                RpcArgument::MageVersion {
+                    major: 1,
+                    minor: 4,
+                    release: 64,
+                    build_time: String::new(),
+                    release_info: String::new(),
+                },
+                "mage.utils.MageVersion",
+            ),
+            (RpcArgument::UserData(Box::default()), "mage.players.net.UserData"),
+            (
+                RpcArgument::DeckCardLists {
+                    name: "Deck".into(),
+                    author: String::new(),
+                    cards: Vec::new(),
+                    sideboard: Vec::new(),
+                },
+                "mage.cards.decks.DeckCardLists",
+            ),
+            (
+                RpcArgument::MatchOptions(Box::new(match_options.clone())),
+                "mage.game.match.MatchOptions",
+            ),
+            (
+                RpcArgument::TournamentOptions(Box::new(TournamentOptionsConfig {
+                    minimum_rating: 0,
+                    number_rounds: 0,
+                    plane_chase: false,
+                    quit_ratio: 0,
+                    watching_allowed: true,
+                    limited_options: None,
+                    match_options,
+                    name: "Tournament".into(),
+                    password: None,
+                    player_types: vec!["HUMAN".into(), "HUMAN".into()],
+                    tournament_type: "SWISS".into(),
+                })),
+                "mage.game.tournament.TournamentOptions",
+            ),
+            (
+                RpcArgument::Enum {
+                    class_name: "mage.players.PlayerType".into(),
+                    constant: "HUMAN".into(),
+                },
+                "mage.players.PlayerType",
+            ),
+            (
+                RpcArgument::Enum {
+                    class_name: "mage.constants.PlayerAction".into(),
+                    constant: "CONCEDE".into(),
+                },
+                "mage.constants.PlayerAction",
+            ),
+            (
+                RpcArgument::Enum {
+                    class_name: "mage.constants.ManaType".into(),
+                    constant: "BLUE".into(),
+                },
+                "mage.constants.ManaType",
+            ),
+            (RpcArgument::Null, "java.lang.Object"),
+        ];
+
+        let builder = InvocationBuilder::new();
+        for (argument, java_type) in arguments {
+            assert!(
+                builder.argument_matches_java_type(&argument, java_type),
+                "typed argument {argument:?} should match {java_type}"
+            );
+        }
+    }
+
+    #[test]
     fn builds_catalogued_room_create_tournament_with_typed_options() {
         let match_options = MatchOptionsConfig {
             name: String::new(),
