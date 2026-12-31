@@ -170,6 +170,8 @@ pub enum GraphError {
     ClassNotDefined(ClassId),
     NodeAlreadyDefined(NodeId),
     NodeNotDefined(NodeId),
+    EmptyObjectClassData,
+    InvalidObjectClassDataHierarchy,
 }
 
 /// Builds graphs in two phases: reserve IDs first, then define nodes. This
@@ -324,6 +326,28 @@ fn validate_graph(graph: &ObjectGraph) -> Result<(), GraphError> {
                 }
             }
             ValueNode::Object { class_data } => {
+                let Some(leaf) = class_data.last() else {
+                    return Err(GraphError::EmptyObjectClassData);
+                };
+
+                // Java writes class data from the oldest serializable superclass
+                // to the concrete class. It must include the complete descriptor
+                // chain; otherwise the stream is truncated or its field blocks
+                // are attributed to the wrong class.
+                let mut expected_class = Some(leaf.class);
+                for data in class_data.iter().rev() {
+                    if expected_class != Some(data.class) {
+                        return Err(GraphError::InvalidObjectClassDataHierarchy);
+                    }
+                    let descriptor = graph
+                        .class(data.class)
+                        .ok_or(GraphError::InvalidClassId(data.class))?;
+                    expected_class = descriptor.superclass;
+                }
+                if expected_class.is_some() {
+                    return Err(GraphError::InvalidObjectClassDataHierarchy);
+                }
+
                 for data in class_data {
                     if !class_exists(data.class) {
                         return Err(GraphError::InvalidClassId(data.class));
@@ -437,6 +461,96 @@ mod tests {
             panic!("expected object node");
         };
         assert_eq!(class_data[0].fields[0], class_data[0].fields[1]);
+    }
+
+    fn object_with_class_data(
+        class_data: Vec<ClassData>,
+        class_count: usize,
+        cyclic: bool,
+    ) -> Result<ObjectGraph, GraphError> {
+        let mut builder = GraphBuilder::new();
+        if cyclic {
+            let first = builder.reserve_class()?;
+            let second = builder.reserve_class()?;
+            builder.define_class(
+                first,
+                ClassDescriptor {
+                    superclass: Some(second),
+                    ..class("example.First", &[])
+                },
+            )?;
+            builder.define_class(
+                second,
+                ClassDescriptor {
+                    superclass: Some(first),
+                    ..class("example.Second", &[])
+                },
+            )?;
+            debug_assert_eq!(class_count, 2);
+        } else {
+            let parent = builder.add_class(class("example.Parent", &[]))?;
+            let child = builder.add_class(ClassDescriptor {
+                superclass: Some(parent),
+                ..class("example.Child", &[])
+            })?;
+            debug_assert_eq!(class_count, 2);
+            let _ = (parent, child);
+        }
+
+        let node = builder.reserve_node()?;
+        builder.define_node(node, ValueNode::Object { class_data })?;
+        builder.add_root(node)?;
+        builder.finish()
+    }
+
+    fn class_data(class: ClassId) -> ClassData {
+        ClassData {
+            class,
+            fields: Vec::new(),
+            custom_data: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn object_class_data_requires_a_nonempty_complete_superclass_chain() {
+        assert_eq!(
+            object_with_class_data(Vec::new(), 2, false),
+            Err(GraphError::EmptyObjectClassData)
+        );
+
+        // The leaf is child (ClassId 1), whose superclass is parent (ClassId 0).
+        assert_eq!(
+            object_with_class_data(vec![class_data(ClassId(1))], 2, false),
+            Err(GraphError::InvalidObjectClassDataHierarchy)
+        );
+        assert_eq!(
+            object_with_class_data(
+                vec![class_data(ClassId(1)), class_data(ClassId(0))],
+                2,
+                false
+            ),
+            Err(GraphError::InvalidObjectClassDataHierarchy)
+        );
+        assert!(
+            object_with_class_data(
+                vec![class_data(ClassId(0)), class_data(ClassId(1))],
+                2,
+                false
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn object_class_data_rejects_cyclic_class_descriptor_hierarchies() {
+        assert_eq!(
+            object_with_class_data(
+                vec![class_data(ClassId(0)), class_data(ClassId(1))],
+                2,
+                true
+            ),
+            Err(GraphError::InvalidObjectClassDataHierarchy)
+        );
     }
 
     #[test]
