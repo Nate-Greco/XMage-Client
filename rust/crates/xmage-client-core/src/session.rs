@@ -1160,6 +1160,9 @@ impl MageServerRpcSession {
             match self.establish_callback_transport(config) {
                 Ok(connected) => connected,
                 Err(error) => {
+                    if error.has_ambiguous_primary_exchange() {
+                        self.connection.shutdown();
+                    }
                     return Err(UserSessionStartError {
                         failure: UserSessionStartFailure::CallbackRegistration(Box::new(error)),
                         cleanup_error: None,
@@ -1179,7 +1182,8 @@ impl MageServerRpcSession {
                 login,
             }),
             Err(error) => {
-                let cleanup_error = if error.has_ambiguous_primary_exchange() {
+                let login_ambiguous = error.has_ambiguous_primary_exchange();
+                let cleanup_error = if login_ambiguous {
                     // The preceding login exchange may still produce a response.
                     // Close only local sockets; do not put removeListener onto the
                     // same stream and risk consuming the login response.
@@ -1190,6 +1194,14 @@ impl MageServerRpcSession {
                         .err()
                         .map(Box::new)
                 };
+                let cleanup_ambiguous = cleanup_error
+                    .as_deref()
+                    .is_some_and(RpcError::has_ambiguous_primary_exchange);
+                if login_ambiguous || cleanup_ambiguous {
+                    // Never let a later caller put another request behind a
+                    // response whose matching RPC is no longer known.
+                    self.connection.shutdown();
+                }
                 self.session_id = previous_session_id;
                 Err(UserSessionStartError {
                     failure: UserSessionStartFailure::Login(Box::new(error)),
@@ -1223,18 +1235,23 @@ impl MageServerRpcSession {
             });
         }
 
-        let connection = RemotingConnection::connect(
+        let connection = match RemotingConnection::connect(
             primary_config.address,
             primary_config.connect_timeout,
             primary_config.io_timeout,
             primary_config.decode_limits,
-        )
-        .map_err(|error| UserSessionStartError {
-            failure: UserSessionStartFailure::PrimaryConnection(Box::new(RpcError::Connection(
-                error,
-            ))),
-            cleanup_error: None,
-        })?;
+        ) {
+            Ok(connection) => connection,
+            Err(error) => {
+                self.connection.shutdown();
+                return Err(UserSessionStartError {
+                    failure: UserSessionStartFailure::PrimaryConnection(Box::new(
+                        RpcError::Connection(error),
+                    )),
+                    cleanup_error: None,
+                });
+            }
+        };
 
         // The callback client's new JBoss session ID becomes the primary
         // request identity for the entire post-bootstrap MageServer session.
@@ -1768,12 +1785,12 @@ mod tests {
                 }
             }
 
-            // Withhold connectUser's response. The next record must be the
-            // closing marker, never removeListener or lease cleanup.
-            assert!(matches!(
-                connection.receive_record().unwrap(),
-                RemotingRecord::Closing { .. }
-            ));
+            // Withhold connectUser's response. The client must close the
+            // uncertain primary stream rather than send another RPC on it.
+            assert!(
+                connection.receive_record().is_err(),
+                "ambiguous startup must close the primary socket without another request"
+            );
         });
 
         let secondary_server = thread::spawn(move || {
@@ -1825,7 +1842,6 @@ mod tests {
         ));
         assert!(error.to_string().contains("response stream may be desynchronized"));
 
-        session.close().unwrap();
         primary_server.join().unwrap();
         secondary_server.join().unwrap();
     }
