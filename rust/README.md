@@ -228,10 +228,11 @@ marked explicitly. The core still retains the original lossless Java graph.
 Existing typed table/lobby APIs remain useful where callers want a stable,
 domain-specific Swift model rather than the generic graph projection.
 
-Methods requiring complex values such as TournamentOptions or arbitrary Object
-parameters still require schema-verified DTO builders. UUID Set, MageVersion,
-DeckCardLists, UserData, and MatchOptions arguments are represented as their
-actual Java object types and checked against the method catalog. The generic
+TournamentOptions remains the only catalogued DTO without a typed builder.
+Object parameters accept only the concrete supported argument variants (or null);
+arbitrary JSON object maps are never serialized as guessed Java DTOs. UUID Set,
+MageVersion, DeckCardLists, UserData, and MatchOptions arguments are represented
+as their actual Java object types and checked against the method catalog. The generic
 RPC API does not treat arbitrary JSON maps as valid Java serialized DTOs.
 Object-valued prompt actions still need schema-verified DTO construction and
 legal-response modeling.
