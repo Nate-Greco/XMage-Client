@@ -25,17 +25,19 @@ use xmage_client_core::jboss_remoting::{
 use xmage_client_core::{
     AbilityPickerView, CallbackLease, CallbackPollError, CallbackTransportConfig,
     CallbackTransportError, CardViewProjection, ChatMessageView, ClientEvent, ClientEventKind,
-    ClientMageVersion, DraftClientMessageView, GameClientMessageView, GameEndView,
+    ClientMageVersion, DraftClientMessageView, DraftPickSuggestView, DraftPickView,
+    GameClientMessageView, GameEndView,
     GameSnapshotView, GameTypeOption, LobbyTableSummary, MageServerConnectionConfig,
     MageServerRpcSession, MageUserData, ManaType, SkipPriorityStepsSettings,
     UserSkipPriorityStepsSettings,
     MatchViewProjection, MultiAmountMessageView, PermanentViewProjection, PlayerView, RpcCallHandle, ServerStateView,
     SessionRuntime, SessionRuntimeConfig, SessionRuntimeError, SessionRuntimeLifecycle,
-    RoomUserSummary, RoomUsersSummary, TournamentGameSummary, TournamentPlayerSummary,
+    RoomUserSummary, RoomUsersSummary, SimpleCardMapEntryView, SimpleCardViewProjection,
+    SimpleCardsViewProjection, TournamentGameSummary, TournamentPlayerSummary,
     TournamentRoundSummary, TournamentViewSummary, TableClientMessageView, TypedCallbackPayload,
     UserLoginRequest, UserRequestMessageView, project_lobby_table, project_lobby_table_list,
     project_match_view_list,
-    project_room_users_list, project_tournament_view,
+    project_draft_pick_view, project_room_users_list, project_tournament_view,
 };
 
 const API_VERSION: u32 = 2;
@@ -1676,6 +1678,15 @@ unsafe fn poll_catalog_rpc_json(
             let mut projection = project_rpc_response(&response);
             if let Some(object) = projection.as_object_mut() {
                 match method.as_deref() {
+                    Some("sendDraftCardPick") => {
+                        let pick = response
+                            .result()
+                            .and_then(|node| project_draft_pick_view(&response.graph, node));
+                        object.insert(
+                            "typedResult".to_owned(),
+                            pick.as_ref().map(draft_pick_view_json).unwrap_or(Value::Null),
+                        );
+                    }
                     Some("roomGetUsers") => {
                         let rooms = response
                             .result()
@@ -3361,6 +3372,23 @@ fn draft_pick_suggest_json(view: &xmage_client_core::DraftPickSuggestView) -> Va
     })
 }
 
+fn draft_pick_view_json(view: &DraftPickView) -> Value {
+    json!({
+        "picking": view.picking,
+        "timeout": view.timeout,
+        "booster_node": node_id(view.booster),
+        "booster": view.booster_typed.as_ref().map(simple_cards_json),
+        "pick_suggests_node": node_id(view.pick_suggests),
+        "pick_suggests": view.pick_suggests_typed.as_ref().map(|items| {
+            items.iter()
+                .map(|item| item.as_ref().map(draft_pick_suggest_json))
+                .collect::<Vec<_>>()
+        }),
+        "picks_node": node_id(view.picks),
+        "picks": view.picks_typed.as_ref().map(simple_cards_json),
+    })
+}
+
 fn draft_json(view: &DraftClientMessageView) -> Value {
     json!({
         "type": "draft_message",
@@ -4267,6 +4295,54 @@ mod tests {
         assert_eq!(table["seats"][0]["general_rating"], 1650);
     }
 
+
+    #[test]
+    fn draft_pick_view_json_preserves_cards_suggestions_and_node_references() {
+        let view = DraftPickView {
+            picking: Some(true),
+            timeout: Some(15),
+            booster: Some(xmage_client_core::java_serialization::NodeId(1)),
+            booster_typed: Some(SimpleCardsViewProjection {
+                entries: vec![SimpleCardMapEntryView {
+                    key_node: Some(xmage_client_core::java_serialization::NodeId(2)),
+                    key_uuid: Some("12345678-9abc-def0-0fed-cba987654321".into()),
+                    card_node: Some(xmage_client_core::java_serialization::NodeId(3)),
+                    card: Some(SimpleCardViewProjection {
+                        game_object: Some(false),
+                        is_choosable: Some(true),
+                        is_selected: Some(false),
+                        card_number: Some("013".into()),
+                        expansion_set_code: Some("M21".into()),
+                        id: Some(xmage_client_core::java_serialization::NodeId(4)),
+                        id_uuid: Some("aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001".into()),
+                        ..Default::default()
+                    }),
+                }],
+            }),
+            pick_suggests: Some(xmage_client_core::java_serialization::NodeId(5)),
+            pick_suggests_typed: Some(vec![Some(DraftPickSuggestView {
+                rank: Some(1),
+                card_id: Some(xmage_client_core::java_serialization::NodeId(6)),
+                card_id_uuid: Some("aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001".into()),
+                info: Some("Best pick".into()),
+                source: Some("ranker".into()),
+            })]),
+            picks: Some(xmage_client_core::java_serialization::NodeId(7)),
+            picks_typed: Some(SimpleCardsViewProjection::default()),
+        };
+        let json = draft_pick_view_json(&view);
+        assert_eq!(json["picking"], true);
+        assert_eq!(json["timeout"], 15);
+        assert_eq!(json["booster_node"], "NodeId(1)");
+        assert_eq!(json["booster"]["entries"][0]["key_uuid"], "12345678-9abc-def0-0fed-cba987654321");
+        assert_eq!(json["booster"]["entries"][0]["card"]["card_number"], "013");
+        assert_eq!(json["booster"]["entries"][0]["card"]["id_node"], "NodeId(4)");
+        assert_eq!(json["pick_suggests_node"], "NodeId(5)");
+        assert_eq!(json["pick_suggests"][0]["rank"], 1);
+        assert_eq!(json["pick_suggests"][0]["card_id"], "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001");
+        assert_eq!(json["picks_node"], "NodeId(7)");
+        assert_eq!(json["picks"]["entries"], json!([]));
+    }
 
     #[test]
     fn lobby_table_json_preserves_complete_table_and_seat_fields() {
