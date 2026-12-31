@@ -842,7 +842,7 @@ impl InvocationBuilder {
             ("matchTimeLimit".to_owned(), FieldValue::Reference(Some(match_time_limit))),
             ("mulliganType".to_owned(), FieldValue::Reference(Some(mulligan_type))),
             ("name".to_owned(), FieldValue::Reference(Some(name))),
-            ("password".to_owned(), FieldValue::Reference(Some(password))),
+            ("password".to_owned(), FieldValue::Reference(password)),
             ("perPlayerEmblemCards".to_owned(), FieldValue::Reference(Some(per_player_emblem_cards))),
             ("playerTypes".to_owned(), FieldValue::Reference(Some(player_types))),
             ("range".to_owned(), FieldValue::Reference(range)),
@@ -869,7 +869,11 @@ impl InvocationBuilder {
             .transpose()?;
         let match_options = self.add_match_options(&options.match_options)?;
         let name = self.add_string(&options.name)?;
-        let password = self.add_string(options.password.as_deref().unwrap_or_default())?;
+        let password = options
+            .password
+            .as_deref()
+            .map(|value| self.add_string(value))
+            .transpose()?;
         let tournament_type = self.add_string(&options.tournament_type)?;
         let player_types = options
             .player_types
@@ -904,8 +908,16 @@ impl InvocationBuilder {
         &mut self,
         options: &LimitedOptionsConfig,
     ) -> Result<NodeId, WireError> {
-        let draft_cube_name = self.add_string(options.draft_cube_name.as_deref().unwrap_or_default())?;
-        let jumpstart_packs = self.add_string(options.jumpstart_packs.as_deref().unwrap_or_default())?;
+        let draft_cube_name = options
+            .draft_cube_name
+            .as_deref()
+            .map(|value| self.add_string(value))
+            .transpose()?;
+        let jumpstart_packs = options
+            .jumpstart_packs
+            .as_deref()
+            .map(|value| self.add_string(value))
+            .transpose()?;
         let sets = options
             .sets
             .iter()
@@ -925,8 +937,8 @@ impl InvocationBuilder {
                     ("numberBoosters".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(options.number_boosters))),
                     ("cubeFromDeck".to_owned(), FieldValue::Reference(None)),
                     ("draftCube".to_owned(), FieldValue::Reference(None)),
-                    ("draftCubeName".to_owned(), FieldValue::Reference(Some(draft_cube_name))),
-                    ("jumpstartPacks".to_owned(), FieldValue::Reference(Some(jumpstart_packs))),
+                    ("draftCubeName".to_owned(), FieldValue::Reference(draft_cube_name)),
+                    ("jumpstartPacks".to_owned(), FieldValue::Reference(jumpstart_packs)),
                     ("sets".to_owned(), FieldValue::Reference(Some(sets))),
                 ]),
                 custom_data: vec![],
