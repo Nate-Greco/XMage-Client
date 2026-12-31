@@ -3738,7 +3738,7 @@ mod tests {
                 RpcArgument::Long(i64::MAX),
                 RpcArgument::Uuid(0x1234_5678_9abc_def0_0fed_cba9_8765_4321),
                 RpcArgument::UuidSet(vec![
-                    0x1234_5678_9abc_def0_0fed_cba9_8765,
+                    0x1234_5678_9abc_def0_0fed_cba9_8765_4321,
                     0x1111_2222_3333_4444_5555_6666_7777_8888,
                 ]),
                 RpcArgument::Enum {
