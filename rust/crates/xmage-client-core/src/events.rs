@@ -187,9 +187,11 @@ pub struct TableClientMessageView {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct LobbySeatSummary {
     pub player_id: Option<String>,
+    pub player_id_node: Option<NodeId>,
     pub player_name: Option<String>,
     pub player_type: Option<String>,
     pub flag_name: Option<String>,
+    pub history: Option<String>,
     pub general_rating: Option<i32>,
     pub limited_rating: Option<i32>,
     pub constructed_rating: Option<i32>,
@@ -198,13 +200,20 @@ pub struct LobbySeatSummary {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct LobbyTableSummary {
     pub table_id: Option<String>,
+    pub table_id_node: Option<NodeId>,
     pub table_name: Option<String>,
     pub table_state: Option<String>,
     pub table_state_text: Option<String>,
     pub game_type: Option<String>,
     pub deck_type: Option<String>,
     pub controller_name: Option<String>,
+    pub additional_info_full: Option<String>,
     pub additional_info_short: Option<String>,
+    pub create_time: Option<NodeId>,
+    pub games: Option<NodeId>,
+    pub games_uuids: Option<Vec<Option<String>>>,
+    pub minimum_rating: Option<String>,
+    pub quit_ratio: Option<String>,
     pub seats_info: Option<String>,
     pub skill_level: Option<String>,
     pub is_tournament: Option<bool>,
@@ -1899,15 +1908,23 @@ pub fn project_lobby_table(graph: &ObjectGraph, node: NodeId) -> Option<LobbyTab
         .and_then(|seats| project_lobby_seats(graph, seats))
         .unwrap_or_default();
     let table_id = reference_field(graph, node, CLASS, "tableId");
+    let games = reference_field(graph, node, CLASS, "games");
     Some(LobbyTableSummary {
         table_id: table_id.and_then(|id| uuid_string_node(graph, id)),
+        table_id_node: table_id,
         table_name: string_field(graph, node, CLASS, "tableName"),
         table_state: enum_field(graph, node, CLASS, "tableState"),
         table_state_text: string_field(graph, node, CLASS, "tableStateText"),
         game_type: string_field(graph, node, CLASS, "gameType"),
         deck_type: string_field(graph, node, CLASS, "deckType"),
         controller_name: string_field(graph, node, CLASS, "controllerName"),
+        additional_info_full: string_field(graph, node, CLASS, "additionalInfoFull"),
         additional_info_short: string_field(graph, node, CLASS, "additionalInfoShort"),
+        create_time: reference_field(graph, node, CLASS, "createTime"),
+        games,
+        games_uuids: games.and_then(|items| project_uuid_collection(graph, items)),
+        minimum_rating: string_field(graph, node, CLASS, "minimumRating"),
+        quit_ratio: string_field(graph, node, CLASS, "quitRatio"),
         seats_info: string_field(graph, node, CLASS, "seatsInfo"),
         skill_level: enum_field(graph, node, CLASS, "skillLevel"),
         is_tournament: bool_field(graph, node, CLASS, "isTournament"),
@@ -1934,9 +1951,11 @@ fn project_lobby_seats(
                 let player_id = reference_field(graph, seat_node, CLASS, "playerId");
                 Some(Some(LobbySeatSummary {
                     player_id: player_id.and_then(|id| uuid_string_node(graph, id)),
+                    player_id_node: player_id,
                     player_name: string_field(graph, seat_node, CLASS, "playerName"),
                     player_type: enum_field(graph, seat_node, CLASS, "playerType"),
                     flag_name: string_field(graph, seat_node, CLASS, "flagName"),
+                    history: string_field(graph, seat_node, CLASS, "history"),
                     general_rating: int_field(graph, seat_node, CLASS, "generalRating"),
                     limited_rating: int_field(graph, seat_node, CLASS, "limitedRating"),
                     constructed_rating: int_field(graph, seat_node, CLASS, "constructedRating"),
@@ -5367,10 +5386,14 @@ mod tests {
         let game_type = add_string(&mut builder, "Commander");
         let deck_type = add_string(&mut builder, "Commander");
         let controller_name = add_string(&mut builder, "Alice");
+        let additional_info_full = add_string(&mut builder, "Bring a casual deck");
+        let minimum_rating = add_string(&mut builder, "1600");
+        let quit_ratio = add_string(&mut builder, "2%");
         let seats_info = add_string(&mut builder, "1/4");
         let player_name = add_string(&mut builder, "Alice");
         let player_type = add_string(&mut builder, "HUMAN");
         let flag_name = add_string(&mut builder, "CA");
+        let history = add_string(&mut builder, "Won 3 of the last 5 matches");
 
         let seat_class = builder
             .add_class(descriptor(
@@ -5411,6 +5434,11 @@ mod tests {
                         type_code: b'L',
                         signature: Some("Lmage/players/PlayerType;".into()),
                     },
+                    ClassField {
+                        name: "history".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
                 ],
             ))
             .unwrap();
@@ -5429,6 +5457,7 @@ mod tests {
                             FieldValue::Reference(Some(player_id)),
                             FieldValue::Reference(Some(player_name)),
                             FieldValue::Reference(Some(player_type)),
+                            FieldValue::Reference(Some(history)),
                         ],
                         custom_data: vec![],
                     }],
@@ -5456,6 +5485,63 @@ mod tests {
             )
             .unwrap();
 
+        let create_time_class = builder
+            .add_class(descriptor(
+                "java.util.Date",
+                &[ClassField {
+                    name: "fastTime".into(),
+                    type_code: b'J',
+                    signature: None,
+                }],
+            ))
+            .unwrap();
+        let create_time = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                create_time,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: create_time_class,
+                        fields: vec![FieldValue::Primitive(PrimitiveValue::Long(1_767_225_600_000))],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let game_id = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                game_id,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: uuid_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Long(0x7777_8888_9999_aaaa_u64 as i64)),
+                            FieldValue::Primitive(PrimitiveValue::Long(0xbbbb_cccc_dddd_eeee_u64 as i64)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+        let games = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                games,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: list_class,
+                        fields: vec![],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 1]),
+                            CustomData::Value(game_id),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+
         let table_class = builder
             .add_class(descriptor(
                 "mage.view.TableView",
@@ -5474,6 +5560,11 @@ mod tests {
                     ClassField { name: "tableName".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
                     ClassField { name: "tableState".into(), type_code: b'L', signature: Some("Lmage/constants/TableState;".into()) },
                     ClassField { name: "tableStateText".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "additionalInfoFull".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "createTime".into(), type_code: b'L', signature: Some("Ljava/util/Date;".into()) },
+                    ClassField { name: "games".into(), type_code: b'L', signature: Some("Ljava/util/List;".into()) },
+                    ClassField { name: "minimumRating".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "quitRatio".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
                 ],
             ))
             .unwrap();
@@ -5499,6 +5590,11 @@ mod tests {
                             FieldValue::Reference(Some(table_name)),
                             FieldValue::Reference(Some(table_state)),
                             FieldValue::Reference(Some(table_state_text)),
+                            FieldValue::Reference(Some(additional_info_full)),
+                            FieldValue::Reference(Some(create_time)),
+                            FieldValue::Reference(Some(games)),
+                            FieldValue::Reference(Some(minimum_rating)),
+                            FieldValue::Reference(Some(quit_ratio)),
                         ],
                         custom_data: vec![],
                     }],
@@ -5528,21 +5624,33 @@ mod tests {
         assert_eq!(projected.len(), 1);
         let table = &projected[0];
         assert_eq!(table.table_id.as_deref(), Some("12345678-9abc-def0-0fed-cba987654321"));
+        assert_eq!(table.table_id_node, Some(table_id));
         assert_eq!(table.table_name.as_deref(), Some("Friday Commander"));
         assert_eq!(table.table_state.as_deref(), Some("WAITING"));
         assert_eq!(table.table_state_text.as_deref(), Some("Waiting for players"));
         assert_eq!(table.game_type.as_deref(), Some("Commander"));
         assert_eq!(table.controller_name.as_deref(), Some("Alice"));
+        assert_eq!(table.additional_info_full.as_deref(), Some("Bring a casual deck"));
+        assert_eq!(table.create_time, Some(create_time));
+        assert_eq!(table.games, Some(games));
+        assert_eq!(
+            table.games_uuids.as_deref(),
+            Some(&[Some("77778888-9999-aaaa-bbbb-ccccddddeeee".to_owned())][..])
+        );
+        assert_eq!(table.minimum_rating.as_deref(), Some("1600"));
+        assert_eq!(table.quit_ratio.as_deref(), Some("2%"));
         assert_eq!(table.rated, Some(true));
         assert_eq!(table.passworded, Some(false));
         assert_eq!(table.spectators_allowed, Some(true));
         assert_eq!(table.seats.len(), 1);
         let seat = table.seats[0].as_ref().unwrap();
         assert_eq!(seat.player_id.as_deref(), Some("aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001"));
+        assert_eq!(seat.player_id_node, Some(player_id));
         assert_eq!(seat.player_name.as_deref(), Some("Alice"));
         assert_eq!(seat.player_type.as_deref(), Some("HUMAN"));
         assert_eq!(seat.general_rating, Some(1650));
         assert_eq!(seat.flag_name.as_deref(), Some("CA"));
+        assert_eq!(seat.history.as_deref(), Some("Won 3 of the last 5 matches"));
     }
 
 

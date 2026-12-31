@@ -2482,9 +2482,11 @@ fn lobby_tables_json(tables: &[LobbyTableSummary]) -> Result<String, String> {
                     None => Value::Null,
                     Some(seat) => json!({
                         "player_id": seat.player_id,
+                        "player_id_node": node_id(seat.player_id_node),
                         "player_name": seat.player_name,
                         "player_type": seat.player_type,
                         "flag_name": seat.flag_name,
+                        "history": seat.history,
                         "general_rating": seat.general_rating,
                         "limited_rating": seat.limited_rating,
                         "constructed_rating": seat.constructed_rating,
@@ -2493,13 +2495,20 @@ fn lobby_tables_json(tables: &[LobbyTableSummary]) -> Result<String, String> {
                 .collect();
             json!({
                 "table_id": table.table_id,
+                "table_id_node": node_id(table.table_id_node),
                 "table_name": table.table_name,
                 "table_state": table.table_state,
                 "table_state_text": table.table_state_text,
                 "game_type": table.game_type,
                 "deck_type": table.deck_type,
                 "controller_name": table.controller_name,
+                "additional_info_full": table.additional_info_full,
                 "additional_info_short": table.additional_info_short,
+                "create_time_node": node_id(table.create_time),
+                "games_node": node_id(table.games),
+                "games": table.games_uuids,
+                "minimum_rating": table.minimum_rating,
+                "quit_ratio": table.quit_ratio,
                 "seats_info": table.seats_info,
                 "skill_level": table.skill_level,
                 "is_tournament": table.is_tournament,
@@ -4018,6 +4027,43 @@ pub unsafe extern "C" fn xmage_session_test_lifecycle(
 mod tests {
     use super::*;
 
+
+
+    #[test]
+    fn lobby_tables_json_includes_full_pinned_table_and_seat_metadata() {
+        let table = LobbyTableSummary {
+            table_id: Some("12345678-9abc-def0-0fed-cba987654321".into()),
+            table_id_node: None,
+            additional_info_full: Some("Bring a casual deck".into()),
+            additional_info_short: Some("Casual".into()),
+            games_uuids: Some(vec![Some(
+                "77778888-9999-aaaa-bbbb-ccccddddeeee".into(),
+            )]),
+            minimum_rating: Some("1600".into()),
+            quit_ratio: Some("2%".into()),
+            seats: vec![Some(xmage_client_core::LobbySeatSummary {
+                player_id: Some("aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001".into()),
+                player_name: Some("Alice".into()),
+                player_type: Some("HUMAN".into()),
+                flag_name: Some("CA".into()),
+                history: Some("Won 3 of the last 5 matches".into()),
+                general_rating: Some(1650),
+                ..xmage_client_core::LobbySeatSummary::default()
+            })],
+            ..LobbyTableSummary::default()
+        };
+
+        let value: Value = serde_json::from_str(&lobby_tables_json(&[table]).unwrap()).unwrap();
+        let table = &value[0];
+        assert_eq!(table["additional_info_full"], "Bring a casual deck");
+        assert_eq!(table["minimum_rating"], "1600");
+        assert_eq!(table["quit_ratio"], "2%");
+        assert_eq!(table["games"][0], "77778888-9999-aaaa-bbbb-ccccddddeeee");
+        assert_eq!(table["games_node"], Value::Null);
+        assert_eq!(table["seats"][0]["history"], "Won 3 of the last 5 matches");
+        assert_eq!(table["seats"][0]["player_id"], "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001");
+        assert_eq!(table["seats"][0]["general_rating"], 1650);
+    }
 
     #[test]
     fn game_end_json_includes_nested_match_and_player_summaries() {
