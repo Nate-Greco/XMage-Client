@@ -2067,7 +2067,7 @@ mod tests {
     #[test]
     fn shutdown_skips_lease_disconnect_when_remove_listener_response_is_ambiguous() {
         fn empty_response(session_id: &str) -> RpcResponse {
-            let mut builder = InvocationBuilder::new();
+            let builder = InvocationBuilder::new();
             let message = builder
                 .build_response(Some(session_id), false, None, None)
                 .unwrap();
