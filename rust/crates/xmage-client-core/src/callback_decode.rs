@@ -897,6 +897,94 @@ mod tests {
     }
 
     #[test]
+    fn callback_graph_walk_uses_the_shallowest_shared_path_for_depth_limits() {
+        let mut builder = GraphBuilder::new();
+        let remote_invocation = add_class(
+            &mut builder,
+            REMOTE_INVOCATION,
+            vec![ClassField {
+                name: "params".into(),
+                type_code: b'[',
+                signature: Some("[Ljava/lang/Object;".into()),
+            }],
+            0x02,
+            None,
+        );
+        let callback = add_class(&mut builder, CLIENT_CALLBACK, vec![], 0x02, None);
+        let object_array = add_class(&mut builder, "[Ljava.lang.Object;", vec![], 0x02, None);
+
+        let root = builder.reserve_node().unwrap();
+        let deep = builder.reserve_node().unwrap();
+        let shared = builder.reserve_node().unwrap();
+        let callback_node = builder.reserve_node().unwrap();
+        let root_params = builder.reserve_node().unwrap();
+        let deep_params = builder.reserve_node().unwrap();
+        let shared_params = builder.reserve_node().unwrap();
+
+        builder
+            .define_node(
+                root_params,
+                ValueNode::Array {
+                    class: object_array,
+                    elements: ArrayElements::References(vec![Some(deep), Some(shared)]),
+                },
+            )
+            .unwrap();
+        builder
+            .define_node(
+                deep_params,
+                ValueNode::Array {
+                    class: object_array,
+                    elements: ArrayElements::References(vec![Some(shared)]),
+                },
+            )
+            .unwrap();
+        builder
+            .define_node(
+                shared_params,
+                ValueNode::Array {
+                    class: object_array,
+                    elements: ArrayElements::References(vec![Some(callback_node)]),
+                },
+            )
+            .unwrap();
+
+        for (node, params) in [(root, root_params), (deep, deep_params), (shared, shared_params)] {
+            builder
+                .define_node(
+                    node,
+                    ValueNode::Object {
+                        class_data: vec![ClassData {
+                            class: remote_invocation,
+                            fields: vec![FieldValue::Reference(Some(params))],
+                            custom_data: vec![],
+                        }],
+                    },
+                )
+                .unwrap();
+        }
+        builder
+            .define_node(
+                callback_node,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: callback,
+                        fields: vec![],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let graph = builder.finish().unwrap();
+        let mut visited = HashSet::new();
+        assert_eq!(
+            find_client_callback(&graph, root, 0, 2, &mut visited).unwrap(),
+            Some(callback_node)
+        );
+    }
+
+    #[test]
     fn java_byte_array_reader_preserves_unsigned_values_without_a_copy() {
         let values = [
             PrimitiveValue::Byte(-1),
