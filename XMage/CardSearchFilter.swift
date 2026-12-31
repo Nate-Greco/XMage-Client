@@ -88,6 +88,46 @@ enum CardPrintingVisibility {
     }
 }
 
+enum ScryfallCardImageURLBuilder {
+    private static let pathSegmentCharacters = CharacterSet.alphanumerics
+        .union(CharacterSet(charactersIn: "-._~"))
+
+    static func imageURL(
+        setCode: String,
+        collectorNumber: String,
+        isBackFace: Bool
+    ) -> URL? {
+        let normalizedSetCode = setCode.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let normalizedCollectorNumber = collectorNumber
+            .replacingOccurrences(of: "*", with: "★")
+            .replacingOccurrences(of: "†", with: "")
+
+        guard !normalizedSetCode.isEmpty,
+              !normalizedCollectorNumber.isEmpty,
+              let encodedSetCode = normalizedSetCode.addingPercentEncoding(
+                withAllowedCharacters: pathSegmentCharacters
+              ),
+              let encodedCollectorNumber = normalizedCollectorNumber.addingPercentEncoding(
+                withAllowedCharacters: pathSegmentCharacters
+              ),
+              var components = URLComponents(
+                string: "https://api.scryfall.com/cards/\(encodedSetCode)/\(encodedCollectorNumber)/en"
+              ) else {
+            return nil
+        }
+
+        var queryItems = [
+            URLQueryItem(name: "format", value: "image"),
+            URLQueryItem(name: "version", value: "normal")
+        ]
+        if isBackFace {
+            queryItems.append(URLQueryItem(name: "face", value: "back"))
+        }
+        components.queryItems = queryItems
+        return components.url
+    }
+}
+
 enum ScryfallPrintingMatcher {
     static func cardNameMatches(
         _ requestedName: String,
