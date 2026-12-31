@@ -2266,7 +2266,7 @@ mod tests {
         assert!(
             shutdown.issues.iter().any(|issue| {
                 issue.operation == "disconnect callback lease"
-                    && issue.message.contains("skipped because removeListener response was ambiguous")
+                    && issue.message.contains("skipped because listener removal was not confirmed")
             })
         );
 
@@ -2421,7 +2421,7 @@ mod tests {
         let shutdown = runtime.shutdown().unwrap_err();
         assert!(shutdown.issues.iter().any(|issue| {
             issue.operation == "primary RPC cleanup"
-                && issue.message.contains("primary response stream is ambiguous")
+                && issue.message.contains("primary response stream is unavailable or ambiguous")
         }));
         assert!(
             !shutdown.issues.iter().any(|issue| {
