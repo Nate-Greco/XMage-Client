@@ -3,6 +3,69 @@ import XCTest
 
 final class XMageTableOptionSelectionTests: XCTestCase {
 
+    func testDecodesTypedSingleTableResultWithFullSeatMetadata() throws {
+        let response = XMageRPCResult(json: """
+        {
+          "sessionId": "server-session",
+          "result": {"kind": "object", "classes": []},
+          "payload": null,
+          "typedResult": {
+            "table_id": "12345678-9abc-def0-0fed-cba987654321",
+            "table_id_node": "NodeId(1)",
+            "table_name": "Friday Commander",
+            "table_state": "WAITING",
+            "table_state_text": "Waiting for players",
+            "game_type": "Commander",
+            "deck_type": "Commander",
+            "controller_name": "Alice",
+            "additional_info_full": "Bring a casual deck",
+            "additional_info_short": "Casual",
+            "create_time_node": "NodeId(2)",
+            "games_node": "NodeId(3)",
+            "games": ["aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001"],
+            "minimum_rating": "1600",
+            "quit_ratio": "2%",
+            "seats_info": "1/4",
+            "skill_level": "CASUAL",
+            "is_tournament": false,
+            "limited": false,
+            "passworded": false,
+            "rated": true,
+            "spectators_allowed": true,
+            "seats": [
+              {
+                "player_id": "11112222-3333-4444-5555-666677778888",
+                "player_id_node": "NodeId(4)",
+                "player_name": "Alice",
+                "player_type": "HUMAN",
+                "flag_name": "CA",
+                "history": "Won 3 of the last 5 matches",
+                "general_rating": 1650,
+                "limited_rating": 1550,
+                "constructed_rating": 1700
+              }
+            ]
+          }
+        }
+        """)
+        let table = try XCTUnwrap(response.decodeTypedResult(XMageLobbyTable.self))
+        XCTAssertEqual(table.tableId, "12345678-9abc-def0-0fed-cba987654321")
+        XCTAssertEqual(table.tableIdNode, "NodeId(1)")
+        XCTAssertEqual(table.tableName, "Friday Commander")
+        XCTAssertEqual(table.additionalInfoFull, "Bring a casual deck")
+        XCTAssertEqual(table.createTimeNode, "NodeId(2)")
+        XCTAssertEqual(table.games ?? [], ["aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001"])
+        XCTAssertEqual(table.minimumRating, "1600")
+        XCTAssertEqual(table.quitRatio, "2%")
+
+        let seat = try XCTUnwrap(table.occupiedSeats.first)
+        XCTAssertEqual(seat.playerId, "11112222-3333-4444-5555-666677778888")
+        XCTAssertEqual(seat.playerIdNode, "NodeId(4)")
+        XCTAssertEqual(seat.playerName, "Alice")
+        XCTAssertEqual(seat.history, "Won 3 of the last 5 matches")
+        XCTAssertEqual(seat.generalRating, 1650)
+    }
+
     func testDecodesFullLobbyTableAndSeatMetadata() throws {
         let payload = """
         [

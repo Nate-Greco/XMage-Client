@@ -731,6 +731,15 @@ public final class XMageNativeSession: XMageSessionDriving, @unchecked Sendable 
         return try result.decodeTypedResult([XMageMatchSnapshot?].self)
     }
 
+    /// Look up one table in a room using the pinned TableView projection.
+    public func getTable(roomID: String, tableID: String) async throws -> XMageLobbyTable? {
+        let result = try await invokeResult(
+            method: "roomGetTableById",
+            arguments: [.uuid(roomID), .uuid(tableID)]
+        )
+        return try result.decodeTypedResult(XMageLobbyTable.self)
+    }
+
     /// Send a Boolean prompt response without blocking callback delivery.
     public func sendPlayerBoolean(
         gameID: String,
