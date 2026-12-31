@@ -52,9 +52,6 @@ on:
           - "60"
           - "120"
         default: "30"
-  push:
-    branches:
-      - fix/live-table-game-deck-compatibility-ci
 permissions:
   contents: read
 
@@ -70,14 +67,14 @@ jobs:
       XMAGE_CALLBACK_PORT: ${{ vars.XMAGE_LIVE_CALLBACK_PORT || '0' }}
       XMAGE_USERNAME: ${{ secrets.XMAGE_LIVE_USERNAME || format('ci{0}', github.run_id) }}
       XMAGE_PASSWORD: ${{ secrets.XMAGE_LIVE_PASSWORD || '' }}
-      XMAGE_LIVE_REQUIRE_CALLBACK: ${{ github.event_name == 'push' && 'false' || inputs.require_callback }}
-      XMAGE_LIVE_CHECK_VERSION_MISMATCH: ${{ github.event_name == 'push' && 'false' || inputs.check_version_mismatch }}
-      XMAGE_LIVE_CHECK_INVALID_CREDENTIALS: ${{ github.event_name == 'push' && 'false' || inputs.check_invalid_credentials }}
-      XMAGE_LIVE_CHECK_TABLE_JOIN: ${{ github.event_name == 'push' && 'true' || inputs.check_table_join }}
-      XMAGE_LIVE_CHECK_CALLBACK_RECOVERY: ${{ github.event_name == 'push' && 'true' || inputs.check_callback_recovery }}
-      XMAGE_LIVE_CHECK_PRIMARY_RECONNECT: ${{ github.event_name == 'push' && 'false' || inputs.check_primary_reconnect }}
-      XMAGE_LIVE_IDLE_SECONDS: ${{ github.event_name == 'push' && '12' || inputs.idle_seconds || '12' }}
-      XMAGE_LIVE_CALLBACK_TIMEOUT_SECONDS: ${{ github.event_name == 'push' && '30' || inputs.callback_timeout_seconds || '30' }}
+      XMAGE_LIVE_REQUIRE_CALLBACK: ${{ inputs.require_callback }}
+      XMAGE_LIVE_CHECK_VERSION_MISMATCH: ${{ inputs.check_version_mismatch }}
+      XMAGE_LIVE_CHECK_INVALID_CREDENTIALS: ${{ inputs.check_invalid_credentials }}
+      XMAGE_LIVE_CHECK_TABLE_JOIN: ${{ inputs.check_table_join }}
+      XMAGE_LIVE_CHECK_CALLBACK_RECOVERY: ${{ inputs.check_callback_recovery }}
+      XMAGE_LIVE_CHECK_PRIMARY_RECONNECT: ${{ inputs.check_primary_reconnect }}
+      XMAGE_LIVE_IDLE_SECONDS: ${{ inputs.idle_seconds || '12' }}
+      XMAGE_LIVE_CALLBACK_TIMEOUT_SECONDS: ${{ inputs.callback_timeout_seconds || '30' }}
     steps:
       - uses: actions/checkout@v4
 
