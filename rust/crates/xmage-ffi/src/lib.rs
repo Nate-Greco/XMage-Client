@@ -2081,7 +2081,8 @@ fn attempt_callback_recovery(runtime: &mut SessionRuntime) -> Result<bool, Strin
     }
 }
 
-fn session_lifecycle_code(lifecycle: SessionRuntimeLifecycle) -> u32 {
+fn session_lifecycle_code(lifecycle: xmage_client_core::SessionRuntimeLifecycle) -> u32 {
+    use xmage_client_core::SessionRuntimeLifecycle;
     match lifecycle {
         SessionRuntimeLifecycle::Active => 0,
         SessionRuntimeLifecycle::CallbackNeedsRecovery => 1,
