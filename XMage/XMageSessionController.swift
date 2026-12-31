@@ -53,8 +53,8 @@ public final class XMageSessionStatus: ObservableObject {
 ///
 /// All native socket polling runs on a detached task. Event state is published
 /// on the main actor, separately from the low-churn connection status. The
-/// controller does not retain credentials after connect; XMageNativeSession
-/// copies the configuration into Rust during startup.
+/// controller retains the caller's options provider for recovery, not the
+/// returned options or password as controller state.
 @MainActor
 public final class XMageSessionController: ObservableObject {
     public let status: XMageSessionStatus
