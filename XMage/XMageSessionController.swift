@@ -123,10 +123,10 @@ public final class XMageSessionController: ObservableObject {
         disconnectedForSleep = false
         status.isConnecting = true
         status.lastError = nil
+        latestEvent = nil
+        events = []
+        retainedEventBytes = 0
         if !preservingClientState {
-            latestEvent = nil
-            events = []
-            retainedEventBytes = 0
             clientState = XMageSessionClientState()
         }
 
@@ -196,6 +196,11 @@ public final class XMageSessionController: ObservableObject {
                     case .reconnectRequired(let message):
                         self.status.lastError = message
                         self.status.isConnected = false
+                        guard self.reconnectConfiguration != nil else {
+                            self.status.isConnecting = false
+                            continue
+                        }
+                        self.status.isConnecting = true
                         let generation = self.reconnectGeneration
                         Task { @MainActor [weak self] in
                             await self?.reconnectAfterTransportFailure(
