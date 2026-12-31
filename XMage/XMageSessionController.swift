@@ -727,7 +727,8 @@ public final class XMageSessionController: ObservableObject {
 
     /// Cancel a numeric prompt using XMage's stock Boolean-false response.
     public func cancelAmountPrompt(_ prompt: XMageGamePromptSnapshot) async throws {
-        guard clientState.latestPrompt?.messageID == prompt.messageID,
+        guard prompt.sessionGeneration == connectionGeneration,
+              clientState.latestPrompt == prompt,
               prompt.supportsAmountResponse,
               let gameID = prompt.gameID,
               let playerSessionID else {
