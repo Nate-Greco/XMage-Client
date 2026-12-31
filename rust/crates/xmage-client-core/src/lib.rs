@@ -25,7 +25,7 @@ pub use callback_order::{
 };
 pub use callback_transport::{
     CallbackLeaseSchedule, CallbackTransport, CallbackTransportConfig, CallbackTransportError,
-    CallbackTransportPoll,
+    CallbackTransportPoll, LeaseScheduleError,
 };
 pub use events::{
     AbilityChoiceView, AbilityPickerView, CardMapEntryView, CardViewProjection,

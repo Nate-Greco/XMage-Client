@@ -23,7 +23,7 @@ use crate::callback_dispatch::{
 };
 use crate::callback_order::ReorderError;
 use crate::callback_transport::{
-    CallbackLeaseSchedule, CallbackTransportError, CallbackTransportPoll,
+    CallbackLeaseSchedule, CallbackTransportError, CallbackTransportPoll, LeaseScheduleError,
 };
 use crate::events::ClientEvent;
 use crate::session::{
@@ -288,6 +288,7 @@ pub enum SessionRuntimeError {
     InvalidSessionOwnership,
     InvalidLifecycle(SessionRuntimeLifecycle),
     CallbackTransport(CallbackTransportError),
+    LeaseSchedule(LeaseScheduleError),
     CallbackSocketRecovery(BisocketError),
     CallbackRecoveryPending { retry_at: Instant, message: String },
     CallbackRecoveryStopped(String),
@@ -308,6 +309,7 @@ impl std::fmt::Display for SessionRuntimeError {
                 write!(formatter, "session runtime cannot perform this operation in state {state:?}")
             }
             Self::CallbackTransport(error) => write!(formatter, "callback transport: {error}"),
+            Self::LeaseSchedule(error) => write!(formatter, "callback lease schedule: {error}"),
             Self::CallbackSocketRecovery(error) => {
                 write!(formatter, "callback socket recovery: {error}")
             }
@@ -327,6 +329,12 @@ impl std::fmt::Display for SessionRuntimeError {
 }
 
 impl std::error::Error for SessionRuntimeError {}
+
+impl From<LeaseScheduleError> for SessionRuntimeError {
+    fn from(value: LeaseScheduleError) -> Self {
+        Self::LeaseSchedule(value)
+    }
+}
 
 impl From<CallbackTransportError> for SessionRuntimeError {
     fn from(value: CallbackTransportError) -> Self {
@@ -350,6 +358,10 @@ impl From<RpcError> for SessionRuntimeError {
 #[derive(Debug)]
 pub enum SessionRuntimeStartError {
     InvalidSessionOwnership,
+    LeaseSchedule {
+        error: LeaseScheduleError,
+        cleanup_errors: Vec<String>,
+    },
     WorkerSpawn(io::Error),
 }
 
@@ -359,9 +371,79 @@ impl std::fmt::Display for SessionRuntimeStartError {
             Self::InvalidSessionOwnership => formatter.write_str(
                 "connected callback transport and callback lease do not belong to the same registered session",
             ),
+            Self::LeaseSchedule { error, cleanup_errors } => {
+                write!(formatter, "could not schedule callback lease renewal: {error}")?;
+                for cleanup_error in cleanup_errors {
+                    write!(formatter, "; cleanup: {cleanup_error}")?;
+                }
+                Ok(())
+            }
             Self::WorkerSpawn(error) => write!(formatter, "could not start MageServer RPC worker: {error}"),
         }
     }
+}
+
+fn cleanup_unstarted_session(
+    primary_rpc: &mut MageServerRpcSession,
+    connected: &mut ConnectedUserSession,
+    lease: &CallbackLease,
+) -> Vec<String> {
+    let mut errors = Vec::new();
+    let listener_removed = match primary_rpc.remove_callback_listener(
+        connected.callback_transport.listener_id(),
+        connected.callback_transport.callback_session_id(),
+    ) {
+        Ok(response) => {
+            if response.is_exception() {
+                errors.push(format!(
+                    "removeListener: {}",
+                    response
+                        .exception_summary()
+                        .unwrap_or_else(|| "server returned an unspecified exception".to_owned())
+                ));
+            }
+            true
+        }
+        Err(error) => {
+            // A failed exchange may leave a late response on the persistent
+            // stream. Do not issue another request that could consume it.
+            errors.push(format!("removeListener: {error}"));
+            false
+        }
+    };
+
+    connected.callback_transport.shutdown();
+
+    if listener_removed {
+        match primary_rpc.disconnect_callback_lease(lease) {
+            Ok((holder, lease_response)) => {
+                if holder.is_exception() {
+                    errors.push(format!(
+                        "detach callback holder: {}",
+                        holder
+                            .exception_summary()
+                            .unwrap_or_else(|| "server returned an unspecified exception".to_owned())
+                    ));
+                }
+                if lease_response.is_exception() {
+                    errors.push(format!(
+                        "disconnect callback lease: {}",
+                        lease_response
+                            .exception_summary()
+                            .unwrap_or_else(|| "server returned an unspecified exception".to_owned())
+                    ));
+                }
+            }
+            Err(error) => errors.push(format!("disconnect callback lease: {error}")),
+        }
+    } else {
+        errors.push("lease disconnect skipped because removeListener response was ambiguous".into());
+    }
+
+    if let Err(error) = primary_rpc.close() {
+        errors.push(format!("close primary RPC: {error}"));
+    }
+    errors
 }
 
 impl std::error::Error for SessionRuntimeStartError {}
@@ -631,8 +713,8 @@ impl SessionRuntime {
     /// login; passing the original instant prevents a slow login from delaying
     /// the first renewal beyond the server-negotiated lease period.
     pub fn start(
-        primary_rpc: MageServerRpcSession,
-        connected: ConnectedUserSession,
+        mut primary_rpc: MageServerRpcSession,
+        mut connected: ConnectedUserSession,
         lease: CallbackLease,
         config: SessionRuntimeConfig,
         lease_established_at: Instant,
@@ -647,6 +729,19 @@ impl SessionRuntime {
             return Err(SessionRuntimeStartError::InvalidSessionOwnership);
         }
 
+        // Validate the first deadline before starting a worker or moving the
+        // primary socket. Server-provided lease periods must never panic clock math.
+        let lease_schedule = match CallbackLeaseSchedule::new(&lease, lease_established_at) {
+            Ok(schedule) => schedule,
+            Err(error) => {
+                let cleanup_errors =
+                    cleanup_unstarted_session(&mut primary_rpc, &mut connected, &lease);
+                return Err(SessionRuntimeStartError::LeaseSchedule {
+                    error,
+                    cleanup_errors,
+                });
+            }
+        };
         let (command_tx, command_rx) = mpsc::sync_channel(RPC_QUEUE_CAPACITY);
         let (control_tx, control_rx) = mpsc::sync_channel(RPC_CONTROL_QUEUE_CAPACITY);
         let worker = thread::Builder::new()
@@ -656,7 +751,7 @@ impl SessionRuntime {
 
         Ok(Self {
             connected: Some(connected),
-            lease_schedule: CallbackLeaseSchedule::new(&lease, lease_established_at),
+            lease_schedule,
             lease,
             config,
             lifecycle: SessionRuntimeLifecycle::Active,
@@ -1226,8 +1321,7 @@ impl SessionRuntime {
                         } else {
                             let attempt = self.callback_recovery_attempts;
                             let delay = self.config.callback_recovery_retry_delay(attempt);
-                            let retry_at = now.checked_add(delay).unwrap_or(now);
-                            self.callback_recovery_retry_at = Some(retry_at);
+                            let retry_at = self.schedule_callback_recovery_retry(now, delay)?;
                             Ok(CallbackRecoveryEvent::RetryScheduled {
                                 attempt,
                                 retry_at,
@@ -1246,6 +1340,27 @@ impl SessionRuntime {
                         Ok(CallbackRecoveryEvent::TerminalFailure { error: message })
                     }
                 }
+            }
+        }
+    }
+
+    fn schedule_callback_recovery_retry(
+        &mut self,
+        now: Instant,
+        delay: Duration,
+    ) -> Result<Instant, SessionRuntimeError> {
+        match now.checked_add(delay) {
+            Some(retry_at) => {
+                self.callback_recovery_retry_at = Some(retry_at);
+                Ok(retry_at)
+            }
+            None => {
+                self.lifecycle = SessionRuntimeLifecycle::Failed;
+                self.callback_recovery_retry_at = None;
+                Err(LeaseScheduleError {
+                    requested_delay: delay,
+                }
+                .into())
             }
         }
     }
@@ -1474,7 +1589,10 @@ impl SessionRuntime {
                 // An application RPC is already queued or being written. Keep
                 // callback polling active and retry shortly instead of queueing
                 // an unbounded backlog ahead of lease traffic.
-                self.lease_schedule.defer_retry(now, RPC_QUEUE_BUSY_RETRY);
+                if let Err(error) = self.lease_schedule.defer_retry(now, RPC_QUEUE_BUSY_RETRY) {
+                    self.lifecycle = SessionRuntimeLifecycle::Failed;
+                    return Err(error.into());
+                }
                 Ok(None)
             }
             Err(TrySendError::Disconnected(_)) => {
@@ -1507,8 +1625,11 @@ impl SessionRuntime {
         self.renewal_in_flight = None;
         match completion {
             Ok(completed_at) => {
+                if let Err(error) = self.lease_schedule.mark_renewed(completed_at) {
+                    self.lifecycle = SessionRuntimeLifecycle::Failed;
+                    return Err(error.into());
+                }
                 self.renewal_attempts = 0;
-                self.lease_schedule.mark_renewed(completed_at);
                 Ok(Some(LeaseRenewalEvent::Succeeded))
             }
             Err(error) => Ok(Some(self.handle_renewal_error(now, error))),
@@ -1528,10 +1649,15 @@ impl SessionRuntime {
                     }
                 } else {
                     let delay = self.config.retry_delay(self.renewal_attempts);
-                    self.lease_schedule.defer_retry(now, delay);
+                    if let Err(schedule_error) = self.lease_schedule.defer_retry(now, delay) {
+                        self.lifecycle = SessionRuntimeLifecycle::Failed;
+                        return LeaseRenewalEvent::TerminalFailure {
+                            error: format!("{message}; retry deadline could not be represented: {schedule_error}"),
+                        };
+                    }
                     LeaseRenewalEvent::RetryScheduled {
                         attempt: self.renewal_attempts,
-                        retry_at: now.checked_add(delay).unwrap_or(now),
+                        retry_at: self.lease_schedule.deadline(),
                         error: message,
                     }
                 }
@@ -1554,14 +1680,18 @@ impl SessionRuntime {
     ) -> Result<Option<CallbackGapResult>, SessionRuntimeError> {
         let pending = self.callback_transport().pending_len();
         let expected_message_id = self.callback_transport().expected_message_id();
-        refresh_gap_deadline(
+        if let Err(error) = refresh_gap_deadline(
             pending,
             expected_message_id,
             self.config.callback_gap_timeout,
             now,
             &mut self.gap_deadline_expected,
             &mut self.gap_deadline,
-        );
+        ) {
+            self.lifecycle = SessionRuntimeLifecycle::Failed;
+            self.gap_deadline = None;
+            return Err(error.into());
+        }
 
         if !self.gap_deadline.is_some_and(|deadline| now >= deadline) {
             return Ok(None);
@@ -1585,14 +1715,18 @@ impl SessionRuntime {
         self.gap_deadline = None;
         let pending = self.callback_transport().pending_len();
         let expected_message_id = self.callback_transport().expected_message_id();
-        refresh_gap_deadline(
+        if let Err(error) = refresh_gap_deadline(
             pending,
             expected_message_id,
             self.config.callback_gap_timeout,
             now,
             &mut self.gap_deadline_expected,
             &mut self.gap_deadline,
-        );
+        ) {
+            self.lifecycle = SessionRuntimeLifecycle::Failed;
+            self.gap_deadline = None;
+            return Err(error.into());
+        }
         Ok(Some(skipped))
     }
 
@@ -1649,7 +1783,10 @@ impl SessionRuntime {
         };
         match receiver.recv() {
             Ok(Ok(completed_at)) => {
-                self.lease_schedule.mark_renewed(completed_at);
+                if let Err(error) = self.lease_schedule.mark_renewed(completed_at) {
+                    self.lifecycle = SessionRuntimeLifecycle::Failed;
+                    return Err(error.into());
+                }
                 self.renewal_attempts = 0;
                 Ok(())
             }
@@ -1677,14 +1814,18 @@ fn refresh_gap_deadline(
     now: Instant,
     tracked_expected: &mut Option<i64>,
     deadline: &mut Option<Instant>,
-) {
+) -> Result<(), LeaseScheduleError> {
     if pending_callbacks == 0 {
         *tracked_expected = None;
         *deadline = None;
     } else if *tracked_expected != Some(expected_message_id) || deadline.is_none() {
+        let next_deadline = now.checked_add(timeout).ok_or(LeaseScheduleError {
+            requested_delay: timeout,
+        })?;
         *tracked_expected = Some(expected_message_id);
-        *deadline = Some(now.checked_add(timeout).unwrap_or(now));
+        *deadline = Some(next_deadline);
     }
+    Ok(())
 }
 
 fn is_transient_callback_io(error: &io::Error) -> bool {
@@ -2176,7 +2317,7 @@ mod tests {
         let mut tracked_expected = None;
         let mut deadline = None;
 
-        refresh_gap_deadline(1, 1, timeout, start, &mut tracked_expected, &mut deadline);
+        refresh_gap_deadline(1, 1, timeout, start, &mut tracked_expected, &mut deadline).unwrap();
         assert_eq!(tracked_expected, Some(1));
         assert_eq!(deadline, Some(start + timeout));
 
@@ -2188,7 +2329,7 @@ mod tests {
             start + Duration::from_millis(500),
             &mut tracked_expected,
             &mut deadline,
-        );
+        ).unwrap();
         assert_eq!(deadline, Some(start + timeout));
 
         // When the old missing ID arrives and exposes a new gap, start a full
@@ -2200,7 +2341,7 @@ mod tests {
             start + Duration::from_millis(500),
             &mut tracked_expected,
             &mut deadline,
-        );
+        ).unwrap();
         assert_eq!(tracked_expected, Some(3));
         assert_eq!(deadline, Some(start + Duration::from_millis(2_500)));
 
@@ -2211,7 +2352,28 @@ mod tests {
             start + Duration::from_secs(1),
             &mut tracked_expected,
             &mut deadline,
-        );
+        ).unwrap();
+        assert_eq!(tracked_expected, None);
+        assert_eq!(deadline, None);
+    }
+
+    #[test]
+    fn gap_deadline_overflow_is_reported_without_skipping_the_gap() {
+        let now = Instant::now();
+        let mut tracked_expected = None;
+        let mut deadline = None;
+
+        let error = refresh_gap_deadline(
+            1,
+            7,
+            Duration::MAX,
+            now,
+            &mut tracked_expected,
+            &mut deadline,
+        )
+        .unwrap_err();
+
+        assert_eq!(error.requested_delay, Duration::MAX);
         assert_eq!(tracked_expected, None);
         assert_eq!(deadline, None);
     }
@@ -2405,6 +2567,38 @@ mod tests {
     }
 
     #[test]
+    fn callback_recovery_retry_deadline_overflow_fails_runtime() {
+        let now = Instant::now();
+        let lease = CallbackLease::new("lease-session", "lease-pinger", "callback-session", 5_000);
+        let (application_tx, _application_rx) = mpsc::sync_channel(RPC_QUEUE_CAPACITY);
+        let (control_tx, _control_rx) = mpsc::sync_channel(RPC_CONTROL_QUEUE_CAPACITY);
+        let mut runtime = SessionRuntime {
+            connected: None,
+            lease_schedule: CallbackLeaseSchedule::new(&lease, now).unwrap(),
+            lease,
+            config: SessionRuntimeConfig::default(),
+            lifecycle: SessionRuntimeLifecycle::CallbackNeedsRecovery,
+            rpc_commands: application_tx,
+            rpc_control_commands: control_tx,
+            rpc_worker: None,
+            renewal_in_flight: None,
+            renewal_attempts: 0,
+            callback_recovery_attempts: 1,
+            callback_recovery_retry_at: None,
+            gap_deadline_expected: None,
+            gap_deadline: None,
+        };
+
+        let error = runtime
+            .schedule_callback_recovery_retry(now, Duration::MAX)
+            .unwrap_err();
+
+        assert!(matches!(error, SessionRuntimeError::LeaseSchedule(_)));
+        assert_eq!(runtime.lifecycle(), SessionRuntimeLifecycle::Failed);
+        assert_eq!(runtime.callback_recovery_deadline(), None);
+    }
+
+    #[test]
     fn callback_recovery_renews_due_lease_during_backoff() {
         let now = Instant::now();
         let retry_at = now + Duration::from_secs(2);
@@ -2435,7 +2629,7 @@ mod tests {
         let mut runtime = SessionRuntime {
             connected: None,
             lease: lease.clone(),
-            lease_schedule: CallbackLeaseSchedule::new(&lease, lease_established_at),
+            lease_schedule: CallbackLeaseSchedule::new(&lease, lease_established_at).unwrap(),
             config: SessionRuntimeConfig::default(),
             lifecycle: SessionRuntimeLifecycle::CallbackNeedsRecovery,
             rpc_commands: application_tx,
