@@ -15,6 +15,8 @@ on:
       - "rust/**"
       - "XMage/**"
       - "XMage.xcodeproj/**"
+      - "scripts/**"
+      - ".github/workflows/xmage-live-acceptance.yml"
       - ".github/workflows/xmage-ffi-macos.yml"
   workflow_dispatch:
 
