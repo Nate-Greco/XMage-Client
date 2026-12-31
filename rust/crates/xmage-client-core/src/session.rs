@@ -64,7 +64,7 @@ pub enum RpcError {
 
 impl RpcError {
     /// Whether another request can safely use the primary request/response stream.
-    fn has_ambiguous_primary_exchange(&self) -> bool {
+    pub(crate) fn has_ambiguous_primary_exchange(&self) -> bool {
         match self {
             Self::Connection(_) | Self::ServerClosed | Self::CallbackRegistrationIncomplete { .. } => true,
             Self::CallbackRegistrationCleanupFailed { failure, cleanup, .. } => {
@@ -1517,7 +1517,12 @@ impl MageServerRpcSession {
             });
         }
         transport.reconnect_control()?;
-        self.open_callback_stream(transport.callback_session_id())?;
+        if let Err(error) = self.open_callback_stream(transport.callback_session_id()) {
+            if error.has_ambiguous_primary_exchange() {
+                transport.shutdown();
+            }
+            return Err(error);
+        }
         Ok(())
     }
 
@@ -1662,34 +1667,44 @@ impl MageServerRpcSession {
         message: RemotingMessage,
         expected_session_id: ExpectedSessionId<'_>,
     ) -> Result<RpcResponse, RpcError> {
-        message.send(&mut self.connection)?;
-        match self.connection.receive_record()? {
-            RemotingRecord::Closing { .. } => Err(RpcError::ServerClosed),
-            RemotingRecord::Message {
-                payload, decoded, ..
-            } => {
-                let envelope = decode_invocation_response(&decoded.graph, payload)?;
+        let result = (|| {
+            message.send(&mut self.connection)?;
+            match self.connection.receive_record()? {
+                RemotingRecord::Closing { .. } => Err(RpcError::ServerClosed),
+                RemotingRecord::Message {
+                    payload, decoded, ..
+                } => {
+                    let envelope = decode_invocation_response(&decoded.graph, payload)?;
 
-                let expected_session_id = match expected_session_id {
-                    ExpectedSessionId::None => None,
-                    ExpectedSessionId::Current => Some(self.session_id.as_str()),
-                    ExpectedSessionId::Explicit(value) => Some(value),
-                };
-                if let Some(expected) = expected_session_id
-                    && envelope.session_id.as_deref() != Some(expected)
-                {
-                    return Err(RpcError::SessionIdMismatch {
-                        expected: expected.to_owned(),
-                        actual: envelope.session_id.clone(),
-                    });
+                    let expected_session_id = match expected_session_id {
+                        ExpectedSessionId::None => None,
+                        ExpectedSessionId::Current => Some(self.session_id.as_str()),
+                        ExpectedSessionId::Explicit(value) => Some(value),
+                    };
+                    if let Some(expected) = expected_session_id
+                        && envelope.session_id.as_deref() != Some(expected)
+                    {
+                        return Err(RpcError::SessionIdMismatch {
+                            expected: expected.to_owned(),
+                            actual: envelope.session_id.clone(),
+                        });
+                    }
+
+                    Ok(RpcResponse {
+                        graph: decoded.graph,
+                        envelope,
+                    })
                 }
-
-                Ok(RpcResponse {
-                    graph: decoded.graph,
-                    envelope,
-                })
             }
+        })();
+
+        if result
+            .as_ref()
+            .is_err_and(RpcError::has_ambiguous_primary_exchange)
+        {
+            self.connection.shutdown();
         }
+        result
     }
 
     /// Abruptly close the primary socket for the manual live-acceptance fault test.

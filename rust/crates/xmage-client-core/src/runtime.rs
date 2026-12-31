@@ -539,13 +539,23 @@ fn server_response_result(operation: &'static str, response: RpcResponse) -> Res
 }
 
 fn execute_rpc_command(session: &mut MageServerRpcSession, command: RpcCommand) -> bool {
+    fn stop_after_ambiguous<T>(result: &Result<T, RpcError>) -> bool {
+        result
+            .as_ref()
+            .is_err_and(RpcError::has_ambiguous_primary_exchange)
+    }
     match command {
         RpcCommand::Call {
             method,
             arguments,
             reply,
         } => {
-            let _ = reply.send(session.call(&method, &arguments));
+            let result = session.call(&method, &arguments);
+            let stop = stop_after_ambiguous(&result);
+            let _ = reply.send(result);
+            if stop {
+                return false;
+            }
         }
         RpcCommand::CallWithBuilder {
             builder,
@@ -553,7 +563,12 @@ fn execute_rpc_command(session: &mut MageServerRpcSession, command: RpcCommand) 
             arguments,
             reply,
         } => {
-            let _ = reply.send(session.call_with_builder(builder, &method, &arguments));
+            let result = session.call_with_builder(builder, &method, &arguments);
+            let stop = stop_after_ambiguous(&result);
+            let _ = reply.send(result);
+            if stop {
+                return false;
+            }
         }
         RpcCommand::ApplicationBarrier { reply } => {
             let _ = reply.send(());
@@ -567,23 +582,37 @@ fn execute_rpc_command(session: &mut MageServerRpcSession, command: RpcCommand) 
                 .renew_callback_lease(&lease, timestamp_ms)
                 .and_then(|response| server_response_result("$PING$", response))
                 .map(|()| Instant::now());
+            let stop = stop_after_ambiguous(&result);
             let _ = reply.send(result);
+            if stop {
+                return false;
+            }
         }
         RpcCommand::RemoveListener {
             listener_id,
             callback_session_id,
             reply,
         } => {
-            let _ = reply.send(session.remove_callback_listener(
+            let result = session.remove_callback_listener(
                 &listener_id,
                 &callback_session_id,
-            ));
+            );
+            let stop = stop_after_ambiguous(&result);
+            let _ = reply.send(result);
+            if stop {
+                return false;
+            }
         }
         RpcCommand::OpenCallbackStream {
             callback_session_id,
             reply,
         } => {
-            let _ = reply.send(session.open_callback_stream(&callback_session_id));
+            let result = session.open_callback_stream(&callback_session_id);
+            let stop = stop_after_ambiguous(&result);
+            let _ = reply.send(result);
+            if stop {
+                return false;
+            }
         }
         RpcCommand::DisconnectLease { lease, reply } => {
             let result =
@@ -593,7 +622,11 @@ fn execute_rpc_command(session: &mut MageServerRpcSession, command: RpcCommand) 
                         server_response_result("ClientHolder disconnect", holder)?;
                         server_response_result("$DISCONNECT$", lease_response)
                     });
+            let stop = stop_after_ambiguous(&result);
             let _ = reply.send(result);
+            if stop {
+                return false;
+            }
         }
         #[cfg(feature = "live-acceptance-fault-injection")]
         RpcCommand::DisconnectPrimaryForLiveAcceptance { reply } => {
@@ -696,6 +729,7 @@ pub struct SessionRuntime {
     lease_schedule: CallbackLeaseSchedule,
     config: SessionRuntimeConfig,
     lifecycle: SessionRuntimeLifecycle,
+    primary_rpc_usable: bool,
     rpc_commands: SyncSender<RpcCommand>,
     rpc_control_commands: SyncSender<RpcCommand>,
     rpc_worker: Option<JoinHandle<()>>,
@@ -755,6 +789,7 @@ impl SessionRuntime {
             lease,
             config,
             lifecycle: SessionRuntimeLifecycle::Active,
+            primary_rpc_usable: true,
             rpc_commands: command_tx,
             rpc_control_commands: control_tx,
             rpc_worker: Some(worker),
@@ -1448,32 +1483,52 @@ impl SessionRuntime {
     pub fn shutdown(mut self) -> Result<(), SessionRuntimeShutdownError> {
         self.lifecycle = SessionRuntimeLifecycle::ShuttingDown;
         let mut issues = Vec::new();
+        let mut primary_rpc_usable = self.primary_rpc_usable;
 
         if let Some(receiver) = self.renewal_in_flight.take() {
             match receiver.recv() {
                 Ok(Ok(_completed_at)) => {}
-                Ok(Err(error)) => issues.push(SessionRuntimeShutdownIssue {
-                    operation: "finish in-flight lease renewal",
-                    message: error.to_string(),
-                }),
-                Err(_) => issues.push(SessionRuntimeShutdownIssue {
-                    operation: "finish in-flight lease renewal",
-                    message: "RPC worker stopped before returning a result".to_owned(),
-                }),
+                Ok(Err(error)) => {
+                    if error.has_ambiguous_primary_exchange() {
+                        primary_rpc_usable = false;
+                    }
+                    issues.push(SessionRuntimeShutdownIssue {
+                        operation: "finish in-flight lease renewal",
+                        message: error.to_string(),
+                    });
+                }
+                Err(_) => {
+                    primary_rpc_usable = false;
+                    issues.push(SessionRuntimeShutdownIssue {
+                        operation: "finish in-flight lease renewal",
+                        message: "RPC worker stopped before returning a result".to_owned(),
+                    });
+                }
             }
         }
+        primary_rpc_usable &= !self
+            .rpc_worker
+            .as_ref()
+            .is_some_and(JoinHandle::is_finished);
 
-        // The worker gives control commands priority. Place a barrier in the
-        // application FIFO before cleanup so every previously accepted side
-        // effect completes before listener removal, lease disconnect, and close.
-        if let Err(message) = self.wait_application_barrier() {
+        if primary_rpc_usable {
+            // The worker gives control commands priority. Place a barrier in the
+            // application FIFO before cleanup so every previously accepted side
+            // effect completes before listener removal, lease disconnect, and close.
+            if let Err(message) = self.wait_application_barrier() {
+                issues.push(SessionRuntimeShutdownIssue {
+                    operation: "drain queued application RPCs",
+                    message,
+                });
+            }
+        } else {
             issues.push(SessionRuntimeShutdownIssue {
-                operation: "drain queued application RPCs",
-                message,
+                operation: "primary RPC cleanup",
+                message: "skipped because the primary response stream is ambiguous; the server listener and lease will expire normally".to_owned(),
             });
         }
 
-        let listener_to_remove = self.connected.as_ref().and_then(|connected| {
+        let listener_to_remove = primary_rpc_usable.then(|| self.connected.as_ref()).flatten().and_then(|connected| {
             connected.callback_transport.listener_registered().then(|| {
                 (
                     connected.callback_transport.listener_id().to_owned(),
@@ -1538,11 +1593,13 @@ impl SessionRuntime {
             });
         }
 
-        if let Err(message) = self.wait_unit_command(|reply| RpcCommand::Close { reply }) {
-            issues.push(SessionRuntimeShutdownIssue {
-                operation: "close primary RPC connection",
-                message,
-            });
+        if primary_rpc_usable {
+            if let Err(message) = self.wait_unit_command(|reply| RpcCommand::Close { reply }) {
+                issues.push(SessionRuntimeShutdownIssue {
+                    operation: "close primary RPC connection",
+                    message,
+                });
+            }
         }
 
         if let Some(worker) = self.rpc_worker.take() {
@@ -1563,6 +1620,9 @@ impl SessionRuntime {
     }
 
     fn apply_rpc_failure_state(&mut self, error: &RpcError) {
+        if error.has_ambiguous_primary_exchange() {
+            self.primary_rpc_usable = false;
+        }
         match classify_rpc_failure(error) {
             RuntimeRpcFailureClass::Transient => {}
             RuntimeRpcFailureClass::ReconnectRequired => {
@@ -1662,6 +1722,9 @@ impl SessionRuntime {
     }
 
     fn handle_renewal_error(&mut self, now: Instant, error: RpcError) -> LeaseRenewalEvent {
+        if error.has_ambiguous_primary_exchange() {
+            self.primary_rpc_usable = false;
+        }
         let message = error.to_string();
         match classify_rpc_failure(&error) {
             RuntimeRpcFailureClass::Transient => {
@@ -1783,6 +1846,11 @@ impl SessionRuntime {
             Ok(response) => Ok(response),
             Err(error) => {
                 self.apply_rpc_failure_state(&error);
+                if error.has_ambiguous_primary_exchange() {
+                    if let Some(connected) = self.connected.as_mut() {
+                        connected.callback_transport.shutdown();
+                    }
+                }
                 Err(SessionRuntimeError::Rpc(error))
             }
         }
