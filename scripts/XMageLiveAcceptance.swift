@@ -143,9 +143,9 @@ struct XMageLiveAcceptance {
             // asynchronous table-create and join RPCs are waiting for replies.
             let lastRecoveryMessageID = previousMessageID
             let eventPump = Task.detached(priority: .userInitiated) {
-                () -> (count: Int, gameStartedCount: Int, lastMessageID: Int32?, failure: String?) in
+                () -> (count: Int, startGameCount: Int, lastMessageID: Int32?, failure: String?) in
                 var count = 0
-                var gameStartedCount = 0
+                var startGameCount = 0
                 var previous: Int32? = lastRecoveryMessageID
                 while !Task.isCancelled {
                     do {
@@ -153,15 +153,15 @@ struct XMageLiveAcceptance {
                             guard !event.methodName.isEmpty,
                                   !event.eventKind.isEmpty,
                                   !event.rawWireBytes.isEmpty else {
-                                return (count, gameStartedCount, previous, "Received an incomplete callback during table acceptance.")
+                                return (count, startGameCount, previous, "Received an incomplete callback during table acceptance.")
                             }
                             if let previous, event.messageID <= previous {
-                                return (count, gameStartedCount, previous, "Callback message IDs were not strictly increasing during table acceptance.")
+                                return (count, startGameCount, previous, "Callback message IDs were not strictly increasing during table acceptance.")
                             }
                             previous = event.messageID
                             count += 1
-                            if event.methodName == "ccGameStarted" {
-                                gameStartedCount += 1
+                            if event.methodName == "START_GAME" {
+                                startGameCount += 1
                             }
                         } else {
                             try? await Task.sleep(nanoseconds: 10_000_000)
@@ -170,10 +170,10 @@ struct XMageLiveAcceptance {
                         // nextEvent() is synchronous, so cancellation cannot
                         // explain a thrown polling error. Preserve it even when
                         // the table workflow is concurrently stopping this task.
-                        return (count, gameStartedCount, previous, error.localizedDescription)
+                        return (count, startGameCount, previous, error.localizedDescription)
                     }
                 }
-                return (count, gameStartedCount, previous, nil)
+                return (count, startGameCount, previous, nil)
             }
             do {
                 try await verifyTableCreateAndJoin(
@@ -209,9 +209,9 @@ struct XMageLiveAcceptance {
                 previousMessageID = lastMessageID
             }
             print("XMAGE_LIVE_TABLE_POLL_CALLBACKS=\(pumpResult.count)")
-            print("XMAGE_LIVE_GAME_STARTED_CALLBACKS=\(pumpResult.gameStartedCount)")
-            if checkCallbackRecovery && pumpResult.gameStartedCount == 0 {
-                throw AcceptanceFailure(message: "The listener recovered and MageServer.matchStart completed, but no ccGameStarted callback arrived over action-4.")
+            print("XMAGE_LIVE_GAME_STARTED_CALLBACKS=\(pumpResult.startGameCount)")
+            if checkCallbackRecovery && pumpResult.startGameCount == 0 {
+                throw AcceptanceFailure(message: "The listener recovered and MageServer.matchStart completed, but no START_GAME callback arrived over action-4.")
             }
             if checkCallbackRecovery {
                 print("XMAGE_LIVE_ACTION4_CALLBACK_AFTER_RECOVERY=true")
@@ -454,7 +454,7 @@ struct XMageLiveAcceptance {
 
             if verifyPeerCallback {
                 // A second player fills the duel. The owner then invokes the
-                // stock matchStart RPC, which sends ccGameStarted to both users.
+                // stock matchStart RPC, which sends START_GAME to both users.
                 var peerOptions = options
                 let peerSuffix = String(runID.filter { $0.isNumber }.suffix(8))
                 let peerIdentifier = peerSuffix.isEmpty
@@ -511,7 +511,7 @@ struct XMageLiveAcceptance {
 
                     // Joining fills the seats but does not start an XMage match.
                     // The stock client sends MageServer.matchStart explicitly;
-                    // startGame emits ccGameStarted and creates the real push
+                    // startGame emits START_GAME and creates the real push
                     // callback needed to exercise the recovered action-4 socket.
                     try await session.startMatch(
                         tableID: tableID,
