@@ -1447,6 +1447,7 @@ impl MageServerRpcSession {
             });
         }
         transport.reconnect_control()?;
+        self.open_callback_stream(transport.callback_session_id())?;
         Ok(())
     }
 
