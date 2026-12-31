@@ -2780,6 +2780,12 @@ fn parse_rpc_arguments_json(value: &str) -> Result<Vec<RpcArgument>, String> {
                         || payload.password.as_ref().is_some_and(|value| value.len() > 256)
                         || payload.player_types.iter().any(|value| value.is_empty() || value.len() > 256)
                         || payload.match_options.password.as_ref().is_some_and(|value| value.len() > 256)
+                        || payload.match_options.game_type.is_empty()
+                        || payload.match_options.deck_type.is_empty()
+                        || payload.match_options.skill_level.is_empty()
+                        || payload.match_options.match_time_limit.is_empty()
+                        || payload.match_options.match_buffer_time.is_empty()
+                        || payload.match_options.mulligan_type.is_empty()
                         || payload.match_options.player_types.len() < 2
                         || payload.match_options.player_types.len() > MAX_RPC_ARGUMENTS
                         || payload.match_options.player_types.iter().any(|value| value.is_empty() || value.len() > 256)
@@ -2806,7 +2812,13 @@ fn parse_rpc_arguments_json(value: &str) -> Result<Vec<RpcArgument>, String> {
                             format!("RPC argument {index} has an invalid MatchOptions payload: {error}")
                         })?;
                     if payload.name.trim().is_empty()
-                        || payload.player_types.is_empty()
+                        || payload.game_type.is_empty()
+                        || payload.deck_type.is_empty()
+                        || payload.skill_level.is_empty()
+                        || payload.match_time_limit.is_empty()
+                        || payload.match_buffer_time.is_empty()
+                        || payload.mulligan_type.is_empty()
+                        || payload.player_types.len() < 2
                         || payload.player_types.len() > MAX_RPC_ARGUMENTS
                     {
                         return Err(format!("RPC argument {index} has invalid MatchOptions name or playerTypes"));
