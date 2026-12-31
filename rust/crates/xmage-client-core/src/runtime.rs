@@ -530,6 +530,37 @@ fn execute_rpc_command(session: &mut MageServerRpcSession, command: RpcCommand) 
 /// before ordinary app calls, so a queued app request cannot jump ahead of a
 /// lease renewal or recovery operation. An already-running RPC is not
 /// preemptible; the RPC socket's configured I/O timeout bounds that interval.
+fn drain_control_commands(
+    session: &mut MageServerRpcSession,
+    control_commands: &Receiver<RpcCommand>,
+    control_open: &mut bool,
+) -> bool {
+    while *control_open {
+        match control_commands.try_recv() {
+            Ok(command) => {
+                if !execute_rpc_command(session, command) {
+                    return false;
+                }
+            }
+            Err(TryRecvError::Disconnected) => *control_open = false,
+            Err(TryRecvError::Empty) => break,
+        }
+    }
+    true
+}
+
+/// Execute an application command only after draining every control command
+/// that arrived while the worker was waiting for the application queue.
+fn execute_application_command(
+    session: &mut MageServerRpcSession,
+    control_commands: &Receiver<RpcCommand>,
+    control_open: &mut bool,
+    command: RpcCommand,
+) -> bool {
+    drain_control_commands(session, control_commands, control_open)
+        && execute_rpc_command(session, command)
+}
+
 fn run_rpc_worker(
     mut session: MageServerRpcSession,
     control_commands: Receiver<RpcCommand>,
@@ -539,23 +570,19 @@ fn run_rpc_worker(
     let mut application_open = true;
 
     loop {
-        if control_open {
-            match control_commands.try_recv() {
-                Ok(command) => {
-                    if !execute_rpc_command(&mut session, command) {
-                        break;
-                    }
-                    continue;
-                }
-                Err(TryRecvError::Disconnected) => control_open = false,
-                Err(TryRecvError::Empty) => {}
-            }
+        if !drain_control_commands(&mut session, &control_commands, &mut control_open) {
+            break;
         }
 
         if application_open {
             match application_commands.recv_timeout(RPC_PRIORITY_POLL_INTERVAL) {
                 Ok(command) => {
-                    if !execute_rpc_command(&mut session, command) {
+                    if !execute_application_command(
+                        &mut session,
+                        &control_commands,
+                        &mut control_open,
+                        command,
+                    ) {
                         break;
                     }
                 }
