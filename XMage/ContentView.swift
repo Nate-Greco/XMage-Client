@@ -87,9 +87,24 @@ struct CardPrinting: Identifiable, Hashable, Sendable {
   let cardNumber: String
   let rarity: String
   let isNightCard: Bool
+  let imageURLOverride: URL?
+
+  init(
+    setCode: String,
+    cardNumber: String,
+    rarity: String,
+    isNightCard: Bool,
+    imageURLOverride: URL? = nil
+  ) {
+    self.setCode = setCode
+    self.cardNumber = cardNumber
+    self.rarity = rarity
+    self.isNightCard = isNightCard
+    self.imageURLOverride = imageURLOverride
+  }
 
   var scryfallImageURL: URL? {
-    ScryfallCardImageURLBuilder.imageURL(
+    imageURLOverride ?? ScryfallCardImageURLBuilder.imageURL(
       setCode: setCode,
       collectorNumber: cardNumber,
       isBackFace: isNightCard
@@ -1887,6 +1902,7 @@ private struct ScryfallSearchCard: Decodable, Sendable {
     let typeLine: String?
     let oracleText: String?
     let cardFaces: [ScryfallSearchCardFace]?
+    let imageURIs: ScryfallSearchImageURIs?
     let colors: [String]?
     let set: String
     let collectorNumber: String
@@ -1904,6 +1920,7 @@ private struct ScryfallSearchCard: Decodable, Sendable {
         case typeLine = "type_line"
         case oracleText = "oracle_text"
         case cardFaces = "card_faces"
+        case imageURIs = "image_uris"
         case colors
         case set
         case collectorNumber = "collector_number"
@@ -1970,7 +1987,8 @@ private struct ScryfallSearchCard: Decodable, Sendable {
             setCode: set.uppercased(),
             cardNumber: collectorNumber,
             rarity: rarity ?? "common",
-            isNightCard: false
+            isNightCard: false,
+            imageURLOverride: imageURIs?.normal ?? cardFaces?.first?.imageURIs?.normal
         )
 
         return Card(
@@ -1992,11 +2010,17 @@ private struct ScryfallSearchCard: Decodable, Sendable {
 private struct ScryfallSearchCardFace: Decodable, Sendable {
     let oracleText: String?
     let manaCost: String?
+    let imageURIs: ScryfallSearchImageURIs?
 
     enum CodingKeys: String, CodingKey {
         case oracleText = "oracle_text"
         case manaCost = "mana_cost"
+        case imageURIs = "image_uris"
     }
+}
+
+private struct ScryfallSearchImageURIs: Decodable, Sendable {
+    let normal: URL?
 }
 
 private struct ScryfallAPIError: Decodable, Sendable {
