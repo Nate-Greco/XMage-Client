@@ -601,7 +601,10 @@ struct XMageLiveAcceptance {
                         if let table = tables.first(where: { $0.tableId == tableID }) {
                             let state = (table.tableState ?? "UNKNOWN").uppercased()
                             print("XMAGE_LIVE_TABLE_STATE_AFTER_MATCH_QUIT=\(state)")
-                            if state == "FINISHED" {
+                            // XMage moves a best-of match into SIDEBOARDING
+                            // after both players quit its current game. This is a
+                            // valid completed-game state, not a failed quit.
+                            if state == "FINISHED" || state == "SIDEBOARDING" {
                                 gameEnded = true
                                 break
                             }
@@ -614,10 +617,10 @@ struct XMageLiveAcceptance {
                     }
                     guard gameEnded else {
                         throw AcceptanceFailure(
-                            message: "Both matchQuit RPCs returned, but table \(tableID) did not reach FINISHED or leave the main-room list."
+                            message: "Both matchQuit RPCs returned, but table \(tableID) did not reach SIDEBOARDING, FINISHED, or leave the main-room list."
                         )
                     }
-                    print("XMAGE_LIVE_MATCH_QUIT_COMPLETED=true")
+                    print("XMAGE_LIVE_MATCH_QUIT_STATE_VERIFIED=true")
                 } catch {
                     // The owner created this table and owns cleanup. Avoid the
                     // lobby-only leave RPC after a match-start attempt.
