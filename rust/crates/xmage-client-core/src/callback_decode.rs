@@ -4,7 +4,7 @@
 //! remains a Java object graph; compressed payloads are inflated under explicit
 //! byte and compression-ratio limits.
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::io::{self, Read};
 
 use bytes::Bytes;
@@ -463,55 +463,61 @@ fn request_payload_flag(
 
 fn find_client_callback(
     graph: &ObjectGraph,
-    node: NodeId,
-    depth: usize,
+    root: NodeId,
+    root_depth: usize,
     max_depth: usize,
     visited: &mut HashSet<NodeId>,
 ) -> Result<Option<NodeId>, CallbackDecodeError> {
-    if depth > max_depth {
-        return Err(CallbackDecodeError::MissingCallbackObject);
-    }
-    if !visited.insert(node) {
-        return Ok(None);
-    }
-    let Some(ValueNode::Object { class_data }) = graph.node(node) else {
-        return Ok(None);
-    };
-
-    if has_class_data(graph, class_data, CLIENT_CALLBACK) {
-        return Ok(Some(node));
-    }
-
-    if has_class_data(graph, class_data, INVOCATION_REQUEST) {
-        let Some(argument) = reference_field(graph, class_data, INVOCATION_REQUEST, "arg")? else {
-            return Ok(None);
-        };
-        return find_client_callback(graph, argument, depth + 1, max_depth, visited);
-    }
-
-    if has_class_data(graph, class_data, REMOTE_INVOCATION) {
-        let parameters = reference_field(graph, class_data, REMOTE_INVOCATION, "params")?;
-        let Some(parameters) = parameters else {
-            return Ok(None);
-        };
-        let Some(ValueNode::Array {
-            elements: ArrayElements::References(elements),
-            ..
-        }) = graph.node(parameters)
-        else {
-            return Err(CallbackDecodeError::WrongFieldType {
-                class: REMOTE_INVOCATION.into(),
-                field: "params".into(),
-            });
+    // Breadth-first traversal ensures the first visit to a shared node is its
+    // shallowest path. A global DFS visited set can otherwise suppress a valid
+    // shorter path after first reaching the same object near the depth limit.
+    let mut pending = VecDeque::from([(root, root_depth)]);
+    while let Some((node, depth)) = pending.pop_front() {
+        if depth > max_depth || !visited.insert(node) {
+            continue;
+        }
+        let Some(ValueNode::Object { class_data }) = graph.node(node) else {
+            continue;
         };
 
-        for child in elements.iter().flatten() {
-            if let Some(callback) = find_client_callback(graph, *child, depth + 1, max_depth, visited)? {
-                return Ok(Some(callback));
+        if has_class_data(graph, class_data, CLIENT_CALLBACK) {
+            return Ok(Some(node));
+        }
+
+        if has_class_data(graph, class_data, INVOCATION_REQUEST) {
+            if let Some(argument) =
+                reference_field(graph, class_data, INVOCATION_REQUEST, "arg")?
+            {
+                pending.push_back((argument, depth + 1));
             }
+            continue;
+        }
+
+        if has_class_data(graph, class_data, REMOTE_INVOCATION) {
+            let Some(parameters) =
+                reference_field(graph, class_data, REMOTE_INVOCATION, "params")?
+            else {
+                continue;
+            };
+            let Some(ValueNode::Array {
+                elements: ArrayElements::References(elements),
+                ..
+            }) = graph.node(parameters)
+            else {
+                return Err(CallbackDecodeError::WrongFieldType {
+                    class: REMOTE_INVOCATION.into(),
+                    field: "params".into(),
+                });
+            };
+
+            pending.extend(
+                elements
+                    .iter()
+                    .flatten()
+                    .map(|child| (*child, depth + 1)),
+            );
         }
     }
-
     Ok(None)
 }
 
