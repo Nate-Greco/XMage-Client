@@ -4069,7 +4069,7 @@ mod tests {
             entry.card.as_ref().and_then(|card| card.name.as_deref()),
             Some("Exiled Dragon")
         );
-        assert_eq!(graph.node(cards_node).is_some(), true);
+        assert!(graph.node(cards_node).is_some());
     }
 
     #[test]
