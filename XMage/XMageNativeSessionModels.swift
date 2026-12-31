@@ -272,6 +272,55 @@ public struct XMageRPCUserData: Encodable, Sendable, Equatable {
     }
 }
 
+public struct XMageRPCMatchOptions: Encodable, Sendable, Equatable {
+    public let name: String
+    public let password: String?
+    public let gameType: String
+    public let deckType: String
+    public let playerTypes: [String]
+    public let skillLevel: String
+    public let matchTimeLimit: String
+    public let matchBufferTime: String
+    public let mulliganType: String
+    public let rated: Bool
+    public let spectatorsAllowed: Bool
+    public let limited: Bool
+    public let multiPlayer: Bool
+    public let winsNeeded: Int32
+
+    public init(
+        name: String = "Untitled",
+        password: String? = nil,
+        gameType: String = "Two Player Duel",
+        deckType: String = "Constructed - Freeform",
+        playerTypes: [String] = ["HUMAN", "HUMAN"],
+        skillLevel: String = "CASUAL",
+        matchTimeLimit: String = "MIN__25",
+        matchBufferTime: String = "NONE",
+        mulliganType: String = "GAME_DEFAULT",
+        rated: Bool = false,
+        spectatorsAllowed: Bool = true,
+        limited: Bool = false,
+        multiPlayer: Bool = false,
+        winsNeeded: Int32 = 2
+    ) {
+        self.name = name
+        self.password = password
+        self.gameType = gameType
+        self.deckType = deckType
+        self.playerTypes = playerTypes
+        self.skillLevel = skillLevel
+        self.matchTimeLimit = matchTimeLimit
+        self.matchBufferTime = matchBufferTime
+        self.mulliganType = mulliganType
+        self.rated = rated
+        self.spectatorsAllowed = spectatorsAllowed
+        self.limited = limited
+        self.multiPlayer = multiPlayer
+        self.winsNeeded = winsNeeded
+    }
+}
+
 public enum XMageRPCArgument: Encodable, Sendable {
     case null
     case string(String)
@@ -283,6 +332,7 @@ public enum XMageRPCArgument: Encodable, Sendable {
     case mageVersion(XMageRPCMageVersion)
     case deckCardLists(XMageRPCDeckCardLists)
     case userData(XMageRPCUserData)
+    case matchOptions(XMageRPCMatchOptions)
     case javaEnum(className: String, value: String)
 
     private enum CodingKeys: String, CodingKey {
@@ -339,6 +389,9 @@ public enum XMageRPCArgument: Encodable, Sendable {
         case .userData(let userData):
             try container.encode("userData", forKey: .type)
             try container.encode(userData, forKey: .value)
+        case .matchOptions(let options):
+            try container.encode("matchOptions", forKey: .type)
+            try container.encode(options, forKey: .value)
         case .javaEnum(let className, let value):
             try container.encode("enum", forKey: .type)
             try container.encode(className, forKey: .javaClass)
