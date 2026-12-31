@@ -36,7 +36,7 @@ pub use events::{
     ManaPoolView, MatchViewProjection, MessageEventKind, MultiAmountMessageView, NamedSimpleCardsEntryView,
     NamedSimpleCardsMapProjection, PermanentViewProjection, PlayableObjectMapEntryView,
     PlayableObjectRecordView, PlayableObjectStatsProjection, PlayableObjectsProjection, PlayerView,
-    PromptEventKind, RequestedHandPlayersEntryView, RevealedView, SimpleCardMapEntryView, SimpleCardViewProjection,
+    PromptEventKind, RequestedHandPlayersEntryView, RevealedView, RoomUserSummary, RoomUsersSummary, SimpleCardMapEntryView, SimpleCardViewProjection,
     SimpleCardsViewProjection, SkipPriorityStepsProjection, TableChangeEventKind,
     TableClientMessageView, TypedCallbackPayload, UpdateEventKind, UserDataProjection,
     UserRequestMessageView, UserSkipPriorityStepsProjection, classify_callback,
