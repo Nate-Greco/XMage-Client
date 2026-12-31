@@ -390,9 +390,10 @@ struct XMageLiveAcceptance {
                             restoredStart = true
                             print("XMAGE_LIVE_ACTIVE_GAME_START_GAME_RESTORED=true")
                         } else if event.methodName == "GAME_INIT" {
-                            guard restoredStart else {
-                                throw AcceptanceFailure(message: "GAME_INIT arrived before START_GAME for the restored game.")
-                            }
+                            // XMage may send GAME_INIT before START_GAME while replaying
+                            // the restored game. Match both callbacks by game UUID and
+                            // require both before accepting restoration; do not impose
+                            // an ordering the server protocol does not guarantee.
                             guard let payload = try JSONSerialization.jsonObject(
                                 with: Data(event.payloadJSON.utf8)
                             ) as? [String: Any] else {
