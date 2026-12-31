@@ -265,6 +265,30 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertTrue(state.latestPrompt?.supportsAmountResponse == true)
     }
 
+    func testPromptIdentityIncludesSessionGenerationWhenCallbackIDIsReused() {
+        var state = XMageSessionClientState()
+        let callback = event(
+            id: 73,
+            method: "GAME_ASK",
+            kind: "prompt.ask",
+            objectID: "12345678-1234-5678-9abc-def012345678",
+            payload: #"{ "type": "game_message", "message": "Keep this hand?" }"#
+        )
+
+        state.consume(callback, sessionGeneration: 10)
+        let oldPrompt = state.latestPrompt
+        XCTAssertEqual(oldPrompt?.sessionGeneration, 10)
+
+        state.prepareForRestoredSession()
+        state.consume(callback, sessionGeneration: 11)
+        let newPrompt = state.latestPrompt
+
+        XCTAssertEqual(newPrompt?.messageID, oldPrompt?.messageID)
+        XCTAssertEqual(newPrompt?.gameID, oldPrompt?.gameID)
+        XCTAssertEqual(newPrompt?.sessionGeneration, 11)
+        XCTAssertNotEqual(oldPrompt, newPrompt)
+    }
+
     func testAskPromptSupportsBooleanResponseOnlyWithGameUUID() {
         var state = XMageSessionClientState()
         state.consume(event(
