@@ -214,7 +214,8 @@ Arguments are explicit tagged values: null, String, Boolean, 32-bit Integer,
 64-bit Long, UUID, bounded UUID sets (serialized as Java LinkedHashSet),
 schema-pinned Java enums, the typed `mage.utils.MageVersion` DTO, and
 `DeckCardLists` built from exact card-printing records, a defaultable
-`UserData` preferences DTO, and `MatchOptions` with schema-pinned enum values. The C ABI
+`UserData` preferences DTO, `MatchOptions` with schema-pinned enum values, and nested `TournamentOptions`
+with optional `LimitedOptions`. The C ABI
 input is bounded to 512 KiB and 16 arguments;
 UUID sets are limited to 2,048 unique members. It rejects ambiguous JSON, unknown
 fields, invalid/duplicate UUIDs, integer overflow and unsupported argument types. The ordinary per-session RPC queue, response polling and callback delivery
@@ -228,7 +229,6 @@ marked explicitly. The core still retains the original lossless Java graph.
 Existing typed table/lobby APIs remain useful where callers want a stable,
 domain-specific Swift model rather than the generic graph projection.
 
-TournamentOptions remains the only catalogued DTO without a typed builder.
 Object parameters accept only the concrete supported argument variants (or null);
 arbitrary JSON object maps are never serialized as guessed Java DTOs. UUID Set,
 MageVersion, DeckCardLists, UserData, and MatchOptions arguments are represented
