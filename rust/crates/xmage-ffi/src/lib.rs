@@ -2681,7 +2681,7 @@ fn parse_rpc_arguments_json(value: &str) -> Result<Vec<RpcArgument>, String> {
                     {
                         return Err(format!("RPC argument {index} MatchOptions string field exceeds its limit"));
                     }
-                    Ok(RpcArgument::MatchOptions(payload.into()))
+                    Ok(RpcArgument::MatchOptions(Box::new(payload.into())))
                 }
                 "userData" if exact_fields(&["type", "value"]) => {
                     let payload = object
@@ -4130,7 +4130,7 @@ mod tests {
                     },
                     ..MageUserData::default()
                 })),
-                RpcArgument::MatchOptions(MatchOptionsConfig {
+                RpcArgument::MatchOptions(Box::new(MatchOptionsConfig {
                     name: "Fixture".into(),
                     password: None,
                     game_type: "Two Player Duel".into(),
@@ -4145,8 +4145,8 @@ mod tests {
                     limited: false,
                     multi_player: false,
                     wins_needed: 2,
-                }),
-                RpcArgument::MatchOptions(MatchOptionsConfig {
+                })),
+                RpcArgument::MatchOptions(Box::new(MatchOptionsConfig {
                     name: "Defaulted".into(),
                     password: None,
                     game_type: "Two Player Duel".into(),
@@ -4161,7 +4161,7 @@ mod tests {
                     limited: false,
                     multi_player: false,
                     wins_needed: 2,
-                }),
+                })),
                 RpcArgument::Enum {
                     class_name: "mage.players.PlayerType".into(),
                     constant: "HUMAN".into(),
