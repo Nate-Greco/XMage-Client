@@ -2461,6 +2461,63 @@ mod tests {
     }
 
     #[test]
+    fn builds_catalogued_room_create_table_with_typed_match_options() {
+        let options = MatchOptionsConfig {
+            name: "Fixture".into(),
+            password: None,
+            game_type: "Two Player Duel".into(),
+            deck_type: "Constructed - Freeform".into(),
+            player_types: vec!["HUMAN".into(), "HUMAN".into()],
+            skill_level: "CASUAL".into(),
+            match_time_limit: "MIN__25".into(),
+            match_buffer_time: "NONE".into(),
+            mulligan_type: "GAME_DEFAULT".into(),
+            rated: false,
+            spectators_allowed: true,
+            limited: false,
+            multi_player: false,
+            wins_needed: 2,
+        };
+        let arguments = [
+            RpcArgument::String("player-session".into()),
+            RpcArgument::Uuid(0x1234),
+            RpcArgument::MatchOptions(options),
+        ];
+        let message = InvocationBuilder::new()
+            .build_mage_server_call_from_catalog(
+                "roomCreateTable",
+                &arguments,
+                "transport-session",
+                &[],
+            )
+            .unwrap();
+        let decoded = xmage_java_ser::decode_stream(
+            &message.encode(DecodeLimits::default()).unwrap(),
+            DecodeLimits::default(),
+        )
+        .unwrap();
+        let request = decode_invocation_request(&decoded.graph, decoded.graph.roots()[0]).unwrap();
+        let invocation = decode_name_based_invocation(
+            &decoded.graph,
+            request.argument.expect("roomCreateTable invocation"),
+        )
+        .unwrap();
+        assert_eq!(invocation.method_name, "roomCreateTable");
+        assert_eq!(invocation.signature[2], "mage.game.match.MatchOptions");
+
+        let options = invocation.parameters[2].expect("MatchOptions parameter");
+        let ValueNode::Object { class_data } = decoded.graph.node(options).unwrap() else {
+            panic!("MatchOptions should be a Java object");
+        };
+        assert!(class_data.iter().any(|data| {
+            decoded
+                .graph
+                .class(data.class)
+                .is_some_and(|class| class.name == "mage.game.match.MatchOptions")
+        }));
+    }
+
+    #[test]
     fn builds_catalogued_connect_set_user_data_with_typed_user_data() {
         let arguments = [
             RpcArgument::String("user-id".into()),
