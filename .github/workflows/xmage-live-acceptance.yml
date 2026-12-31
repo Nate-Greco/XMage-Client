@@ -1,8 +1,6 @@
 name: XMage live acceptance
 
 on:
-  push:
-    branches: [feat/session-active-game-auto-reconnect]
   workflow_dispatch:
     inputs:
       require_callback:
@@ -80,7 +78,7 @@ jobs:
       XMAGE_LIVE_CHECK_TABLE_JOIN: ${{ inputs.check_table_join }}
       XMAGE_LIVE_CHECK_CALLBACK_RECOVERY: ${{ inputs.check_callback_recovery }}
       XMAGE_LIVE_CHECK_PRIMARY_RECONNECT: ${{ inputs.check_primary_reconnect }}
-      XMAGE_LIVE_CHECK_ACTIVE_GAME_RECONNECT: ${{ github.event_name == 'push' || inputs.check_active_game_reconnect }}
+      XMAGE_LIVE_CHECK_ACTIVE_GAME_RECONNECT: ${{ inputs.check_active_game_reconnect }}
       XMAGE_LIVE_IDLE_SECONDS: ${{ inputs.idle_seconds || '12' }}
       XMAGE_LIVE_CALLBACK_TIMEOUT_SECONDS: ${{ inputs.callback_timeout_seconds || '30' }}
     steps:
