@@ -64,6 +64,42 @@ final class XMageSessionControllerIntegrationTests: XCTestCase {
         XCTAssertFalse(controller.isConnecting)
     }
 
+    func testDisconnectDuringLobbyOptionsLoadClosesLateSession() async throws {
+        let gate = BlockingSessionFactoryGate()
+        let driver = FakeSessionDriver(steps: [], lobbyOptionsGate: gate)
+        let controller = XMageSessionController(sessionFactory: { _ in driver })
+        let connectTask = Task { @MainActor in
+            try await controller.connectWithRetry(
+                policy: XMageReconnectPolicy(maxAttempts: 1),
+                optionsProvider: { self.makeConnectionOptions() },
+                shouldRetry: XMageNativeSessionError.isRetryableStartupError
+            )
+        }
+
+        let lobbyOptionsLoadEntered = await waitUntil {
+            gate.didEnter
+        }
+        XCTAssertTrue(lobbyOptionsLoadEntered)
+        XCTAssertTrue(controller.isConnecting)
+
+        await controller.disconnect()
+        XCTAssertFalse(controller.isConnected)
+        XCTAssertFalse(controller.isConnecting)
+
+        gate.release()
+
+        do {
+            try await connectTask.value
+            XCTFail("a session whose lobby options finish after disconnect must not be published")
+        } catch {
+            XCTAssertTrue(error is CancellationError)
+        }
+
+        XCTAssertEqual(driver.shutdownCount, 1)
+        XCTAssertFalse(controller.isConnected)
+        XCTAssertFalse(controller.isConnecting)
+    }
+
     func testPollFailureIsSurfacedAndClosesNativeSessionWithoutReconnect() async throws {
         let driver = FakeSessionDriver(steps: [.failure("first callback poll failure")])
         let factory = FakeSessionFactory(driver: driver, retryableFailures: 0)
@@ -642,9 +678,14 @@ private final class FakeSessionDriver: XMageSessionDriving, @unchecked Sendable 
     private var steps: [Step]
     private var shutdownCalls = 0
     private var currentLifecycle = XMageNativeSessionLifecycle.active
+    private let lobbyOptionsGate: BlockingSessionFactoryGate?
 
-    init(steps: [Step]) {
+    init(
+        steps: [Step],
+        lobbyOptionsGate: BlockingSessionFactoryGate? = nil
+    ) {
         self.steps = steps
+        self.lobbyOptionsGate = lobbyOptionsGate
     }
 
     var shutdownCount: Int {
@@ -678,6 +719,7 @@ private final class FakeSessionDriver: XMageSessionDriving, @unchecked Sendable 
     }
 
     func lobbyOptions() throws -> XMageServerLobbyOptions {
+        lobbyOptionsGate?.waitUntilReleased()
         let data = Data(#"{"deck_types":["Constructed - Freeform"],"draft_cubes":[],"game_types":[],"player_types":["HUMAN"],"test_mode":false}"#.utf8)
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
