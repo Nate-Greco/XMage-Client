@@ -4018,6 +4018,47 @@ pub unsafe extern "C" fn xmage_session_test_lifecycle(
 mod tests {
     use super::*;
 
+
+    #[test]
+    fn game_end_json_includes_nested_match_and_player_summaries() {
+        let player = PlayerView {
+            name: Some("Alice".into()),
+            life: Some(20),
+            ..PlayerView::default()
+        };
+        let view = GameEndView {
+            client_player_typed: Some(player.clone()),
+            match_view_typed: Some(MatchViewProjection {
+                rated: Some(true),
+                match_id_uuid: Some("12345678-9abc-def0-0fed-cba987654321".into()),
+                match_name: Some("Evening match".into()),
+                games_uuids: Some(vec![Some(
+                    "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001".into(),
+                )]),
+                ..MatchViewProjection::default()
+            }),
+            players_typed: Some(vec![Some(player), None]),
+            ..GameEndView::default()
+        };
+
+        let value = game_end_json(&view);
+        assert_eq!(value["client_player"]["name"], "Alice");
+        assert_eq!(value["client_player"]["life"], 20);
+        assert_eq!(value["match_view"]["rated"], true);
+        assert_eq!(value["match_view"]["match_name"], "Evening match");
+        assert_eq!(
+            value["match_view"]["match_id"],
+            "12345678-9abc-def0-0fed-cba987654321"
+        );
+        assert_eq!(
+            value["match_view"]["games"][0],
+            "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001"
+        );
+        assert_eq!(value["players"][0]["name"], "Alice");
+        assert!(value["players"][1].is_null());
+        assert!(value["client_player_node"].is_null());
+    }
+
     #[test]
     fn session_lifecycle_ffi_codes_are_stable() {
         use xmage_client_core::SessionRuntimeLifecycle;
