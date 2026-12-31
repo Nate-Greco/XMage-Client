@@ -215,9 +215,13 @@ Arguments are explicit tagged values: null, String, Boolean, 32-bit Integer,
 64 KiB and 16 arguments and rejects ambiguous JSON, unknown fields, invalid UUIDs,
 integer overflow and unsupported argument types. The ordinary per-session RPC
 queue, response polling and callback delivery behavior are shared with typed
-prompt operations. This first bridge is completion-only: it reports transport
-and server exceptions; Boolean false remains a valid result for query and status
-methods. It does not yet return arbitrary Java result graphs to Swift.
+prompt operations. `invokeResult(method:arguments:)` returns a bounded JSON
+envelope for the server result and payload. The projection preserves Java
+primitive types, 64-bit integer precision, class/field names, UTF-16 strings,
+custom block data, and shared/cyclic object references using `$id`/`$ref`.
+A Boolean false remains a value rather than an invocation failure. Traversal,
+depth, text, block-data and final JSON sizes are bounded; truncated values are
+marked explicitly. The core still retains the original lossless Java graph.
 Use the existing typed table/lobby query APIs where a decoded result is needed;
 general RPC-result projection is a separate milestone.
 
