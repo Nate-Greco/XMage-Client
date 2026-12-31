@@ -31,7 +31,7 @@ use xmage_client_core::{
     UserSkipPriorityStepsSettings,
     MatchViewProjection, MultiAmountMessageView, PermanentViewProjection, PlayerView, RpcCallHandle, ServerStateView,
     SessionRuntime, SessionRuntimeConfig, SessionRuntimeError, SessionRuntimeLifecycle,
-    RoomUserSummary, RoomUsersSummary, RpcResponse, TableClientMessageView, TypedCallbackPayload,
+    RoomUserSummary, RoomUsersSummary, TableClientMessageView, TypedCallbackPayload,
     UserLoginRequest, UserRequestMessageView, project_lobby_table, project_lobby_table_list,
     project_room_users_list,
 };
@@ -1691,11 +1691,13 @@ unsafe fn poll_catalog_rpc_json(
         }
         Ok(Some(Err(error))) => {
             state.pending_rpc_calls.remove(&call_id);
+            state.pending_catalog_methods.remove(&call_id);
             state.runtime.report_rpc_failure(&error);
             Err(error.to_string())
         }
         Err(error) => {
             state.pending_rpc_calls.remove(&call_id);
+            state.pending_catalog_methods.remove(&call_id);
             Err(poll_rpc_worker_failure(&mut state, error))
         }
     }
