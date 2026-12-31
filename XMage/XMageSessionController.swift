@@ -210,7 +210,8 @@ public final class XMageSessionController: ObservableObject {
                                 eventKind: callback.eventKind,
                                 objectID: callback.objectID,
                                 payloadJSON: callback.payloadJSON
-                            )
+                            ),
+                            sessionGeneration: generation
                         )
                         self.events.append(callback)
                         self.retainedEventBytes += Self.retainedCost(of: callback)
@@ -684,7 +685,8 @@ public final class XMageSessionController: ObservableObject {
         _ prompt: XMageGamePromptSnapshot,
         value: Int
     ) async throws {
-        guard clientState.latestPrompt?.messageID == prompt.messageID,
+        guard prompt.sessionGeneration == connectionGeneration,
+              clientState.latestPrompt == prompt,
               prompt.supportsAmountResponse,
               let gameID = prompt.gameID,
               let minimum = prompt.minimum,
@@ -708,7 +710,8 @@ public final class XMageSessionController: ObservableObject {
         _ prompt: XMageGamePromptSnapshot,
         value: Bool
     ) async throws {
-        guard clientState.latestPrompt?.messageID == prompt.messageID,
+        guard prompt.sessionGeneration == connectionGeneration,
+              clientState.latestPrompt == prompt,
               prompt.supportsBooleanResponse,
               let gameID = prompt.gameID,
               let playerSessionID else {
