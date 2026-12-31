@@ -172,6 +172,7 @@ pub enum GraphError {
     NodeNotDefined(NodeId),
     EmptyObjectClassData,
     InvalidObjectClassDataHierarchy,
+    InvalidProxyClassDescriptor,
 }
 
 /// Builds graphs in two phases: reserve IDs first, then define nodes. This
@@ -291,6 +292,17 @@ fn validate_graph(graph: &ObjectGraph) -> Result<(), GraphError> {
     }
 
     for descriptor in &graph.classes {
+        let is_proxy =
+            descriptor.name == "<java-proxy-class>" || !descriptor.proxy_interfaces.is_empty();
+        if is_proxy
+            && (descriptor.name != "<java-proxy-class>"
+                || descriptor.serial_version_uid != 0
+                || descriptor.flags != 0x02
+                || !descriptor.fields.is_empty())
+        {
+            return Err(GraphError::InvalidProxyClassDescriptor);
+        }
+
         if let Some(parent) = descriptor.superclass {
             if !class_exists(parent) {
                 return Err(GraphError::InvalidClassId(parent));
@@ -541,6 +553,88 @@ mod tests {
             .map(|data| decoded.class(data.class).unwrap().name.as_str())
             .collect();
         assert_eq!(hierarchy, ["example.Parent", "example.Child"]);
+    }
+
+    #[test]
+    fn proxy_class_descriptors_require_canonical_wire_metadata() {
+        let invalid_descriptors = [
+            ClassDescriptor {
+                name: "example.Proxy".into(),
+                serial_version_uid: 0,
+                flags: 0x02,
+                fields: Vec::new(),
+                proxy_interfaces: vec!["java.io.Serializable".into()],
+                annotations: Vec::new(),
+                superclass: None,
+            },
+            ClassDescriptor {
+                name: "<java-proxy-class>".into(),
+                serial_version_uid: 1,
+                flags: 0x02,
+                fields: Vec::new(),
+                proxy_interfaces: vec!["java.io.Serializable".into()],
+                annotations: Vec::new(),
+                superclass: None,
+            },
+            ClassDescriptor {
+                name: "<java-proxy-class>".into(),
+                serial_version_uid: 0,
+                flags: 0x02,
+                fields: vec![ClassField {
+                    name: "value".into(),
+                    type_code: b'I',
+                    signature: None,
+                }],
+                proxy_interfaces: vec!["java.io.Serializable".into()],
+                annotations: Vec::new(),
+                superclass: None,
+            },
+        ];
+
+        for descriptor in invalid_descriptors {
+            let mut builder = GraphBuilder::new();
+            builder.add_class(descriptor).unwrap();
+            assert_eq!(
+                builder.finish(),
+                Err(GraphError::InvalidProxyClassDescriptor)
+            );
+        }
+    }
+
+    #[test]
+    fn canonical_proxy_class_descriptor_round_trips() {
+        let mut builder = GraphBuilder::new();
+        let class = builder
+            .add_class(ClassDescriptor {
+                name: "<java-proxy-class>".into(),
+                serial_version_uid: 0,
+                flags: 0x02,
+                fields: Vec::new(),
+                proxy_interfaces: vec![
+                    "java.io.Serializable".into(),
+                    "java.lang.Runnable".into(),
+                ],
+                annotations: Vec::new(),
+                superclass: None,
+            })
+            .unwrap();
+        let node = builder.reserve_node().unwrap();
+        builder.define_node(node, ValueNode::Class(class)).unwrap();
+        builder.add_root(node).unwrap();
+
+        let graph = builder.finish().unwrap();
+        let encoded = crate::encode_objects(&graph, crate::DecodeLimits::default()).unwrap();
+        let decoded = crate::decode_objects(&encoded, crate::DecodeLimits::default()).unwrap();
+        let descriptor = decoded.class(ClassId(0)).unwrap();
+
+        assert_eq!(descriptor.name, "<java-proxy-class>");
+        assert_eq!(descriptor.serial_version_uid, 0);
+        assert_eq!(descriptor.flags, 0x02);
+        assert!(descriptor.fields.is_empty());
+        assert_eq!(
+            descriptor.proxy_interfaces,
+            ["java.io.Serializable", "java.lang.Runnable"]
+        );
     }
 
     #[test]
