@@ -2187,69 +2187,36 @@ struct ContentView: View {
     }
 
     var body: some View {
-        VStack(spacing: 24) {
-            HStack(alignment: .center) {
-                Text("My Deck")
-                    .font(.largeTitle)
-                    .fontWeight(.bold)
+        VStack(spacing: 38) {
+            Text("Manaforge")
+                .font(.system(size: 44, weight: .bold, design: .rounded))
+                .accessibilityAddTraits(.isHeader)
 
-                Spacer()
+            HStack(spacing: 14) {
+                Button {
+                    openWindow(id: "deck-builder")
+                } label: {
+                    Label("Open Deck Builder", systemImage: "square.grid.2x2")
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 46)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .disabled(model.isLoadingCards || model.cardCount == 0)
+                .help(model.loadError ?? (model.isLoadingCards
+                    ? "Loading the card database"
+                    : "Open the deck builder"))
 
                 XMageConnectionStatusButton(status: sessionController.status) {
                     openWindow(id: "xmage-network")
                 }
+                .controlSize(.large)
+                .frame(maxWidth: .infinity)
             }
-
-            if model.isLoadingCards {
-                ProgressView("Loading XMage card database...")
-            } else if let loadError = model.loadError {
-                Text(loadError)
-                    .foregroundStyle(.red)
-                    .multilineTextAlignment(.center)
-            } else {
-                Text(
-                    "\(totalCards) cards • \(model.cardCount) unique cards loaded"
-                )
-                .font(.title3)
-                .foregroundStyle(.secondary)
-            }
-
-            if model.selectedCards.isEmpty {
-                Text("Your deck is currently empty.")
-                    .foregroundStyle(.secondary)
-            } else {
-                List(model.selectedCards) { selectedCard in
-                    HStack {
-                        Text(selectedCard.card.name)
-                        Spacer()
-                        Text("×\(selectedCard.quantity)")
-                            .foregroundStyle(.secondary)
-                        Text("[\(selectedCard.fileReference)]")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .frame(minHeight: 200)
-            }
-
-            HStack(spacing: 10) {
-                Button {
-                    openWindow(id: "battlefield-preview")
-                } label: {
-                    Label("Preview Battlefield", systemImage: "rectangle.on.rectangle")
-                }
-                .buttonStyle(.bordered)
-
-                Button("Open Deck Builder") {
-                    openWindow(id: "deck-builder")
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(
-                    model.isLoadingCards || model.cardCount == 0
-                )
-            }
+            .frame(maxWidth: 560)
         }
-        .padding(32)
-        .frame(minWidth: 500, minHeight: 400)
+        .padding(48)
+        .frame(minWidth: 680, minHeight: 420)
         .task {
             guard model.cardCount == 0,
                   model.isLoadingCards else {
