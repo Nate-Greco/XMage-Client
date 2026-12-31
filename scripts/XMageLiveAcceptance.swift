@@ -206,7 +206,7 @@ struct XMageLiveAcceptance {
             }
             print("XMAGE_LIVE_TABLE_POLL_CALLBACKS=\(pumpResult.count)")
             if checkCallbackRecovery && callbacks == 0 {
-                throw AcceptanceFailure(message: "The listener recovered after action-2 loss, but no real action-4 callback arrived during table create/join.")
+                throw AcceptanceFailure(message: "The listener recovered after action-2 loss and the match-start path completed, but no real action-4 callback arrived.")
             }
             if checkCallbackRecovery {
                 print("XMAGE_LIVE_ACTION4_CALLBACK_AFTER_RECOVERY=true")
@@ -448,9 +448,8 @@ struct XMageLiveAcceptance {
             print("XMAGE_LIVE_TABLE_OWNER_SEAT_VERIFIED=true")
 
             if verifyPeerCallback {
-                // A second player is required to provoke a table notification
-                // back to the recovered owner. A solo owner joining their own
-                // table is not a reliable source of server callbacks.
+                // A second player fills the duel. The owner then invokes the
+                // stock matchStart RPC, which sends ccGameStarted to both users.
                 var peerOptions = options
                 let peerSuffix = String(runID.filter { $0.isNumber }.suffix(8))
                 let peerIdentifier = peerSuffix.isEmpty
