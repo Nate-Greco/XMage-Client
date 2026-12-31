@@ -2498,6 +2498,14 @@ struct CardSearchWindowView: View {
             .count
     }
 
+    private var quickSearchRequiresFullSearch: Bool {
+        let terms = ScryfallSearchQueryParser.terms(in: model.searchText)
+        return terms.contains { $0.field != "name" || $0.comparison != ":" }
+            || ScryfallSearchQueryParser.containsDisjunction(in: model.searchText)
+            || model.searchText.contains("(")
+            || model.searchText.contains(")")
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
@@ -2505,8 +2513,11 @@ struct CardSearchWindowView: View {
                     .textFieldStyle(.roundedBorder)
                     .font(.title3)
                     .onSubmit {
-                        model.isFullSearchMode = true
-                        model.refreshSearchResults()
+                        if model.isFullSearchMode {
+                            model.refreshSearchResults()
+                        } else {
+                            model.isFullSearchMode = true
+                        }
                     }
 
                 Button {
@@ -2575,11 +2586,18 @@ struct CardSearchWindowView: View {
                     description: Text(searchError)
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if quickSearchRequiresFullSearch {
+                ContentUnavailableView(
+                    "Ready for Scryfall search",
+                    systemImage: "arrow.turn.down.left",
+                    description: Text("Press Return to run this query using Scryfall's full search syntax.")
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if model.quickSearchResults.isEmpty {
                 ContentUnavailableView(
                     "No matching cards",
                     systemImage: "magnifyingglass",
-                    description: Text("Try another name or adjust the Scryfall query.")
+                    description: Text("Try another card name.")
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -2859,11 +2877,7 @@ struct CardSearchWindowView: View {
                 Text("Search Results")
                     .font(.title2.weight(.semibold))
                 Spacer()
-                Text(
-                    ScryfallSearchQueryParser.legalityTerms(in: model.searchText).isEmpty
-                        ? "\(model.fullSearchResultCount) cards"
-                        : "\(model.fullSearchResults.count) matches • \(model.fullSearchScannedCount) scanned"
-                )
+                Text("\(model.fullSearchResultCount) Scryfall matches")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             }
@@ -3024,7 +3038,8 @@ private enum ScryfallSearchFilterCatalog {
         ]),
         ScryfallSearchFilterGroup(title: "Colour", fields: [
             .init(label: "Card colour", token: "color", placeholder: "WU", detail: "Use W U B R G, c for colourless, m for multicolour."),
-            .init(label: "Colour identity", token: "id", placeholder: "<=WU", detail: "Commander colour identity, independent of card colour.")
+            .init(label: "Colour identity", token: "id", placeholder: "<=WU", detail: "Commander colour identity, independent of card colour."),
+            .init(label: "Mana produced", token: "produced", placeholder: "W or C", detail: "Filter by colours a card can produce.")
         ]),
         ScryfallSearchFilterGroup(title: "Mana and stats", fields: [
             .init(label: "Mana cost", token: "mana", placeholder: "{2}{W}{U}", detail: "Search mana-cost symbols."),
@@ -3033,10 +3048,16 @@ private enum ScryfallSearchFilterCatalog {
             .init(label: "Toughness", token: "toughness", placeholder: "<=3", detail: "Numeric comparison."),
             .init(label: "Loyalty", token: "loyalty", placeholder: ">=4", detail: "Numeric comparison.")
         ]),
-        ScryfallSearchFilterGroup(title: "Printing", fields: [
+        ScryfallSearchFilterGroup(title: "Printing and release", fields: [
             .init(label: "Set code", token: "set", placeholder: "mh3", detail: "Match a printing by set code."),
+            .init(label: "Set type", token: "settype", placeholder: "commander", detail: "Filter by set category."),
             .init(label: "Rarity", token: "rarity", placeholder: "mythic", detail: "Common, uncommon, rare, mythic, or special."),
-            .init(label: "Collector number", token: "number", placeholder: "123", detail: "Match the printing's collector number.")
+            .init(label: "Collector number", token: "number", placeholder: "123", detail: "Match the printing's collector number."),
+            .init(label: "Release year", token: "year", placeholder: ">=2020", detail: "Compare the printing's release year."),
+            .init(label: "Release date", token: "date", placeholder: ">=2020-06-01", detail: "Compare the exact release date."),
+            .init(label: "Language", token: "lang", placeholder: "en", detail: "Filter by card language."),
+            .init(label: "Game", token: "game", placeholder: "paper", detail: "For example, paper or arena."),
+            .init(label: "Layout", token: "layout", placeholder: "transform", detail: "Filter by card layout.")
         ]),
         ScryfallSearchFilterGroup(title: "Format legality", fields: [
             .init(label: "Legal in", token: "legal", placeholder: "commander or edh", detail: "Uses live Scryfall legality data."),
@@ -3044,8 +3065,22 @@ private enum ScryfallSearchFilterCatalog {
             .init(label: "Restricted in", token: "restricted", placeholder: "vintage", detail: "Uses live Scryfall legality data.")
         ]),
         ScryfallSearchFilterGroup(title: "Card properties", fields: [
-            .init(label: "Is", token: "is", placeholder: "commander, legendary, dfc", detail: "Examples: is:commander, is:split, is:dfc."),
-            .init(label: "Has", token: "has", placeholder: "image, flavor, watermark", detail: "Examples: has:image, has:flavor.")
+            .init(label: "Is", token: "is", placeholder: "commander, legendary, dfc", detail: "Special characteristics such as split, adventure, token, and DFC."),
+            .init(label: "Has", token: "has", placeholder: "image, flavor, watermark", detail: "Search for image, flavor text, watermark, and other properties."),
+            .init(label: "Border", token: "border", placeholder: "black", detail: "Filter by card border colour."),
+            .init(label: "Frame", token: "frame", placeholder: "2015", detail: "Filter by card frame."),
+            .init(label: "Watermark", token: "watermark", placeholder: "azorius", detail: "Filter by card watermark.")
+        ]),
+        ScryfallSearchFilterGroup(title: "Prices and rankings", fields: [
+            .init(label: "USD price", token: "usd", placeholder: "<=5", detail: "Compare the paper USD price."),
+            .init(label: "EUR price", token: "eur", placeholder: "<=5", detail: "Compare the paper EUR price."),
+            .init(label: "MTGO price", token: "tix", placeholder: "<1", detail: "Compare MTGO ticket prices."),
+            .init(label: "EDHREC rank", token: "edhrec", placeholder: "<=5000", detail: "Lower rank numbers are more popular."),
+            .init(label: "Salt score", token: "salt", placeholder: ">=2", detail: "Filter by Commander salt score.")
+        ]),
+        ScryfallSearchFilterGroup(title: "Sorting", fields: [
+            .init(label: "Order by", token: "order", placeholder: "edhrec", detail: "For example: name, cmc, released, usd, or edhrec."),
+            .init(label: "Direction", token: "dir", placeholder: "desc", detail: "Use asc or desc.")
         ])
     ]
 }
@@ -3121,9 +3156,14 @@ struct ScryfallSearchFiltersWindow: View {
                                 .buttonStyle(.bordered)
                                 .disabled(advancedQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         }
-                        Text("Use this for grouped expressions, including AND/OR queries in parentheses.")
+                        Text("Use this for grouped expressions and any official Scryfall operator not shown above.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                        Link(
+                            "Full Scryfall syntax reference",
+                            destination: URL(string: "https://scryfall.com/docs/syntax")!
+                        )
+                        .font(.caption)
                     }
                     .padding(12)
                     .background(Color.primary.opacity(0.045))
