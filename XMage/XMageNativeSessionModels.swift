@@ -103,12 +103,47 @@ public struct XMageRPCResult: Sendable {
             .decode(XMageRPCResultEnvelope<T>.self, from: Data(json.utf8))
             .payload
     }
+
+    /// Decode the optional schema-typed view emitted for supported MageServer results.
+    public func decodeTypedResult<T: Decodable>(_ type: T.Type) throws -> T? {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try decoder
+            .decode(XMageTypedRPCResultEnvelope<T>.self, from: Data(json.utf8))
+            .typedResult
+    }
 }
 
 private struct XMageRPCResultEnvelope<Value: Decodable>: Decodable {
     let sessionId: String?
     let result: Value?
     let payload: Value?
+}
+
+private struct XMageTypedRPCResultEnvelope<Value: Decodable>: Decodable {
+    let typedResult: Value?
+}
+
+public struct XMageRoomUserSnapshot: Decodable, Equatable, Sendable {
+    public let constructedRating: Int?
+    public let generalRating: Int?
+    public let limitedRating: Int?
+    public let matchQuitRatio: Int?
+    public let tourneyQuitRatio: Int?
+    public let flagName: String?
+    public let infoGames: String?
+    public let infoPing: String?
+    public let matchHistory: String?
+    public let tourneyHistory: String?
+    public let userName: String?
+}
+
+public struct XMageRoomUsersSnapshot: Decodable, Equatable, Sendable {
+    public let numberActiveGames: Int?
+    public let numberGameThreads: Int?
+    public let numberMaxGames: Int?
+    public let usersViewNode: String?
+    public let users: [XMageRoomUserSnapshot?]?
 }
 
 public struct XMageRPCMageVersion: Encodable, Sendable, Equatable {

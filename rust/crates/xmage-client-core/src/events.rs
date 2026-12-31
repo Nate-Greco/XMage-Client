@@ -185,6 +185,30 @@ pub struct TableClientMessageView {
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct RoomUserSummary {
+    pub constructed_rating: Option<i32>,
+    pub general_rating: Option<i32>,
+    pub limited_rating: Option<i32>,
+    pub match_quit_ratio: Option<i32>,
+    pub tourney_quit_ratio: Option<i32>,
+    pub flag_name: Option<String>,
+    pub info_games: Option<String>,
+    pub info_ping: Option<String>,
+    pub match_history: Option<String>,
+    pub tourney_history: Option<String>,
+    pub user_name: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct RoomUsersSummary {
+    pub number_active_games: Option<i32>,
+    pub number_game_threads: Option<i32>,
+    pub number_max_games: Option<i32>,
+    pub users_view_node: Option<NodeId>,
+    pub users: Option<Vec<Option<RoomUserSummary>>>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct LobbySeatSummary {
     pub player_id: Option<String>,
     pub player_id_node: Option<NodeId>,
@@ -1933,6 +1957,50 @@ fn project_string_list(graph: &ObjectGraph, node: NodeId) -> Option<Vec<Option<S
 /// Project the result node returned by MageServer.roomGetAllTables into a
 /// small, schema-pinned lobby summary. Unknown table/seat nodes remain in the
 /// original RpcResponse graph; this view is only a convenient UI projection.
+/// Project the pinned `roomGetUsers` result (`List<RoomUsersView>`).
+/// The original result graph remains available to callers for future schema fields.
+pub fn project_room_users_list(
+    graph: &ObjectGraph,
+    node: NodeId,
+) -> Option<Vec<Option<RoomUsersSummary>>> {
+    project_collection(graph, node, project_room_users_view)
+}
+
+fn project_room_users_view(graph: &ObjectGraph, node: NodeId) -> Option<RoomUsersSummary> {
+    const CLASS: &str = "mage.view.RoomUsersView";
+    if !is_class(graph, node, CLASS) {
+        return None;
+    }
+    let users_view_node = reference_field(graph, node, CLASS, "usersView");
+    Some(RoomUsersSummary {
+        number_active_games: int_field(graph, node, CLASS, "numberActiveGames"),
+        number_game_threads: int_field(graph, node, CLASS, "numberGameThreads"),
+        number_max_games: int_field(graph, node, CLASS, "numberMaxGames"),
+        users_view_node,
+        users: users_view_node.and_then(|items| project_collection(graph, items, project_room_user)),
+    })
+}
+
+fn project_room_user(graph: &ObjectGraph, node: NodeId) -> Option<RoomUserSummary> {
+    const CLASS: &str = "mage.view.UsersView";
+    if !is_class(graph, node, CLASS) {
+        return None;
+    }
+    Some(RoomUserSummary {
+        constructed_rating: int_field(graph, node, CLASS, "constructedRating"),
+        general_rating: int_field(graph, node, CLASS, "generalRating"),
+        limited_rating: int_field(graph, node, CLASS, "limitedRating"),
+        match_quit_ratio: int_field(graph, node, CLASS, "matchQuitRatio"),
+        tourney_quit_ratio: int_field(graph, node, CLASS, "tourneyQuitRatio"),
+        flag_name: string_field(graph, node, CLASS, "flagName"),
+        info_games: string_field(graph, node, CLASS, "infoGames"),
+        info_ping: string_field(graph, node, CLASS, "infoPing"),
+        match_history: string_field(graph, node, CLASS, "matchHistory"),
+        tourney_history: string_field(graph, node, CLASS, "tourneyHistory"),
+        user_name: string_field(graph, node, CLASS, "userName"),
+    })
+}
+
 pub fn project_lobby_table_list(
     graph: &ObjectGraph,
     node: NodeId,
@@ -5881,6 +5949,148 @@ mod tests {
         assert_eq!(seat.history.as_deref(), Some("Won 3 of the last 5 matches"));
     }
 
+
+    #[test]
+    fn projects_room_users_result_and_nested_user_summaries() {
+        let mut builder = GraphBuilder::new();
+        let flag_name = add_string(&mut builder, "CA");
+        let info_games = add_string(&mut builder, "2 active games");
+        let info_ping = add_string(&mut builder, "42 ms");
+        let match_history = add_string(&mut builder, "Played 18 matches");
+        let tourney_history = add_string(&mut builder, "Joined 3 drafts");
+        let user_name = add_string(&mut builder, "Alice");
+
+        let user_class = builder
+            .add_class(descriptor(
+                "mage.view.UsersView",
+                &[
+                    ClassField { name: "constructedRating".into(), type_code: b'I', signature: None },
+                    ClassField { name: "generalRating".into(), type_code: b'I', signature: None },
+                    ClassField { name: "limitedRating".into(), type_code: b'I', signature: None },
+                    ClassField { name: "matchQuitRatio".into(), type_code: b'I', signature: None },
+                    ClassField { name: "tourneyQuitRatio".into(), type_code: b'I', signature: None },
+                    ClassField { name: "flagName".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "infoGames".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "infoPing".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "matchHistory".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "tourneyHistory".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "userName".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                ],
+            ))
+            .unwrap();
+        let user = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                user,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: user_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Int(1850)),
+                            FieldValue::Primitive(PrimitiveValue::Int(1750)),
+                            FieldValue::Primitive(PrimitiveValue::Int(1650)),
+                            FieldValue::Primitive(PrimitiveValue::Int(5)),
+                            FieldValue::Primitive(PrimitiveValue::Int(3)),
+                            FieldValue::Reference(Some(flag_name)),
+                            FieldValue::Reference(Some(info_games)),
+                            FieldValue::Reference(Some(info_ping)),
+                            FieldValue::Reference(Some(match_history)),
+                            FieldValue::Reference(Some(tourney_history)),
+                            FieldValue::Reference(Some(user_name)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let list_class = builder
+            .add_class(descriptor("java.util.ArrayList", &[]))
+            .unwrap();
+        let users = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                users,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: list_class,
+                        fields: vec![],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 1]),
+                            CustomData::Value(user),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let room_users_class = builder
+            .add_class(descriptor(
+                "mage.view.RoomUsersView",
+                &[
+                    ClassField { name: "numberActiveGames".into(), type_code: b'I', signature: None },
+                    ClassField { name: "numberGameThreads".into(), type_code: b'I', signature: None },
+                    ClassField { name: "numberMaxGames".into(), type_code: b'I', signature: None },
+                    ClassField { name: "usersView".into(), type_code: b'L', signature: Some("Ljava/util/List;".into()) },
+                ],
+            ))
+            .unwrap();
+        let room_users = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                room_users,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: room_users_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Int(4)),
+                            FieldValue::Primitive(PrimitiveValue::Int(8)),
+                            FieldValue::Primitive(PrimitiveValue::Int(20)),
+                            FieldValue::Reference(Some(users)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let root = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                root,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: list_class,
+                        fields: vec![],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 1]),
+                            CustomData::Value(room_users),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let graph = builder.finish().unwrap();
+        let result = project_room_users_list(&graph, root).unwrap();
+        let room = result[0].as_ref().unwrap();
+        assert_eq!(room.number_active_games, Some(4));
+        assert_eq!(room.number_game_threads, Some(8));
+        assert_eq!(room.number_max_games, Some(20));
+        assert_eq!(room.users_view_node, Some(users));
+        let user = room.users.as_ref().unwrap()[0].as_ref().unwrap();
+        assert_eq!(user.user_name.as_deref(), Some("Alice"));
+        assert_eq!(user.constructed_rating, Some(1850));
+        assert_eq!(user.general_rating, Some(1750));
+        assert_eq!(user.limited_rating, Some(1650));
+        assert_eq!(user.match_quit_ratio, Some(5));
+        assert_eq!(user.tourney_quit_ratio, Some(3));
+        assert_eq!(user.flag_name.as_deref(), Some("CA"));
+        assert_eq!(user.info_games.as_deref(), Some("2 active games"));
+        assert_eq!(user.info_ping.as_deref(), Some("42 ms"));
+        assert_eq!(user.match_history.as_deref(), Some("Played 18 matches"));
+        assert_eq!(user.tourney_history.as_deref(), Some("Joined 3 drafts"));
+    }
 
     #[test]
     fn projects_game_end_match_and_player_summaries_without_losing_graph_nodes() {

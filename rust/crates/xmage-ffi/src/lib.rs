@@ -31,8 +31,9 @@ use xmage_client_core::{
     UserSkipPriorityStepsSettings,
     MatchViewProjection, MultiAmountMessageView, PermanentViewProjection, PlayerView, RpcCallHandle, ServerStateView,
     SessionRuntime, SessionRuntimeConfig, SessionRuntimeError, SessionRuntimeLifecycle,
-    TableClientMessageView, TypedCallbackPayload, UserLoginRequest, UserRequestMessageView,
-    project_lobby_table, project_lobby_table_list,
+    RoomUserSummary, RoomUsersSummary, TableClientMessageView, TypedCallbackPayload,
+    UserLoginRequest, UserRequestMessageView, project_lobby_table, project_lobby_table_list,
+    project_room_users_list,
 };
 
 const API_VERSION: u32 = 2;
@@ -100,6 +101,8 @@ struct SessionState {
     retry_callback: Option<xmage_client_core::DecodedClientCallback>,
     /// Queued prompt responses are completed separately from callback polling.
     pending_rpc_calls: HashMap<u64, RpcCallHandle>,
+    /// Method names select optional schema-typed result projections after completion.
+    pending_catalog_methods: HashMap<u64, String>,
     /// A lobby query may first need to resolve the user's main room ID.
     pending_table_queries: HashMap<u64, PendingTableQuery>,
     /// Cached for the lifetime of this authenticated session after its first lookup.
@@ -195,6 +198,7 @@ unsafe fn start_session_handle(
                     runtime,
                     retry_callback: None,
                     pending_rpc_calls: HashMap::new(),
+                    pending_catalog_methods: HashMap::new(),
                     pending_table_queries: HashMap::new(),
                     main_room_id: None,
                     lobby_options,
@@ -553,7 +557,7 @@ pub unsafe extern "C" fn xmage_session_call_json(
                 MAX_RPC_ARGUMENT_JSON_BYTES,
             )?;
             let arguments = parse_rpc_arguments_json(&arguments_json)?;
-            unsafe { enqueue_prompt_rpc(handle, |runtime| runtime.call(method, arguments)) }
+            unsafe { enqueue_catalog_rpc(handle, &method, arguments) }
         },
     )
 }
@@ -1038,6 +1042,9 @@ pub unsafe extern "C" fn xmage_session_cancel_rpc(
             .lock()
             .map_err(|_| "session handle is poisoned".to_owned())?;
         let prompt_removed = state.pending_rpc_calls.remove(&call_id).is_some();
+        if prompt_removed {
+            state.pending_catalog_methods.remove(&call_id);
+        }
         let table_query_removed = state.pending_table_queries.remove(&call_id).is_some();
         if prompt_removed || table_query_removed {
             Ok(())
@@ -1443,6 +1450,33 @@ unsafe fn enqueue_prompt_rpc(
     Ok(call_id)
 }
 
+unsafe fn enqueue_catalog_rpc(
+    handle: *mut XmageSessionHandle,
+    method: &str,
+    arguments: Vec<RpcArgument>,
+) -> Result<u64, String> {
+    if handle.is_null() {
+        return Err("session handle must not be null".to_owned());
+    }
+    let handle = unsafe { &*handle };
+    let mut state = handle
+        .state
+        .lock()
+        .map_err(|_| "session handle is poisoned".to_owned())?;
+    if state.pending_rpc_calls.len() + state.pending_table_queries.len() >= MAX_PENDING_RPC_CALLS {
+        return Err(format!(
+            "too many outstanding session RPCs (limit {MAX_PENDING_RPC_CALLS})"
+        ));
+    }
+
+    let result = state.runtime.call(method, arguments);
+    let call = queue_rpc_result(&mut state, result, "could not queue catalog RPC")?;
+    let call_id = allocate_pending_call_id(&mut state);
+    state.pending_rpc_calls.insert(call_id, call);
+    state.pending_catalog_methods.insert(call_id, method.to_owned());
+    Ok(call_id)
+}
+
 unsafe fn enqueue_table_list_rpc(
     handle: *mut XmageSessionHandle,
 ) -> Result<u64, String> {
@@ -1573,6 +1607,7 @@ unsafe fn poll_catalog_rpc(
         Ok(None) => Ok(None),
         Ok(Some(Ok(response))) => {
             state.pending_rpc_calls.remove(&call_id);
+            state.pending_catalog_methods.remove(&call_id);
             if response.is_exception() {
                 let summary = response
                     .exception_summary()
@@ -1587,11 +1622,13 @@ unsafe fn poll_catalog_rpc(
         }
         Ok(Some(Err(error))) => {
             state.pending_rpc_calls.remove(&call_id);
+            state.pending_catalog_methods.remove(&call_id);
             state.runtime.report_rpc_failure(&error);
             Err(error.to_string())
         }
         Err(error) => {
             state.pending_rpc_calls.remove(&call_id);
+            state.pending_catalog_methods.remove(&call_id);
             Err(poll_rpc_worker_failure(&mut state, error))
         }
     }
@@ -1622,6 +1659,7 @@ unsafe fn poll_catalog_rpc_json(
         Ok(None) => Ok(None),
         Ok(Some(Ok(response))) => {
             state.pending_rpc_calls.remove(&call_id);
+            let method = state.pending_catalog_methods.remove(&call_id);
             if response.is_exception() {
                 let summary = response
                     .exception_summary()
@@ -1633,7 +1671,15 @@ unsafe fn poll_catalog_rpc_json(
             // Release the shared session lock first so queue/poll operations do
             // not wait behind response projection.
             drop(state);
-            let projection = project_rpc_response(&response);
+            let mut projection = project_rpc_response(&response);
+            if method.as_deref() == Some("roomGetUsers") {
+                let rooms = response
+                    .result()
+                    .and_then(|node| project_room_users_list(&response.graph, node));
+                if let Some(object) = projection.as_object_mut() {
+                    object.insert("typedResult".to_owned(), room_users_list_json(rooms.as_deref()));
+                }
+            }
             let json = serde_json::to_string(&projection)
                 .map_err(|error| format!("could not encode RPC result projection: {error}"))?;
             if json.len() > MAX_RPC_RESULT_JSON_BYTES {
@@ -1645,11 +1691,13 @@ unsafe fn poll_catalog_rpc_json(
         }
         Ok(Some(Err(error))) => {
             state.pending_rpc_calls.remove(&call_id);
+            state.pending_catalog_methods.remove(&call_id);
             state.runtime.report_rpc_failure(&error);
             Err(error.to_string())
         }
         Err(error) => {
             state.pending_rpc_calls.remove(&call_id);
+            state.pending_catalog_methods.remove(&call_id);
             Err(poll_rpc_worker_failure(&mut state, error))
         }
     }
@@ -3481,6 +3529,44 @@ fn mana_pool_json(view: &xmage_client_core::ManaPoolView) -> Value {
     })
 }
 
+fn room_user_json(user: &RoomUserSummary) -> Value {
+    json!({
+        "constructed_rating": user.constructed_rating,
+        "general_rating": user.general_rating,
+        "limited_rating": user.limited_rating,
+        "match_quit_ratio": user.match_quit_ratio,
+        "tourney_quit_ratio": user.tourney_quit_ratio,
+        "flag_name": user.flag_name,
+        "info_games": user.info_games,
+        "info_ping": user.info_ping,
+        "match_history": user.match_history,
+        "tourney_history": user.tourney_history,
+        "user_name": user.user_name,
+    })
+}
+
+fn room_users_json(room: &RoomUsersSummary) -> Value {
+    json!({
+        "number_active_games": room.number_active_games,
+        "number_game_threads": room.number_game_threads,
+        "number_max_games": room.number_max_games,
+        "users_view_node": node_id(room.users_view_node),
+        "users": room.users.as_ref().map(|users| users.iter()
+            .map(|user| user.as_ref().map(room_user_json))
+            .collect::<Vec<_>>()),
+    })
+}
+
+fn room_users_list_json(rooms: Option<&[Option<RoomUsersSummary>]>) -> Value {
+    rooms
+        .map(|rooms| Value::Array(
+            rooms.iter()
+                .map(|room| room.as_ref().map(room_users_json).unwrap_or(Value::Null))
+                .collect(),
+        ))
+        .unwrap_or(Value::Null)
+}
+
 fn user_data_json(view: &xmage_client_core::UserDataProjection) -> Value {
     json!({
         "allow_request_show_hand_cards": view.allow_request_show_hand_cards,
@@ -4083,6 +4169,41 @@ mod tests {
         assert_eq!(table["seats"][0]["general_rating"], 1650);
     }
 
+
+    #[test]
+    fn room_users_json_preserves_stats_and_nested_user_summaries() {
+        let view = RoomUsersSummary {
+            number_active_games: Some(4),
+            number_game_threads: Some(8),
+            number_max_games: Some(20),
+            users_view_node: Some(xmage_client_core::java_serialization::NodeId(9)),
+            users: Some(vec![Some(RoomUserSummary {
+                user_name: Some("Alice".into()),
+                constructed_rating: Some(1850),
+                general_rating: Some(1750),
+                limited_rating: Some(1650),
+                match_quit_ratio: Some(5),
+                tourney_quit_ratio: Some(3),
+                flag_name: Some("CA".into()),
+                info_games: Some("2 active games".into()),
+                info_ping: Some("42 ms".into()),
+                match_history: Some("Played 18 matches".into()),
+                tourney_history: Some("Joined 3 drafts".into()),
+            })]),
+        };
+        let json = room_users_json(&view);
+        assert_eq!(json["number_active_games"], 4);
+        assert_eq!(json["number_game_threads"], 8);
+        assert_eq!(json["number_max_games"], 20);
+        assert_eq!(json["users_view_node"], "NodeId(9)");
+        assert_eq!(json["users"][0]["user_name"], "Alice");
+        assert_eq!(json["users"][0]["constructed_rating"], 1850);
+        assert_eq!(json["users"][0]["info_ping"], "42 ms");
+        assert_eq!(json["users"][0]["match_history"], "Played 18 matches");
+
+        assert_eq!(room_users_list_json(Some(&[])), json!([]));
+        assert_eq!(room_users_list_json(None), Value::Null);
+    }
 
     #[test]
     fn user_data_json_includes_all_pinned_fields_and_requested_hand_map() {

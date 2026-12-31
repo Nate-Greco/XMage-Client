@@ -707,6 +707,12 @@ public final class XMageNativeSession: XMageSessionDriving, @unchecked Sendable 
         return XMageRPCResult(json: json)
     }
 
+    /// Fetch the server's room activity and player summaries using the pinned roomGetUsers DTO.
+    public func getRoomUsers(roomID: String) async throws -> [XMageRoomUsersSnapshot?]? {
+        let result = try await invokeResult(method: "roomGetUsers", arguments: [.uuid(roomID)])
+        return try result.decodeTypedResult([XMageRoomUsersSnapshot?].self)
+    }
+
     /// Send a Boolean prompt response without blocking callback delivery.
     public func sendPlayerBoolean(
         gameID: String,

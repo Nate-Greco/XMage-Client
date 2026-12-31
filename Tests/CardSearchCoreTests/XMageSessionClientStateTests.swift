@@ -1,7 +1,71 @@
 import XCTest
 @testable import CardSearchCore
 
+private struct XMageRawRPCArrayResult: Decodable {
+    let kind: String
+    let values: [String]
+}
+
 final class XMageSessionClientStateTests: XCTestCase {
+    func testDecodesTypedRoomUsersRPCResultAndRetainsRawResultAccess() throws {
+        let response = XMageRPCResult(json: """
+        {
+          "sessionId": "server-session",
+          "result": {
+            "kind": "array",
+            "class": "java.util.ArrayList",
+            "values": []
+          },
+          "payload": null,
+          "typedResult": [
+            {
+              "number_active_games": 4,
+              "number_game_threads": 8,
+              "number_max_games": 20,
+              "users_view_node": "NodeId(9)",
+              "users": [
+                {
+                  "user_name": "Alice",
+                  "constructed_rating": 1850,
+                  "general_rating": 1750,
+                  "limited_rating": 1650,
+                  "match_quit_ratio": 5,
+                  "tourney_quit_ratio": 3,
+                  "flag_name": "CA",
+                  "info_games": "2 active games",
+                  "info_ping": "42 ms",
+                  "match_history": "Played 18 matches",
+                  "tourney_history": "Joined 3 drafts"
+                }
+              ]
+            }
+          ]
+        }
+        """)
+        let raw = try XCTUnwrap(response.decodeResult(XMageRawRPCArrayResult.self))
+        XCTAssertEqual(raw.kind, "array")
+        XCTAssertTrue(raw.values.isEmpty)
+
+        let rooms = try XCTUnwrap(response.decodeTypedResult([XMageRoomUsersSnapshot?].self))
+        let room = try XCTUnwrap(rooms.first ?? nil)
+        XCTAssertEqual(room.numberActiveGames, 4)
+        XCTAssertEqual(room.numberGameThreads, 8)
+        XCTAssertEqual(room.numberMaxGames, 20)
+        XCTAssertEqual(room.usersViewNode, "NodeId(9)")
+
+        let user = try XCTUnwrap(room.users?.first ?? nil)
+        XCTAssertEqual(user.userName, "Alice")
+        XCTAssertEqual(user.constructedRating, 1850)
+        XCTAssertEqual(user.generalRating, 1750)
+        XCTAssertEqual(user.limitedRating, 1650)
+        XCTAssertEqual(user.matchQuitRatio, 5)
+        XCTAssertEqual(user.tourneyQuitRatio, 3)
+        XCTAssertEqual(user.flagName, "CA")
+        XCTAssertEqual(user.infoGames, "2 active games")
+        XCTAssertEqual(user.infoPing, "42 ms")
+        XCTAssertEqual(user.matchHistory, "Played 18 matches")
+        XCTAssertEqual(user.tourneyHistory, "Joined 3 drafts")
+    }
     func testGameSnapshotProjectsTurnPhaseAndPlayerSummaries() {
         var state = XMageSessionClientState()
         state.consume(event(
