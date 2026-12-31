@@ -2369,6 +2369,36 @@ fn parse_rpc_arguments_json(value: &str) -> Result<Vec<RpcArgument>, String> {
                     }
                     Ok(RpcArgument::UuidSet(uuids))
                 }
+                "mageVersion" if exact_fields(&[
+                    "type", "major", "minor", "release", "buildTime", "releaseInfo"
+                ]) => {
+                    let integer = |field: &str| {
+                        object
+                            .get(field)
+                            .and_then(Value::as_i64)
+                            .and_then(|value| i32::try_from(value).ok())
+                            .ok_or_else(|| format!(
+                                "RPC argument {index} requires a 32-bit integer field '{field}'"
+                            ))
+                    };
+                    let text = |field: &str| {
+                        object
+                            .get(field)
+                            .and_then(Value::as_str)
+                            .filter(|value| value.len() <= 256)
+                            .map(str::to_owned)
+                            .ok_or_else(|| format!(
+                                "RPC argument {index} requires a string field '{field}' of at most 256 bytes"
+                            ))
+                    };
+                    Ok(RpcArgument::MageVersion {
+                        major: integer("major")?,
+                        minor: integer("minor")?,
+                        release: integer("release")?,
+                        build_time: text("buildTime")?,
+                        release_info: text("releaseInfo")?,
+                    })
+                }
                 "enum" if exact_fields(&["type", "class", "value"]) => {
                     let class_name = object
                         .get("class")
@@ -2384,7 +2414,7 @@ fn parse_rpc_arguments_json(value: &str) -> Result<Vec<RpcArgument>, String> {
                         constant,
                     })
                 }
-                "null" | "string" | "boolean" | "integer" | "long" | "uuid" | "uuidSet" | "enum" => {
+                "null" | "string" | "boolean" | "integer" | "long" | "uuid" | "uuidSet" | "mageVersion" | "enum" => {
                     Err(format!("RPC argument {index} has missing, invalid, or unexpected fields for type '{kind}'"))
                 }
                 _ => Err(format!("RPC argument {index} has unsupported type '{kind}'")),
