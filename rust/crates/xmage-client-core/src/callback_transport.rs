@@ -936,6 +936,17 @@ mod tests {
     }
 
     #[test]
+    fn lease_schedule_rejects_an_unrepresentable_server_period() {
+        let lease = CallbackLease::new(
+            "lease-session",
+            "lease-pinger",
+            "callback-session",
+            i64::MAX,
+        );
+        assert!(CallbackLeaseSchedule::new(&lease, Instant::now()).is_err());
+    }
+
+    #[test]
     fn lease_deadline_arithmetic_returns_an_error_instead_of_panicking() {
         let now = Instant::now();
         assert!(checked_deadline(now, Duration::MAX).is_err());
