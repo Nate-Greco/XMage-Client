@@ -1866,6 +1866,188 @@ struct DeckDocument: FileDocument {
 }
 // MARK: - Shared App Data
 
+private struct ScryfallSearchPage: Decodable {
+    let data: [ScryfallSearchCard]
+    let totalCards: Int
+    let hasMore: Bool
+    let nextPage: URL?
+
+    enum CodingKeys: String, CodingKey {
+        case data
+        case totalCards = "total_cards"
+        case hasMore = "has_more"
+        case nextPage = "next_page"
+    }
+}
+
+private struct ScryfallSearchCard: Decodable {
+    let name: String
+    let manaCost: String?
+    let manaValue: Double?
+    let typeLine: String?
+    let oracleText: String?
+    let cardFaces: [ScryfallSearchCardFace]?
+    let colors: [String]?
+    let set: String
+    let collectorNumber: String
+    let rarity: String?
+    let layout: String?
+    let power: String?
+    let toughness: String?
+    let loyalty: String?
+    let defense: String?
+
+    enum CodingKeys: String, CodingKey {
+        case name
+        case manaCost = "mana_cost"
+        case manaValue = "cmc"
+        case typeLine = "type_line"
+        case oracleText = "oracle_text"
+        case cardFaces = "card_faces"
+        case colors
+        case set
+        case collectorNumber = "collector_number"
+        case rarity
+        case layout
+        case power
+        case toughness
+        case loyalty
+        case defense
+    }
+
+    func makeCard() -> Card {
+        let resolvedTypeLine = typeLine ?? ""
+        let typeHeader = resolvedTypeLine.components(separatedBy: "—").first ?? resolvedTypeLine
+        let typeNames = [
+            "Artifact", "Battle", "Creature", "Enchantment", "Instant",
+            "Land", "Planeswalker", "Sorcery", "Kindred", "Tribal"
+        ]
+        let resolvedTypes = typeNames.filter {
+            typeHeader.localizedCaseInsensitiveContains($0)
+        }
+
+        let rulesFromFaces = cardFaces?
+            .compactMap(\.oracleText)
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n//\n") ?? ""
+        let resolvedRules = oracleText ?? rulesFromFaces
+        let normalizedLayout = (layout ?? "").lowercased()
+        let requiresFaceValueCheck = [
+            "split", "adventure", "transform", "modal_dfc", "meld", "flip"
+        ].contains(normalizedLayout)
+
+        let integerManaValue: Int?
+        if let manaValue,
+           manaValue.isFinite,
+           manaValue.rounded(.towardZero) == manaValue,
+           manaValue >= 0,
+           manaValue <= Double(Int.max) {
+            integerManaValue = Int(manaValue)
+        } else {
+            integerManaValue = nil
+        }
+
+        let normalizedTypeLine = resolvedTypeLine.lowercased()
+        let statsLine: String?
+        if normalizedTypeLine.contains("creature"),
+           let power,
+           let toughness {
+            statsLine = "\(power)/\(toughness)"
+        } else if let loyalty {
+            statsLine = "Loyalty \(loyalty)"
+        } else if let defense {
+            statsLine = "Defense \(defense)"
+        } else {
+            statsLine = nil
+        }
+
+        let colorNames: [String: String] = [
+            "W": "White", "U": "Blue", "B": "Black", "R": "Red", "G": "Green"
+        ]
+        let resolvedColors = (colors ?? []).compactMap { colorNames[$0] }
+        let printing = CardPrinting(
+            setCode: set.uppercased(),
+            cardNumber: collectorNumber,
+            rarity: rarity ?? "common",
+            isNightCard: false
+        )
+
+        return Card(
+            id: name,
+            name: name,
+            manaCost: manaCost ?? "",
+            manaValue: integerManaValue,
+            requiresFaceManaValueCheck: requiresFaceValueCheck,
+            typeLine: resolvedTypeLine,
+            rulesText: resolvedRules,
+            statsLine: statsLine,
+            types: resolvedTypes,
+            colors: resolvedColors,
+            printings: [printing]
+        )
+    }
+}
+
+private struct ScryfallSearchCardFace: Decodable {
+    let oracleText: String?
+
+    enum CodingKeys: String, CodingKey {
+        case oracleText = "oracle_text"
+    }
+}
+
+private struct ScryfallAPIError: Decodable {
+    let details: String?
+}
+
+private enum ScryfallCardSearchAPI {
+    static func firstPage(query: String) async throws -> ScryfallSearchPage {
+        guard var components = URLComponents(string: "https://api.scryfall.com/cards/search") else {
+            throw searchError("Could not construct the Scryfall search URL.")
+        }
+        components.queryItems = [
+            URLQueryItem(name: "q", value: query),
+            URLQueryItem(name: "unique", value: "cards"),
+            URLQueryItem(name: "order", value: "name")
+        ]
+        guard let url = components.url else {
+            throw searchError("Could not construct the Scryfall search URL.")
+        }
+        return try await fetch(url)
+    }
+
+    static func nextPage(_ url: URL) async throws -> ScryfallSearchPage {
+        try await fetch(url)
+    }
+
+    private static func fetch(_ url: URL) async throws -> ScryfallSearchPage {
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 25
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("XMage-Client/1.0", forHTTPHeaderField: "User-Agent")
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw searchError("Scryfall returned an invalid response.")
+        }
+        guard (200..<300).contains(httpResponse.statusCode) else {
+            let apiError = try? JSONDecoder().decode(ScryfallAPIError.self, from: data)
+            throw searchError(
+                apiError?.details ?? "Scryfall search failed with HTTP \(httpResponse.statusCode)."
+            )
+        }
+        return try JSONDecoder().decode(ScryfallSearchPage.self, from: data)
+    }
+
+    private static func searchError(_ message: String) -> NSError {
+        NSError(
+            domain: "XMageScryfallSearch",
+            code: 1,
+            userInfo: [NSLocalizedDescriptionKey: message]
+        )
+    }
+}
+
 @MainActor
 final class DeckAppModel: ObservableObject {
     @Published var selectedCards: [SelectedCard] = []
@@ -1886,17 +2068,18 @@ final class DeckAppModel: ObservableObject {
     @Published var searchError: String?
 
     var hasMoreFullSearchResults: Bool {
-        fullSearchScannedCount < fullSearchResultCount
+        nextFullSearchPageURL != nil
     }
 
     private var database: CardDatabase?
     private var cancellables = Set<AnyCancellable>()
     private var searchTask: Task<Void, Never>?
     private var searchGeneration = 0
+    private var nextFullSearchPageURL: URL?
 
     init() {
         $searchText
-            .debounce(for: .milliseconds(120), scheduler: DispatchQueue.main)
+            .debounce(for: .milliseconds(350), scheduler: DispatchQueue.main)
             .sink { [weak self] _ in
                 Task { @MainActor [weak self] in
                     self?.refreshSearchResults()
@@ -1921,13 +2104,11 @@ final class DeckAppModel: ObservableObject {
 
         searchGeneration += 1
         let generation = searchGeneration
-        let filter = CardSearchFilter(query: searchText)
-        let databaseFilter = CardDatabaseSearch(filter: filter)
-        let legalityTerms = ScryfallSearchQueryParser.legalityTerms(in: searchText)
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         let shouldLoadFullResults = isFullSearchMode
 
         searchTask?.cancel()
-        isSearching = true
+        isSearching = !query.isEmpty
         isLoadingMoreSearchResults = false
         searchError = nil
         quickSearchResults = []
@@ -1936,58 +2117,69 @@ final class DeckAppModel: ObservableObject {
             fullSearchResults = []
             fullSearchResultCount = 0
             fullSearchScannedCount = 0
+            nextFullSearchPageURL = nil
+
+            guard !query.isEmpty else {
+                isSearching = false
+                return
+            }
+
+            searchTask = Task { [weak self] in
+                do {
+                    let page = try await ScryfallCardSearchAPI.firstPage(query: query)
+                    let cards = page.data.map { $0.makeCard() }
+
+                    guard let self,
+                          generation == self.searchGeneration,
+                          !Task.isCancelled else { return }
+
+                    self.fullSearchResults = cards
+                    self.fullSearchResultCount = page.totalCards
+                    self.fullSearchScannedCount = cards.count
+                    self.nextFullSearchPageURL = page.hasMore ? page.nextPage : nil
+                    self.isSearching = false
+                } catch {
+                    guard let self,
+                          generation == self.searchGeneration,
+                          !Task.isCancelled else { return }
+
+                    self.isSearching = false
+                    self.searchError = error.localizedDescription
+                }
+            }
+            return
         }
 
+        guard !query.isEmpty else {
+            isSearching = false
+            return
+        }
+
+        let queryTerms = ScryfallSearchQueryParser.terms(in: query)
+        let requiresScryfallSearch = queryTerms.contains {
+            $0.field != "name" || $0.comparison != ":"
+        } || ScryfallSearchQueryParser.containsDisjunction(in: query)
+            || query.contains("(")
+            || query.contains(")")
+
+        guard !requiresScryfallSearch else {
+            isSearching = false
+            return
+        }
+
+        let databaseFilter = CardDatabaseSearch(filter: CardSearchFilter(query: query))
         searchTask = Task { [weak self] in
             do {
-                if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                   ScryfallSearchQueryParser.parse(searchText) == nil {
-                    throw Self.searchError("The Scryfall query could not be parsed. Check quotes, parentheses, and OR terms.")
-                }
-                if !legalityTerms.isEmpty,
-                   (ScryfallSearchQueryParser.containsDisjunction(in: searchText)
-                    || ScryfallSearchQueryParser.containsNegatedGroup(in: searchText)) {
-                    throw Self.searchError("Legality filters must be combined with other filters using spaces, not OR or a negated group. For example: type:creature -legal:commander.")
-                }
-                if let unsupported = ScryfallSearchQueryParser.unsupportedTerms(in: searchText).first {
-                    throw Self.searchError("The Scryfall operator '\(unsupported.field):' is not supported by the local search database yet.")
-                }
-
-                let quickRecords = try await database.search(databaseFilter, limit: 8)
-                let quickCards = try quickRecords.map {
+                let records = try await database.search(databaseFilter, limit: 8)
+                let cards = try records.map {
                     try CardDatabaseLoader.makeCard(from: $0)
                 }
-                let visibleQuickCards = try await Self.cardsMatchingLegality(
-                    quickCards,
-                    terms: legalityTerms
-                )
 
                 guard let self,
                       generation == self.searchGeneration,
                       !Task.isCancelled else { return }
 
-                self.quickSearchResults = visibleQuickCards
-
-                if shouldLoadFullResults {
-                    async let totalCount = database.countMatches(databaseFilter)
-                    let fullRecords = try await database.search(databaseFilter, limit: 100)
-                    let fullCount = try await totalCount
-                    let fullCards = try fullRecords.map {
-                        try CardDatabaseLoader.makeCard(from: $0)
-                    }
-                    let visibleFullCards = try await Self.cardsMatchingLegality(
-                        fullCards,
-                        terms: legalityTerms
-                    )
-
-                    guard generation == self.searchGeneration,
-                          !Task.isCancelled else { return }
-
-                    self.fullSearchResults = visibleFullCards
-                    self.fullSearchResultCount = fullCount
-                    self.fullSearchScannedCount = fullRecords.count
-                }
-
+                self.quickSearchResults = cards
                 self.isSearching = false
             } catch {
                 guard let self,
@@ -1998,14 +2190,6 @@ final class DeckAppModel: ObservableObject {
                 self.searchError = error.localizedDescription
             }
         }
-    }
-
-    private static func searchError(_ message: String) -> NSError {
-        NSError(
-            domain: "XMageSearch",
-            code: 1,
-            userInfo: [NSLocalizedDescriptionKey: message]
-        )
     }
 
     func card(named name: String) async throws -> Card? {
@@ -2019,100 +2203,25 @@ final class DeckAppModel: ObservableObject {
     }
 
     func loadMoreFullSearchResults() {
-        guard let database,
-              !isLoadingMoreSearchResults,
-              hasMoreFullSearchResults else { return }
+        guard let nextPageURL = nextFullSearchPageURL,
+              !isLoadingMoreSearchResults else { return }
 
         let generation = searchGeneration
-        let offset = fullSearchScannedCount
-        let filter = CardSearchFilter(query: searchText)
-        let databaseFilter = CardDatabaseSearch(filter: filter)
-        let legalityTerms = ScryfallSearchQueryParser.legalityTerms(in: searchText)
-        guard ScryfallSearchQueryParser.unsupportedTerms(in: searchText).isEmpty,
-              !(!legalityTerms.isEmpty && (
-                ScryfallSearchQueryParser.containsDisjunction(in: searchText)
-                    || ScryfallSearchQueryParser.containsNegatedGroup(in: searchText)
-              )) else {
-            isLoadingMoreSearchResults = false
-            return
-        }
-
         isLoadingMoreSearchResults = true
         Task { [weak self] in
             do {
-                let records = try await database.search(
-                    databaseFilter,
-                    limit: 100,
-                    offset: offset
-                )
-                let cards = try records.map {
-                    try CardDatabaseLoader.makeCard(from: $0)
-                }
-                let visibleCards = try await Self.cardsMatchingLegality(
-                    cards,
-                    terms: legalityTerms
-                )
+                let page = try await ScryfallCardSearchAPI.nextPage(nextPageURL)
+                let cards = page.data.map { $0.makeCard() }
 
                 guard let self, generation == self.searchGeneration else { return }
-                self.fullSearchResults.append(contentsOf: visibleCards)
-                self.fullSearchScannedCount += records.count
-                if records.isEmpty {
-                    self.fullSearchScannedCount = self.fullSearchResultCount
-                }
+                self.fullSearchResults.append(contentsOf: cards)
+                self.fullSearchScannedCount += cards.count
+                self.nextFullSearchPageURL = page.hasMore ? page.nextPage : nil
                 self.isLoadingMoreSearchResults = false
             } catch {
                 guard let self, generation == self.searchGeneration else { return }
                 self.isLoadingMoreSearchResults = false
                 self.searchError = error.localizedDescription
-            }
-        }
-    }
-
-    private static func cardsMatchingLegality(
-        _ cards: [Card],
-        terms: [ScryfallSearchTerm]
-    ) async throws -> [Card] {
-        guard !terms.isEmpty else { return cards }
-
-        let resolvedTerms = try terms.map { term -> (ScryfallSearchTerm, String) in
-            let requested = term.value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            let format = requested == "edh"
-                ? "commander"
-                : MTGFormatOption.allCases.first(where: {
-                    $0.scryfallKey?.caseInsensitiveCompare(requested) == .orderedSame
-                        || $0.title.lowercased().replacingOccurrences(of: " ", with: "")
-                            == requested.replacingOccurrences(of: " ", with: "")
-                })?.scryfallKey
-            guard let format else {
-                throw searchError("'\(term.value)' is not a supported Scryfall legality format.")
-            }
-            return (term, format)
-        }
-
-        let data = try await ScryfallLegalityService.shared.cardData(for: cards.map(\.name))
-        return cards.filter { card in
-            let key = card.name
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-                .lowercased()
-            guard let cardData = data[key] else { return false }
-
-            return resolvedTerms.allSatisfy { resolvedTerm in
-                let (term, format) = resolvedTerm
-                guard let legality = cardData.legalities[format]?.lowercased() else {
-                    return false
-                }
-                let matches: Bool
-                switch term.field {
-                case "legal":
-                    matches = legality == "legal"
-                case "banned":
-                    matches = legality == "banned"
-                case "restricted":
-                    matches = legality == "restricted"
-                default:
-                    matches = false
-                }
-                return term.isNegated ? !matches : matches
             }
         }
     }
@@ -2370,7 +2479,7 @@ struct CardSearchWindowView: View {
     }
 
     private func printings(_ card: Card) -> [CardPrinting] {
-        let availablePrintings = card.selectablePrintings
+        let availablePrintings = card.selectablePrintings.isEmpty ? card.printings : card.selectablePrintings
         let matchedIDs = Set(searchFilter.matchingPrintings(availablePrintings.map {
             CardSearchPrinting(
                 setCode: $0.setCode,
