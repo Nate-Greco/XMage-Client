@@ -262,7 +262,7 @@ struct BattlefieldPreviewChatEntry: Identifiable {
 
 extension XMageGameSnapshot {
     var battlefieldPreviewPlayers: [BattlefieldPreviewPlayer] {
-        (playerViews ?? []).enumerated().compactMap { index, optionalPlayer in
+        (playerViews ?? []).enumerated().compactMap { index, optionalPlayer -> BattlefieldPreviewPlayer? in
             guard let player = optionalPlayer else { return nil }
             let battlefieldEntries = player.battlefieldPermanents?.entries ?? []
             let permanents = battlefieldEntries.enumerated().compactMap { cardIndex, entry in
