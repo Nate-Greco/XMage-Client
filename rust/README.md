@@ -177,9 +177,11 @@ schemas for a different XMage release or a changed callback catalog.
 and opens the callback socket before running `connectUser`,
 `getServerState`/version validation, and `connectSetUserData`. It requires the
 callback session ID to match the XMage player session ID and adopts that
-Remoting session ID for login RPCs. Failed login attempts clean up the listener
-and local sockets and restore the prior RPC session ID. Lease timer scheduling
-remains application-owned.
+Remoting session ID for login RPCs. Failed login attempts remove the listener
+when the primary response stream remains synchronized; ambiguous transport
+failures close local sockets and leave server-side listener/lease cleanup to
+normal expiry. The prior RPC session ID is restored in either case. Lease timer
+scheduling remains application-owned.
 
 ## Typed prompt responses
 
