@@ -300,6 +300,10 @@ pub struct CardViewProjection {
     pub face_down: Option<bool>,
     pub flip_card: Option<bool>,
     pub hide_info: Option<bool>,
+    pub mana_cost_left: Option<Vec<Option<String>>>,
+    pub mana_cost_right: Option<Vec<Option<String>>>,
+    pub counters: Option<NodeId>,
+    pub counters_typed: Option<Vec<Option<CounterView>>>,
     pub image_number: Option<i32>,
     pub in_viewer_only: Option<bool>,
     pub is_ability: Option<bool>,
@@ -603,6 +607,7 @@ pub struct GameSnapshotView {
     pub revealed_cards: Option<CardsViewProjection>,
     pub revealed_views: Option<Vec<Option<RevealedView>>>,
     pub stack: Option<NodeId>,
+    pub stack_cards: Option<CardsViewProjection>,
     pub step: Option<String>,
     pub watched_hands: Option<NodeId>,
     pub watched_hands_typed: Option<NamedSimpleCardsMapProjection>,
@@ -1110,6 +1115,9 @@ fn project_card_view(graph: &ObjectGraph, node: NodeId) -> Option<CardViewProjec
     let rules = reference_field(graph, node, CARD, "rules");
     let card_types = reference_field(graph, node, CARD, "cardTypes");
     let super_types = reference_field(graph, node, CARD, "superTypes");
+    let mana_cost_left = reference_field(graph, node, CARD, "manaCostLeftStr");
+    let mana_cost_right = reference_field(graph, node, CARD, "manaCostRightStr");
+    let counters = reference_field(graph, node, CARD, "counters");
     let permanent = has_class_data(graph, node, PERMANENT).then(|| PermanentViewProjection {
         attached_controller_differs: bool_field(
             graph,
@@ -1155,6 +1163,10 @@ fn project_card_view(graph: &ObjectGraph, node: NodeId) -> Option<CardViewProjec
         face_down: bool_field(graph, node, CARD, "faceDown"),
         flip_card: bool_field(graph, node, CARD, "flipCard"),
         hide_info: bool_field(graph, node, CARD, "hideInfo"),
+        mana_cost_left: mana_cost_left.and_then(|items| project_string_list(graph, items)),
+        mana_cost_right: mana_cost_right.and_then(|items| project_string_list(graph, items)),
+        counters,
+        counters_typed: counters.and_then(|items| project_collection(graph, items, project_counter_view)),
         image_number: int_field(graph, node, CARD, "imageNumber"),
         in_viewer_only: bool_field(graph, node, CARD, "inViewerOnly"),
         is_ability: bool_field(graph, node, CARD, "isAbility"),
@@ -1677,6 +1689,7 @@ fn project_game_snapshot(graph: &ObjectGraph, node: NodeId) -> Option<GameSnapsh
         revealed_views: revealed
             .and_then(|items| project_collection(graph, items, project_revealed_view)),
         stack,
+        stack_cards: stack.and_then(|cards| project_cards_view(graph, cards)),
         step: enum_field(graph, node, CLASS, "step"),
         watched_hands,
         watched_hands_typed: watched_hands
