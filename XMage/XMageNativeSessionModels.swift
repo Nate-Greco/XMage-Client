@@ -152,6 +152,126 @@ public struct XMageRPCDeckCardLists: Encodable, Sendable, Equatable {
     }
 }
 
+public struct XMageRPCSkipPrioritySteps: Encodable, Sendable, Equatable {
+    public let upkeep: Bool
+    public let draw: Bool
+    public let main1: Bool
+    public let beforeCombat: Bool
+    public let endOfCombat: Bool
+    public let main2: Bool
+    public let endOfTurn: Bool
+
+    public init(
+        upkeep: Bool = false,
+        draw: Bool = false,
+        main1: Bool = true,
+        beforeCombat: Bool = false,
+        endOfCombat: Bool = false,
+        main2: Bool = true,
+        endOfTurn: Bool = false
+    ) {
+        self.upkeep = upkeep
+        self.draw = draw
+        self.main1 = main1
+        self.beforeCombat = beforeCombat
+        self.endOfCombat = endOfCombat
+        self.main2 = main2
+        self.endOfTurn = endOfTurn
+    }
+}
+
+public struct XMageRPCUserSkipPrioritySteps: Encodable, Sendable, Equatable {
+    public let stopOnDeclareAttackers: Bool
+    public let stopOnDeclareBlockersWithZeroPermanents: Bool
+    public let stopOnDeclareBlockersWithAnyPermanents: Bool
+    public let stopOnAllMainPhases: Bool
+    public let stopOnAllEndPhases: Bool
+    public let stopOnStackNewObjects: Bool
+    public let opponentTurn: XMageRPCSkipPrioritySteps
+    public let yourTurn: XMageRPCSkipPrioritySteps
+
+    public init(
+        stopOnDeclareAttackers: Bool = true,
+        stopOnDeclareBlockersWithZeroPermanents: Bool = false,
+        stopOnDeclareBlockersWithAnyPermanents: Bool = true,
+        stopOnAllMainPhases: Bool = true,
+        stopOnAllEndPhases: Bool = true,
+        stopOnStackNewObjects: Bool = true,
+        opponentTurn: XMageRPCSkipPrioritySteps = .init(),
+        yourTurn: XMageRPCSkipPrioritySteps = .init()
+    ) {
+        self.stopOnDeclareAttackers = stopOnDeclareAttackers
+        self.stopOnDeclareBlockersWithZeroPermanents = stopOnDeclareBlockersWithZeroPermanents
+        self.stopOnDeclareBlockersWithAnyPermanents = stopOnDeclareBlockersWithAnyPermanents
+        self.stopOnAllMainPhases = stopOnAllMainPhases
+        self.stopOnAllEndPhases = stopOnAllEndPhases
+        self.stopOnStackNewObjects = stopOnStackNewObjects
+        self.opponentTurn = opponentTurn
+        self.yourTurn = yourTurn
+    }
+}
+
+public struct XMageRPCUserData: Encodable, Sendable, Equatable {
+    public let avatarId: Int32
+    public let allowRequestShowHandCards: Bool
+    public let confirmEmptyManaPool: Bool
+    public let userSkipPrioritySteps: XMageRPCUserSkipPrioritySteps
+    public let flagName: String
+    public let askMoveToGraveOrder: Bool
+    public let manaPoolAutomatic: Bool
+    public let manaPoolAutomaticRestricted: Bool
+    public let passPriorityCast: Bool
+    public let passPriorityActivation: Bool
+    public let autoOrderTrigger: Bool
+    public let autoTargetLevel: Int32
+    public let useSameSettingsForReplacementEffects: Bool
+    public let useFirstManaAbility: Bool
+    public let userIDStr: String
+
+    private enum CodingKeys: String, CodingKey {
+        case avatarId, allowRequestShowHandCards, confirmEmptyManaPool
+        case userSkipPrioritySteps, flagName, askMoveToGraveOrder
+        case manaPoolAutomatic, manaPoolAutomaticRestricted
+        case passPriorityCast, passPriorityActivation, autoOrderTrigger
+        case autoTargetLevel, useSameSettingsForReplacementEffects, useFirstManaAbility
+        case userIDStr = "userIdStr"
+    }
+
+    public init(
+        avatarId: Int32 = 0,
+        allowRequestShowHandCards: Bool = false,
+        confirmEmptyManaPool: Bool = true,
+        userSkipPrioritySteps: XMageRPCUserSkipPrioritySteps = .init(),
+        flagName: String = "world.png",
+        askMoveToGraveOrder: Bool = false,
+        manaPoolAutomatic: Bool = true,
+        manaPoolAutomaticRestricted: Bool = true,
+        passPriorityCast: Bool = false,
+        passPriorityActivation: Bool = false,
+        autoOrderTrigger: Bool = true,
+        autoTargetLevel: Int32 = 1,
+        useSameSettingsForReplacementEffects: Bool = true,
+        useFirstManaAbility: Bool = false,
+        userIDStr: String = ""
+    ) {
+        self.avatarId = avatarId
+        self.allowRequestShowHandCards = allowRequestShowHandCards
+        self.confirmEmptyManaPool = confirmEmptyManaPool
+        self.userSkipPrioritySteps = userSkipPrioritySteps
+        self.flagName = flagName
+        self.askMoveToGraveOrder = askMoveToGraveOrder
+        self.manaPoolAutomatic = manaPoolAutomatic
+        self.manaPoolAutomaticRestricted = manaPoolAutomaticRestricted
+        self.passPriorityCast = passPriorityCast
+        self.passPriorityActivation = passPriorityActivation
+        self.autoOrderTrigger = autoOrderTrigger
+        self.autoTargetLevel = autoTargetLevel
+        self.useSameSettingsForReplacementEffects = useSameSettingsForReplacementEffects
+        self.useFirstManaAbility = useFirstManaAbility
+        self.userIDStr = userIDStr
+    }
+}
+
 public enum XMageRPCArgument: Encodable, Sendable {
     case null
     case string(String)
@@ -162,6 +282,7 @@ public enum XMageRPCArgument: Encodable, Sendable {
     case uuidSet([String])
     case mageVersion(XMageRPCMageVersion)
     case deckCardLists(XMageRPCDeckCardLists)
+    case userData(XMageRPCUserData)
     case javaEnum(className: String, value: String)
 
     private enum CodingKeys: String, CodingKey {
@@ -215,6 +336,9 @@ public enum XMageRPCArgument: Encodable, Sendable {
             try container.encode(deck.author, forKey: .author)
             try container.encode(deck.cards, forKey: .cards)
             try container.encode(deck.sideboard, forKey: .sideboard)
+        case .userData(let userData):
+            try container.encode("userData", forKey: .type)
+            try container.encode(userData, forKey: .value)
         case .javaEnum(let className, let value):
             try container.encode("enum", forKey: .type)
             try container.encode(className, forKey: .javaClass)

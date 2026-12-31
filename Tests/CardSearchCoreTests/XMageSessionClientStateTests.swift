@@ -557,6 +557,30 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertNil(cards.first?["cardName"])
     }
 
+    func testUserDataRPCArgumentEncodesXMageSettingsAndDefaults() throws {
+        let userData = XMageRPCUserData(
+            avatarId: 7,
+            userSkipPrioritySteps: XMageRPCUserSkipPrioritySteps(
+                stopOnDeclareAttackers: false,
+                yourTurn: XMageRPCSkipPrioritySteps(main1: false)
+            ),
+            flagName: "custom.png"
+        )
+        let data = try JSONEncoder().encode(XMageRPCArgument.userData(userData))
+        let value = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let settings = try XCTUnwrap(value["value"] as? [String: Any])
+        let skip = try XCTUnwrap(settings["userSkipPrioritySteps"] as? [String: Any])
+        let yourTurn = try XCTUnwrap(skip["yourTurn"] as? [String: Any])
+
+        XCTAssertEqual(value["type"] as? String, "userData")
+        XCTAssertEqual(settings["avatarId"] as? Int, 7)
+        XCTAssertEqual(settings["flagName"] as? String, "custom.png")
+        XCTAssertEqual(settings["userIdStr"] as? String, "")
+        XCTAssertEqual(settings["manaPoolAutomatic"] as? Bool, true)
+        XCTAssertEqual(skip["stopOnDeclareAttackers"] as? Bool, false)
+        XCTAssertEqual(yourTurn["main1"] as? Bool, false)
+    }
+
     func testUnknownEventsRemainVisibleInBoundedRecentHistory() {
         var state = XMageSessionClientState()
         for id in 1...125 {

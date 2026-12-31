@@ -27,7 +27,8 @@ use xmage_client_core::{
     CallbackTransportError, CardViewProjection, ChatMessageView, ClientEvent, ClientEventKind,
     ClientMageVersion, DraftClientMessageView, GameClientMessageView, GameEndView,
     GameSnapshotView, GameTypeOption, LobbyTableSummary, MageServerConnectionConfig,
-    MageServerRpcSession, MageUserData, ManaType,
+    MageServerRpcSession, MageUserData, ManaType, SkipPriorityStepsSettings,
+    UserSkipPriorityStepsSettings,
     MultiAmountMessageView, PermanentViewProjection, PlayerView, RpcCallHandle, ServerStateView,
     SessionRuntime, SessionRuntimeConfig, SessionRuntimeError, SessionRuntimeLifecycle,
     TableClientMessageView, TypedCallbackPayload, UserLoginRequest, UserRequestMessageView,
@@ -1924,6 +1925,185 @@ fn validate_total_deck_size(
 }
 
 #[derive(serde::Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+struct UserDataArgumentPayload {
+    avatar_id: i32,
+    allow_request_show_hand_cards: bool,
+    confirm_empty_mana_pool: bool,
+    user_skip_priority_steps: UserSkipPriorityStepsArgumentPayload,
+    flag_name: String,
+    ask_move_to_grave_order: bool,
+    mana_pool_automatic: bool,
+    mana_pool_automatic_restricted: bool,
+    pass_priority_cast: bool,
+    pass_priority_activation: bool,
+    auto_order_trigger: bool,
+    auto_target_level: i32,
+    use_same_settings_for_replacement_effects: bool,
+    use_first_mana_ability: bool,
+    user_id_str: String,
+}
+
+impl Default for UserDataArgumentPayload {
+    fn default() -> Self {
+        let value = MageUserData::default();
+        Self {
+            avatar_id: value.avatar_id,
+            allow_request_show_hand_cards: value.allow_request_show_hand_cards,
+            confirm_empty_mana_pool: value.confirm_empty_mana_pool,
+            user_skip_priority_steps: value.user_skip_priority_steps.into(),
+            flag_name: value.flag_name,
+            ask_move_to_grave_order: value.ask_move_to_grave_order,
+            mana_pool_automatic: value.mana_pool_automatic,
+            mana_pool_automatic_restricted: value.mana_pool_automatic_restricted,
+            pass_priority_cast: value.pass_priority_cast,
+            pass_priority_activation: value.pass_priority_activation,
+            auto_order_trigger: value.auto_order_trigger,
+            auto_target_level: value.auto_target_level,
+            use_same_settings_for_replacement_effects: value.use_same_settings_for_replacement_effects,
+            use_first_mana_ability: value.use_first_mana_ability,
+            user_id_str: value.user_id_str,
+        }
+    }
+}
+
+impl From<UserDataArgumentPayload> for MageUserData {
+    fn from(value: UserDataArgumentPayload) -> Self {
+        Self {
+            avatar_id: value.avatar_id,
+            allow_request_show_hand_cards: value.allow_request_show_hand_cards,
+            confirm_empty_mana_pool: value.confirm_empty_mana_pool,
+            user_skip_priority_steps: value.user_skip_priority_steps.into(),
+            flag_name: value.flag_name,
+            ask_move_to_grave_order: value.ask_move_to_grave_order,
+            mana_pool_automatic: value.mana_pool_automatic,
+            mana_pool_automatic_restricted: value.mana_pool_automatic_restricted,
+            pass_priority_cast: value.pass_priority_cast,
+            pass_priority_activation: value.pass_priority_activation,
+            auto_order_trigger: value.auto_order_trigger,
+            auto_target_level: value.auto_target_level,
+            use_same_settings_for_replacement_effects: value.use_same_settings_for_replacement_effects,
+            use_first_mana_ability: value.use_first_mana_ability,
+            user_id_str: value.user_id_str,
+        }
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+struct UserSkipPriorityStepsArgumentPayload {
+    stop_on_declare_attackers: bool,
+    stop_on_declare_blockers_with_zero_permanents: bool,
+    stop_on_declare_blockers_with_any_permanents: bool,
+    stop_on_all_main_phases: bool,
+    stop_on_all_end_phases: bool,
+    stop_on_stack_new_objects: bool,
+    opponent_turn: SkipPriorityStepsArgumentPayload,
+    your_turn: SkipPriorityStepsArgumentPayload,
+}
+
+impl Default for UserSkipPriorityStepsArgumentPayload {
+    fn default() -> Self {
+        let value = UserSkipPriorityStepsSettings::default();
+        Self {
+            stop_on_declare_attackers: value.stop_on_declare_attackers,
+            stop_on_declare_blockers_with_zero_permanents: value.stop_on_declare_blockers_with_zero_permanents,
+            stop_on_declare_blockers_with_any_permanents: value.stop_on_declare_blockers_with_any_permanents,
+            stop_on_all_main_phases: value.stop_on_all_main_phases,
+            stop_on_all_end_phases: value.stop_on_all_end_phases,
+            stop_on_stack_new_objects: value.stop_on_stack_new_objects,
+            opponent_turn: value.opponent_turn.into(),
+            your_turn: value.your_turn.into(),
+        }
+    }
+}
+
+impl From<UserSkipPriorityStepsSettings> for UserSkipPriorityStepsArgumentPayload {
+    fn from(value: UserSkipPriorityStepsSettings) -> Self {
+        Self {
+            stop_on_declare_attackers: value.stop_on_declare_attackers,
+            stop_on_declare_blockers_with_zero_permanents: value.stop_on_declare_blockers_with_zero_permanents,
+            stop_on_declare_blockers_with_any_permanents: value.stop_on_declare_blockers_with_any_permanents,
+            stop_on_all_main_phases: value.stop_on_all_main_phases,
+            stop_on_all_end_phases: value.stop_on_all_end_phases,
+            stop_on_stack_new_objects: value.stop_on_stack_new_objects,
+            opponent_turn: value.opponent_turn.into(),
+            your_turn: value.your_turn.into(),
+        }
+    }
+}
+
+impl From<UserSkipPriorityStepsArgumentPayload> for UserSkipPriorityStepsSettings {
+    fn from(value: UserSkipPriorityStepsArgumentPayload) -> Self {
+        Self {
+            stop_on_declare_attackers: value.stop_on_declare_attackers,
+            stop_on_declare_blockers_with_zero_permanents: value.stop_on_declare_blockers_with_zero_permanents,
+            stop_on_declare_blockers_with_any_permanents: value.stop_on_declare_blockers_with_any_permanents,
+            stop_on_all_main_phases: value.stop_on_all_main_phases,
+            stop_on_all_end_phases: value.stop_on_all_end_phases,
+            stop_on_stack_new_objects: value.stop_on_stack_new_objects,
+            opponent_turn: value.opponent_turn.into(),
+            your_turn: value.your_turn.into(),
+        }
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+struct SkipPriorityStepsArgumentPayload {
+    upkeep: bool,
+    draw: bool,
+    main1: bool,
+    before_combat: bool,
+    end_of_combat: bool,
+    main2: bool,
+    end_of_turn: bool,
+}
+
+impl Default for SkipPriorityStepsArgumentPayload {
+    fn default() -> Self {
+        let value = SkipPriorityStepsSettings::default();
+        Self {
+            upkeep: value.upkeep,
+            draw: value.draw,
+            main1: value.main1,
+            before_combat: value.before_combat,
+            end_of_combat: value.end_of_combat,
+            main2: value.main2,
+            end_of_turn: value.end_of_turn,
+        }
+    }
+}
+
+impl From<SkipPriorityStepsSettings> for SkipPriorityStepsArgumentPayload {
+    fn from(value: SkipPriorityStepsSettings) -> Self {
+        Self {
+            upkeep: value.upkeep,
+            draw: value.draw,
+            main1: value.main1,
+            before_combat: value.before_combat,
+            end_of_combat: value.end_of_combat,
+            main2: value.main2,
+            end_of_turn: value.end_of_turn,
+        }
+    }
+}
+
+impl From<SkipPriorityStepsArgumentPayload> for SkipPriorityStepsSettings {
+    fn from(value: SkipPriorityStepsArgumentPayload) -> Self {
+        Self {
+            upkeep: value.upkeep,
+            draw: value.draw,
+            main1: value.main1,
+            before_combat: value.before_combat,
+            end_of_combat: value.end_of_combat,
+            main2: value.main2,
+            end_of_turn: value.end_of_turn,
+        }
+    }
+}
+
+#[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DeckCardListsArgumentPayload {
     #[serde(rename = "type")]
@@ -2411,6 +2591,20 @@ fn parse_rpc_arguments_json(value: &str) -> Result<Vec<RpcArgument>, String> {
                         release_info: text("releaseInfo")?,
                     })
                 }
+                "userData" if exact_fields(&["type", "value"]) => {
+                    let payload = object
+                        .get("value")
+                        .cloned()
+                        .ok_or_else(|| format!("RPC argument {index} requires object field 'value'"))?;
+                    let payload: UserDataArgumentPayload =
+                        serde_json::from_value(payload).map_err(|error| {
+                            format!("RPC argument {index} has an invalid UserData payload: {error}")
+                        })?;
+                    if payload.flag_name.len() > 256 || payload.user_id_str.len() > 256 {
+                        return Err(format!("RPC argument {index} UserData string field exceeds 256 bytes"));
+                    }
+                    Ok(RpcArgument::UserData(Box::new(payload.into())))
+                }
                 "deckCardLists" if exact_fields(&["type", "name", "author", "cards", "sideboard"]) => {
                     let payload: DeckCardListsArgumentPayload =
                         serde_json::from_value(value.clone()).map_err(|error| {
@@ -2455,7 +2649,7 @@ fn parse_rpc_arguments_json(value: &str) -> Result<Vec<RpcArgument>, String> {
                         constant,
                     })
                 }
-                "null" | "string" | "boolean" | "integer" | "long" | "uuid" | "uuidSet" | "mageVersion" | "deckCardLists" | "enum" => {
+                "null" | "string" | "boolean" | "integer" | "long" | "uuid" | "uuidSet" | "mageVersion" | "deckCardLists" | "userData" | "enum" => {
                     Err(format!("RPC argument {index} has missing, invalid, or unexpected fields for type '{kind}'"))
                 }
                 _ => Err(format!("RPC argument {index} has unsupported type '{kind}'")),
@@ -3796,6 +3990,7 @@ mod tests {
                 {"type":"uuidSet","value":["12345678-9abc-def0-0fed-cba987654321","11112222-3333-4444-5555-666677778888"]},
                 {"type":"mageVersion","major":1,"minor":4,"release":64,"buildTime":"2026-12-27","releaseInfo":"1.4.64-V1"},
                 {"type":"deckCardLists","name":"Fixture","author":"Tester","cards":[{"amount":2,"card_name":"Island","set_code":"M21","card_number":"265"}],"sideboard":[]},
+                {"type":"userData","value":{"avatarId":5,"flagName":"custom.png","userSkipPrioritySteps":{"stopOnDeclareAttackers":false}}},
                 {"type":"enum","class":"mage.players.PlayerType","value":"HUMAN"}
             ]"#,
         )
@@ -3832,6 +4027,15 @@ mod tests {
                     }],
                     sideboard: vec![],
                 },
+                RpcArgument::UserData(Box::new(MageUserData {
+                    avatar_id: 5,
+                    flag_name: "custom.png".into(),
+                    user_skip_priority_steps: UserSkipPriorityStepsSettings {
+                        stop_on_declare_attackers: false,
+                        ..UserSkipPriorityStepsSettings::default()
+                    },
+                    ..MageUserData::default()
+                })),
                 RpcArgument::Enum {
                     class_name: "mage.players.PlayerType".into(),
                     constant: "HUMAN".into(),
@@ -3858,6 +4062,8 @@ mod tests {
             r#"[{"type":"deckCardLists","name":"x","author":"x","cards":[{"amount":0,"card_name":"Island","set_code":"M21","card_number":"265"}],"sideboard":[]}]"#,
             r#"[{"type":"deckCardLists","name":"x","author":"x","cards":[{"amount":1,"card_name":"Island","set_code":"M21","card_number":"265","extra":true}],"sideboard":[]}]"#,
             r#"[{"type":"deckCardLists","name":"x","author":"x","cards":[],"sideboard":[],"extra":true}]"#,
+            r#"[{"type":"userData","value":{"unexpected":true}}]"#,
+            r#"[{"type":"userData","value":"not-an-object"}]"#,
             r#"[{"type":"enum","class":"mage.players.PlayerType","value":"HUMAN","extra":1}]"#,
             r#"[{"type":"unknown","value":"x"}]"#,
         ] {
