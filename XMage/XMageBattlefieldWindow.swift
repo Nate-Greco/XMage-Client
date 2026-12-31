@@ -3,16 +3,19 @@ import SwiftUI
 
 struct XMageBattlefieldWindow: View {
     @ObservedObject var controller: XMageSessionController
+    @ObservedObject private var connectionStatus: XMageSessionStatus
     @State private var selectedTab: BattlefieldInspectorTab = .card
     @State private var selectedPermanentID = "rhystic"
     @State private var isInspectorVisible = true
 
     init(controller: XMageSessionController) {
         self.controller = controller
+        self.connectionStatus = controller.status
     }
 
     private var liveSnapshot: XMageGameSnapshot? {
-        controller.clientState.gameSnapshot
+        guard connectionStatus.isConnected else { return nil }
+        return controller.clientState.gameSnapshot
     }
 
     private var expectsLiveGame: Bool {
@@ -165,18 +168,13 @@ struct XMageBattlefieldWindow: View {
                 HStack(spacing: 8) {
                     Text("Battlefield")
                         .font(.title2.weight(.bold))
-                    Text(liveSnapshot == nil
-                         ? (isShowingFixture ? "SAMPLE PREVIEW" : (expectsLiveGame ? "CONNECTING" : "NO LIVE GAME"))
-                         : "LIVE SPECTATOR")
+                    Text(battlefieldStatusTitle)
                         .font(.system(size: 9, weight: .bold, design: .rounded))
                         .tracking(1.1)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 4)
-                        .background(
-                            (liveSnapshot == nil && !expectsLiveGame ? Color.orange : Color.green).opacity(0.18),
-                            in: Capsule()
-                        )
-                        .foregroundStyle(liveSnapshot == nil && !expectsLiveGame ? Color.orange : Color.green)
+                        .background(battlefieldStatusColor.opacity(0.18), in: Capsule())
+                        .foregroundStyle(battlefieldStatusColor)
                 }
                 Text(headerSubtitle)
                     .font(.caption)
@@ -222,17 +220,43 @@ struct XMageBattlefieldWindow: View {
         .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 14))
     }
 
+    private var battlefieldStatusTitle: String {
+        if liveSnapshot != nil { return "LIVE SPECTATOR" }
+        switch controller.clientState.phase {
+        case .gameOver:
+            return "GAME ENDED"
+        case .draft:
+            return "DRAFT"
+        default:
+            if expectsLiveGame && !connectionStatus.isConnected { return "DISCONNECTED" }
+            return isShowingFixture ? "SAMPLE PREVIEW" : (expectsLiveGame ? "CONNECTING" : "NO LIVE GAME")
+        }
+    }
+
+    private var battlefieldStatusColor: Color {
+        if liveSnapshot != nil { return .green }
+        if expectsLiveGame && !connectionStatus.isConnected { return .red }
+        return .orange
+    }
+
     private var headerSubtitle: String {
         if liveSnapshot != nil {
             return "Live XMage game · Read-only spectator"
         }
-        if expectsLiveGame {
-            return "Watching an XMage table · Waiting for game state"
-        }
-        if controller.clientState.phase == .draft {
+        switch controller.clientState.phase {
+        case .gameOver:
+            return "Watched game ended"
+        case .draft:
             return "Draft in progress · No battlefield yet"
+        default:
+            if expectsLiveGame && !connectionStatus.isConnected {
+                return connectionStatus.lastError ?? "XMage disconnected · Reconnect to resume watching"
+            }
+            if expectsLiveGame {
+                return "Watching an XMage table · Waiting for game state"
+            }
+            return "Sample match · Read-only preview"
         }
-        return "Sample match · Read-only preview"
     }
 
     private func phaseTracker(for snapshot: XMageGameSnapshot) -> some View {
@@ -323,7 +347,9 @@ struct XMageBattlefieldWindow: View {
         case .gameOver:
             return "The watched game has ended"
         default:
-            return "Waiting for the first game snapshot"
+            return expectsLiveGame && !connectionStatus.isConnected
+                ? "XMage connection lost"
+                : "Waiting for the first game snapshot"
         }
     }
 
@@ -334,6 +360,9 @@ struct XMageBattlefieldWindow: View {
         case .gameOver:
             return "The live battlefield is no longer active. Return to the lobby to watch another game."
         default:
+            if expectsLiveGame && !connectionStatus.isConnected {
+                return connectionStatus.lastError ?? "Reconnect to resume watching this table."
+            }
             return "The watch request has been sent. This view will populate when XMage sends the game state."
         }
     }
