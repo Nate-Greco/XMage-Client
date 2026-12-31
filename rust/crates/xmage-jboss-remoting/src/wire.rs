@@ -2600,7 +2600,7 @@ mod tests {
             mulligan_type: "GAME_DEFAULT".into(),
             rated: false,
             spectators_allowed: true,
-            limited: false,
+            limited: true,
             multi_player: false,
             wins_needed: 2,
         };
@@ -2627,6 +2627,7 @@ mod tests {
             player_types: vec!["HUMAN".into(), "HUMAN".into()],
             tournament_type: "SWISS".into(),
         };
+        let fixture_options = tournament.clone();
         let arguments = [
             RpcArgument::String("player-session".into()),
             RpcArgument::Uuid(0x1234),
@@ -2664,6 +2665,25 @@ mod tests {
                 .class(data.class)
                 .is_some_and(|class| class.name == "mage.game.tournament.TournamentOptions")
         }));
+
+        if let Ok(fixture_path) = std::env::var("XMAGE_TOURNAMENT_OPTIONS_FIXTURE") {
+            let expected = std::fs::read(&fixture_path)
+                .unwrap_or_else(|error| panic!("could not read {fixture_path}: {error}"));
+            let mut builder = InvocationBuilder::new();
+            let options = builder.add_tournament_options(&fixture_options).unwrap();
+            builder.graph.add_root(options).unwrap();
+            let graph = builder.graph.finish().unwrap();
+            let actual = encode_stream(
+                &graph,
+                &[StreamItem::Object(options)],
+                DecodeLimits::default(),
+            )
+            .unwrap();
+            assert_eq!(
+                actual, expected,
+                "Rust TournamentOptions serialization differs from stock JDK ObjectOutputStream"
+            );
+        }
     }
 
     #[test]
