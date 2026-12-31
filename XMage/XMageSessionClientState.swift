@@ -66,6 +66,57 @@ public enum XMageClientActivityPhase: String, Equatable, Sendable {
     }
 }
 
+public struct XMageCardCounterSnapshot: Decodable, Equatable, Sendable {
+    public let count: Int?
+    public let name: String?
+}
+
+public struct XMagePermanentStateSnapshot: Decodable, Equatable, Sendable {
+    public let tapped: Bool?
+    public let damage: Int?
+    public let phasedIn: Bool?
+    public let summoningSickness: Bool?
+    public let nameController: String?
+    public let nameOwner: String?
+}
+
+public struct XMageGameCardSnapshot: Decodable, Equatable, Sendable {
+    public let name: String?
+    public let displayName: String?
+    public let displayFullName: String?
+    public let manaCostLeft: [String?]?
+    public let manaCostRight: [String?]?
+    public let power: String?
+    public let toughness: String?
+    public let loyalty: String?
+    public let defense: String?
+    public let faceDown: Bool?
+    public let hideInfo: Bool?
+    public let rules: [String?]?
+    public let cardTypes: [String?]?
+    public let superTypes: [String?]?
+    public let permanent: XMagePermanentStateSnapshot?
+    public let counters: [XMageCardCounterSnapshot?]?
+}
+
+public struct XMageCardMapEntrySnapshot: Decodable, Equatable, Sendable {
+    public let keyUUID: String?
+    public let card: XMageGameCardSnapshot?
+}
+
+public struct XMageCardsViewSnapshot: Decodable, Equatable, Sendable {
+    public let entries: [XMageCardMapEntrySnapshot?]?
+}
+
+public struct XMageManaPoolSnapshot: Decodable, Equatable, Sendable {
+    public let black: Int?
+    public let blue: Int?
+    public let colorless: Int?
+    public let green: Int?
+    public let red: Int?
+    public let white: Int?
+}
+
 public struct XMageGamePlayerSnapshot: Decodable, Equatable, Sendable, Identifiable {
     public let name: String?
     public let life: Int?
@@ -77,6 +128,12 @@ public struct XMageGamePlayerSnapshot: Decodable, Equatable, Sendable, Identifia
     public let libraryCount: Int?
     public let wins: Int?
     public let winsNeeded: Int?
+    public let battlefieldPermanents: XMageCardsViewSnapshot?
+    public let graveyard: XMageCardsViewSnapshot?
+    public let exile: XMageCardsViewSnapshot?
+    public let commandList: XMageCardsViewSnapshot?
+    public let manaPool: XMageManaPoolSnapshot?
+    public let counters: [XMageCardCounterSnapshot?]?
 
     public var id: String {
         name ?? "unknown-player"
@@ -90,6 +147,7 @@ public struct XMageGameSnapshot: Decodable, Equatable, Sendable {
     public let activePlayerName: String?
     public let priorityPlayerName: String?
     public let playerViews: [XMageGamePlayerSnapshot?]?
+    public let stack: XMageCardsViewSnapshot?
 }
 
 public struct XMageDraftViewSnapshot: Decodable, Equatable, Sendable {
@@ -192,6 +250,7 @@ public struct XMageSessionClientState: Equatable, Sendable {
     public private(set) var gameResult: XMageGameEndSnapshot?
     public private(set) var latestPrompt: XMageGamePromptSnapshot?
     public private(set) var latestChat: XMageChatSnapshot?
+    public private(set) var recentChats: [XMageChatSnapshot] = []
     public private(set) var latestTableEvent: XMageClientEventSummary?
     public private(set) var recentEvents: [XMageClientEventSummary] = []
 
@@ -223,6 +282,10 @@ public struct XMageSessionClientState: Equatable, Sendable {
         if event.eventKind == "message.chat",
            let chat = event.decodePayload(XMageChatSnapshot.self) {
             latestChat = chat
+            recentChats.append(chat)
+            if recentChats.count > 100 {
+                recentChats.removeFirst(recentChats.count - 100)
+            }
         }
 
         if event.eventKind.hasPrefix("prompt.") {
