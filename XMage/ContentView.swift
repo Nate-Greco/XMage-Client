@@ -3138,7 +3138,7 @@ struct ScryfallSearchFiltersWindow: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Scryfall Search Filters")
                         .font(.title2.weight(.semibold))
-                    Text("Add operators to the search bar. Results update automatically.")
+                    Text("Add operators to the search bar, then press Return to run the Scryfall search.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
