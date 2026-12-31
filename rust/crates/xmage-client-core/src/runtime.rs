@@ -1715,14 +1715,18 @@ impl SessionRuntime {
         self.gap_deadline = None;
         let pending = self.callback_transport().pending_len();
         let expected_message_id = self.callback_transport().expected_message_id();
-        refresh_gap_deadline(
+        if let Err(error) = refresh_gap_deadline(
             pending,
             expected_message_id,
             self.config.callback_gap_timeout,
             now,
             &mut self.gap_deadline_expected,
             &mut self.gap_deadline,
-        );
+        ) {
+            self.lifecycle = SessionRuntimeLifecycle::Failed;
+            self.gap_deadline = None;
+            return Err(error.into());
+        }
         Ok(Some(skipped))
     }
 
