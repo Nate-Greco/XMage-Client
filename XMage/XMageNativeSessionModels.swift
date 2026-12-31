@@ -541,9 +541,11 @@ public struct XMageServerLobbyOptions: Decodable, Equatable, Sendable {
 
 public struct XMageLobbySeat: Decodable, Equatable, Sendable, Identifiable {
     public let playerId: String?
+    public let playerIdNode: String?
     public let playerName: String?
     public let playerType: String?
     public let flagName: String?
+    public let history: String?
     public let generalRating: Int?
     public let limitedRating: Int?
     public let constructedRating: Int?
@@ -555,13 +557,20 @@ public struct XMageLobbySeat: Decodable, Equatable, Sendable, Identifiable {
 
 public struct XMageLobbyTable: Decodable, Equatable, Sendable, Identifiable {
     public let tableId: String?
+    public let tableIdNode: String?
     public let tableName: String?
     public let tableState: String?
     public let tableStateText: String?
     public let gameType: String?
     public let deckType: String?
     public let controllerName: String?
+    public let additionalInfoFull: String?
     public let additionalInfoShort: String?
+    public let createTimeNode: String?
+    public let gamesNode: String?
+    public let games: [String?]?
+    public let minimumRating: String?
+    public let quitRatio: String?
     public let seatsInfo: String?
     public let skillLevel: String?
     public let isTournament: Bool?
