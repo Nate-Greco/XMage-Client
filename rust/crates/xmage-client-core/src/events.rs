@@ -5545,6 +5545,148 @@ mod tests {
         assert_eq!(seat.flag_name.as_deref(), Some("CA"));
     }
 
+
+    #[test]
+    fn projects_game_end_match_and_player_summaries_without_losing_graph_nodes() {
+        let mut builder = GraphBuilder::new();
+        let player_name = add_string(&mut builder, "Alice");
+        let match_name = add_string(&mut builder, "Evening match");
+        let match_result = add_string(&mut builder, "Alice won");
+
+        let player_class = builder
+            .add_class(descriptor(
+                "mage.view.PlayerView",
+                &[
+                    ClassField { name: "life".into(), type_code: b'I', signature: None },
+                    ClassField { name: "name".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                ],
+            ))
+            .unwrap();
+        let player = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                player,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: player_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Int(3)),
+                            FieldValue::Reference(Some(player_name)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let list_class = builder
+            .add_class(descriptor("java.util.ArrayList", &[]))
+            .unwrap();
+        let players = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                players,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: list_class,
+                        fields: vec![],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 1]),
+                            CustomData::Value(player),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let match_class = builder
+            .add_class(descriptor(
+                "mage.view.MatchView",
+                &[
+                    ClassField { name: "isTournament".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "rated".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "replayAvailable".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "matchName".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "result".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                ],
+            ))
+            .unwrap();
+        let match_view = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                match_view,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: match_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Reference(Some(match_name)),
+                            FieldValue::Reference(Some(match_result)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let game_end_class = builder
+            .add_class(descriptor(
+                "mage.view.GameEndView",
+                &[
+                    ClassField { name: "clientPlayer".into(), type_code: b'L', signature: Some("Lmage/view/PlayerView;".into()) },
+                    ClassField { name: "matchView".into(), type_code: b'L', signature: Some("Lmage/view/MatchView;".into()) },
+                    ClassField { name: "players".into(), type_code: b'L', signature: Some("Ljava/util/List;".into()) },
+                ],
+            ))
+            .unwrap();
+        let game_end = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                game_end,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: game_end_class,
+                        fields: vec![
+                            FieldValue::Reference(Some(player)),
+                            FieldValue::Reference(Some(match_view)),
+                            FieldValue::Reference(Some(players)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let graph = builder.finish().unwrap();
+        let view = project_game_end(&graph, game_end).unwrap();
+        assert_eq!(view.client_player, Some(player));
+        assert_eq!(
+            view.client_player_typed.as_ref().and_then(|item| item.name.as_deref()),
+            Some("Alice")
+        );
+        assert_eq!(view.client_player_typed.as_ref().and_then(|item| item.life), Some(3));
+        assert_eq!(view.match_view, Some(match_view));
+        assert_eq!(
+            view.match_view_typed.as_ref().and_then(|item| item.match_name.as_deref()),
+            Some("Evening match")
+        );
+        assert_eq!(
+            view.match_view_typed.as_ref().and_then(|item| item.result.as_deref()),
+            Some("Alice won")
+        );
+        assert_eq!(view.match_view_typed.as_ref().and_then(|item| item.rated), Some(true));
+        assert_eq!(view.players, Some(players));
+        assert_eq!(
+            view.players_typed
+                .as_ref()
+                .and_then(|items| items.first().and_then(Option::as_ref))
+                .and_then(|item| item.name.as_deref()),
+            Some("Alice")
+        );
+    }
+
     #[test]
     fn mismatched_known_payload_is_preserved_as_opaque_not_discarded() {
         let mut builder = GraphBuilder::new();
