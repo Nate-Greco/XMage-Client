@@ -297,6 +297,24 @@ public final class XMageNativeSession: XMageSessionDriving, @unchecked Sendable 
         return try decoder.decode([XMageLobbyTable].self, from: Data(payload.utf8))
     }
 
+    /// Start a full table after all required player seats have been filled.
+    /// XMage does not start a match as a side effect of roomJoinTable.
+    public func startMatch(tableID: String, playerSessionID: String) async throws {
+        try await sendPromptRPC {
+            try self.queueRPC { handle, callIDOut, errorOut in
+                withCStringPointers([playerSessionID, tableID]) { pointers in
+                    xmage_session_start_match(
+                        handle,
+                        pointers[0],
+                        pointers[1],
+                        callIDOut,
+                        errorOut
+                    )
+                }
+            }
+        }
+    }
+
     /// Ask the server to watch a table in the resolved main room.
     public func watchTable(tableID: String, playerSessionID: String) async throws {
         try await sendPromptRPC {
