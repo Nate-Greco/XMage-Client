@@ -310,6 +310,19 @@ int32_t xmage_session_poll_catalog_rpc(
     char **error_out
 );
 
+/*
+ * Poll a schema-catalogued RPC and return a bounded JSON projection of its
+ * Java result graph. Boolean false is preserved as a value. Returns 0 while
+ * pending, 1 when json_out is populated, or -1 on error. Free with
+ * xmage_string_free.
+ */
+int32_t xmage_session_poll_catalog_rpc_json(
+    XmageSessionHandle *handle,
+    uint64_t call_id,
+    char **json_out,
+    char **error_out
+);
+
 /* Releases local pending state; the remote request may already be in flight. */
 int32_t xmage_session_cancel_rpc(
     XmageSessionHandle *handle,
