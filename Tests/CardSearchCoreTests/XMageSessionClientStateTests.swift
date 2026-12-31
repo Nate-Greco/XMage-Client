@@ -82,7 +82,12 @@ final class XMageSessionClientStateTests: XCTestCase {
 
     func testStartGameBeforeGameInitTransitionsToTheSnapshot() {
         var state = XMageSessionClientState()
-        state.consume(event(id: 1, method: "START_GAME", kind: "table.start_game"))
+        state.consume(event(
+            id: 1,
+            method: "START_GAME",
+            kind: "table.start_game",
+            objectID: "game-1"
+        ))
         XCTAssertEqual(state.phase, .startingGame)
         XCTAssertNil(state.gameSnapshot)
 
@@ -90,6 +95,7 @@ final class XMageSessionClientStateTests: XCTestCase {
             id: 2,
             method: "GAME_INIT",
             kind: "table.game_init",
+            objectID: "game-1",
             payload: #"{ "type": "game_snapshot", "turn": 1 }"#
         ))
 
@@ -137,6 +143,7 @@ final class XMageSessionClientStateTests: XCTestCase {
             id: 1,
             method: "GAME_INIT",
             kind: "table.game_init",
+            objectID: "game-1",
             payload: """
             {
               "type": "game_snapshot",
@@ -154,11 +161,40 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertEqual(state.gameSnapshot?.turn, 7)
         XCTAssertEqual(state.gameSnapshot?.playerViews?.compactMap { $0?.name }, ["Alice", "Bob"])
 
-        state.consume(event(id: 2, method: "START_GAME", kind: "table.start_game"))
+        state.consume(event(
+            id: 2,
+            method: "START_GAME",
+            kind: "table.start_game",
+            objectID: "game-1"
+        ))
 
         XCTAssertEqual(state.phase, .game)
         XCTAssertEqual(state.gameSnapshot?.turn, 7)
         XCTAssertEqual(state.gameSnapshot?.playerViews?.compactMap { $0?.name }, ["Alice", "Bob"])
+    }
+
+    func testStartGameForDifferentGameDoesNotKeepPreviousSnapshot() {
+        var state = XMageSessionClientState()
+        state.consume(event(
+            id: 1,
+            method: "GAME_INIT",
+            kind: "table.game_init",
+            objectID: "game-1",
+            payload: #"{ "type": "game_snapshot", "turn": 7 }"#
+        ))
+
+        XCTAssertEqual(state.phase, .game)
+        XCTAssertEqual(state.gameSnapshot?.turn, 7)
+
+        state.consume(event(
+            id: 2,
+            method: "START_GAME",
+            kind: "table.start_game",
+            objectID: "game-2"
+        ))
+
+        XCTAssertEqual(state.phase, .startingGame)
+        XCTAssertNil(state.gameSnapshot)
     }
 
     func testChatMessageIsKeptAsTypedLatestChat() {
