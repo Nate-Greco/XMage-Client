@@ -1954,6 +1954,14 @@ fn project_game_end(graph: &ObjectGraph, node: NodeId) -> Option<GameEndView> {
     })
 }
 
+/// Project the pinned `roomGetFinishedMatches` result (`List<MatchView>`).
+pub fn project_match_view_list(
+    graph: &ObjectGraph,
+    node: NodeId,
+) -> Option<Vec<Option<MatchViewProjection>>> {
+    project_collection(graph, node, project_match_view)
+}
+
 fn project_match_view(graph: &ObjectGraph, node: NodeId) -> Option<MatchViewProjection> {
     const CLASS: &str = "mage.view.MatchView";
     if !is_class(graph, node, CLASS) {
@@ -6505,6 +6513,123 @@ mod tests {
         assert_eq!(user.info_ping.as_deref(), Some("42 ms"));
         assert_eq!(user.match_history.as_deref(), Some("Played 18 matches"));
         assert_eq!(user.tourney_history.as_deref(), Some("Joined 3 drafts"));
+    }
+
+    #[test]
+    fn projects_finished_match_list_with_match_and_table_uuid_values() {
+        let mut builder = GraphBuilder::new();
+        let match_name = add_string(&mut builder, "Friday match");
+        let players = add_string(&mut builder, "Alice vs Bob");
+        let result = add_string(&mut builder, "Alice won");
+
+        let uuid_class = builder
+            .add_class(descriptor(
+                "java.util.UUID",
+                &[
+                    ClassField { name: "mostSigBits".into(), type_code: b'J', signature: None },
+                    ClassField { name: "leastSigBits".into(), type_code: b'J', signature: None },
+                ],
+            ))
+            .unwrap();
+        let match_id = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                match_id,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: uuid_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Long(0x1234_5678_9abc_def0)),
+                            FieldValue::Primitive(PrimitiveValue::Long(0x0fed_cba9_8765_4321)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+        let table_id = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                table_id,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: uuid_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Long(0x1111_2222_3333_4444)),
+                            FieldValue::Primitive(PrimitiveValue::Long(0x5555_6666_7777_8888)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let match_class = builder
+            .add_class(descriptor(
+                "mage.view.MatchView",
+                &[
+                    ClassField { name: "isTournament".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "rated".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "matchId".into(), type_code: b'L', signature: Some("Ljava/util/UUID;".into()) },
+                    ClassField { name: "matchName".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "players".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "result".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "tableId".into(), type_code: b'L', signature: Some("Ljava/util/UUID;".into()) },
+                ],
+            ))
+            .unwrap();
+        let match_view = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                match_view,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: match_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Reference(Some(match_id)),
+                            FieldValue::Reference(Some(match_name)),
+                            FieldValue::Reference(Some(players)),
+                            FieldValue::Reference(Some(result)),
+                            FieldValue::Reference(Some(table_id)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let list_class = builder
+            .add_class(descriptor("java.util.ArrayList", &[]))
+            .unwrap();
+        let list = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                list,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: list_class,
+                        fields: vec![],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 1]),
+                            CustomData::Value(match_view),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let graph = builder.finish().unwrap();
+        let matches = project_match_view_list(&graph, list).unwrap();
+        let view = matches[0].as_ref().unwrap();
+        assert_eq!(view.match_id, Some(match_id));
+        assert_eq!(view.match_id_uuid.as_deref(), Some("12345678-9abc-def0-0fed-cba987654321"));
+        assert_eq!(view.table_id_uuid.as_deref(), Some("11112222-3333-4444-5555-666677778888"));
+        assert_eq!(view.match_name.as_deref(), Some("Friday match"));
+        assert_eq!(view.players.as_deref(), Some("Alice vs Bob"));
+        assert_eq!(view.result.as_deref(), Some("Alice won"));
+        assert_eq!(view.rated, Some(true));
     }
 
     #[test]

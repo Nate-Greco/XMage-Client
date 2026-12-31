@@ -722,6 +722,15 @@ public final class XMageNativeSession: XMageSessionDriving, @unchecked Sendable 
         return try result.decodeTypedResult(XMageTournamentSnapshot.self)
     }
 
+    /// Fetch the server's completed matches for one room.
+    public func getFinishedMatches(roomID: String) async throws -> [XMageMatchSnapshot?]? {
+        let result = try await invokeResult(
+            method: "roomGetFinishedMatches",
+            arguments: [.uuid(roomID)]
+        )
+        return try result.decodeTypedResult([XMageMatchSnapshot?].self)
+    }
+
     /// Send a Boolean prompt response without blocking callback delivery.
     public func sendPlayerBoolean(
         gameID: String,

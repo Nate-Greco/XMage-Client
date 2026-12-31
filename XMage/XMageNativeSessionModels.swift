@@ -146,6 +146,20 @@ public struct XMageRoomUsersSnapshot: Decodable, Equatable, Sendable {
     public let users: [XMageRoomUserSnapshot?]?
 }
 
+public struct XMageMatchSnapshot: Decodable, Equatable, Sendable {
+    public let isTournament: Bool?
+    public let rated: Bool?
+    public let replayAvailable: Bool?
+    public let deckType: String?
+    public let gameType: String?
+    public let games: [String?]?
+    public let matchId: String?
+    public let matchName: String?
+    public let players: String?
+    public let result: String?
+    public let tableId: String?
+}
+
 public struct XMageTournamentGameSnapshot: Decodable, Equatable, Sendable {
     public let roundNum: Int?
     public let gameId: String?
