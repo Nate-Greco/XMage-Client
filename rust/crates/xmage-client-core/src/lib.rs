@@ -40,7 +40,7 @@ pub use events::{
     SimpleCardsViewProjection, SkipPriorityStepsProjection, TableChangeEventKind,
     TableClientMessageView, TypedCallbackPayload, UpdateEventKind, UserDataProjection,
     UserRequestMessageView, UserSkipPriorityStepsProjection, classify_callback,
-    project_lobby_table, project_lobby_table_list,
+    project_lobby_table, project_lobby_table_list, project_room_users_list,
 };
 pub use runtime::{
     CallbackRecoveryEvent, LeaseRenewalEvent, ManaType, RpcCallHandle, RuntimeRpcFailureClass,
