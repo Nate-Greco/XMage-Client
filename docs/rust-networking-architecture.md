@@ -312,9 +312,13 @@ stock XMage client startup order on an already-established primary RPC socket:
    `UserData` preferences through `connectSetUserData`.
 
 If the login sequence fails after callback setup, the session attempts
-server-side listener removal, shuts down the local Bisocket sockets, and
-restores the previous primary RPC session ID. `UserSessionStartError` records
-the failed stage and any secondary cleanup error. A successful
+server-side listener removal only while the primary request/response stream
+remains synchronized. After an ambiguous transport failure it closes the
+primary and local Bisocket sockets and skips further RPC cleanup, allowing the server-side lease
+to expire normally rather than risking a late response being consumed by a
+different request. The previous primary RPC session ID is restored in either
+case. `UserSessionStartError` records the failed stage and any secondary
+cleanup error, and exposes whether another RPC is safe. A successful
 `ConnectedUserSession` returns the callback transport, registration
 responses, and typed login result. Lease renewal timing remains caller-owned;
 this entry point does not spawn a background task.
