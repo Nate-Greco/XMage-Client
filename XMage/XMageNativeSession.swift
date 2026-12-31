@@ -666,7 +666,7 @@ public final class XMageNativeSession: XMageSessionDriving, @unchecked Sendable 
             throw XMageNativeSessionError.rpc("could not encode catalog RPC arguments")
         }
 
-        try await sendPromptRPC {
+        try await sendCatalogRPC {
             try self.queueRPC { handle, callIDOut, errorOut in
                 withCStringPointers([method, argumentsJSON]) { pointers in
                     xmage_session_call_json(
@@ -811,6 +811,17 @@ public final class XMageNativeSession: XMageSessionDriving, @unchecked Sendable 
         try await waitForRPC(callID)
     }
 
+    /// Generic catalog calls preserve Boolean false as a successful server result.
+    private func sendCatalogRPC(
+        _ enqueue: @escaping @Sendable () throws -> UInt64
+    ) async throws {
+        try beginAsyncOperation()
+        defer { endAsyncOperation() }
+        try Task.checkCancellation()
+        let callID = try enqueue()
+        try await waitForCatalogRPC(callID)
+    }
+
     private func queueRPC(_ enqueue: PromptRpcEnqueue) throws -> UInt64 {
         lock.lock()
         defer { lock.unlock() }
@@ -854,6 +865,28 @@ public final class XMageNativeSession: XMageSessionDriving, @unchecked Sendable 
         return status
     }
 
+    private func pollCatalogRPC(_ callID: UInt64) throws -> Int32 {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let handle else {
+            throw XMageNativeSessionError.rpc("session has already been shut down")
+        }
+        var errorPointer: UnsafeMutablePointer<CChar>?
+        let status = xmage_session_poll_catalog_rpc(handle, callID, &errorPointer)
+        guard status >= 0 else {
+            let message = takeCString(&errorPointer) ?? "unknown error"
+            let rejectionPrefix = "XMAGE_RPC_REJECTED:"
+            if message.hasPrefix(rejectionPrefix) {
+                let detail = message
+                    .dropFirst(rejectionPrefix.count)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                throw XMageNativeSessionError.rpcRejected(detail)
+            }
+            throw XMageNativeSessionError.rpc(message)
+        }
+        return status
+    }
+
     private func cancelRPC(_ callID: UInt64) throws {
         lock.lock()
         defer { lock.unlock() }
@@ -871,6 +904,18 @@ public final class XMageNativeSession: XMageSessionDriving, @unchecked Sendable 
         let pollingTask = Task.detached(priority: .userInitiated) {
             while true {
                 if try self.pollRPC(callID) == 1 {
+                    return
+                }
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+        }
+        try await XMageAsyncRPCPolicy.awaitCompletion(of: pollingTask)
+    }
+
+    private func waitForCatalogRPC(_ callID: UInt64) async throws {
+        let pollingTask = Task.detached(priority: .userInitiated) {
+            while true {
+                if try self.pollCatalogRPC(callID) == 1 {
                     return
                 }
                 try await Task.sleep(nanoseconds: 10_000_000)
