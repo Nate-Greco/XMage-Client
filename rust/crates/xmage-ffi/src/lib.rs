@@ -1924,7 +1924,7 @@ fn validate_total_deck_size(
     Ok(())
 }
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, Default)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 struct LimitedOptionsArgumentPayload {
     construction_time: i32,
@@ -1936,22 +1936,6 @@ struct LimitedOptionsArgumentPayload {
     draft_cube_name: Option<String>,
     jumpstart_packs: Option<String>,
     sets: Vec<String>,
-}
-
-impl Default for LimitedOptionsArgumentPayload {
-    fn default() -> Self {
-        Self {
-            construction_time: 0,
-            is_jumpstart: false,
-            is_random: false,
-            is_reshuffled: false,
-            is_rich_man: false,
-            number_boosters: 0,
-            draft_cube_name: None,
-            jumpstart_packs: None,
-            sets: Vec::new(),
-        }
-    }
 }
 
 impl From<LimitedOptionsArgumentPayload> for LimitedOptionsConfig {
