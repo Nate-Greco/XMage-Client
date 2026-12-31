@@ -465,7 +465,6 @@ mod tests {
 
     fn object_with_class_data(
         class_data: Vec<ClassData>,
-        class_count: usize,
         cyclic: bool,
     ) -> Result<ObjectGraph, GraphError> {
         let mut builder = GraphBuilder::new();
@@ -486,15 +485,12 @@ mod tests {
                     ..class("example.Second", &[])
                 },
             )?;
-            debug_assert_eq!(class_count, 2);
         } else {
             let parent = builder.add_class(class("example.Parent", &[]))?;
-            let child = builder.add_class(ClassDescriptor {
+            builder.add_class(ClassDescriptor {
                 superclass: Some(parent),
                 ..class("example.Child", &[])
             })?;
-            debug_assert_eq!(class_count, 2);
-            let _ = (parent, child);
         }
 
         let node = builder.reserve_node()?;
@@ -514,30 +510,35 @@ mod tests {
     #[test]
     fn object_class_data_requires_a_nonempty_complete_superclass_chain() {
         assert_eq!(
-            object_with_class_data(Vec::new(), 2, false),
+            object_with_class_data(Vec::new(), false),
             Err(GraphError::EmptyObjectClassData)
         );
 
         // The leaf is child (ClassId 1), whose superclass is parent (ClassId 0).
         assert_eq!(
-            object_with_class_data(vec![class_data(ClassId(1))], 2, false),
+            object_with_class_data(vec![class_data(ClassId(1))], false),
             Err(GraphError::InvalidObjectClassDataHierarchy)
         );
         assert_eq!(
             object_with_class_data(
                 vec![class_data(ClassId(1)), class_data(ClassId(0))],
-                2,
                 false
             ),
             Err(GraphError::InvalidObjectClassDataHierarchy)
         );
-        assert!(
-            object_with_class_data(
-                vec![class_data(ClassId(0)), class_data(ClassId(1))],
-                2,
-                false
-            )
-            .is_ok()
+        let graph = object_with_class_data(
+            vec![class_data(ClassId(0)), class_data(ClassId(1))],
+            false,
+        )
+        .unwrap();
+        let encoded = crate::encode_objects(&graph, crate::DecodeLimits::default()).unwrap();
+        let decoded = crate::decode_objects(&encoded, crate::DecodeLimits::default()).unwrap();
+        let Some(ValueNode::Object { class_data }) = decoded.node(decoded.roots()[0]) else {
+            panic!("expected object");
+        };
+        assert_eq!(
+            class_data.iter().map(|data| data.class).collect::<Vec<_>>(),
+            [ClassId(0), ClassId(1)]
         );
     }
 
@@ -546,7 +547,6 @@ mod tests {
         assert_eq!(
             object_with_class_data(
                 vec![class_data(ClassId(0)), class_data(ClassId(1))],
-                2,
                 true
             ),
             Err(GraphError::InvalidObjectClassDataHierarchy)
