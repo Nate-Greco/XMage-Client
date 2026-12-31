@@ -272,6 +272,13 @@ pub enum RpcArgument {
     /// A Set of Java UUID values. The builder emits a real LinkedHashSet
     /// rather than passing a JSON array as an incorrectly typed Object[].
     UuidSet(Vec<u128>),
+    MageVersion {
+        major: i32,
+        minor: i32,
+        release: i32,
+        build_time: String,
+        release_info: String,
+    },
     /// A Java object node already created by the same InvocationBuilder.
     Existing(NodeId),
 }
@@ -293,6 +300,7 @@ impl RpcArgument {
             Self::UuidSet(_) => {
                 matches!(java_type, "java.util.Set" | "java.util.Collection")
             }
+            Self::MageVersion { .. } => java_type == "mage.utils.MageVersion",
         }
     }
 
@@ -306,6 +314,7 @@ impl RpcArgument {
             Self::Uuid(_) => "UUID",
             Self::Enum { .. } => "Java enum",
             Self::UuidSet(_) => "UUID set",
+            Self::MageVersion { .. } => "MageVersion",
             Self::Existing(_) => "existing object",
         }
     }
@@ -1187,6 +1196,9 @@ impl InvocationBuilder {
                 constant,
             } => self.add_enum(class_name, constant).map(Some),
             RpcArgument::UuidSet(values) => self.add_uuid_set(values).map(Some),
+            RpcArgument::MageVersion { major, minor, release, build_time, release_info } => self
+                .add_mage_version(*major, *minor, *release, build_time, release_info)
+                .map(Some),
             RpcArgument::Existing(value) => Ok(Some(*value)),
         }
     }
@@ -1545,6 +1557,7 @@ impl InvocationBuilder {
                 RpcArgument::Long(_) => "java.lang.Long",
                 RpcArgument::Uuid(_) => "java.util.UUID",
                 RpcArgument::UuidSet(_) => "java.util.Set",
+                RpcArgument::MageVersion { .. } => "mage.utils.MageVersion",
                 RpcArgument::Enum { class_name, .. } => class_name.as_str(),
                 RpcArgument::Existing(_) => "java.lang.Object",
             };
