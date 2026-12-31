@@ -24,7 +24,7 @@ on:
         type: boolean
         default: false
       check_callback_recovery:
-        description: Drop the live action-2 control socket, verify listener re-registration, then create/join a table and require a real action-4 callback
+        description: Drop action-2, re-register the listener, start a two-player match, and require the ccGameStarted callback over action-4
         required: false
         type: boolean
         default: false
