@@ -202,10 +202,11 @@ Do not mark the client release-ready until every required item is checked.
   artifact plus Swift runner:
   [Swift bridge run](https://github.com/Nate-Greco/XMage-Client/actions/runs/52868273622).
 - [ ] Run `check_callback_recovery` against the beta: abruptly close action-2,
-  verify removeListener/reconnect/addListener restores Active, then create/join
-  a temporary table and require a real action-4 callback after recovery. The
-  harness is compile-verified but this disruptive live scenario has not yet
-  been run.
+  reconnect the same listener without removeListener/addListener, verify
+  `MageServer.ping` still recognizes the authenticated player session, then
+  create/join a temporary table and require a real action-4 callback after
+  recovery. The harness is compile-verified but this disruptive live scenario
+  has not yet been run.
 - [ ] Run `check_primary_reconnect` against the beta: abruptly close the primary
   RPC socket, require ReconnectRequired after lease renewal, allow the 5-second
   stale ClientHolder lease to expire, then authenticate a fresh session with

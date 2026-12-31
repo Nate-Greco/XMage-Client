@@ -177,9 +177,11 @@ The manual workflow builds a separate `xmage-ffi` artifact with
 included in the normal macOS application library.
 
 - `check_callback_recovery` abruptly closes the live action-2 control socket,
-  waits for `removeListener` / action-2 reconnect / `addListener` to restore
-  the active lifecycle, then creates and joins a temporary table. It requires
-  at least one real action-4 callback after listener re-registration.
+  reconnects action-2 using the existing listener ID without calling
+  `removeListener` / `addListener`, verifies the authenticated player session
+  remains valid through `MageServer.ping`, then creates and joins a temporary
+  table. It requires at least one real action-4 callback on the recovered
+  listener.
 - `check_primary_reconnect` abruptly closes the primary RPC socket on its
   owning worker, waits for the negotiated lease renewal to surface
   `ReconnectRequired`, closes the local callback transport, waits six seconds
