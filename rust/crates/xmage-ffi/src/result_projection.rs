@@ -14,9 +14,9 @@ use xmage_client_core::java_serialization::{
 use xmage_client_core::RpcResponse;
 
 const MAX_DEPTH: usize = 48;
-const MAX_ITEMS: usize = 20_000;
-const MAX_TEXT_BYTES: usize = 2 * 1024 * 1024;
-const MAX_BLOCK_BYTES: usize = 512 * 1024;
+const MAX_ITEMS: usize = 10_000;
+const MAX_TEXT_BYTES: usize = 512 * 1024;
+const MAX_BLOCK_BYTES: usize = 256 * 1024;
 
 #[derive(Default)]
 struct ProjectionState {
@@ -123,6 +123,10 @@ fn project_node(
         }
         ValueNode::Array { class, elements } => {
             let class_name = graph.class(*class).map(|value| value.name.as_str());
+            let element_count = match elements {
+                ArrayElements::Primitive(values) => values.len(),
+                ArrayElements::References(values) => values.len(),
+            };
             let values = match elements {
                 ArrayElements::Primitive(values) => values
                     .iter()
@@ -144,11 +148,7 @@ fn project_node(
                     })
                     .collect::<Vec<_>>(),
             };
-            let truncated_tail = match elements {
-                ArrayElements::Primitive(values) | ArrayElements::References(values) => {
-                    values.len() > values_len(&values, state.items)
-                }
-            };
+            let truncated_tail = element_count > values.len();
             let mut object = serde_json::Map::new();
             object.insert("$id".to_owned(), json!(id));
             object.insert("kind".to_owned(), json!("array"));
@@ -167,9 +167,6 @@ fn project_node(
     }
 }
 
-fn values_len<T>(values: &[T], remaining: usize) -> usize {
-    values.len().min(remaining)
-}
 
 fn project_class_data(
     graph: &ObjectGraph,
@@ -202,11 +199,14 @@ fn project_class_data(
         }
     }
 
-    let custom_data = data
-        .custom_data
-        .iter()
-        .map(|value| project_custom_data(graph, value, state, depth + 1))
-        .collect::<Vec<_>>();
+    let mut custom_data = Vec::with_capacity(data.custom_data.len().min(64));
+    for value in &data.custom_data {
+        if !state.take_item() {
+            custom_data.push(truncated("max_items"));
+            break;
+        }
+        custom_data.push(project_custom_data(graph, value, state, depth + 1));
+    }
 
     let descriptor_info = descriptor.map(|descriptor| {
         json!({
@@ -257,14 +257,17 @@ fn project_string(value: &JavaString, id: u32, state: &mut ProjectionState) -> V
 }
 
 fn project_java_string(value: &JavaString, state: &mut ProjectionState) -> Value {
-    if let Some(value) = value.try_to_string() {
-        if state.take_text(value.len()) {
-            return Value::String(value);
+    let units = value.as_utf16_units();
+    if let Some(utf8_bytes) = utf8_len(units) {
+        if !state.take_text(utf8_bytes) {
+            return truncated("max_text_bytes");
         }
-        return truncated("max_text_bytes");
+        return value
+            .try_to_string()
+            .map(Value::String)
+            .unwrap_or_else(|| truncated("invalid_utf16"));
     }
 
-    let units = value.as_utf16_units();
     let byte_len = units.len().saturating_mul(4);
     if !state.take_text(byte_len) {
         return truncated("max_text_bytes");
@@ -275,6 +278,30 @@ fn project_java_string(value: &JavaString, state: &mut ProjectionState) -> Value
         let _ = write!(hex, "{unit:04x}");
     }
     json!({ "utf16Hex": hex })
+}
+
+fn utf8_len(units: &[u16]) -> Option<usize> {
+    let mut bytes = 0usize;
+    let mut index = 0usize;
+    while index < units.len() {
+        let unit = units[index];
+        let width = match unit {
+            0x0000..=0x007f => 1,
+            0x0080..=0x07ff => 2,
+            0xd800..=0xdbff => {
+                if !matches!(units.get(index + 1), Some(0xdc00..=0xdfff)) {
+                    return None;
+                }
+                index += 1;
+                4
+            }
+            0xdc00..=0xdfff => return None,
+            _ => 3,
+        };
+        bytes = bytes.saturating_add(width);
+        index += 1;
+    }
+    Some(bytes)
 }
 
 fn project_primitive(value: &PrimitiveValue) -> Value {
