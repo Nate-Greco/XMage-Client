@@ -214,6 +214,10 @@ enum ScryfallSearchQueryParser {
         return collectTerms(expression)
     }
 
+    static func containsDisjunction(in query: String) -> Bool {
+        tokenize(query).contains { $0.caseInsensitiveCompare("or") == .orderedSame }
+    }
+
     static func legalityTerms(in query: String) -> [ScryfallSearchTerm] {
         terms(in: query).filter {
             ["legal", "banned", "restricted"].contains($0.field)
@@ -277,7 +281,7 @@ enum ScryfallSearchQueryParser {
 
     private static func makeTerm(_ rawValue: String) -> ScryfallSearchTerm {
         let raw = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        let delimiters = ["<=", ">=", ":", "=", "<", ">"]
+        let delimiters = ["<=", ">=", "!=", ":", "=", "<", ">"]
         var selected: (offset: Int, delimiter: String)?
 
         for delimiter in delimiters {
@@ -317,6 +321,14 @@ enum ScryfallSearchQueryParser {
             "f": "legal", "format": "legal", "legal": "legal",
             "ban": "banned", "banned": "banned",
             "restricted": "restricted",
+            "yr": "year", "year": "year",
+            "date": "date",
+            "st": "settype", "settype": "settype",
+            "lang": "language", "language": "language",
+            "layout": "layout", "border": "border", "frame": "frame",
+            "watermark": "watermark",
+            "otag": "oracletag", "oracletag": "oracletag", "function": "oracletag",
+            "atag": "arttag", "arttag": "arttag", "art": "arttag",
             "a": "artist", "artist": "artist",
             "kw": "keyword", "keyword": "keyword", "keywords": "keyword",
             "num": "number", "number": "number", "cn": "number",
@@ -390,7 +402,7 @@ enum ScryfallSearchQueryParser {
             }
             if token.hasPrefix("-"), token.count > 1 {
                 index += 1
-                return .not(.term(makeTerm(String(token.dropFirst()))))
+                return .not(.term(ScryfallSearchQueryParser.makeTerm(String(token.dropFirst()))))
             }
             return parsePrimary()
         }
@@ -405,7 +417,7 @@ enum ScryfallSearchQueryParser {
             }
             guard token != ")" else { return nil }
             index += 1
-            return .term(makeTerm(token))
+            return .term(ScryfallSearchQueryParser.makeTerm(token))
         }
     }
 }
@@ -470,12 +482,28 @@ struct CardSearchFilter {
     }
 
     func matchingPrintings(_ printings: [CardSearchPrinting]) -> [CardSearchPrinting] {
-        printings.filter { printing in
-            let setMatches = selectedSet == nil || printing.setCode == selectedSet
-            let rarityMatches = selectedRarities.isEmpty
-                || selectedRarities.contains(Self.normalizedRarity(printing.rarity))
+        let queryTerms = ScryfallSearchQueryParser.terms(in: query)
+        let setTerms = queryTerms.filter { $0.field == "set" }
+        let rarityTerms = queryTerms.filter { $0.field == "rarity" }
+        let numberTerms = queryTerms.filter { $0.field == "number" }
 
-            return setMatches && rarityMatches
+        return printings.filter { printing in
+            let setMatches = (selectedSet == nil || printing.setCode.caseInsensitiveCompare(selectedSet!) == .orderedSame)
+                && setTerms.allSatisfy {
+                    let matches = printing.setCode.caseInsensitiveCompare($0.value) == .orderedSame
+                    return $0.isNegated ? !matches : matches
+                }
+            let normalizedRarity = Self.normalizedRarity(printing.rarity)
+            let rarityMatches = (selectedRarities.isEmpty || selectedRarities.contains(normalizedRarity))
+                && rarityTerms.allSatisfy {
+                    let matches = normalizedRarity.caseInsensitiveCompare(Self.normalizedRarity($0.value)) == .orderedSame
+                    return $0.isNegated ? !matches : matches
+                }
+            let numberMatches = numberTerms.allSatisfy {
+                let matches = printing.cardNumber.caseInsensitiveCompare($0.value) == .orderedSame
+                return $0.isNegated ? !matches : matches
+            }
+            return setMatches && rarityMatches && numberMatches
         }
     }
 
