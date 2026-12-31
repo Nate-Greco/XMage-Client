@@ -898,6 +898,10 @@ impl SessionRuntime {
         self.callback_transport().queued_len()
     }
 
+    pub fn queued_graph_bytes(&self) -> usize {
+        self.callback_transport().queued_graph_bytes()
+    }
+
     pub fn ready_callbacks(&self) -> usize {
         self.callback_transport().ready_len()
     }
