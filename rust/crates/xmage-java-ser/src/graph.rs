@@ -170,6 +170,9 @@ pub enum GraphError {
     ClassNotDefined(ClassId),
     NodeAlreadyDefined(NodeId),
     NodeNotDefined(NodeId),
+    EmptyObjectClassData,
+    InvalidObjectClassDataHierarchy,
+    InvalidProxyClassDescriptor,
 }
 
 /// Builds graphs in two phases: reserve IDs first, then define nodes. This
@@ -289,6 +292,17 @@ fn validate_graph(graph: &ObjectGraph) -> Result<(), GraphError> {
     }
 
     for descriptor in &graph.classes {
+        let is_proxy =
+            descriptor.name == "<java-proxy-class>" || !descriptor.proxy_interfaces.is_empty();
+        if is_proxy
+            && (descriptor.name != "<java-proxy-class>"
+                || descriptor.serial_version_uid != 0
+                || descriptor.flags != 0x02
+                || !descriptor.fields.is_empty())
+        {
+            return Err(GraphError::InvalidProxyClassDescriptor);
+        }
+
         if let Some(parent) = descriptor.superclass {
             if !class_exists(parent) {
                 return Err(GraphError::InvalidClassId(parent));
@@ -324,6 +338,28 @@ fn validate_graph(graph: &ObjectGraph) -> Result<(), GraphError> {
                 }
             }
             ValueNode::Object { class_data } => {
+                let Some(leaf) = class_data.last() else {
+                    return Err(GraphError::EmptyObjectClassData);
+                };
+
+                // Java writes class data from the oldest serializable superclass
+                // to the concrete class. It must include the complete descriptor
+                // chain; otherwise the stream is truncated or its field blocks
+                // are attributed to the wrong class.
+                let mut expected_class = Some(leaf.class);
+                for data in class_data.iter().rev() {
+                    if expected_class != Some(data.class) {
+                        return Err(GraphError::InvalidObjectClassDataHierarchy);
+                    }
+                    let descriptor = graph
+                        .class(data.class)
+                        .ok_or(GraphError::InvalidClassId(data.class))?;
+                    expected_class = descriptor.superclass;
+                }
+                if expected_class.is_some() {
+                    return Err(GraphError::InvalidObjectClassDataHierarchy);
+                }
+
                 for data in class_data {
                     if !class_exists(data.class) {
                         return Err(GraphError::InvalidClassId(data.class));
@@ -437,6 +473,179 @@ mod tests {
             panic!("expected object node");
         };
         assert_eq!(class_data[0].fields[0], class_data[0].fields[1]);
+    }
+
+    fn object_with_class_data(
+        class_data: Vec<ClassData>,
+        cyclic: bool,
+    ) -> Result<ObjectGraph, GraphError> {
+        let mut builder = GraphBuilder::new();
+        if cyclic {
+            let first = builder.reserve_class()?;
+            let second = builder.reserve_class()?;
+            builder.define_class(
+                first,
+                ClassDescriptor {
+                    superclass: Some(second),
+                    ..class("example.First", &[])
+                },
+            )?;
+            builder.define_class(
+                second,
+                ClassDescriptor {
+                    superclass: Some(first),
+                    ..class("example.Second", &[])
+                },
+            )?;
+        } else {
+            let parent = builder.add_class(class("example.Parent", &[]))?;
+            builder.add_class(ClassDescriptor {
+                superclass: Some(parent),
+                ..class("example.Child", &[])
+            })?;
+        }
+
+        let node = builder.reserve_node()?;
+        builder.define_node(node, ValueNode::Object { class_data })?;
+        builder.add_root(node)?;
+        builder.finish()
+    }
+
+    fn class_data(class: ClassId) -> ClassData {
+        ClassData {
+            class,
+            fields: Vec::new(),
+            custom_data: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn object_class_data_requires_a_nonempty_complete_superclass_chain() {
+        assert_eq!(
+            object_with_class_data(Vec::new(), false),
+            Err(GraphError::EmptyObjectClassData)
+        );
+
+        // The leaf is child (ClassId 1), whose superclass is parent (ClassId 0).
+        assert_eq!(
+            object_with_class_data(vec![class_data(ClassId(1))], false),
+            Err(GraphError::InvalidObjectClassDataHierarchy)
+        );
+        assert_eq!(
+            object_with_class_data(
+                vec![class_data(ClassId(1)), class_data(ClassId(0))],
+                false
+            ),
+            Err(GraphError::InvalidObjectClassDataHierarchy)
+        );
+        let graph = object_with_class_data(
+            vec![class_data(ClassId(0)), class_data(ClassId(1))],
+            false,
+        )
+        .unwrap();
+        let encoded = crate::encode_objects(&graph, crate::DecodeLimits::default()).unwrap();
+        let decoded = crate::decode_objects(&encoded, crate::DecodeLimits::default()).unwrap();
+        let Some(ValueNode::Object { class_data }) = decoded.node(decoded.roots()[0]) else {
+            panic!("expected object");
+        };
+        let hierarchy: Vec<_> = class_data
+            .iter()
+            .map(|data| decoded.class(data.class).unwrap().name.as_str())
+            .collect();
+        assert_eq!(hierarchy, ["example.Parent", "example.Child"]);
+    }
+
+    #[test]
+    fn proxy_class_descriptors_require_canonical_wire_metadata() {
+        let invalid_descriptors = [
+            ClassDescriptor {
+                name: "example.Proxy".into(),
+                serial_version_uid: 0,
+                flags: 0x02,
+                fields: Vec::new(),
+                proxy_interfaces: vec!["java.io.Serializable".into()],
+                annotations: Vec::new(),
+                superclass: None,
+            },
+            ClassDescriptor {
+                name: "<java-proxy-class>".into(),
+                serial_version_uid: 1,
+                flags: 0x02,
+                fields: Vec::new(),
+                proxy_interfaces: vec!["java.io.Serializable".into()],
+                annotations: Vec::new(),
+                superclass: None,
+            },
+            ClassDescriptor {
+                name: "<java-proxy-class>".into(),
+                serial_version_uid: 0,
+                flags: 0x02,
+                fields: vec![ClassField {
+                    name: "value".into(),
+                    type_code: b'I',
+                    signature: None,
+                }],
+                proxy_interfaces: vec!["java.io.Serializable".into()],
+                annotations: Vec::new(),
+                superclass: None,
+            },
+        ];
+
+        for descriptor in invalid_descriptors {
+            let mut builder = GraphBuilder::new();
+            builder.add_class(descriptor).unwrap();
+            assert_eq!(
+                builder.finish(),
+                Err(GraphError::InvalidProxyClassDescriptor)
+            );
+        }
+    }
+
+    #[test]
+    fn canonical_proxy_class_descriptor_round_trips() {
+        let mut builder = GraphBuilder::new();
+        let class = builder
+            .add_class(ClassDescriptor {
+                name: "<java-proxy-class>".into(),
+                serial_version_uid: 0,
+                flags: 0x02,
+                fields: Vec::new(),
+                proxy_interfaces: vec![
+                    "java.io.Serializable".into(),
+                    "java.lang.Runnable".into(),
+                ],
+                annotations: Vec::new(),
+                superclass: None,
+            })
+            .unwrap();
+        let node = builder.reserve_node().unwrap();
+        builder.define_node(node, ValueNode::Class(class)).unwrap();
+        builder.add_root(node).unwrap();
+
+        let graph = builder.finish().unwrap();
+        let encoded = crate::encode_objects(&graph, crate::DecodeLimits::default()).unwrap();
+        let decoded = crate::decode_objects(&encoded, crate::DecodeLimits::default()).unwrap();
+        let descriptor = decoded.class(ClassId(0)).unwrap();
+
+        assert_eq!(descriptor.name, "<java-proxy-class>");
+        assert_eq!(descriptor.serial_version_uid, 0);
+        assert_eq!(descriptor.flags, 0x02);
+        assert!(descriptor.fields.is_empty());
+        assert_eq!(
+            descriptor.proxy_interfaces,
+            ["java.io.Serializable", "java.lang.Runnable"]
+        );
+    }
+
+    #[test]
+    fn object_class_data_rejects_cyclic_class_descriptor_hierarchies() {
+        assert_eq!(
+            object_with_class_data(
+                vec![class_data(ClassId(0)), class_data(ClassId(1))],
+                true
+            ),
+            Err(GraphError::InvalidObjectClassDataHierarchy)
+        );
     }
 
     #[test]
