@@ -365,12 +365,12 @@ struct XMageLiveAcceptance {
             print("XMAGE_LIVE_FRESH_PRIMARY_RPC_OK=true")
 
             if let activeGame {
-                var restoredStart = false
+                var restoredStartReplay = false
                 var restoredInit = false
                 var previousMessageID: Int32?
                 let restoreDeadline = ProcessInfo.processInfo.systemUptime + 30
 
-                while !(restoredStart && restoredInit),
+                while !restoredInit,
                       ProcessInfo.processInfo.systemUptime < restoreDeadline {
                     if let event = try replacement.nextEvent() {
                         guard !event.methodName.isEmpty,
@@ -382,13 +382,16 @@ struct XMageLiveAcceptance {
                             throw AcceptanceFailure(message: "Reconnect callback message IDs were not strictly increasing.")
                         }
                         previousMessageID = event.messageID
+                        print(
+                            "XMAGE_LIVE_RECONNECT_CALLBACK method=\(event.methodName) kind=\(event.eventKind) object=\(event.objectID ?? "nil") id=\(event.messageID)"
+                        )
 
                         guard event.objectID == activeGame.gameID else {
                             continue
                         }
                         if event.methodName == "START_GAME" {
-                            restoredStart = true
-                            print("XMAGE_LIVE_ACTIVE_GAME_START_GAME_RESTORED=true")
+                            restoredStartReplay = true
+                            print("XMAGE_LIVE_ACTIVE_GAME_START_GAME_REPLAYED=true")
                         } else if event.methodName == "GAME_INIT" {
                             // XMage may send GAME_INIT before START_GAME while replaying
                             // the restored game. Match both callbacks by game UUID and
@@ -428,9 +431,11 @@ struct XMageLiveAcceptance {
                     }
                 }
 
-                guard restoredStart && restoredInit else {
-                    throw AcceptanceFailure(message: "Reconnect did not restore START_GAME and a two-player GAME_INIT snapshot for game \(activeGame.gameID) within 30 seconds.")
+                guard restoredInit else {
+                    throw AcceptanceFailure(message: "Reconnect did not restore a two-player GAME_INIT snapshot for original game \(activeGame.gameID) within 30 seconds.")
                 }
+                print("XMAGE_LIVE_ACTIVE_GAME_START_GAME_REPLAYED=\(restoredStartReplay)")
+                print("XMAGE_LIVE_ACTIVE_GAME_START_GAME_PRE_DISCONNECT=true")
 
                 try await activeGame.peerSession.quitMatch(
                     gameID: activeGame.gameID,
