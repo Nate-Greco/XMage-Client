@@ -40,6 +40,7 @@ pub fn encode_objects(graph: &ObjectGraph, limits: DecodeLimits) -> Result<Vec<u
     state.write_u16(crate::STREAM_MAGIC)?;
     state.write_u16(crate::STREAM_VERSION)?;
 
+    state.budget.charge_collection(graph.roots().len())?;
     for root in graph.roots() {
         write_node(&mut state, graph, *root, 0)?;
     }
@@ -57,6 +58,7 @@ pub fn encode_stream(
     state.write_u16(crate::STREAM_MAGIC)?;
     state.write_u16(crate::STREAM_VERSION)?;
 
+    state.budget.charge_collection(items.len())?;
     for item in items {
         match item {
             StreamItem::BlockData(bytes) => write_block_data(&mut state, bytes)?,
@@ -704,6 +706,32 @@ mod tests {
         let bytes = encode_objects(&graph, limits).unwrap();
         let decoded = crate::decode_objects(&bytes, limits).unwrap();
         assert_eq!(decoded.class(ClassId(0)).unwrap().name, "example.ClassName");
+    }
+
+    #[test]
+    fn top_level_stream_items_obey_the_same_collection_budget_as_the_reader() {
+        let mut builder = GraphBuilder::new();
+        for value in ["first", "second"] {
+            let node = builder.reserve_node().unwrap();
+            builder
+                .define_node(node, ValueNode::String(value.into()))
+                .unwrap();
+            builder.add_root(node).unwrap();
+        }
+        let graph = builder.finish().unwrap();
+        let limits = DecodeLimits {
+            max_collection_elements: 1,
+            ..DecodeLimits::default()
+        };
+
+        assert!(matches!(
+            encode_objects(&graph, limits),
+            Err(JavaSerError::Budget(_))
+        ));
+        assert!(matches!(
+            encode_stream(&ObjectGraph::default(), &[StreamItem::Null, StreamItem::Null], limits),
+            Err(JavaSerError::Budget(_))
+        ));
     }
 
     #[test]
