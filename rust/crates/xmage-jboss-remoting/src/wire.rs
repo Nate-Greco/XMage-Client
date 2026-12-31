@@ -285,6 +285,7 @@ pub enum RpcArgument {
         cards: Vec<DeckCardEntry>,
         sideboard: Vec<DeckCardEntry>,
     },
+    UserData(MageUserData),
     /// A Java object node already created by the same InvocationBuilder.
     Existing(NodeId),
 }
@@ -308,6 +309,7 @@ impl RpcArgument {
             }
             Self::MageVersion { .. } => java_type == "mage.utils.MageVersion",
             Self::DeckCardLists { .. } => java_type == "mage.cards.decks.DeckCardLists",
+            Self::UserData(_) => java_type == "mage.players.net.UserData",
         }
     }
 
@@ -323,6 +325,7 @@ impl RpcArgument {
             Self::UuidSet(_) => "UUID set",
             Self::MageVersion { .. } => "MageVersion",
             Self::DeckCardLists { .. } => "DeckCardLists",
+            Self::UserData(_) => "UserData",
             Self::Existing(_) => "existing object",
         }
     }
@@ -1210,6 +1213,7 @@ impl InvocationBuilder {
             RpcArgument::DeckCardLists { name, author, cards, sideboard } => self
                 .add_deck_card_lists(name, author, cards, sideboard)
                 .map(Some),
+            RpcArgument::UserData(settings) => self.add_user_data(settings).map(Some),
             RpcArgument::Existing(value) => Ok(Some(*value)),
         }
     }
@@ -1570,6 +1574,7 @@ impl InvocationBuilder {
                 RpcArgument::UuidSet(_) => "java.util.Set",
                 RpcArgument::MageVersion { .. } => "mage.utils.MageVersion",
                 RpcArgument::DeckCardLists { .. } => "mage.cards.decks.DeckCardLists",
+                RpcArgument::UserData(_) => "mage.players.net.UserData",
                 RpcArgument::Enum { class_name, .. } => class_name.as_str(),
                 RpcArgument::Existing(_) => "java.lang.Object",
             };
@@ -2448,6 +2453,48 @@ mod tests {
                     .is_some_and(|class| class.name == "java.util.UUID")
             }));
         }
+    }
+
+    #[test]
+    fn builds_catalogued_connect_set_user_data_with_typed_user_data() {
+        let arguments = [
+            RpcArgument::String("user-id".into()),
+            RpcArgument::UserData(MageUserData::default()),
+            RpcArgument::String("player-session".into()),
+            RpcArgument::String("username".into()),
+        ];
+        let message = InvocationBuilder::new()
+            .build_mage_server_call_from_catalog(
+                "connectSetUserData",
+                &arguments,
+                "transport-session",
+                &[],
+            )
+            .unwrap();
+        let decoded = xmage_java_ser::decode_stream(
+            &message.encode(DecodeLimits::default()).unwrap(),
+            DecodeLimits::default(),
+        )
+        .unwrap();
+        let request = decode_invocation_request(&decoded.graph, decoded.graph.roots()[0]).unwrap();
+        let invocation = decode_name_based_invocation(
+            &decoded.graph,
+            request.argument.expect("connectSetUserData invocation"),
+        )
+        .unwrap();
+        assert_eq!(invocation.method_name, "connectSetUserData");
+        assert_eq!(invocation.signature[1], "mage.players.net.UserData");
+
+        let user_data = invocation.parameters[1].expect("UserData parameter");
+        let ValueNode::Object { class_data } = decoded.graph.node(user_data).unwrap() else {
+            panic!("UserData should be a Java object");
+        };
+        assert!(class_data.iter().any(|data| {
+            decoded
+                .graph
+                .class(data.class)
+                .is_some_and(|class| class.name == "mage.players.net.UserData")
+        }));
     }
 
     #[test]
