@@ -197,6 +197,15 @@ public struct XMageSessionClientState: Equatable, Sendable {
 
     public init() {}
 
+    /// Clear callback IDs and prompts when a replacement session starts.
+    /// Keep the last known game, draft and chat projections visible until the
+    /// server's restored callbacks replace them.
+    mutating func prepareForRestoredSession() {
+        latestPrompt = nil
+        latestTableEvent = nil
+        recentEvents.removeAll(keepingCapacity: false)
+    }
+
     public mutating func dismissPrompt(messageID: Int32) {
         guard latestPrompt?.messageID == messageID else { return }
         latestPrompt = nil
