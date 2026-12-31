@@ -222,8 +222,8 @@ custom block data, and shared/cyclic object references using `$id`/`$ref`.
 A Boolean false remains a value rather than an invocation failure. Traversal,
 depth, text, block-data and final JSON sizes are bounded; truncated values are
 marked explicitly. The core still retains the original lossless Java graph.
-Use the existing typed table/lobby query APIs where a decoded result is needed;
-general RPC-result projection is a separate milestone.
+Existing typed table/lobby APIs remain useful where callers want a stable,
+domain-specific Swift model rather than the generic Java graph projection.
 
 Methods requiring complex values such as MatchOptions, TournamentOptions,
 DeckCardLists, UserData, sets or arbitrary Object parameters remain on explicit
