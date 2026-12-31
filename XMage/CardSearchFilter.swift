@@ -218,6 +218,15 @@ enum ScryfallSearchQueryParser {
         tokenize(query).contains { $0.caseInsensitiveCompare("or") == .orderedSame }
     }
 
+    static func containsNegatedGroup(in query: String) -> Bool {
+        let tokens = tokenize(query)
+        return tokens.indices.contains { index in
+            tokens[index] == "-"
+                && tokens.index(after: index) < tokens.endIndex
+                && tokens[tokens.index(after: index)] == "("
+        }
+    }
+
     static func legalityTerms(in query: String) -> [ScryfallSearchTerm] {
         terms(in: query).filter {
             ["legal", "banned", "restricted"].contains($0.field)
@@ -486,28 +495,63 @@ struct CardSearchFilter {
     }
 
     func matchingPrintings(_ printings: [CardSearchPrinting]) -> [CardSearchPrinting] {
-        let queryTerms = ScryfallSearchQueryParser.terms(in: query)
-        let setTerms = queryTerms.filter { $0.field == "set" }
-        let rarityTerms = queryTerms.filter { $0.field == "rarity" }
-        let numberTerms = queryTerms.filter { $0.field == "number" }
+        let expression = ScryfallSearchQueryParser.parse(query)
 
         return printings.filter { printing in
-            let setMatches = (selectedSet == nil || printing.setCode.caseInsensitiveCompare(selectedSet!) == .orderedSame)
-                && setTerms.allSatisfy {
-                    let matches = printing.setCode.caseInsensitiveCompare($0.value) == .orderedSame
-                    return $0.isNegated ? !matches : matches
-                }
+            let selectedSetMatches = selectedSet.map {
+                printing.setCode.caseInsensitiveCompare($0) == .orderedSame
+            } ?? true
             let normalizedRarity = Self.normalizedRarity(printing.rarity)
-            let rarityMatches = (selectedRarities.isEmpty || selectedRarities.contains(normalizedRarity))
-                && rarityTerms.allSatisfy {
-                    let matches = normalizedRarity.caseInsensitiveCompare(Self.normalizedRarity($0.value)) == .orderedSame
-                    return $0.isNegated ? !matches : matches
+            let selectedRarityMatches = selectedRarities.isEmpty
+                || selectedRarities.contains {
+                    $0.caseInsensitiveCompare(normalizedRarity) == .orderedSame
                 }
-            let numberMatches = numberTerms.allSatisfy {
-                let matches = printing.cardNumber.caseInsensitiveCompare($0.value) == .orderedSame
-                return $0.isNegated ? !matches : matches
+            let queryMatches = expression.flatMap {
+                Self.matchesPrintingConstraints($0, printing: printing)
+            } ?? true
+
+            return selectedSetMatches && selectedRarityMatches && queryMatches
+        }
+    }
+
+    private static func matchesPrintingConstraints(
+        _ expression: ScryfallSearchExpression,
+        printing: CardSearchPrinting
+    ) -> Bool? {
+        switch expression {
+        case .term(let term):
+            let result: Bool?
+            switch term.field {
+            case "set":
+                result = printing.setCode.caseInsensitiveCompare(term.value) == .orderedSame
+            case "rarity":
+                result = normalizedRarity(printing.rarity)
+                    .caseInsensitiveCompare(normalizedRarity(term.value)) == .orderedSame
+            case "number":
+                result = printing.cardNumber.caseInsensitiveCompare(term.value) == .orderedSame
+            default:
+                result = nil
             }
-            return setMatches && rarityMatches && numberMatches
+            guard let result else { return nil }
+            return term.isNegated ? !result : result
+
+        case .not(let child):
+            return matchesPrintingConstraints(child, printing: printing).map { !$0 }
+
+        case .and(let expressions):
+            let results = expressions.compactMap {
+                matchesPrintingConstraints($0, printing: printing)
+            }
+            if results.contains(false) { return false }
+            return results.contains(true) ? true : nil
+
+        case .or(let expressions):
+            let results = expressions.map {
+                matchesPrintingConstraints($0, printing: printing)
+            }
+            if results.contains(where: { $0 == true }) { return true }
+            if results.contains(where: { $0 == nil }) { return nil }
+            return results.contains(false) ? false : nil
         }
     }
 
