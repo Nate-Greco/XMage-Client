@@ -66,7 +66,10 @@ impl RpcError {
     /// Whether another request can safely use the primary request/response stream.
     pub(crate) fn has_ambiguous_primary_exchange(&self) -> bool {
         match self {
-            Self::Connection(_) | Self::ServerClosed | Self::CallbackRegistrationIncomplete { .. } => true,
+            Self::Connection(_) | Self::ServerClosed => true,
+            Self::CallbackRegistrationIncomplete { failure, .. } => {
+                failure.has_ambiguous_primary_exchange()
+            }
             Self::CallbackRegistrationCleanupFailed { failure, cleanup, .. } => {
                 failure.has_ambiguous_primary_exchange()
                     || cleanup.has_ambiguous_primary_exchange()
@@ -1860,6 +1863,24 @@ mod tests {
 
         primary_server.join().unwrap();
         secondary_server.join().unwrap();
+    }
+
+    #[test]
+    fn callback_registration_wrapper_preserves_primary_stream_safety() {
+        let synchronized = RpcError::CallbackRegistrationIncomplete {
+            operation: "open callback stream",
+            failure: Box::new(RpcError::SessionIdMismatch {
+                expected: "expected".to_owned(),
+                actual: Some("actual".to_owned()),
+            }),
+        };
+        assert!(!synchronized.has_ambiguous_primary_exchange());
+
+        let ambiguous = RpcError::CallbackRegistrationIncomplete {
+            operation: "open callback stream",
+            failure: Box::new(RpcError::Connection(ConnectionError::Closed)),
+        };
+        assert!(ambiguous.has_ambiguous_primary_exchange());
     }
 
     #[test]
