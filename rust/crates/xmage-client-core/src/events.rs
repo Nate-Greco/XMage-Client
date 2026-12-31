@@ -187,9 +187,11 @@ pub struct TableClientMessageView {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct LobbySeatSummary {
     pub player_id: Option<String>,
+    pub player_id_node: Option<NodeId>,
     pub player_name: Option<String>,
     pub player_type: Option<String>,
     pub flag_name: Option<String>,
+    pub history: Option<String>,
     pub general_rating: Option<i32>,
     pub limited_rating: Option<i32>,
     pub constructed_rating: Option<i32>,
@@ -198,13 +200,20 @@ pub struct LobbySeatSummary {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct LobbyTableSummary {
     pub table_id: Option<String>,
+    pub table_id_node: Option<NodeId>,
     pub table_name: Option<String>,
     pub table_state: Option<String>,
     pub table_state_text: Option<String>,
     pub game_type: Option<String>,
     pub deck_type: Option<String>,
     pub controller_name: Option<String>,
+    pub additional_info_full: Option<String>,
     pub additional_info_short: Option<String>,
+    pub create_time: Option<NodeId>,
+    pub games: Option<NodeId>,
+    pub games_uuids: Option<Vec<Option<String>>>,
+    pub minimum_rating: Option<String>,
+    pub quit_ratio: Option<String>,
     pub seats_info: Option<String>,
     pub skill_level: Option<String>,
     pub is_tournament: Option<bool>,
@@ -1899,15 +1908,23 @@ pub fn project_lobby_table(graph: &ObjectGraph, node: NodeId) -> Option<LobbyTab
         .and_then(|seats| project_lobby_seats(graph, seats))
         .unwrap_or_default();
     let table_id = reference_field(graph, node, CLASS, "tableId");
+    let games = reference_field(graph, node, CLASS, "games");
     Some(LobbyTableSummary {
         table_id: table_id.and_then(|id| uuid_string_node(graph, id)),
+        table_id_node: table_id,
         table_name: string_field(graph, node, CLASS, "tableName"),
         table_state: enum_field(graph, node, CLASS, "tableState"),
         table_state_text: string_field(graph, node, CLASS, "tableStateText"),
         game_type: string_field(graph, node, CLASS, "gameType"),
         deck_type: string_field(graph, node, CLASS, "deckType"),
         controller_name: string_field(graph, node, CLASS, "controllerName"),
+        additional_info_full: string_field(graph, node, CLASS, "additionalInfoFull"),
         additional_info_short: string_field(graph, node, CLASS, "additionalInfoShort"),
+        create_time: reference_field(graph, node, CLASS, "createTime"),
+        games,
+        games_uuids: games.and_then(|items| project_uuid_collection(graph, items)),
+        minimum_rating: string_field(graph, node, CLASS, "minimumRating"),
+        quit_ratio: string_field(graph, node, CLASS, "quitRatio"),
         seats_info: string_field(graph, node, CLASS, "seatsInfo"),
         skill_level: enum_field(graph, node, CLASS, "skillLevel"),
         is_tournament: bool_field(graph, node, CLASS, "isTournament"),
@@ -1934,9 +1951,11 @@ fn project_lobby_seats(
                 let player_id = reference_field(graph, seat_node, CLASS, "playerId");
                 Some(Some(LobbySeatSummary {
                     player_id: player_id.and_then(|id| uuid_string_node(graph, id)),
+                    player_id_node: player_id,
                     player_name: string_field(graph, seat_node, CLASS, "playerName"),
                     player_type: enum_field(graph, seat_node, CLASS, "playerType"),
                     flag_name: string_field(graph, seat_node, CLASS, "flagName"),
+                    history: string_field(graph, seat_node, CLASS, "history"),
                     general_rating: int_field(graph, seat_node, CLASS, "generalRating"),
                     limited_rating: int_field(graph, seat_node, CLASS, "limitedRating"),
                     constructed_rating: int_field(graph, seat_node, CLASS, "constructedRating"),
