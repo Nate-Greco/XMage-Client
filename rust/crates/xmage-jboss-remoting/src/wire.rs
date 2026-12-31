@@ -3,7 +3,7 @@
 //! Class descriptors and field order are resolved from the generated pinned
 //! XMage schema. This avoids stale handwritten serialVersionUID values.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use xmage_java_ser::{
@@ -1544,6 +1544,7 @@ impl InvocationBuilder {
                 RpcArgument::Integer(_) => "java.lang.Integer",
                 RpcArgument::Long(_) => "java.lang.Long",
                 RpcArgument::Uuid(_) => "java.util.UUID",
+                RpcArgument::UuidSet(_) => "java.util.Set",
                 RpcArgument::Enum { class_name, .. } => class_name.as_str(),
                 RpcArgument::Existing(_) => "java.lang.Object",
             };
