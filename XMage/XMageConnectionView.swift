@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import Foundation
 import SwiftUI
 
 /// Minimal native session window. The deck-builder remains the app's main
@@ -306,21 +307,7 @@ public struct XMageConnectionView: View {
     }
 
     private var availableUserFlags: [XMageConnectionUserFlag] {
-        let regions = Locale.isoRegionCodes.compactMap { code -> XMageConnectionUserFlag? in
-            guard code.utf8.count == 2,
-                  code.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) }) else {
-                return nil
-            }
-            return XMageConnectionUserFlag(
-                code: code.lowercased(),
-                name: Locale.current.localizedString(forRegionCode: code) ?? code.uppercased()
-            )
-        }
-        .sorted {
-            $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
-        }
-
-        return [XMageConnectionUserFlag(code: "world", name: "World")] + regions
+        XMageConnectionUserFlag.all
     }
 
     private func connectionOptions() throws -> XMageNativeConnectionOptions {
@@ -363,20 +350,295 @@ public struct XMageConnectionView: View {
 }
 
 private struct XMageConnectionUserFlag: Identifiable {
-    let code: String
     let name: String
+    let code: String
 
     var id: String { code }
 
+    static let all: [XMageConnectionUserFlag] = [
+        XMageConnectionUserFlag(name: "Afghanistan", code: "af"),
+        XMageConnectionUserFlag(name: "Åland Islands", code: "ax"),
+        XMageConnectionUserFlag(name: "Albania", code: "al"),
+        XMageConnectionUserFlag(name: "Algeria", code: "dz"),
+        XMageConnectionUserFlag(name: "American Samoa", code: "as"),
+        XMageConnectionUserFlag(name: "Andorra", code: "ad"),
+        XMageConnectionUserFlag(name: "Angola", code: "ao"),
+        XMageConnectionUserFlag(name: "Anguilla", code: "ai"),
+        XMageConnectionUserFlag(name: "Antarctica", code: "aq"),
+        XMageConnectionUserFlag(name: "Antigua and Barbuda", code: "ag"),
+        XMageConnectionUserFlag(name: "Argentina", code: "ar"),
+        XMageConnectionUserFlag(name: "Armenia", code: "am"),
+        XMageConnectionUserFlag(name: "Aruba", code: "aw"),
+        XMageConnectionUserFlag(name: "Australia", code: "au"),
+        XMageConnectionUserFlag(name: "Austria", code: "at"),
+        XMageConnectionUserFlag(name: "Azerbaijan", code: "az"),
+        XMageConnectionUserFlag(name: "Bahamas", code: "bs"),
+        XMageConnectionUserFlag(name: "Bahrain", code: "bh"),
+        XMageConnectionUserFlag(name: "Bangladesh", code: "bd"),
+        XMageConnectionUserFlag(name: "Barbados", code: "bb"),
+        XMageConnectionUserFlag(name: "Basque", code: "bq"),
+        XMageConnectionUserFlag(name: "Belarus", code: "by"),
+        XMageConnectionUserFlag(name: "Belgium", code: "be"),
+        XMageConnectionUserFlag(name: "Belize", code: "bz"),
+        XMageConnectionUserFlag(name: "Benin", code: "bj"),
+        XMageConnectionUserFlag(name: "Bermuda", code: "bm"),
+        XMageConnectionUserFlag(name: "Bhutan", code: "bt"),
+        XMageConnectionUserFlag(name: "Bolivia, Plurinational State of", code: "bo"),
+        XMageConnectionUserFlag(name: "Bosnia and Herzegovina", code: "ba"),
+        XMageConnectionUserFlag(name: "Botswana", code: "bw"),
+        XMageConnectionUserFlag(name: "Bouvet Island", code: "bv"),
+        XMageConnectionUserFlag(name: "Brazil", code: "br"),
+        XMageConnectionUserFlag(name: "British Indian Ocean Territory", code: "io"),
+        XMageConnectionUserFlag(name: "Brunei Darussalam", code: "bn"),
+        XMageConnectionUserFlag(name: "Bulgaria", code: "bg"),
+        XMageConnectionUserFlag(name: "Burkina Faso", code: "bf"),
+        XMageConnectionUserFlag(name: "Burundi", code: "bi"),
+        XMageConnectionUserFlag(name: "Cabo Verde", code: "cv"),
+        XMageConnectionUserFlag(name: "Cambodia", code: "kh"),
+        XMageConnectionUserFlag(name: "Cameroon", code: "cm"),
+        XMageConnectionUserFlag(name: "Canada", code: "ca"),
+        XMageConnectionUserFlag(name: "Catalonia", code: "catalonia"),
+        XMageConnectionUserFlag(name: "Cayman Islands", code: "ky"),
+        XMageConnectionUserFlag(name: "Central African Republic", code: "cf"),
+        XMageConnectionUserFlag(name: "Chad", code: "td"),
+        XMageConnectionUserFlag(name: "Chile", code: "cl"),
+        XMageConnectionUserFlag(name: "China", code: "cn"),
+        XMageConnectionUserFlag(name: "Christmas Island", code: "cx"),
+        XMageConnectionUserFlag(name: "Cocos (Keeling) Islands", code: "cc"),
+        XMageConnectionUserFlag(name: "Colombia", code: "co"),
+        XMageConnectionUserFlag(name: "Comoros", code: "km"),
+        XMageConnectionUserFlag(name: "Congo", code: "cg"),
+        XMageConnectionUserFlag(name: "Congo, the Democratic Republic of the", code: "cd"),
+        XMageConnectionUserFlag(name: "Cook Islands", code: "ck"),
+        XMageConnectionUserFlag(name: "Costa Rica", code: "cr"),
+        XMageConnectionUserFlag(name: "Côte d'Ivoire", code: "ci"),
+        XMageConnectionUserFlag(name: "Croatia", code: "hr"),
+        XMageConnectionUserFlag(name: "Cuba", code: "cu"),
+        XMageConnectionUserFlag(name: "Cyprus", code: "cy"),
+        XMageConnectionUserFlag(name: "Czechia", code: "cz"),
+        XMageConnectionUserFlag(name: "Denmark", code: "dk"),
+        XMageConnectionUserFlag(name: "Djibouti", code: "dj"),
+        XMageConnectionUserFlag(name: "Dominica", code: "dm"),
+        XMageConnectionUserFlag(name: "Dominican Republic", code: "do"),
+        XMageConnectionUserFlag(name: "Ecuador", code: "ec"),
+        XMageConnectionUserFlag(name: "Egypt", code: "eg"),
+        XMageConnectionUserFlag(name: "El Salvador", code: "sv"),
+        XMageConnectionUserFlag(name: "England", code: "england"),
+        XMageConnectionUserFlag(name: "Equatorial Guinea", code: "gq"),
+        XMageConnectionUserFlag(name: "Eritrea", code: "er"),
+        XMageConnectionUserFlag(name: "Estonia", code: "ee"),
+        XMageConnectionUserFlag(name: "Ethiopia", code: "et"),
+        XMageConnectionUserFlag(name: "European Union", code: "europeanunion"),
+        XMageConnectionUserFlag(name: "Falkland Islands (Malvinas)", code: "fk"),
+        XMageConnectionUserFlag(name: "Faroe Islands", code: "fo"),
+        XMageConnectionUserFlag(name: "Fiji", code: "fj"),
+        XMageConnectionUserFlag(name: "Finland", code: "fi"),
+        XMageConnectionUserFlag(name: "France", code: "fr"),
+        XMageConnectionUserFlag(name: "French Guiana", code: "gf"),
+        XMageConnectionUserFlag(name: "French Polynesia", code: "pf"),
+        XMageConnectionUserFlag(name: "French Southern Territories", code: "tf"),
+        XMageConnectionUserFlag(name: "Gabon", code: "ga"),
+        XMageConnectionUserFlag(name: "Gambia", code: "gm"),
+        XMageConnectionUserFlag(name: "Georgia", code: "ge"),
+        XMageConnectionUserFlag(name: "Germany", code: "de"),
+        XMageConnectionUserFlag(name: "Ghana", code: "gh"),
+        XMageConnectionUserFlag(name: "Gibraltar", code: "gi"),
+        XMageConnectionUserFlag(name: "Greece", code: "gr"),
+        XMageConnectionUserFlag(name: "Greenland", code: "gl"),
+        XMageConnectionUserFlag(name: "Grenada", code: "gd"),
+        XMageConnectionUserFlag(name: "Guadeloupe", code: "gp"),
+        XMageConnectionUserFlag(name: "Guam", code: "gu"),
+        XMageConnectionUserFlag(name: "Guatemala", code: "gt"),
+        XMageConnectionUserFlag(name: "Guinea", code: "gn"),
+        XMageConnectionUserFlag(name: "Guinea-Bissau", code: "gw"),
+        XMageConnectionUserFlag(name: "Guyana", code: "gy"),
+        XMageConnectionUserFlag(name: "Haiti", code: "ht"),
+        XMageConnectionUserFlag(name: "Heard Island and McDonald Islands", code: "hm"),
+        XMageConnectionUserFlag(name: "Holy See", code: "va"),
+        XMageConnectionUserFlag(name: "Honduras", code: "hn"),
+        XMageConnectionUserFlag(name: "Hong Kong", code: "hk"),
+        XMageConnectionUserFlag(name: "Hungary", code: "hu"),
+        XMageConnectionUserFlag(name: "Iceland", code: "is"),
+        XMageConnectionUserFlag(name: "India", code: "in"),
+        XMageConnectionUserFlag(name: "Indonesia", code: "id"),
+        XMageConnectionUserFlag(name: "Iran, Islamic Republic of", code: "ir"),
+        XMageConnectionUserFlag(name: "Iraq", code: "iq"),
+        XMageConnectionUserFlag(name: "Ireland", code: "ie"),
+        XMageConnectionUserFlag(name: "Israel", code: "il"),
+        XMageConnectionUserFlag(name: "Italy", code: "it"),
+        XMageConnectionUserFlag(name: "Jamaica", code: "jm"),
+        XMageConnectionUserFlag(name: "Japan", code: "jp"),
+        XMageConnectionUserFlag(name: "Jordan", code: "jo"),
+        XMageConnectionUserFlag(name: "Kazakhstan", code: "kz"),
+        XMageConnectionUserFlag(name: "Kenya", code: "ke"),
+        XMageConnectionUserFlag(name: "Kiribati", code: "ki"),
+        XMageConnectionUserFlag(name: "Korea, Democratic People's Republic of", code: "kp"),
+        XMageConnectionUserFlag(name: "Korea, Republic of", code: "kr"),
+        XMageConnectionUserFlag(name: "Kuwait", code: "kw"),
+        XMageConnectionUserFlag(name: "Kyrgyzstan", code: "kg"),
+        XMageConnectionUserFlag(name: "Lao People's Democratic Republic", code: "la"),
+        XMageConnectionUserFlag(name: "Latvia", code: "lv"),
+        XMageConnectionUserFlag(name: "Lebanon", code: "lb"),
+        XMageConnectionUserFlag(name: "Lesotho", code: "ls"),
+        XMageConnectionUserFlag(name: "Liberia", code: "lr"),
+        XMageConnectionUserFlag(name: "Libya", code: "ly"),
+        XMageConnectionUserFlag(name: "Liechtenstein", code: "li"),
+        XMageConnectionUserFlag(name: "Lithuania", code: "lt"),
+        XMageConnectionUserFlag(name: "Luxembourg", code: "lu"),
+        XMageConnectionUserFlag(name: "Macao", code: "mo"),
+        XMageConnectionUserFlag(name: "Macedonia, the former Yugoslav Republic of", code: "mk"),
+        XMageConnectionUserFlag(name: "Madagascar", code: "mg"),
+        XMageConnectionUserFlag(name: "Malawi", code: "mw"),
+        XMageConnectionUserFlag(name: "Malaysia", code: "my"),
+        XMageConnectionUserFlag(name: "Maldives", code: "mv"),
+        XMageConnectionUserFlag(name: "Mali", code: "ml"),
+        XMageConnectionUserFlag(name: "Malta", code: "mt"),
+        XMageConnectionUserFlag(name: "Marshall Islands", code: "mh"),
+        XMageConnectionUserFlag(name: "Martinique", code: "mq"),
+        XMageConnectionUserFlag(name: "Mauritania", code: "mr"),
+        XMageConnectionUserFlag(name: "Mauritius", code: "mu"),
+        XMageConnectionUserFlag(name: "Mayotte", code: "yt"),
+        XMageConnectionUserFlag(name: "Mexico", code: "mx"),
+        XMageConnectionUserFlag(name: "Micronesia, Federated States of", code: "fm"),
+        XMageConnectionUserFlag(name: "Moldova, Republic of", code: "md"),
+        XMageConnectionUserFlag(name: "Monaco", code: "mc"),
+        XMageConnectionUserFlag(name: "Mongolia", code: "mn"),
+        XMageConnectionUserFlag(name: "Montenegro", code: "me"),
+        XMageConnectionUserFlag(name: "Montserrat", code: "ms"),
+        XMageConnectionUserFlag(name: "Morocco", code: "ma"),
+        XMageConnectionUserFlag(name: "Mozambique", code: "mz"),
+        XMageConnectionUserFlag(name: "Myanmar", code: "mm"),
+        XMageConnectionUserFlag(name: "Namibia", code: "na"),
+        XMageConnectionUserFlag(name: "Nauru", code: "nr"),
+        XMageConnectionUserFlag(name: "Nepal", code: "np"),
+        XMageConnectionUserFlag(name: "Netherlands", code: "nl"),
+        XMageConnectionUserFlag(name: "New Caledonia", code: "nc"),
+        XMageConnectionUserFlag(name: "New Zealand", code: "nz"),
+        XMageConnectionUserFlag(name: "Nicaragua", code: "ni"),
+        XMageConnectionUserFlag(name: "Niger", code: "ne"),
+        XMageConnectionUserFlag(name: "Nigeria", code: "ng"),
+        XMageConnectionUserFlag(name: "Niue", code: "nu"),
+        XMageConnectionUserFlag(name: "Norfolk Island", code: "nf"),
+        XMageConnectionUserFlag(name: "Northern Mariana Islands", code: "mp"),
+        XMageConnectionUserFlag(name: "Norway", code: "no"),
+        XMageConnectionUserFlag(name: "Oman", code: "om"),
+        XMageConnectionUserFlag(name: "Pakistan", code: "pk"),
+        XMageConnectionUserFlag(name: "Palau", code: "pw"),
+        XMageConnectionUserFlag(name: "Palestine, State of", code: "ps"),
+        XMageConnectionUserFlag(name: "Panama", code: "pa"),
+        XMageConnectionUserFlag(name: "Papua New Guinea", code: "pg"),
+        XMageConnectionUserFlag(name: "Paraguay", code: "py"),
+        XMageConnectionUserFlag(name: "Peru", code: "pe"),
+        XMageConnectionUserFlag(name: "Philippines", code: "ph"),
+        XMageConnectionUserFlag(name: "Pitcairn", code: "pn"),
+        XMageConnectionUserFlag(name: "Poland", code: "pl"),
+        XMageConnectionUserFlag(name: "Portugal", code: "pt"),
+        XMageConnectionUserFlag(name: "Puerto Rico", code: "pr"),
+        XMageConnectionUserFlag(name: "Qatar", code: "qa"),
+        XMageConnectionUserFlag(name: "Reunion", code: "re"),
+        XMageConnectionUserFlag(name: "Romania", code: "ro"),
+        XMageConnectionUserFlag(name: "Russian Federation", code: "ru"),
+        XMageConnectionUserFlag(name: "Rwanda", code: "rw"),
+        XMageConnectionUserFlag(name: "Saint Helena, Ascension and Tristan da Cunha", code: "sh"),
+        XMageConnectionUserFlag(name: "Saint Kitts and Nevis", code: "kn"),
+        XMageConnectionUserFlag(name: "Saint Lucia", code: "lc"),
+        XMageConnectionUserFlag(name: "Saint Pierre and Miquelon", code: "pm"),
+        XMageConnectionUserFlag(name: "Saint Vincent and the Grenadines", code: "vc"),
+        XMageConnectionUserFlag(name: "Samoa", code: "ws"),
+        XMageConnectionUserFlag(name: "San Marino", code: "sm"),
+        XMageConnectionUserFlag(name: "Sao Tome and Principe", code: "st"),
+        XMageConnectionUserFlag(name: "Saudi Arabia", code: "sa"),
+        XMageConnectionUserFlag(name: "Scotland", code: "scotland"),
+        XMageConnectionUserFlag(name: "Senegal", code: "sn"),
+        XMageConnectionUserFlag(name: "Serbia", code: "rs"),
+        XMageConnectionUserFlag(name: "Seychelles", code: "sc"),
+        XMageConnectionUserFlag(name: "Sierra Leone", code: "sl"),
+        XMageConnectionUserFlag(name: "Singapore", code: "sg"),
+        XMageConnectionUserFlag(name: "Slovakia", code: "sk"),
+        XMageConnectionUserFlag(name: "Slovenia", code: "si"),
+        XMageConnectionUserFlag(name: "Solomon Islands", code: "sb"),
+        XMageConnectionUserFlag(name: "Somalia", code: "so"),
+        XMageConnectionUserFlag(name: "South Africa", code: "za"),
+        XMageConnectionUserFlag(name: "South Georgia and the South Sandwich Islands", code: "gs"),
+        XMageConnectionUserFlag(name: "Spain", code: "es"),
+        XMageConnectionUserFlag(name: "Sri Lanka", code: "lk"),
+        XMageConnectionUserFlag(name: "Sudan", code: "sd"),
+        XMageConnectionUserFlag(name: "Suriname", code: "sr"),
+        XMageConnectionUserFlag(name: "Svalbard and Jan Mayen", code: "sj"),
+        XMageConnectionUserFlag(name: "Swaziland", code: "sz"),
+        XMageConnectionUserFlag(name: "Sweden", code: "se"),
+        XMageConnectionUserFlag(name: "Switzerland", code: "ch"),
+        XMageConnectionUserFlag(name: "Syrian Arab Republic", code: "sy"),
+        XMageConnectionUserFlag(name: "Taiwan", code: "tw"),
+        XMageConnectionUserFlag(name: "Tajikistan", code: "tj"),
+        XMageConnectionUserFlag(name: "Tanzania, United Republic of", code: "tz"),
+        XMageConnectionUserFlag(name: "Thailand", code: "th"),
+        XMageConnectionUserFlag(name: "Timor-Leste", code: "tl"),
+        XMageConnectionUserFlag(name: "Togo", code: "tg"),
+        XMageConnectionUserFlag(name: "Tokelau", code: "tk"),
+        XMageConnectionUserFlag(name: "Tonga", code: "to"),
+        XMageConnectionUserFlag(name: "Trinidad and Tobago", code: "tt"),
+        XMageConnectionUserFlag(name: "Tunisia", code: "tn"),
+        XMageConnectionUserFlag(name: "Turkey", code: "tr"),
+        XMageConnectionUserFlag(name: "Turkmenistan", code: "tm"),
+        XMageConnectionUserFlag(name: "Turks and Caicos Islands", code: "tc"),
+        XMageConnectionUserFlag(name: "Tuvalu", code: "tv"),
+        XMageConnectionUserFlag(name: "Uganda", code: "ug"),
+        XMageConnectionUserFlag(name: "Ukraine", code: "ua"),
+        XMageConnectionUserFlag(name: "United Arab Emirates", code: "ae"),
+        XMageConnectionUserFlag(name: "United Kingdom of Great Britain and Northern Ireland", code: "gb"),
+        XMageConnectionUserFlag(name: "United States Minor Outlying Islands", code: "um"),
+        XMageConnectionUserFlag(name: "United States of America", code: "us"),
+        XMageConnectionUserFlag(name: "Uruguay", code: "uy"),
+        XMageConnectionUserFlag(name: "Uzbekistan", code: "uz"),
+        XMageConnectionUserFlag(name: "Vanuatu", code: "vu"),
+        XMageConnectionUserFlag(name: "Venezuela, Bolivarian Republic of", code: "ve"),
+        XMageConnectionUserFlag(name: "Viet Nam", code: "vn"),
+        XMageConnectionUserFlag(name: "Virgin Islands, British", code: "vg"),
+        XMageConnectionUserFlag(name: "Virgin Islands, U.S.", code: "vi"),
+        XMageConnectionUserFlag(name: "Wales", code: "wales"),
+        XMageConnectionUserFlag(name: "Wallis and Futuna", code: "wf"),
+        XMageConnectionUserFlag(name: "World", code: "world"),
+        XMageConnectionUserFlag(name: "Western Sahara", code: "eh"),
+        XMageConnectionUserFlag(name: "Yemen", code: "ye"),
+        XMageConnectionUserFlag(name: "Zambia", code: "zm"),
+        XMageConnectionUserFlag(name: "Zimbabwe", code: "zw"),
+        XMageConnectionUserFlag(name: "Agender", code: "agender"),
+        XMageConnectionUserFlag(name: "Aromantic", code: "aro"),
+        XMageConnectionUserFlag(name: "Asexual", code: "asexual"),
+        XMageConnectionUserFlag(name: "Bisexual", code: "bisexual"),
+        XMageConnectionUserFlag(name: "Catgender", code: "catgender"),
+        XMageConnectionUserFlag(name: "Demisexual", code: "demi"),
+        XMageConnectionUserFlag(name: "Gay", code: "gay"),
+        XMageConnectionUserFlag(name: "Genderfluid", code: "genderfluid"),
+        XMageConnectionUserFlag(name: "Genderqueer", code: "genderqueer"),
+        XMageConnectionUserFlag(name: "Intersex", code: "intersex"),
+        XMageConnectionUserFlag(name: "Lesbian", code: "lesbian"),
+        XMageConnectionUserFlag(name: "LGBT", code: "lgbt"),
+        XMageConnectionUserFlag(name: "Nonbinary", code: "nb"),
+        XMageConnectionUserFlag(name: "Pansexual", code: "pan"),
+        XMageConnectionUserFlag(name: "Transgender", code: "trans")
+    ]
+
     var symbol: String {
-        guard code.utf8.count == 2,
-              code.utf8.allSatisfy({ (97...122).contains($0) }) else {
+        switch code {
+        case "world":
             return "🌐"
+        case "europeanunion":
+            return "🇪🇺"
+        case "england", "scotland", "wales":
+            return "🇬🇧"
+        case "catalonia", "bq":
+            return "🏴"
+        default:
+            guard Locale.isoRegionCodes.contains(code.uppercased()) else {
+                return "🏳️‍🌈"
+            }
+            let indicators = code.uppercased().unicodeScalars.map {
+                UnicodeScalar(0x1F1E6 + ($0.value - 0x41))!
+            }
+            return String(String.UnicodeScalarView(indicators))
         }
-        let indicators = code.uppercased().unicodeScalars.map {
-            UnicodeScalar(0x1F1E6 + ($0.value - 0x41))!
-        }
-        return String(String.UnicodeScalarView(indicators))
     }
 }
 
