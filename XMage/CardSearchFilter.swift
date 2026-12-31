@@ -1,42 +1,109 @@
 import Foundation
 
+struct CollectionCardSelection: Codable, Hashable, Identifiable, Sendable {
+    var cardName: String
+    var quantity: Int
+    var setCode: String
+    var cardNumber: String
+
+    var id: String {
+        "\(CardCollection.normalizedCardName(cardName))|\(setCode.lowercased())|\(cardNumber.lowercased())"
+    }
+
+    init(cardName: String, quantity: Int = 1, setCode: String = "", cardNumber: String = "") {
+        self.cardName = cardName.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.quantity = max(1, quantity)
+        self.setCode = setCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.cardNumber = cardNumber.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
 struct CardCollection: Codable, Hashable, Identifiable, Sendable {
     var id: UUID
     var name: String
     var cardNames: [String]
+    var cardSelections: [CollectionCardSelection]
 
-    init(id: UUID = UUID(), name: String, cardNames: [String] = []) {
+    init(
+        id: UUID = UUID(),
+        name: String,
+        cardNames: [String] = [],
+        cardSelections: [CollectionCardSelection] = []
+    ) {
         self.id = id
         self.name = name
-        self.cardNames = cardNames
+        self.cardSelections = cardSelections
+        self.cardNames = Self.uniqueNames(cardNames + cardSelections.map(\.cardName))
     }
 
     var cardCount: Int { cardNames.count }
+
+    var totalQuantity: Int {
+        cardSelections.reduce(0) { $0 + $1.quantity }
+    }
 
     func contains(cardNamed name: String) -> Bool {
         let key = Self.normalizedCardName(name)
         guard !key.isEmpty else { return false }
         return cardNames.contains { Self.normalizedCardName($0) == key }
+            || cardSelections.contains { Self.normalizedCardName($0.cardName) == key }
     }
 
     mutating func add(cardNamed name: String) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !contains(cardNamed: trimmed) else { return }
-        cardNames.append(trimmed)
-        cardNames.sort {
-            $0.localizedCaseInsensitiveCompare($1) == .orderedAscending
-        }
+        cardNames = Self.uniqueNames(cardNames + [trimmed])
     }
 
     mutating func remove(cardNamed name: String) {
         let key = Self.normalizedCardName(name)
         cardNames.removeAll { Self.normalizedCardName($0) == key }
+        cardSelections.removeAll { Self.normalizedCardName($0.cardName) == key }
+    }
+
+    mutating func setCardSelections(_ selections: [CollectionCardSelection]) {
+        cardSelections = selections.filter { $0.quantity > 0 }
+        cardNames = Self.uniqueNames(cardSelections.map(\.cardName))
     }
 
     static func normalizedCardName(_ name: String) -> String {
         name.trimmingCharacters(in: .whitespacesAndNewlines)
             .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
             .lowercased()
+    }
+
+    private static func uniqueNames(_ names: [String]) -> [String] {
+        var namesByKey: [String: String] = [:]
+        for name in names {
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let key = normalizedCardName(trimmed)
+            guard !key.isEmpty, namesByKey[key] == nil else { continue }
+            namesByKey[key] = trimmed
+        }
+        return namesByKey.values.sorted {
+            $0.localizedCaseInsensitiveCompare($1) == .orderedAscending
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, cardNames, cardSelections
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        let storedNames = try container.decodeIfPresent([String].self, forKey: .cardNames) ?? []
+        cardSelections = try container.decodeIfPresent([CollectionCardSelection].self, forKey: .cardSelections) ?? []
+        cardNames = Self.uniqueNames(storedNames + cardSelections.map(\.cardName))
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(name, forKey: .name)
+        try container.encode(cardNames, forKey: .cardNames)
+        try container.encode(cardSelections, forKey: .cardSelections)
     }
 }
 

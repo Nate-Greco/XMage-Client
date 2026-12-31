@@ -2233,6 +2233,22 @@ final class DeckAppModel: ObservableObject {
         saveCollections()
     }
 
+    func updateCollectionCards(id: UUID, selectedCards: [SelectedCard]) {
+        guard let index = collections.firstIndex(where: { $0.id == id }) else { return }
+        let selections = selectedCards
+            .filter { $0.quantity > 0 && !$0.isSideboard && !$0.isCommander }
+            .map {
+                CollectionCardSelection(
+                    cardName: $0.card.name,
+                    quantity: $0.quantity,
+                    setCode: $0.selectedSet,
+                    cardNumber: $0.selectedCardNumber
+                )
+            }
+        collections[index].setCardSelections(selections)
+        saveCollections()
+    }
+
     func searchCollectionCards() {
         let query = collectionSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         collectionSearchTask?.cancel()
@@ -2481,9 +2497,7 @@ struct ContentView: View {
 
 struct CollectionsWindow: View {
     @ObservedObject var model: DeckAppModel
-
     @State private var selectedCollectionID: UUID?
-    @State private var collectionNameDraft = ""
     @State private var showingDeleteConfirmation = false
 
     private var selectedCollection: CardCollection? {
@@ -2498,8 +2512,7 @@ struct CollectionsWindow: View {
                         .font(.headline)
                     Spacer()
                     Button {
-                        let id = model.createCollection()
-                        selectedCollectionID = id
+                        selectedCollectionID = model.createCollection()
                     } label: {
                         Image(systemName: "plus")
                     }
@@ -2522,6 +2535,14 @@ struct CollectionsWindow: View {
                                 .foregroundStyle(.secondary)
                         }
                         .tag(collection.id as UUID?)
+                        .contextMenu {
+                            Button(role: .destructive) {
+                                selectedCollectionID = collection.id
+                                showingDeleteConfirmation = true
+                            } label: {
+                                Label("Delete Collection", systemImage: "trash")
+                            }
+                        }
                     }
                 }
                 .listStyle(.sidebar)
@@ -2530,7 +2551,11 @@ struct CollectionsWindow: View {
         } detail: {
             Group {
                 if let collection = selectedCollection {
-                    collectionEditor(collection)
+                    CollectionDeckBuilderEditor(
+                        model: model,
+                        collectionID: collection.id,
+                        onDelete: { showingDeleteConfirmation = true }
+                    )
                 } else {
                     ContentUnavailableView(
                         "No Collection Selected",
@@ -2539,20 +2564,21 @@ struct CollectionsWindow: View {
                     )
                 }
             }
-            .navigationTitle(selectedCollection?.name ?? "Collections")
         }
-        .frame(minWidth: 900, minHeight: 650)
+        .frame(minWidth: 1120, minHeight: 760)
         .onAppear {
             if selectedCollectionID == nil {
                 selectedCollectionID = model.collections.first?.id
             }
-            collectionNameDraft = selectedCollection?.name ?? ""
         }
-        .onChange(of: selectedCollectionID) { _, newID in
-            collectionNameDraft = model.collection(id: newID)?.name ?? ""
+        .onChange(of: selectedCollectionID) { _, _ in
             model.collectionSearchQuery = ""
             model.collectionSearchResults = []
             model.collectionSearchError = nil
+            model.searchText = ""
+            model.isFullSearchMode = false
+            model.selectedCollectionFilterID = nil
+            model.refreshSearchResults()
         }
         .confirmationDialog(
             "Delete this collection?",
@@ -2568,165 +2594,164 @@ struct CollectionsWindow: View {
             Text("Cards in the collection will not be deleted from the card database or from any deck.")
         }
     }
+}
 
-    private func collectionEditor(_ collection: CardCollection) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 5) {
-                    TextField("Collection name", text: $collectionNameDraft)
-                        .font(.title2.weight(.semibold))
-                        .textFieldStyle(.roundedBorder)
-                        .onSubmit { saveCollectionName(collection.id) }
-                    Text("\(collection.cardCount) \(collection.cardCount == 1 ? "card" : "cards")")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Button("Save Name") {
-                    saveCollectionName(collection.id)
-                }
-                .buttonStyle(.bordered)
-                .disabled(collectionNameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                Button(role: .destructive) {
-                    showingDeleteConfirmation = true
-                } label: {
-                    Image(systemName: "trash")
-                }
-                .buttonStyle(.bordered)
-                .help("Delete this collection")
+private struct CollectionDeckBuilderEditor: View {
+    @ObservedObject var model: DeckAppModel
+    let collectionID: UUID
+    let onDelete: () -> Void
+
+    @State private var selectedCards: [SelectedCard] = []
+    @State private var quantityDrafts: [UUID: String] = [:]
+    @State private var collectionName = ""
+    @State private var hasLoadedCollection = false
+    @State private var loadError: String?
+    @State private var loadWarning: String?
+
+    private var selectedCardsBinding: Binding<[SelectedCard]> {
+        Binding(
+            get: { selectedCards },
+            set: { newCards in
+                selectedCards = newCards
+                guard hasLoadedCollection else { return }
+                model.updateCollectionCards(id: collectionID, selectedCards: newCards)
             }
-            .padding(16)
+        )
+    }
 
-            if let error = model.collectionPersistenceError {
-                Text(error)
-                    .font(.caption)
-                    .foregroundStyle(.red)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 8)
+    private var collectionNameBinding: Binding<String> {
+        Binding(
+            get: { collectionName },
+            set: { newName in
+                collectionName = newName
+                guard !newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+                model.renameCollection(id: collectionID, to: newName)
             }
+        )
+    }
 
-            Divider()
-
-            HStack(alignment: .top, spacing: 0) {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Cards in Collection")
-                        .font(.headline)
-                    if collection.cardNames.isEmpty {
-                        ContentUnavailableView(
-                            "This Collection Is Empty",
-                            systemImage: "rectangle.stack",
-                            description: Text("Search the card database on the right and add cards here.")
-                        )
-                    } else {
-                        ScrollView {
-                            LazyVStack(alignment: .leading, spacing: 6) {
-                                ForEach(collection.cardNames, id: \.self) { name in
-                                    HStack(spacing: 8) {
-                                        Text(name)
-                                            .lineLimit(2)
-                                        Spacer(minLength: 4)
-                                        Button(role: .destructive) {
-                                            model.removeCard(named: name, fromCollectionID: collection.id)
-                                        } label: {
-                                            Image(systemName: "minus.circle")
-                                        }
-                                        .buttonStyle(.borderless)
-                                        .help("Remove \(name) from this collection")
-                                    }
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 7)
-                                    .background(Color.primary.opacity(0.045))
-                                    .clipShape(RoundedRectangle(cornerRadius: 7))
-                                }
-                            }
-                        }
-                    }
-                }
-                .padding(16)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                Divider()
-
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Add Cards")
-                        .font(.headline)
-                    HStack(spacing: 8) {
-                        TextField("Search by card name", text: $model.collectionSearchQuery)
-                            .textFieldStyle(.roundedBorder)
-                            .onSubmit { model.searchCollectionCards() }
-                        Button("Search") {
-                            model.searchCollectionCards()
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(model.collectionSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
-
-                    if let error = model.collectionSearchError {
-                        Text(error)
+    var body: some View {
+        Group {
+            if let loadError {
+                ContentUnavailableView(
+                    "Could Not Open Collection",
+                    systemImage: "exclamationmark.triangle",
+                    description: Text(loadError)
+                )
+            } else if !hasLoadedCollection {
+                ProgressView("Loading collection...")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                VStack(spacing: 0) {
+                    if let loadWarning {
+                        Label(loadWarning, systemImage: "exclamationmark.triangle")
                             .font(.caption)
-                            .foregroundStyle(.red)
-                    } else if model.isSearchingCollectionCards {
-                        ProgressView("Searching cards...")
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else if !model.collectionSearchQuery.isEmpty && model.collectionSearchResults.isEmpty {
-                        ContentUnavailableView(
-                            "No Matching Cards",
-                            systemImage: "magnifyingglass",
-                            description: Text("Try another card name.")
-                        )
-                    } else if model.collectionSearchResults.isEmpty {
-                        ContentUnavailableView(
-                            "Find Cards",
-                            systemImage: "magnifyingglass",
-                            description: Text("Search the local XMage card database to add cards.")
-                        )
-                    } else {
-                        ScrollView {
-                            LazyVStack(alignment: .leading, spacing: 7) {
-                                ForEach(model.collectionSearchResults) { card in
-                                    let isAdded = collection.contains(cardNamed: card.name)
-                                    HStack(spacing: 8) {
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(card.name)
-                                                .font(.subheadline.weight(.medium))
-                                                .lineLimit(2)
-                                            Text(card.typeLine)
-                                                .font(.caption2)
-                                                .foregroundStyle(.secondary)
-                                                .lineLimit(1)
-                                        }
-                                        Spacer(minLength: 4)
-                                        Button(isAdded ? "Added" : "Add") {
-                                            model.addCard(named: card.name, toCollectionID: collection.id)
-                                        }
-                                        .buttonStyle(.bordered)
-                                        .disabled(isAdded)
-                                    }
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 7)
-                                    .background(Color.primary.opacity(0.045))
-                                    .clipShape(RoundedRectangle(cornerRadius: 7))
-                                }
-                            }
-                        }
+                            .foregroundStyle(.orange)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 18)
+                            .padding(.top, 10)
                     }
-                    Spacer(minLength: 0)
+
+                    DeckBuilderView(
+                        model: model,
+                        selectedCards: selectedCardsBinding,
+                        deckName: collectionNameBinding,
+                        quantityDrafts: $quantityDrafts,
+                        searchText: $model.searchText,
+                        isFullSearchMode: $model.isFullSearchMode,
+                        quickSearchResults: model.quickSearchResults,
+                        isSearching: model.isSearching,
+                        lookupCard: { name in try await model.card(named: name) },
+                        isCollectionMode: true
+                    )
                 }
-                .padding(16)
-                .frame(minWidth: 320, idealWidth: 360, maxWidth: 420, minHeight: 0, maxHeight: .infinity)
             }
         }
-        .onChange(of: model.collections) { _, newCollections in
-            if let updated = newCollections.first(where: { $0.id == collection.id }) {
-                if collectionNameDraft != updated.name {
-                    collectionNameDraft = updated.name
+        .frame(minWidth: 1120, minHeight: 760)
+        .toolbar {
+            ToolbarItem(placement: .automatic) {
+                Button(role: .destructive, action: onDelete) {
+                    Label("Delete Collection", systemImage: "trash")
                 }
+                .help("Delete this collection")
             }
+        }
+        .task(id: collectionID) {
+            await loadCollection()
         }
     }
 
-    private func saveCollectionName(_ id: UUID) {
-        model.renameCollection(id: id, to: collectionNameDraft)
-        collectionNameDraft = model.collection(id: id)?.name ?? collectionNameDraft
+    @MainActor
+    private func loadCollection() async {
+        hasLoadedCollection = false
+        loadError = nil
+        loadWarning = nil
+        model.selectedCollectionFilterID = nil
+        model.searchText = ""
+        model.isFullSearchMode = false
+
+        do {
+            try await model.loadDatabase()
+        } catch {
+            loadError = error.localizedDescription
+            return
+        }
+
+        guard let collection = model.collection(id: collectionID) else {
+            loadError = "This collection no longer exists."
+            return
+        }
+
+        collectionName = collection.name
+        let storedSelections = collection.cardSelections.isEmpty
+            ? collection.cardNames.map { CollectionCardSelection(cardName: $0) }
+            : collection.cardSelections
+
+        var resolvedCards: [SelectedCard] = []
+        var unresolvedNames: [String] = []
+
+        for stored in storedSelections {
+            guard !Task.isCancelled else { return }
+            do {
+                guard let card = try await model.card(named: stored.cardName) else {
+                    unresolvedNames.append(stored.cardName)
+                    continue
+                }
+                let printings = card.selectablePrintings
+                let selectedPrinting = printings.first {
+                    $0.setCode.caseInsensitiveCompare(stored.setCode) == .orderedSame
+                        && $0.cardNumber.caseInsensitiveCompare(stored.cardNumber) == .orderedSame
+                } ?? printings.first {
+                    $0.setCode.caseInsensitiveCompare(stored.setCode) == .orderedSame
+                } ?? printings.first
+
+                resolvedCards.append(
+                    SelectedCard(
+                        card: card,
+                        quantity: stored.quantity,
+                        selectedSet: selectedPrinting?.setCode ?? stored.setCode,
+                        selectedCardNumber: selectedPrinting?.cardNumber ?? stored.cardNumber
+                    )
+                )
+            } catch {
+                unresolvedNames.append(stored.cardName)
+            }
+        }
+
+        guard !Task.isCancelled else { return }
+        selectedCards = resolvedCards
+        quantityDrafts = Dictionary(
+            uniqueKeysWithValues: resolvedCards.map { ($0.id, String($0.quantity)) }
+        )
+        hasLoadedCollection = true
+
+        if !unresolvedNames.isEmpty {
+            loadWarning = "Could not load card data for: \(unresolvedNames.joined(separator: ", ")). Those entries were kept in the saved collection."
+        } else if collection.cardSelections.isEmpty && !resolvedCards.isEmpty {
+            model.updateCollectionCards(id: collectionID, selectedCards: resolvedCards)
+        }
+
+        model.refreshSearchResults()
     }
 }
 
@@ -2821,7 +2846,8 @@ struct DeckBuilderWindowHost: View {
             isFullSearchMode: $model.isFullSearchMode,
             quickSearchResults: model.quickSearchResults,
             isSearching: model.isSearching,
-            lookupCard: { name in try await model.card(named: name) }
+            lookupCard: { name in try await model.card(named: name) },
+            isCollectionMode: false
         )
         .background(InitialWindowSizer())
         .onAppear {
@@ -2914,6 +2940,9 @@ private struct XMageConnectionStatusButton: View {
 
 struct CardSearchWindowView: View {
     @ObservedObject var model: DeckAppModel
+    @Binding var selectedCards: [SelectedCard]
+    @Binding var quantityDrafts: [UUID: String]
+    let isCollectionMode: Bool
     let onDone: () -> Void
 
     @Environment(\.openWindow) private var openWindow
@@ -2978,40 +3007,43 @@ struct CardSearchWindowView: View {
                 .buttonStyle(.bordered)
                 .help("Open the Scryfall filter builder")
 
-                Menu {
-                    Button {
-                        model.selectedCollectionFilterID = nil
-                    } label: {
-                        Label(
-                            "All Cards",
-                            systemImage: model.selectedCollectionFilterID == nil ? "checkmark.circle.fill" : "circle"
-                        )
-                    }
-                    if !model.collections.isEmpty {
-                        Divider()
-                        ForEach(model.collections) { collection in
-                            Button {
-                                model.selectedCollectionFilterID = collection.id
-                            } label: {
-                                Label(
-                                    collection.name,
-                                    systemImage: model.selectedCollectionFilterID == collection.id
-                                        ? "checkmark.circle.fill"
-                                        : "circle"
-                                )
+                if !isCollectionMode {
+                    Menu {
+                        Button {
+                            model.selectedCollectionFilterID = nil
+                        } label: {
+                            Label(
+                                "All Cards",
+                                systemImage: model.selectedCollectionFilterID == nil ? "checkmark.circle.fill" : "circle"
+                            )
+                        }
+                        if !model.collections.isEmpty {
+                            Divider()
+                            ForEach(model.collections) { collection in
+                                Button {
+                                    model.selectedCollectionFilterID = collection.id
+                                } label: {
+                                    Label(
+                                        collection.name,
+                                        systemImage: model.selectedCollectionFilterID == collection.id
+                                            ? "checkmark.circle.fill"
+                                            : "circle"
+                                    )
+                                }
                             }
                         }
+                    } label: {
+                        Label(
+                            model.selectedCollectionFilter?.name ?? "Collection Filter",
+                            systemImage: "line.3.horizontal.decrease.circle"
+                        )
                     }
-                } label: {
-                    Label(
-                        model.selectedCollectionFilter?.name ?? "Collection Filter",
-                        systemImage: "line.3.horizontal.decrease.circle"
-                    )
-                }
-                .menuStyle(.borderlessButton)
-                .help("Show only cards that belong to a collection")
+                    .menuStyle(.borderlessButton)
+                    .help("Show only cards that belong to a collection")
+    
+                    }
 
-                Button("Back to Deck", action: onDone)
+                Button(isCollectionMode ? "Back to Collection" : "Back to Deck", action: onDone)
                     .keyboardShortcut(.cancelAction)
             }
             .padding(16)
@@ -3025,7 +3057,9 @@ struct CardSearchWindowView: View {
             }
         }
         .frame(
-            minWidth: model.isFullSearchMode ? 1000 : 620,
+            minWidth: isCollectionMode
+                ? (model.isFullSearchMode ? 1120 : 1020)
+                : (model.isFullSearchMode ? 1000 : 620),
             minHeight: model.isFullSearchMode ? 680 : 450
         )
         .background(Color(nsColor: .windowBackgroundColor))
@@ -3045,7 +3079,7 @@ struct CardSearchWindowView: View {
             HStack {
                 Text("Quick Add").font(.title2.weight(.semibold))
                 Spacer()
-                Text("\(model.selectedCards.reduce(0) { $0 + $1.quantity }) cards in deck")
+                Text("\(selectedCards.reduce(0) { $0 + $1.quantity }) cards in \(isCollectionMode ? "collection" : "deck")")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -3098,7 +3132,7 @@ struct CardSearchWindowView: View {
             }
 
             HStack {
-                Text("Click a result to add one copy to the Main Deck.")
+                Text(isCollectionMode ? "Click a result to add it to this collection." : "Click a result to add one copy to the Main Deck.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -3206,7 +3240,7 @@ struct CardSearchWindowView: View {
     }
 
     private func selectedQuantity(for card: Card) -> Int {
-        model.selectedCards
+        selectedCards
             .filter {
                 $0.card.name.caseInsensitiveCompare(card.name) == .orderedSame
                     && !$0.isSideboard
@@ -3238,7 +3272,7 @@ struct CardSearchWindowView: View {
     private func setSearchQuantity(_ quantity: Int, for card: Card) {
         guard quantity >= 0 else { return }
 
-        let matchingIDs = model.selectedCards
+        let matchingIDs = selectedCards
             .filter {
                 $0.card.name.caseInsensitiveCompare(card.name) == .orderedSame
                     && !$0.isSideboard
@@ -3247,21 +3281,21 @@ struct CardSearchWindowView: View {
             .map(\.id)
 
         let currentQuantity = matchingIDs.reduce(0) { total, id in
-            total + (model.selectedCards.first(where: { $0.id == id })?.quantity ?? 0)
+            total + (selectedCards.first(where: { $0.id == id })?.quantity ?? 0)
         }
 
         if quantity == 0 {
             let ids = Set(matchingIDs)
-            model.selectedCards.removeAll { ids.contains($0.id) }
+            selectedCards.removeAll { ids.contains($0.id) }
             for id in matchingIDs {
-                model.quantityDrafts.removeValue(forKey: id)
+                quantityDrafts.removeValue(forKey: id)
             }
         } else if quantity > currentQuantity {
             let difference = quantity - currentQuantity
             if let firstID = matchingIDs.first,
-               let firstIndex = model.selectedCards.firstIndex(where: { $0.id == firstID }) {
-                model.selectedCards[firstIndex].quantity += difference
-                model.quantityDrafts[firstID] = String(model.selectedCards[firstIndex].quantity)
+               let firstIndex = selectedCards.firstIndex(where: { $0.id == firstID }) {
+                selectedCards[firstIndex].quantity += difference
+                quantityDrafts[firstID] = String(selectedCards[firstIndex].quantity)
             } else if let printing = printings(card).first {
                 let item = SelectedCard(
                     card: card,
@@ -3270,24 +3304,24 @@ struct CardSearchWindowView: View {
                     selectedCardNumber: printing.cardNumber,
                     isSideboard: false
                 )
-                model.selectedCards.append(item)
-                model.quantityDrafts[item.id] = String(quantity)
+                selectedCards.append(item)
+                quantityDrafts[item.id] = String(quantity)
             }
         } else if quantity < currentQuantity {
             var remainingToRemove = currentQuantity - quantity
             for id in matchingIDs.reversed() where remainingToRemove > 0 {
-                guard let index = model.selectedCards.firstIndex(where: { $0.id == id }) else {
+                guard let index = selectedCards.firstIndex(where: { $0.id == id }) else {
                     continue
                 }
-                let removed = min(model.selectedCards[index].quantity, remainingToRemove)
-                let updatedQuantity = model.selectedCards[index].quantity - removed
+                let removed = min(selectedCards[index].quantity, remainingToRemove)
+                let updatedQuantity = selectedCards[index].quantity - removed
                 remainingToRemove -= removed
                 if updatedQuantity == 0 {
-                    model.selectedCards.remove(at: index)
-                    model.quantityDrafts.removeValue(forKey: id)
+                    selectedCards.remove(at: index)
+                    quantityDrafts.removeValue(forKey: id)
                 } else {
-                    model.selectedCards[index].quantity = updatedQuantity
-                    model.quantityDrafts[id] = String(updatedQuantity)
+                    selectedCards[index].quantity = updatedQuantity
+                    quantityDrafts[id] = String(updatedQuantity)
                 }
             }
         }
@@ -3354,7 +3388,7 @@ struct CardSearchWindowView: View {
                         .background(.regularMaterial, in: Circle())
                 }
                 .buttonStyle(.plain)
-                .help("Add one copy to the Main Deck")
+                .help(isCollectionMode ? "Add one copy to this collection" : "Add one copy to the Main Deck")
             } else {
                 searchQuantityEditor(for: card)
             }
@@ -3367,7 +3401,7 @@ struct CardSearchWindowView: View {
                 Text("Search Results")
                     .font(.title2.weight(.semibold))
                 Spacer()
-                Text(model.selectedCollectionFilter == nil
+                Text(isCollectionMode || model.selectedCollectionFilter == nil
                     ? "\(model.fullSearchResultCount) Scryfall matches"
                     : "\(model.filteredFullSearchResults.count) in collection • \(model.fullSearchScannedCount) scanned")
                 .font(.caption)
@@ -3486,16 +3520,16 @@ struct CardSearchWindowView: View {
     private func add(_ card: Card) {
         guard let printing = printings(card).first else { return }
 
-        if let index = model.selectedCards.firstIndex(where: {
+        if let index = selectedCards.firstIndex(where: {
             $0.card.name.caseInsensitiveCompare(card.name) == .orderedSame
                 && $0.selectedSet.caseInsensitiveCompare(printing.setCode) == .orderedSame
                 && $0.selectedCardNumber.caseInsensitiveCompare(printing.cardNumber) == .orderedSame
                 && !$0.isSideboard
                 && !$0.isCommander
         }) {
-            model.selectedCards[index].quantity += 1
-            model.quantityDrafts[model.selectedCards[index].id] =
-                String(model.selectedCards[index].quantity)
+            selectedCards[index].quantity += 1
+            quantityDrafts[selectedCards[index].id] =
+                String(selectedCards[index].quantity)
         } else {
             let item = SelectedCard(
                 card: card,
@@ -3504,8 +3538,8 @@ struct CardSearchWindowView: View {
                 selectedCardNumber: printing.cardNumber,
                 isSideboard: false
             )
-            model.selectedCards.append(item)
-            model.quantityDrafts[item.id] = "1"
+            selectedCards.append(item)
+            quantityDrafts[item.id] = "1"
         }
 
         searchQuantityDrafts[searchQuantityKey(for: card)] =
@@ -3809,6 +3843,7 @@ struct DeckBuilderView: View {
     let quickSearchResults: [Card]
     let isSearching: Bool
     let lookupCard: (String) async throws -> Card?
+    let isCollectionMode: Bool
 
   @State private var showingCardSearch = false
   @State private var showingImporter = false
@@ -3981,13 +4016,22 @@ struct DeckBuilderView: View {
           if showingCardSearch {
             CardSearchWindowView(
               model: model,
+              selectedCards: $selectedCards,
+              quantityDrafts: $quantityDrafts,
+              isCollectionMode: isCollectionMode,
               onDone: {
                 showingCardSearch = false
                 isFullSearchMode = false
               }
             )
           } else {
-            mainContent
+            Group {
+              if isCollectionMode {
+                collectionMainContent
+              } else {
+                mainContent
+              }
+            }
               .searchable(
                 text: $searchText,
                 placement: .toolbar,
@@ -4019,7 +4063,7 @@ struct DeckBuilderView: View {
           }
         }
         .frame(
-          minWidth: 1000,
+          minWidth: isCollectionMode ? 1120 : 1000,
           maxWidth: .infinity,
           minHeight: 750,
           maxHeight: .infinity
@@ -4089,7 +4133,13 @@ struct DeckBuilderView: View {
           }
       }
       .task(id: legalityTaskKey) {
-        await refreshLegality()
+        if !isCollectionMode {
+          await refreshLegality()
+        } else {
+          legalityReportsByFormat = [:]
+          legalityError = nil
+          isCheckingLegality = false
+        }
       }
       .onDisappear {
         artworkPreloadTask?.cancel()
@@ -4097,6 +4147,17 @@ struct DeckBuilderView: View {
     }
 
   // MARK: Main Content Layout
+
+  private var collectionMainContent: some View {
+    VStack(alignment: .leading, spacing: 16) {
+      titleView
+      fileControls
+      selectedSection
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+    }
+    .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+    .padding(20)
+  }
 
   private var mainContent: some View {
     HStack(alignment: .top, spacing: 16) {
@@ -4128,7 +4189,9 @@ struct DeckBuilderView: View {
 
             Spacer()
 
-            Text("\(commanderTotal) commander • \(mainDeckTotal) main • \(sideboardTotal) sideboard")
+            Text(isCollectionMode
+                ? "\(totalCards) cards"
+                : "\(commanderTotal) commander • \(mainDeckTotal) main • \(sideboardTotal) sideboard")
                 .font(.title3)
                 .foregroundStyle(.secondary)
         }
@@ -4137,15 +4200,15 @@ struct DeckBuilderView: View {
   // MARK: File Controls
 
   private var fileControls: some View {
-
     HStack(spacing: 12) {
-
-      Button {
-        showingImporter = true
-      } label: {
-        Label("Import .dck", systemImage: "folder")
+      if !isCollectionMode {
+        Button {
+          showingImporter = true
+        } label: {
+          Label("Import .dck", systemImage: "folder")
+        }
+        .buttonStyle(.bordered)
       }
-      .buttonStyle(.bordered)
 
       Button {
         openFullCardSearch()
@@ -4154,12 +4217,14 @@ struct DeckBuilderView: View {
       }
       .buttonStyle(.bordered)
 
-      Button {
-        showingExporter = true
-      } label: {
-        Label("Export .dck", systemImage: "square.and.arrow.up")
+      if !isCollectionMode {
+        Button {
+          showingExporter = true
+        } label: {
+          Label("Export .dck", systemImage: "square.and.arrow.up")
+        }
+        .buttonStyle(.bordered)
       }
-      .buttonStyle(.bordered)
 
       Spacer(minLength: 12)
     }
@@ -4215,7 +4280,7 @@ struct DeckBuilderView: View {
   private var selectedSection: some View {
     VStack(alignment: .leading, spacing: 10) {
       HStack(spacing: 12) {
-        Text("Deck Contents")
+        Text(isCollectionMode ? "Collection Contents" : "Deck Contents")
           .font(.title2)
           .fontWeight(.semibold)
 
@@ -4235,9 +4300,10 @@ struct DeckBuilderView: View {
           .foregroundStyle(.secondary)
       }
 
-      if model.selectedFormat == .commander
-          || model.selectedFormat == .tinyLeaders
-          || !commanderCards.isEmpty {
+      if !isCollectionMode
+          && (model.selectedFormat == .commander
+            || model.selectedFormat == .tinyLeaders
+            || !commanderCards.isEmpty) {
         commanderZone
       }
 
@@ -4246,7 +4312,7 @@ struct DeckBuilderView: View {
           LazyVStack(alignment: .leading, spacing: 14) {
             deckZone(isSideboard: false)
 
-            if sideboardTotal > 0 {
+            if !isCollectionMode && sideboardTotal > 0 {
               deckZone(isSideboard: true)
             }
           }
@@ -4655,7 +4721,7 @@ struct DeckBuilderView: View {
 
     return VStack(alignment: .leading, spacing: 8) {
       HStack {
-        Text(isSideboard ? "Sideboard" : "Main Deck")
+        Text(isCollectionMode ? "Collection" : (isSideboard ? "Sideboard" : "Main Deck"))
           .font(.headline)
 
         Spacer(minLength: 4)
@@ -4669,9 +4735,11 @@ struct DeckBuilderView: View {
 
       if groups.isEmpty {
         ContentUnavailableView(
-          "Main deck is empty",
+          isCollectionMode ? "Collection is empty" : "Main deck is empty",
           systemImage: "rectangle.stack",
-          description: Text("Use Add to search for cards.")
+          description: Text(isCollectionMode
+            ? "Use Search Cards to add cards to this collection."
+            : "Use Add to search for cards.")
         )
         .frame(maxWidth: .infinity, alignment: .center)
         .padding(.vertical, 18)
@@ -4700,7 +4768,8 @@ struct DeckBuilderView: View {
     for selectedCard: SelectedCard
   ) -> Color? {
 
-    guard let result = legalityReport?.cardResults.first(
+    guard !isCollectionMode,
+          let result = legalityReport?.cardResults.first(
       where: {
         $0.name.caseInsensitiveCompare(selectedCard.card.name)
           == .orderedSame
@@ -4843,35 +4912,38 @@ struct DeckBuilderView: View {
       .controlSize(.large)
       .frame(maxWidth: .infinity, minHeight: 44)
 
-      Button {
-        moveCardToOtherSection(selectedCard)
-        cardOptionsPopoverID = nil
-      } label: {
-        Label(
-          selectedCard.isSideboard ? "Move to Main Deck" : "Move to Sideboard",
-          systemImage: "arrow.left.arrow.right"
-        )
-        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-      }
-      .buttonStyle(.bordered)
-      .controlSize(.large)
-      .frame(maxWidth: .infinity, minHeight: 44)
-
-      if !selectedCard.isSideboard
-          && (model.selectedFormat == .commander || model.selectedFormat == .tinyLeaders) {
+      if !isCollectionMode {
         Button {
-          moveCardToCommanderZone(selectedCard)
+          moveCardToOtherSection(selectedCard)
           cardOptionsPopoverID = nil
         } label: {
           Label(
-            model.selectedFormat == .tinyLeaders ? "Move to Tiny Leader" : "Move to Commander",
-            systemImage: "crown"
+            selectedCard.isSideboard ? "Move to Main Deck" : "Move to Sideboard",
+            systemImage: "arrow.left.arrow.right"
           )
           .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         }
         .buttonStyle(.bordered)
         .controlSize(.large)
         .frame(maxWidth: .infinity, minHeight: 44)
+  
+        if !selectedCard.isSideboard
+            && (model.selectedFormat == .commander || model.selectedFormat == .tinyLeaders) {
+          Button {
+            moveCardToCommanderZone(selectedCard)
+            cardOptionsPopoverID = nil
+          } label: {
+            Label(
+              model.selectedFormat == .tinyLeaders ? "Move to Tiny Leader" : "Move to Commander",
+              systemImage: "crown"
+            )
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+          }
+          .buttonStyle(.bordered)
+          .controlSize(.large)
+          .frame(maxWidth: .infinity, minHeight: 44)
+        }
+  
       }
     }
     .padding(14)

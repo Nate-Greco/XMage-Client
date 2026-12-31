@@ -1689,6 +1689,42 @@ final class TinyLeadersDeckValidatorTests: XCTestCase {
         XCTAssertEqual(decoded, original)
     }
 
+    func testCollectionPersistsQuantityAndSelectedPrinting() throws {
+        var collection = CardCollection(name: "Binder")
+        collection.setCardSelections([
+            CollectionCardSelection(
+                cardName: "Lightning Bolt",
+                quantity: 4,
+                setCode: "M11",
+                cardNumber: "146"
+            )
+        ])
+
+        let data = try JSONEncoder().encode(collection)
+        let decoded = try JSONDecoder().decode(CardCollection.self, from: data)
+
+        XCTAssertTrue(decoded.contains(cardNamed: "LIGHTNING BOLT"))
+        XCTAssertEqual(decoded.cardCount, 1)
+        XCTAssertEqual(decoded.totalQuantity, 4)
+        XCTAssertEqual(decoded.cardSelections.first?.setCode, "M11")
+        XCTAssertEqual(decoded.cardSelections.first?.cardNumber, "146")
+    }
+
+    func testLegacyNameOnlyCollectionJSONStillLoads() throws {
+        let json = """
+        {
+          "id": "D3D5F3B5-E201-49F1-B97B-52F1D351A6E8",
+          "name": "Old Collection",
+          "cardNames": ["Sol Ring", "Arcane Signet"]
+        }
+        """
+        let collection = try JSONDecoder().decode(CardCollection.self, from: Data(json.utf8))
+
+        XCTAssertEqual(collection.cardNames, ["Arcane Signet", "Sol Ring"])
+        XCTAssertTrue(collection.cardSelections.isEmpty)
+        XCTAssertTrue(collection.contains(cardNamed: "sol ring"))
+    }
+
     private func makeDeck() -> [TinyLeadersDeckCard] {
         var deck = [
             TinyLeadersDeckCard(
