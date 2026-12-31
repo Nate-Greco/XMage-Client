@@ -133,6 +133,25 @@ public struct XMageRPCMageVersion: Encodable, Sendable, Equatable {
 }
 
 /// A typed argument for a schema-catalogued MageServer RPC.
+public struct XMageRPCDeckCardLists: Encodable, Sendable, Equatable {
+    public let name: String
+    public let author: String
+    public let cards: [XMageDeckCardEntry]
+    public let sideboard: [XMageDeckCardEntry]
+
+    public init(
+        name: String,
+        author: String,
+        cards: [XMageDeckCardEntry],
+        sideboard: [XMageDeckCardEntry]
+    ) {
+        self.name = name
+        self.author = author
+        self.cards = cards
+        self.sideboard = sideboard
+    }
+}
+
 public enum XMageRPCArgument: Encodable, Sendable {
     case null
     case string(String)
@@ -142,6 +161,7 @@ public enum XMageRPCArgument: Encodable, Sendable {
     case uuid(String)
     case uuidSet([String])
     case mageVersion(XMageRPCMageVersion)
+    case deckCardLists(XMageRPCDeckCardLists)
     case javaEnum(className: String, value: String)
 
     private enum CodingKeys: String, CodingKey {
@@ -153,6 +173,10 @@ public enum XMageRPCArgument: Encodable, Sendable {
         case release
         case buildTime
         case releaseInfo
+        case name
+        case author
+        case cards
+        case sideboard
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -185,6 +209,12 @@ public enum XMageRPCArgument: Encodable, Sendable {
             try container.encode(version.release, forKey: .release)
             try container.encode(version.buildTime, forKey: .buildTime)
             try container.encode(version.releaseInfo, forKey: .releaseInfo)
+        case .deckCardLists(let deck):
+            try container.encode("deckCardLists", forKey: .type)
+            try container.encode(deck.name, forKey: .name)
+            try container.encode(deck.author, forKey: .author)
+            try container.encode(deck.cards, forKey: .cards)
+            try container.encode(deck.sideboard, forKey: .sideboard)
         case .javaEnum(let className, let value):
             try container.encode("enum", forKey: .type)
             try container.encode(className, forKey: .javaClass)
@@ -217,6 +247,13 @@ public struct XMageDeckCardEntry: Encodable, Equatable, Sendable {
     public let cardName: String
     public let setCode: String
     public let cardNumber: String
+
+    private enum CodingKeys: String, CodingKey {
+        case amount
+        case cardName = "card_name"
+        case setCode = "set_code"
+        case cardNumber = "card_number"
+    }
 
     public init(amount: Int, cardName: String, setCode: String, cardNumber: String) {
         self.amount = amount

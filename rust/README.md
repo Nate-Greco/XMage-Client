@@ -212,7 +212,8 @@ do not need a bespoke C symbol for each server method.
 
 Arguments are explicit tagged values: null, String, Boolean, 32-bit Integer,
 64-bit Long, UUID, bounded UUID sets (serialized as Java LinkedHashSet),
-schema-pinned Java enums, and the typed `mage.utils.MageVersion` DTO. The C ABI
+schema-pinned Java enums, the typed `mage.utils.MageVersion` DTO, and
+`DeckCardLists` built from exact card-printing records. The C ABI
 input is bounded to 512 KiB and 16 arguments;
 UUID sets are limited to 2,048 unique members. It rejects ambiguous JSON, unknown
 fields, invalid/duplicate UUIDs, integer overflow and unsupported argument types. The ordinary per-session RPC queue, response polling and callback delivery
@@ -226,11 +227,11 @@ marked explicitly. The core still retains the original lossless Java graph.
 Existing typed table/lobby APIs remain useful where callers want a stable,
 domain-specific Swift model rather than the generic graph projection.
 
-Methods requiring complex values such as DeckCardLists, MatchOptions,
-TournamentOptions, UserData, or arbitrary Object parameters still require
-schema-verified DTO builders. UUID Set and MageVersion arguments are represented
-as their actual Java object types and checked against the method catalog. The
-generic RPC API does not treat arbitrary JSON maps as valid Java serialized DTOs.
+Methods requiring complex values such as MatchOptions, TournamentOptions,
+UserData, or arbitrary Object parameters still require schema-verified DTO
+builders. UUID Set, MageVersion, and DeckCardLists arguments are represented as
+their actual Java object types and checked against the method catalog. The generic
+RPC API does not treat arbitrary JSON maps as valid Java serialized DTOs.
 Object-valued prompt actions still need schema-verified DTO construction and
 legal-response modeling.
 

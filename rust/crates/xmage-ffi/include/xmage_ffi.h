@@ -143,13 +143,16 @@ int32_t xmage_session_send_player_mana_type(
 );
 
 /*
- * Queue a schema-catalogued MageServer RPC with scalar, enum, UUID Set or MageVersion arguments.
+ * Queue a schema-catalogued MageServer RPC with scalar, enum, UUID Set, MageVersion or DeckCardLists arguments.
  * arguments_json is a JSON array of tagged objects: {"type":"string","value":"..."},
  * {"type":"boolean","value":true}, {"type":"integer","value":1},
  * {"type":"long","value":1}, {"type":"uuid","value":"..."},
  * {"type":"uuidSet","value":["...","..."]},
  * {"type":"mageVersion","major":1,"minor":4,"release":64,
  *  "buildTime":"...","releaseInfo":"..."},
+ * {"type":"deckCardLists","name":"...","author":"...",
+ *  "cards":[{"amount":1,"card_name":"...","set_code":"...","card_number":"..."}],
+ *  "sideboard":[]},
  * {"type":"enum","class":"mage.players.PlayerType","value":"HUMAN"},
  * or {"type":"null"}. Complex DTOs use dedicated typed builders.
  * Poll call_id_out through xmage_session_poll_catalog_rpc_json to receive the

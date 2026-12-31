@@ -279,6 +279,12 @@ pub enum RpcArgument {
         build_time: String,
         release_info: String,
     },
+    DeckCardLists {
+        name: String,
+        author: String,
+        cards: Vec<DeckCardEntry>,
+        sideboard: Vec<DeckCardEntry>,
+    },
     /// A Java object node already created by the same InvocationBuilder.
     Existing(NodeId),
 }
@@ -301,6 +307,7 @@ impl RpcArgument {
                 matches!(java_type, "java.util.Set" | "java.util.Collection")
             }
             Self::MageVersion { .. } => java_type == "mage.utils.MageVersion",
+            Self::DeckCardLists { .. } => java_type == "mage.cards.decks.DeckCardLists",
         }
     }
 
@@ -315,6 +322,7 @@ impl RpcArgument {
             Self::Enum { .. } => "Java enum",
             Self::UuidSet(_) => "UUID set",
             Self::MageVersion { .. } => "MageVersion",
+            Self::DeckCardLists { .. } => "DeckCardLists",
             Self::Existing(_) => "existing object",
         }
     }
@@ -1199,6 +1207,9 @@ impl InvocationBuilder {
             RpcArgument::MageVersion { major, minor, release, build_time, release_info } => self
                 .add_mage_version(*major, *minor, *release, build_time, release_info)
                 .map(Some),
+            RpcArgument::DeckCardLists { name, author, cards, sideboard } => self
+                .add_deck_card_lists(name, author, cards, sideboard)
+                .map(Some),
             RpcArgument::Existing(value) => Ok(Some(*value)),
         }
     }
@@ -1558,6 +1569,7 @@ impl InvocationBuilder {
                 RpcArgument::Uuid(_) => "java.util.UUID",
                 RpcArgument::UuidSet(_) => "java.util.Set",
                 RpcArgument::MageVersion { .. } => "mage.utils.MageVersion",
+                RpcArgument::DeckCardLists { .. } => "mage.cards.decks.DeckCardLists",
                 RpcArgument::Enum { class_name, .. } => class_name.as_str(),
                 RpcArgument::Existing(_) => "java.lang.Object",
             };
@@ -2436,6 +2448,57 @@ mod tests {
                     .is_some_and(|class| class.name == "java.util.UUID")
             }));
         }
+    }
+
+    #[test]
+    fn builds_catalogued_deck_save_with_typed_deck_card_lists() {
+        let arguments = [
+            RpcArgument::String("player-session".into()),
+            RpcArgument::Uuid(0x1234),
+            RpcArgument::DeckCardLists {
+                name: "Fixture".into(),
+                author: "Tester".into(),
+                cards: vec![DeckCardEntry {
+                    amount: 2,
+                    card_name: "Island".into(),
+                    set_code: "M21".into(),
+                    card_number: "265".into(),
+                }],
+                sideboard: vec![],
+            },
+        ];
+        let message = InvocationBuilder::new()
+            .build_mage_server_call_from_catalog(
+                "deckSave",
+                &arguments,
+                "transport-session",
+                &[],
+            )
+            .unwrap();
+        let decoded = xmage_java_ser::decode_stream(
+            &message.encode(DecodeLimits::default()).unwrap(),
+            DecodeLimits::default(),
+        )
+        .unwrap();
+        let request = decode_invocation_request(&decoded.graph, decoded.graph.roots()[0]).unwrap();
+        let invocation = decode_name_based_invocation(
+            &decoded.graph,
+            request.argument.expect("deckSave invocation"),
+        )
+        .unwrap();
+        assert_eq!(invocation.method_name, "deckSave");
+        assert_eq!(invocation.signature[2], "mage.cards.decks.DeckCardLists");
+
+        let deck = invocation.parameters[2].expect("DeckCardLists parameter");
+        let ValueNode::Object { class_data } = decoded.graph.node(deck).unwrap() else {
+            panic!("DeckCardLists should be a Java object");
+        };
+        assert!(class_data.iter().any(|data| {
+            decoded
+                .graph
+                .class(data.class)
+                .is_some_and(|class| class.name == "mage.cards.decks.DeckCardLists")
+        }));
     }
 
     #[test]
