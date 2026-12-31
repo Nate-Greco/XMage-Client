@@ -5,10 +5,11 @@
 //! gap deadlines, and schedule lease renewals. No async runtime is required.
 //! Callers should invoke poll_at regularly from their event loop.
 //!
-//! Explicit shutdown performs removeListener -> local socket shutdown ->
-//! ClientHolder/lease disconnect -> primary RPC close. Dropping the runtime
-//! closes local callback sockets and releases the worker channel; use shutdown
-//! when server-side cleanup is required.
+//! Explicit shutdown removes the listener -> closes local callback sockets ->
+//! disconnects ClientHolder/lease -> closes the primary RPC stream when that
+//! stream is still usable. Ambiguous exchanges skip further RPC cleanup and
+//! let the server-side lease expire. Dropping the runtime only closes local
+//! callback sockets and releases the worker channel.
 
 use std::io;
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
@@ -174,23 +175,11 @@ pub enum RuntimeRpcFailureClass {
 /// Classify errors without guessing that a failed network request is safe to replay.
 pub fn classify_rpc_failure(error: &RpcError) -> RuntimeRpcFailureClass {
     match error {
-        RpcError::ServerClosed => RuntimeRpcFailureClass::ReconnectRequired,
-        RpcError::Connection(ConnectionError::Closed) => RuntimeRpcFailureClass::ReconnectRequired,
-        RpcError::Connection(ConnectionError::Io(error)) => match error.kind() {
-            io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted => {
-                RuntimeRpcFailureClass::Transient
-            }
-            // A blocking read may have consumed part of a response before the
-            // timeout. Reusing the persistent stream could mistake its late
-            // response for the next request's response, so require reconnect.
-            io::ErrorKind::TimedOut => RuntimeRpcFailureClass::ReconnectRequired,
-            io::ErrorKind::ConnectionReset
-            | io::ErrorKind::ConnectionAborted
-            | io::ErrorKind::BrokenPipe
-            | io::ErrorKind::UnexpectedEof
-            | io::ErrorKind::NotConnected => RuntimeRpcFailureClass::ReconnectRequired,
-            _ => RuntimeRpcFailureClass::Terminal,
-        },
+        // Every failed primary exchange is treated as ambiguous: even a
+        // WouldBlock/Interrupted error can follow a partial write or read.
+        RpcError::ServerClosed | RpcError::Connection(_) => {
+            RuntimeRpcFailureClass::ReconnectRequired
+        }
         RpcError::AuthenticationRejected | RpcError::VersionMismatch { .. } => {
             RuntimeRpcFailureClass::Terminal
         }
@@ -1528,17 +1517,21 @@ impl SessionRuntime {
             });
         }
 
-        let listener_to_remove = primary_rpc_usable.then(|| self.connected.as_ref()).flatten().and_then(|connected| {
-            connected.callback_transport.listener_registered().then(|| {
-                (
-                    connected.callback_transport.listener_id().to_owned(),
-                    connected
-                        .callback_transport
-                        .callback_session_id()
-                        .to_owned(),
-                )
+        let listener_to_remove = if primary_rpc_usable {
+            self.connected.as_ref().and_then(|connected| {
+                connected.callback_transport.listener_registered().then(|| {
+                    (
+                        connected.callback_transport.listener_id().to_owned(),
+                        connected
+                            .callback_transport
+                            .callback_session_id()
+                            .to_owned(),
+                    )
+                })
             })
-        });
+        } else {
+            None
+        };
         let listener_removed = if !primary_rpc_usable {
             false
         } else if let Some((listener_id, callback_session_id)) = listener_to_remove {
@@ -3148,22 +3141,24 @@ mod tests {
 
     #[test]
     fn primary_rpc_failures_are_classified_without_unsafe_replay() {
-        let transient = RpcError::Connection(ConnectionError::Io(io::Error::new(
+        let would_block = RpcError::Connection(ConnectionError::Io(io::Error::new(
             io::ErrorKind::WouldBlock,
             "test would-block",
+        )));
+        let interrupted = RpcError::Connection(ConnectionError::Io(io::Error::new(
+            io::ErrorKind::Interrupted,
+            "test interrupted",
         )));
         let timed_out = RpcError::Connection(ConnectionError::Io(io::Error::new(
             io::ErrorKind::TimedOut,
             "test timeout",
         )));
-        assert_eq!(
-            classify_rpc_failure(&transient),
-            RuntimeRpcFailureClass::Transient
-        );
-        assert_eq!(
-            classify_rpc_failure(&timed_out),
-            RuntimeRpcFailureClass::ReconnectRequired
-        );
+        for error in [&would_block, &interrupted, &timed_out] {
+            assert_eq!(
+                classify_rpc_failure(error),
+                RuntimeRpcFailureClass::ReconnectRequired
+            );
+        }
         assert_eq!(
             classify_rpc_failure(&RpcError::ServerClosed),
             RuntimeRpcFailureClass::ReconnectRequired
