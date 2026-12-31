@@ -90,7 +90,14 @@ struct XMageLiveAcceptance {
             let recoveryDeadline = ProcessInfo.processInfo.systemUptime + 15
             var recovered = false
             while ProcessInfo.processInfo.systemUptime < recoveryDeadline {
-                _ = try session.nextEvent()
+                do {
+                    _ = try session.nextEvent()
+                } catch {
+                    let lifecycle = try session.liveAcceptanceLifecycle()
+                    guard lifecycle == 1 else {
+                        throw AcceptanceFailure(message: "Callback control loss produced lifecycle code \(lifecycle), not CallbackNeedsRecovery: \(error.localizedDescription)")
+                    }
+                }
                 let lifecycle = try session.liveAcceptanceLifecycle()
                 if lifecycle == 0 {
                     recovered = true
