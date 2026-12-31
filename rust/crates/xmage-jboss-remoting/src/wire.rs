@@ -285,6 +285,7 @@ pub enum RpcArgument {
         cards: Vec<DeckCardEntry>,
         sideboard: Vec<DeckCardEntry>,
     },
+    UserData(MageUserData),
     /// A Java object node already created by the same InvocationBuilder.
     Existing(NodeId),
 }
@@ -308,6 +309,7 @@ impl RpcArgument {
             }
             Self::MageVersion { .. } => java_type == "mage.utils.MageVersion",
             Self::DeckCardLists { .. } => java_type == "mage.cards.decks.DeckCardLists",
+            Self::UserData(_) => java_type == "mage.players.net.UserData",
         }
     }
 
@@ -323,6 +325,7 @@ impl RpcArgument {
             Self::UuidSet(_) => "UUID set",
             Self::MageVersion { .. } => "MageVersion",
             Self::DeckCardLists { .. } => "DeckCardLists",
+            Self::UserData(_) => "UserData",
             Self::Existing(_) => "existing object",
         }
     }
@@ -1210,6 +1213,7 @@ impl InvocationBuilder {
             RpcArgument::DeckCardLists { name, author, cards, sideboard } => self
                 .add_deck_card_lists(name, author, cards, sideboard)
                 .map(Some),
+            RpcArgument::UserData(settings) => self.add_user_data(settings).map(Some),
             RpcArgument::Existing(value) => Ok(Some(*value)),
         }
     }
@@ -1570,6 +1574,7 @@ impl InvocationBuilder {
                 RpcArgument::UuidSet(_) => "java.util.Set",
                 RpcArgument::MageVersion { .. } => "mage.utils.MageVersion",
                 RpcArgument::DeckCardLists { .. } => "mage.cards.decks.DeckCardLists",
+                RpcArgument::UserData(_) => "mage.players.net.UserData",
                 RpcArgument::Enum { class_name, .. } => class_name.as_str(),
                 RpcArgument::Existing(_) => "java.lang.Object",
             };
