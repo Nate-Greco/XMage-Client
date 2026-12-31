@@ -917,6 +917,6 @@ mod tests {
             .unwrap();
         builder.add_root(id).unwrap();
 
-        assert_eq!(builder.finish(), Err(GraphError::EmptyObjectClassData));
+        assert_eq!(builder.finish(), Err(crate::GraphError::EmptyObjectClassData));
     }
 }
