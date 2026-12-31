@@ -299,6 +299,17 @@ int32_t xmage_session_poll_rpc(
     char **error_out
 );
 
+/*
+ * Poll a schema-catalogued generic RPC. A Boolean false is a valid server
+ * result, not a prompt rejection. Returns 0 while pending, 1 when complete,
+ * or -1 on error. This completion-only API does not yet return result graphs.
+ */
+int32_t xmage_session_poll_catalog_rpc(
+    XmageSessionHandle *handle,
+    uint64_t call_id,
+    char **error_out
+);
+
 /* Releases local pending state; the remote request may already be in flight. */
 int32_t xmage_session_cancel_rpc(
     XmageSessionHandle *handle,
