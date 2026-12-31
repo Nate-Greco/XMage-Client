@@ -1470,6 +1470,35 @@ impl MageServerRpcSession {
         Ok(response)
     }
 
+    /// Re-open the empty CALLBACK stream for an already-registered listener.
+    /// This is required after reconnecting the action-2 control socket so XMage
+    /// creates a fresh action-4 callback socket. It deliberately does not call
+    /// addListener: the existing server SessionManager entry owns the login.
+    pub fn open_callback_stream(
+        &mut self,
+        callback_session_id: &str,
+    ) -> Result<RpcResponse, RpcError> {
+        if self.session_id() != callback_session_id {
+            return Err(RpcError::SessionIdMismatch {
+                expected: self.session_id().to_owned(),
+                actual: Some(callback_session_id.to_owned()),
+            });
+        }
+        let request =
+            InvocationBuilder::new().build_callback_stream_open_request(callback_session_id)?;
+        let response = self.exchange(
+            request,
+            ExpectedSessionId::Explicit(callback_session_id),
+        )?;
+        if response.is_exception() {
+            return Err(RpcError::ServerException {
+                operation: "reopen callback stream",
+                response: Box::new(response),
+            });
+        }
+        Ok(response)
+    }
+
     /// Register the client callback listener after the caller has already
     /// connected the raw action-2 Bisocket control socket using this listener ID.
     ///
@@ -3564,9 +3593,11 @@ mod tests {
             let mut connection =
                 RemotingConnection::handshake(stream, Duration::from_secs(2), limits()).unwrap();
 
-            // The sole addListener is the initial login. The only removal is
-            // the final orderly logout; callback recovery must issue neither.
-            for expected in ["addListener", "open-stream", "removeListener"] {
+            // The sole addListener is the initial login. Recovery sends
+            // another empty CALLBACK stream-open but never removes/re-adds
+            // the listener; the only removal is final orderly logout.
+            let mut stream_open_count = 0usize;
+            for expected in ["addListener", "open-stream", "open-stream", "removeListener"] {
                 let record = connection.receive_record().unwrap();
                 let RemotingRecord::Message {
                     payload, decoded, ..
@@ -3598,7 +3629,8 @@ mod tests {
                 response.send(&mut connection).unwrap();
 
                 if expected == "open-stream" {
-                    registered_tx.send(1).unwrap();
+                    stream_open_count += 1;
+                    registered_tx.send(stream_open_count).unwrap();
                 }
             }
         });
@@ -3650,8 +3682,13 @@ mod tests {
                 read_action(&mut second_control),
                 (2, b"listener-recover".to_vec())
             );
-            // The already-registered listener requests a new callback socket;
-            // there is no second addListener registration on the primary RPC.
+            // Wait until the client re-opens the CALLBACK stream on the
+            // primary RPC. This triggers action-4 creation for the existing
+            // listener without a second addListener registration.
+            assert_eq!(
+                registered_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+                2
+            );
             second_control.write_all(&[1, 4]).unwrap();
             second_control.flush().unwrap();
             let second_callback = open_callback(&secondary_listener);

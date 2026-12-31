@@ -109,10 +109,11 @@ struct XMageLiveAcceptance {
                 try await Task.sleep(nanoseconds: 10_000_000)
             }
             guard recovered else {
-                throw AcceptanceFailure(message: "Action-2 control loss did not recover and re-register the callback listener within 15 seconds.")
+                throw AcceptanceFailure(message: "Action-2 control loss did not recover and reopen the callback stream within 15 seconds.")
             }
             print("XMAGE_LIVE_ACTION2_RECOVERY_OK=true")
-            print("XMAGE_LIVE_CALLBACK_LISTENER_REREGISTERED=true")
+            print("XMAGE_LIVE_CALLBACK_LISTENER_REATTACHED=true")
+            print("XMAGE_LIVE_CALLBACK_STREAM_REOPENED=true")
             let playerSessionValid = try session.liveAcceptancePlayerSessionValid(
                 playerSessionID: options.playerSessionID
             )

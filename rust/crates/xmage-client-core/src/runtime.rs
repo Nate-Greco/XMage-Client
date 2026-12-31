@@ -428,6 +428,10 @@ enum RpcCommand {
         callback_session_id: String,
         reply: mpsc::Sender<Result<(), RpcError>>,
     },
+    OpenCallbackStream {
+        callback_session_id: String,
+        reply: mpsc::Sender<Result<RpcResponse, RpcError>>,
+    },
     DisconnectLease {
         lease: CallbackLease,
         reply: mpsc::Sender<Result<(), RpcError>>,
@@ -492,6 +496,12 @@ fn execute_rpc_command(session: &mut MageServerRpcSession, command: RpcCommand) 
                 .remove_callback_listener(&listener_id, &callback_session_id)
                 .and_then(|response| server_response_result("removeListener", response));
             let _ = reply.send(result);
+        }
+        RpcCommand::OpenCallbackStream {
+            callback_session_id,
+            reply,
+        } => {
+            let _ = reply.send(session.open_callback_stream(&callback_session_id));
         }
         RpcCommand::DisconnectLease { lease, reply } => {
             let result =
@@ -1259,24 +1269,34 @@ impl SessionRuntime {
     fn recover_callback_transport_once(&mut self) -> Result<(), SessionRuntimeError> {
         self.wait_for_renewal_during_recovery()?;
 
-        let connected = self
-            .connected
-            .as_mut()
-            .expect("runtime owns connected session");
-        if !connected.callback_transport.listener_registered() {
-            return Err(SessionRuntimeError::CallbackRecoveryStopped(
-                "callback listener is no longer registered; a fresh authenticated session is required"
-                    .to_owned(),
-            ));
-        }
+        let callback_session_id = {
+            let connected = self
+                .connected
+                .as_mut()
+                .expect("runtime owns connected session");
+            if !connected.callback_transport.listener_registered() {
+                return Err(SessionRuntimeError::CallbackRecoveryStopped(
+                    "callback listener is no longer registered; a fresh authenticated session is required"
+                        .to_owned(),
+                ));
+            }
 
-        // Do not call removeListener/addListener here. XMage's server
-        // invocation handler removes the player SessionManager entry when
-        // removeListener runs, and addListener creates a new empty Session
-        // under the same ID. That silently disconnects the authenticated user.
-        // Reattach the action-2 control socket to the existing listener instead;
-        // the server will request a replacement action-4 socket on that listener.
-        connected.callback_transport.reconnect_control()?;
+            // Reattach the action-2 control socket to the existing listener.
+            // Do not call removeListener/addListener: that pair destroys the
+            // server-side authenticated player SessionManager entry.
+            connected.callback_transport.reconnect_control()?;
+            connected.callback_transport.callback_session_id().to_owned()
+        };
+
+        // Re-open only the empty CALLBACK stream. The existing listener remains
+        // registered, but JBoss needs this stream-open invocation to establish a
+        // replacement action-4 callback socket on the reconnected control peer.
+        let stream_open_response = self.request_open_callback_stream(callback_session_id)?;
+        self.connected
+            .as_mut()
+            .expect("runtime owns connected session")
+            .callback_registration
+            .stream_open_response = stream_open_response;
         Ok(())
     }
 
@@ -1557,6 +1577,29 @@ impl SessionRuntime {
         receiver
             .recv()
             .map_err(|_| "RPC worker stopped before draining queued application RPCs".to_owned())
+    }
+
+    fn request_open_callback_stream(
+        &mut self,
+        callback_session_id: String,
+    ) -> Result<RpcResponse, SessionRuntimeError> {
+        let (reply, receiver) = mpsc::channel();
+        self.rpc_control_commands
+            .send(RpcCommand::OpenCallbackStream {
+                callback_session_id,
+                reply,
+            })
+            .map_err(|_| SessionRuntimeError::RpcWorkerStopped)?;
+        match receiver
+            .recv()
+            .map_err(|_| SessionRuntimeError::RpcWorkerStopped)?
+        {
+            Ok(response) => Ok(response),
+            Err(error) => {
+                self.apply_rpc_failure_state(&error);
+                Err(SessionRuntimeError::Rpc(error))
+            }
+        }
     }
 
     fn wait_unit_command(
