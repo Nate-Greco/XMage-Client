@@ -288,13 +288,17 @@ impl GraphBuilder {
 }
 
 fn valid_object_signature(signature: &str, allow_binary_dots: bool) -> bool {
-    let bytes = signature.as_bytes();
-    bytes.len() > 2
-        && bytes[0] == b'L'
-        && bytes.last() == Some(&b';')
-        && bytes[1..bytes.len() - 1]
-            .iter()
-            .all(|byte| *byte != b';' && *byte != b'[' && (allow_binary_dots || *byte != b'.'))
+    let Some(name) = signature.strip_prefix('L').and_then(|name| name.strip_suffix(';')) else {
+        return false;
+    };
+    let separator = if allow_binary_dots { '.' } else { '/' };
+    let other_separator = if allow_binary_dots { '/' } else { '.' };
+
+    !name.is_empty()
+        && !name.contains(other_separator)
+        && !name.contains(';')
+        && !name.contains('[')
+        && name.split(separator).all(|part| !part.is_empty())
 }
 
 fn array_component_type(signature: &str, allow_binary_dots: bool) -> Option<u8> {
@@ -963,6 +967,12 @@ mod tests {
             array_graph("[V", ArrayElements::Primitive(Vec::new())),
             Err(GraphError::InvalidArrayClassDescriptor(ClassId(0)))
         );
+        for name in ["[Ljava..Object;", "[L.java.lang.Object;", "[Ljava/lang/Object;"] {
+            assert_eq!(
+                array_graph(name, ArrayElements::References(Vec::new())),
+                Err(GraphError::InvalidArrayClassDescriptor(ClassId(0)))
+            );
+        }
         assert_eq!(
             array_graph(
                 "[I",
@@ -983,6 +993,12 @@ mod tests {
         )
         .unwrap();
         assert!(crate::encode_objects(&object_array, crate::DecodeLimits::default()).is_ok());
+        let nested_object_array = array_graph(
+            "[[Ljava.lang.Object;",
+            ArrayElements::References(Vec::new()),
+        )
+        .unwrap();
+        assert!(crate::encode_objects(&nested_object_array, crate::DecodeLimits::default()).is_ok());
 
         let graph = array_graph(
             "[I",
@@ -1057,6 +1073,21 @@ mod tests {
                 name: "dottedObjectName".into(),
                 type_code: b'L',
                 signature: Some("Ldemo.Node;".into()),
+            },
+            ClassField {
+                name: "emptyPackageSegment".into(),
+                type_code: b'L',
+                signature: Some("Ldemo//Node;".into()),
+            },
+            ClassField {
+                name: "leadingPackageSeparator".into(),
+                type_code: b'L',
+                signature: Some("L/demo/Node;".into()),
+            },
+            ClassField {
+                name: "trailingPackageSeparator".into(),
+                type_code: b'L',
+                signature: Some("Ldemo/Node/;".into()),
             },
             ClassField {
                 name: "voidArray".into(),
