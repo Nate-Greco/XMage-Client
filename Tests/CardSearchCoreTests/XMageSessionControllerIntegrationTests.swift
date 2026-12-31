@@ -25,11 +25,22 @@ final class XMageSessionControllerIntegrationTests: XCTestCase {
         XCTAssertFalse(controller.isConnected)
     }
 
-    func testPollFailureIsSurfacedAndClosesNativeSession() async throws {
+    func testPollFailureIsSurfacedAndClosesNativeSessionWithoutReconnect() async throws {
         let driver = FakeSessionDriver(steps: [.failure("first callback poll failure")])
-        let controller = XMageSessionController(sessionFactory: { _ in driver })
+        let factory = FakeSessionFactory(driver: driver, retryableFailures: 0)
+        let controller = XMageSessionController(sessionFactory: { options in
+            try factory.make(options)
+        })
 
-        try await controller.connect(options: makeConnectionOptions())
+        try await controller.connectWithRetry(
+            policy: XMageReconnectPolicy(
+                maxAttempts: 3,
+                initialDelayMilliseconds: 1,
+                maximumDelayMilliseconds: 1
+            ),
+            optionsProvider: { self.makeConnectionOptions() },
+            shouldRetry: XMageNativeSessionError.isRetryableStartupError
+        )
 
         let pollFailureAndCleanupWerePublished = await waitUntil {
             controller.lastError?.contains("first callback poll failure") == true
@@ -37,6 +48,7 @@ final class XMageSessionControllerIntegrationTests: XCTestCase {
         }
         XCTAssertTrue(pollFailureAndCleanupWerePublished)
         XCTAssertFalse(controller.isConnected)
+        XCTAssertEqual(factory.attemptCount, 1, "terminal poll failures must not start a replacement session")
 
         await controller.disconnect()
         XCTAssertEqual(driver.shutdownCount, 1, "disconnect must not shut down the already-ended poll task twice")
