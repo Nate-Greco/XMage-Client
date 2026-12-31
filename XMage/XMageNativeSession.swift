@@ -713,6 +713,15 @@ public final class XMageNativeSession: XMageSessionDriving, @unchecked Sendable 
         return try result.decodeTypedResult([XMageRoomUsersSnapshot?].self)
     }
 
+    /// Fetch the pinned tournament summary, including standings and round/game results.
+    public func getTournament(tournamentID: String) async throws -> XMageTournamentSnapshot? {
+        let result = try await invokeResult(
+            method: "tournamentFindById",
+            arguments: [.uuid(tournamentID)]
+        )
+        return try result.decodeTypedResult(XMageTournamentSnapshot.self)
+    }
+
     /// Send a Boolean prompt response without blocking callback delivery.
     public func sendPlayerBoolean(
         gameID: String,
