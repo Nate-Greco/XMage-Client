@@ -100,6 +100,15 @@ final class XMageSessionControllerIntegrationTests: XCTestCase {
         XCTAssertNotEqual(replacement.leaseSessionID, previous.leaseSessionID)
         XCTAssertNotEqual(replacement.leasePingerID, previous.leasePingerID)
         XCTAssertNotEqual(replacement.listenerID, previous.listenerID)
+        let replacementIDs = [
+            replacement.transportSessionID,
+            replacement.playerSessionID,
+            replacement.leaseSessionID,
+            replacement.leasePingerID,
+            replacement.listenerID
+        ]
+        XCTAssertEqual(Set(replacementIDs).count, replacementIDs.count)
+        XCTAssertFalse(replacementIDs.contains(previous.playerSessionID))
         XCTAssertTrue(controller.isConnected)
 
         await controller.disconnect()
