@@ -170,6 +170,7 @@ fn connect_control(
     connect_timeout: Duration,
     io_timeout: Duration,
     decode_limits: DecodeLimits,
+    recreate: bool,
 ) -> Result<(SocketAddr, BisocketControl), BisocketError> {
     let started = Instant::now();
     let mut last_error = None;
@@ -179,13 +180,24 @@ fn connect_control(
         if remaining.is_zero() {
             break;
         }
-        match BisocketControl::connect(
-            *address,
-            listener_id.to_owned(),
-            remaining,
-            io_timeout,
-            decode_limits,
-        ) {
+        let connect = if recreate {
+            BisocketControl::reconnect(
+                *address,
+                listener_id.to_owned(),
+                remaining,
+                io_timeout,
+                decode_limits,
+            )
+        } else {
+            BisocketControl::connect(
+                *address,
+                listener_id.to_owned(),
+                remaining,
+                io_timeout,
+                decode_limits,
+            )
+        };
+        match connect {
             Ok(control) => return Ok((*address, control)),
             Err(error) => last_error = Some(error),
         }
@@ -219,6 +231,7 @@ impl CallbackTransport {
             config.connect_timeout,
             config.io_timeout,
             config.decode_limits,
+            false,
         )?;
         promote_address(&mut secondary_addresses, selected);
 
@@ -275,8 +288,8 @@ impl CallbackTransport {
         self.listener_registered = registered;
     }
 
-    /// Rebuild the action-2 control connection using its original endpoint and
-    /// timeouts. The action-4 socket is closed first, but the callback dispatcher
+    /// Recreate the action-2 control connection with JBoss action 3 using its
+    /// original endpoint and timeouts. The action-4 socket is closed first, but the callback dispatcher
     /// is retained so queued messages and the ordering cursor survive recovery.
     pub(crate) fn reconnect_control(&mut self) -> Result<(), BisocketError> {
         if let Some(callback) = self.callback_socket.take() {
@@ -290,6 +303,7 @@ impl CallbackTransport {
             self.connect_timeout,
             self.io_timeout,
             self.decode_limits,
+            true,
         )?;
         promote_address(&mut self.secondary_addresses, selected);
         self.control = replacement;
