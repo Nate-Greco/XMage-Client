@@ -477,9 +477,6 @@ actor CardDatabase {
         case "identity":
             return compileColor(value, comparison: term.comparison, table: "card_color_identity")
 
-        case "produced":
-            return textSearch(value, fields: ["RULES"])
-
         case "mv":
             return numericSearch(value, comparison: term.comparison, jsonKey: "MANAVALUE")
 
