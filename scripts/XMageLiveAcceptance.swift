@@ -62,6 +62,9 @@ struct XMageLiveAcceptance {
         guard callbackTimeout > 0, callbackTimeout <= 180 else {
             throw AcceptanceFailure(message: "XMAGE_LIVE_CALLBACK_TIMEOUT_SECONDS must be between 1 and 180.")
         }
+        guard !checkCallbackRecovery || callbackTimeout >= 12 else {
+            throw AcceptanceFailure(message: "XMAGE_LIVE_CALLBACK_TIMEOUT_SECONDS must be at least 12 for two Bisocket keepalive intervals.")
+        }
 
         let options = XMageNativeConnectionOptions(
             primaryHost: primaryHost,
@@ -233,6 +236,14 @@ struct XMageLiveAcceptance {
             }
             if checkCallbackRecovery {
                 print("XMAGE_LIVE_ACTION4_CALLBACK_AFTER_RECOVERY=true")
+                let controlPings = try session.liveAcceptanceControlPingCount()
+                print("XMAGE_LIVE_CONTROL_PINGS_SENT=\(controlPings)")
+                guard controlPings >= 2 else {
+                    throw AcceptanceFailure(
+                        message: "The recovered Bisocket control socket sent \(controlPings) keepalive PINGs during the idle poll window; expected at least two."
+                    )
+                }
+                print("XMAGE_LIVE_CONTROL_KEEPALIVE_OK=true")
             }
         }
         let pollSeconds = requireCallback ? max(idleSeconds, callbackTimeout) : idleSeconds
