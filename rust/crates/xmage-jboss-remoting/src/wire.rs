@@ -269,6 +269,9 @@ pub enum RpcArgument {
         class_name: String,
         constant: String,
     },
+    /// A Set of Java UUID values. The builder emits a real LinkedHashSet
+    /// rather than passing a JSON array as an incorrectly typed Object[].
+    UuidSet(Vec<u128>),
     /// A Java object node already created by the same InvocationBuilder.
     Existing(NodeId),
 }
@@ -287,6 +290,9 @@ impl RpcArgument {
             Self::Long(_) => matches!(java_type, "long" | "java.lang.Long"),
             Self::Uuid(_) => java_type == "java.util.UUID",
             Self::Enum { class_name, .. } => java_type == class_name,
+            Self::UuidSet(_) => {
+                matches!(java_type, "java.util.Set" | "java.util.Collection")
+            }
         }
     }
 
@@ -299,6 +305,7 @@ impl RpcArgument {
             Self::Long(_) => "Long",
             Self::Uuid(_) => "UUID",
             Self::Enum { .. } => "Java enum",
+            Self::UuidSet(_) => "UUID set",
             Self::Existing(_) => "existing object",
         }
     }
@@ -624,6 +631,18 @@ impl InvocationBuilder {
                 custom_data,
             }],
         )
+    }
+
+    /// Build XMage's UUID Set arguments as a real Java LinkedHashSet.
+    pub fn add_uuid_set(&mut self, values: &[u128]) -> Result<NodeId, WireError> {
+        let mut seen = HashSet::with_capacity(values.len());
+        let mut elements = Vec::with_capacity(values.len());
+        for value in values {
+            if seen.insert(*value) {
+                elements.push(self.add_uuid(*value)?);
+            }
+        }
+        self.add_linked_hash_set(&elements)
     }
 
     fn add_linked_hash_set(&mut self, elements: &[NodeId]) -> Result<NodeId, WireError> {
@@ -1167,6 +1186,7 @@ impl InvocationBuilder {
                 class_name,
                 constant,
             } => self.add_enum(class_name, constant).map(Some),
+            RpcArgument::UuidSet(values) => self.add_uuid_set(values).map(Some),
             RpcArgument::Existing(value) => Ok(Some(*value)),
         }
     }
@@ -2293,6 +2313,85 @@ mod tests {
             &RpcArgument::Existing(NodeId(u32::MAX)),
             "java.lang.String"
         ));
+    }
+
+    #[test]
+    fn builds_schema_catalogued_draft_pick_with_a_real_uuid_linked_hash_set() {
+        let first = 0x1234_5678_9abc_def0_0fed_cba9_8765_4321;
+        let second = 0x1111_2222_3333_4444_5555_6666_7777_8888;
+        let arguments = [
+            RpcArgument::Uuid(0xaaaa),
+            RpcArgument::String("player-session".into()),
+            RpcArgument::Uuid(0xbbbb),
+            RpcArgument::UuidSet(vec![first, first, second]),
+        ];
+        let builder = InvocationBuilder::new();
+        assert!(builder.argument_matches_java_type(&arguments[3], "java.util.Set"));
+        assert!(builder.argument_matches_java_type(&arguments[3], "java.util.Collection"));
+        assert!(!builder.argument_matches_java_type(&arguments[3], "java.lang.Object"));
+        assert!(!builder.argument_matches_java_type(&arguments[3], "java.util.UUID"));
+
+        let message = builder
+            .build_mage_server_call_from_catalog(
+                "sendDraftCardPick",
+                &arguments,
+                "transport-session",
+                &[],
+            )
+            .unwrap();
+        let decoded = xmage_java_ser::decode_stream(
+            &message.encode(DecodeLimits::default()).unwrap(),
+            DecodeLimits::default(),
+        )
+        .unwrap();
+        let request = decode_invocation_request(&decoded.graph, decoded.graph.roots()[0]).unwrap();
+        let invocation = decode_name_based_invocation(
+            &decoded.graph,
+            request.argument.expect("draft-pick invocation"),
+        )
+        .unwrap();
+        assert_eq!(invocation.method_name, "sendDraftCardPick");
+        assert_eq!(invocation.signature[3], "java.util.Set");
+
+        let set_node = invocation.parameters[3].expect("UUID Set parameter");
+        let ValueNode::Object { class_data } = decoded.graph.node(set_node).unwrap() else {
+            panic!("UUID Set should be a Java object");
+        };
+        assert!(class_data.iter().any(|data| {
+            decoded
+                .graph
+                .class(data.class)
+                .is_some_and(|class| class.name == "java.util.LinkedHashSet")
+        }));
+        let hash_set = class_data
+            .iter()
+            .find(|data| {
+                decoded
+                    .graph
+                    .class(data.class)
+                    .is_some_and(|class| class.name == "java.util.HashSet")
+            })
+            .expect("HashSet superclass data");
+        let values = hash_set
+            .custom_data
+            .iter()
+            .filter_map(|item| match item {
+                CustomData::Value(node) => Some(*node),
+                CustomData::Block(_) | CustomData::Null => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(values.len(), 2);
+        for node in values {
+            let ValueNode::Object { class_data } = decoded.graph.node(node).unwrap() else {
+                panic!("Set values should be UUID objects");
+            };
+            assert!(class_data.iter().any(|data| {
+                decoded
+                    .graph
+                    .class(data.class)
+                    .is_some_and(|class| class.name == "java.util.UUID")
+            }));
+        }
     }
 
     #[test]
