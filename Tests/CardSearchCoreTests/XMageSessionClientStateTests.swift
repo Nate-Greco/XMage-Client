@@ -361,8 +361,18 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertFalse(state.latestPrompt?.supportsAmountResponse ?? true)
     }
 
-    func testDismissPromptOnlyClearsTheMatchingCallback() {
+    func testDismissPromptOnlyClearsTheMatchingPromptSnapshot() {
         var state = XMageSessionClientState()
+        let staleEvent = event(
+            id: 70,
+            method: "GAME_GET_AMOUNT",
+            kind: "prompt.get_amount",
+            objectID: "12345678-1234-5678-9abc-def012345678",
+            payload: #"{"type":"game_message","min":0,"max":5}"#
+        )
+        state.consume(staleEvent)
+        let stalePrompt = state.latestPrompt!
+
         state.consume(event(
             id: 71,
             method: "GAME_GET_AMOUNT",
@@ -371,10 +381,11 @@ final class XMageSessionClientStateTests: XCTestCase {
             payload: #"{"type":"game_message","min":0,"max":5}"#
         ))
 
-        state.dismissPrompt(messageID: 70)
+        state.dismissPrompt(stalePrompt)
         XCTAssertEqual(state.latestPrompt?.messageID, 71)
 
-        state.dismissPrompt(messageID: 71)
+        let currentPrompt = state.latestPrompt!
+        state.dismissPrompt(currentPrompt)
         XCTAssertNil(state.latestPrompt)
     }
 
