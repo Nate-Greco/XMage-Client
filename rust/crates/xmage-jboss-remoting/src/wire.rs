@@ -286,6 +286,7 @@ pub enum RpcArgument {
         sideboard: Vec<DeckCardEntry>,
     },
     UserData(Box<MageUserData>),
+    MatchOptions(MatchOptionsConfig),
     /// A Java object node already created by the same InvocationBuilder.
     Existing(NodeId),
 }
@@ -310,6 +311,7 @@ impl RpcArgument {
             Self::MageVersion { .. } => java_type == "mage.utils.MageVersion",
             Self::DeckCardLists { .. } => java_type == "mage.cards.decks.DeckCardLists",
             Self::UserData(_) => java_type == "mage.players.net.UserData",
+            Self::MatchOptions(_) => java_type == "mage.game.match.MatchOptions",
         }
     }
 
@@ -326,6 +328,7 @@ impl RpcArgument {
             Self::MageVersion { .. } => "MageVersion",
             Self::DeckCardLists { .. } => "DeckCardLists",
             Self::UserData(_) => "UserData",
+            Self::MatchOptions(_) => "MatchOptions",
             Self::Existing(_) => "existing object",
         }
     }
@@ -1214,6 +1217,7 @@ impl InvocationBuilder {
                 .add_deck_card_lists(name, author, cards, sideboard)
                 .map(Some),
             RpcArgument::UserData(settings) => self.add_user_data(settings).map(Some),
+            RpcArgument::MatchOptions(options) => self.add_match_options(options).map(Some),
             RpcArgument::Existing(value) => Ok(Some(*value)),
         }
     }
@@ -1575,6 +1579,7 @@ impl InvocationBuilder {
                 RpcArgument::MageVersion { .. } => "mage.utils.MageVersion",
                 RpcArgument::DeckCardLists { .. } => "mage.cards.decks.DeckCardLists",
                 RpcArgument::UserData(_) => "mage.players.net.UserData",
+                RpcArgument::MatchOptions(_) => "mage.game.match.MatchOptions",
                 RpcArgument::Enum { class_name, .. } => class_name.as_str(),
                 RpcArgument::Existing(_) => "java.lang.Object",
             };
