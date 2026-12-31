@@ -128,8 +128,8 @@ struct XMageLiveAcceptance {
                 do {
                     event = try session.nextEvent()
                 } catch {
-                    let lifecycle = try session.liveAcceptanceLifecycle()
-                    guard lifecycle == 1 else {
+                    let lifecycle = try session.lifecycle()
+                    guard lifecycle == .callbackNeedsRecovery else {
                         throw AcceptanceFailure(message: "Callback control loss produced lifecycle code \(lifecycle), not CallbackNeedsRecovery: \(error.localizedDescription)")
                     }
                     event = nil
@@ -146,12 +146,12 @@ struct XMageLiveAcceptance {
                     previousMessageID = event.messageID
                     callbacks += 1
                 }
-                let lifecycle = try session.liveAcceptanceLifecycle()
-                if lifecycle == 0 {
+                let lifecycle = try session.lifecycle()
+                if lifecycle == .active {
                     recovered = true
                     break
                 }
-                guard lifecycle == 1 else {
+                guard lifecycle == .callbackNeedsRecovery else {
                     throw AcceptanceFailure(message: "Callback control recovery entered unexpected lifecycle code \(lifecycle).")
                 }
                 try await Task.sleep(nanoseconds: 10_000_000)
@@ -305,14 +305,14 @@ struct XMageLiveAcceptance {
                 do {
                     _ = try session.nextEvent()
                 } catch {
-                    let lifecycle = try session.liveAcceptanceLifecycle()
-                    guard lifecycle == 2 else {
+                    let lifecycle = try session.lifecycle()
+                    guard lifecycle == .reconnectRequired else {
                         throw AcceptanceFailure(message: "Primary loss produced lifecycle code \(lifecycle), not ReconnectRequired: \(error.localizedDescription)")
                     }
                     reconnectRequired = true
                     break
                 }
-                if try session.liveAcceptanceLifecycle() == 2 {
+                if try session.lifecycle() == .reconnectRequired {
                     reconnectRequired = true
                     break
                 }
