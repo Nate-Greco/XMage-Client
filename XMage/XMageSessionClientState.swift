@@ -252,7 +252,7 @@ public struct XMageSessionClientState: Equatable, Sendable {
         if payloadType == "game_snapshot",
            let game = event.decodePayload(XMageGameSnapshot.self) {
             gameSnapshot = game
-            activeGameID = event.objectID ?? activeGameID
+            activeGameID = event.objectID
             draftSnapshot = nil
             gameResult = nil
             latestPrompt = nil
