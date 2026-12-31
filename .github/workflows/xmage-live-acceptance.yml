@@ -24,7 +24,7 @@ on:
         type: boolean
         default: false
       check_callback_recovery:
-        description: Drop action-2, re-register the listener, start a two-player match, and require the START_GAME callback over action-4
+        description: Drop action-2, recover the existing listener, start a two-player match, and require the START_GAME callback over action-4
         required: false
         type: boolean
         default: false
