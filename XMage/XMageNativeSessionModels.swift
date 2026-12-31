@@ -12,6 +12,8 @@ public struct XMageNativeConnectionOptions: Sendable {
     public var password: String
     public var transportSessionID: String
     public var playerSessionID: String
+    /// Prior player-session ID used by XMage to restore the same user and active games.
+    /// This is distinct from the fresh playerSessionID assigned to the replacement connection.
     public var restoreSessionID: String?
     public var leaseSessionID: String
     public var leasePingerID: String
