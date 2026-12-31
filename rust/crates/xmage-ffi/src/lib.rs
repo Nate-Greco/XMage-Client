@@ -599,6 +599,28 @@ pub unsafe extern "C" fn xmage_session_join_table(
     )
 }
 
+/// Queue MageServer.matchStart for the owner after all required seats are occupied.
+/// This is the stock client's explicit start action; roomJoinTable does not start a match.
+///
+/// # Safety
+/// handle must be live and not concurrently destroyed. Both string pointers
+/// must refer to NUL-terminated UTF-8 strings. call_id_out must be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_start_match(
+    handle: *mut XmageSessionHandle,
+    player_session_id: *const c_char,
+    table_id: *const c_char,
+    call_id_out: *mut u64,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    queue_prompt_rpc_ffi(
+        call_id_out,
+        error_out,
+        "Rust networking core panicked while queuing matchStart",
+        || unsafe { enqueue_start_match_rpc(handle, player_session_id, table_id) },
+    )
+}
+
 /// Queue the stock PlayerActions.leaveTable operation after a successful
 /// owner join. This calls roomLeaveTableOrTournament; tableRemove is reserved
 /// for rolling back a newly created table whose owner never joined.
@@ -1369,6 +1391,44 @@ unsafe fn poll_prompt_rpc(
             Err(poll_rpc_worker_failure(&mut state, error))
         }
     }
+}
+
+unsafe fn enqueue_start_match_rpc(
+    handle: *mut XmageSessionHandle,
+    player_session_id: *const c_char,
+    table_id: *const c_char,
+) -> Result<u64, String> {
+    if handle.is_null() {
+        return Err("session handle must not be null".to_owned());
+    }
+    let player_session_id = required_string(player_session_id, "player_session_id")?;
+    let table_id = parse_uuid_string(&required_string(table_id, "table_id")?, "table_id")?;
+
+    let handle = unsafe { &*handle };
+    let mut state = handle
+        .state
+        .lock()
+        .map_err(|_| "session handle is poisoned".to_owned())?;
+    if state.pending_rpc_calls.len() + state.pending_table_queries.len() >= MAX_PENDING_RPC_CALLS {
+        return Err(format!(
+            "too many outstanding session RPCs (limit {MAX_PENDING_RPC_CALLS})"
+        ));
+    }
+    let room_id = state
+        .main_room_id
+        .ok_or_else(|| "load the main-room table list before starting a match".to_owned())?;
+    let result = state.runtime.call(
+        "matchStart",
+        vec![
+            RpcArgument::String(player_session_id),
+            RpcArgument::Uuid(room_id),
+            RpcArgument::Uuid(table_id),
+        ],
+    );
+    let call = queue_rpc_result(&mut state, result, "could not queue XMage matchStart")?;
+    let call_id = allocate_pending_call_id(&mut state);
+    state.pending_rpc_calls.insert(call_id, call);
+    Ok(call_id)
 }
 
 unsafe fn enqueue_watch_table_rpc(
