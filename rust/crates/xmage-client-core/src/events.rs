@@ -683,6 +683,26 @@ pub struct AbilityPickerView {
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct MatchViewProjection {
+    pub is_tournament: Option<bool>,
+    pub rated: Option<bool>,
+    pub replay_available: Option<bool>,
+    pub deck_type: Option<String>,
+    pub end_time: Option<NodeId>,
+    pub game_type: Option<String>,
+    pub games: Option<NodeId>,
+    pub games_uuids: Option<Vec<Option<String>>>,
+    pub match_id: Option<NodeId>,
+    pub match_id_uuid: Option<String>,
+    pub match_name: Option<String>,
+    pub players: Option<String>,
+    pub result: Option<String>,
+    pub start_time: Option<NodeId>,
+    pub table_id: Option<NodeId>,
+    pub table_id_uuid: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct GameEndView {
     pub loses: Option<i32>,
     pub wins: Option<i32>,
@@ -690,11 +710,14 @@ pub struct GameEndView {
     pub won: Option<bool>,
     pub additional_info: Option<String>,
     pub client_player: Option<NodeId>,
+    pub client_player_typed: Option<PlayerView>,
     pub end_time: Option<NodeId>,
     pub game_info: Option<String>,
     pub match_info: Option<String>,
     pub match_view: Option<NodeId>,
+    pub match_view_typed: Option<MatchViewProjection>,
     pub players: Option<NodeId>,
+    pub players_typed: Option<Vec<Option<PlayerView>>>,
     pub start_time: Option<NodeId>,
 }
 
@@ -1779,19 +1802,54 @@ fn project_game_end(graph: &ObjectGraph, node: NodeId) -> Option<GameEndView> {
     if !is_class(graph, node, CLASS) {
         return None;
     }
+
+    let client_player = reference_field(graph, node, CLASS, "clientPlayer");
+    let match_view = reference_field(graph, node, CLASS, "matchView");
+    let players = reference_field(graph, node, CLASS, "players");
     Some(GameEndView {
         loses: int_field(graph, node, CLASS, "loses"),
         wins: int_field(graph, node, CLASS, "wins"),
         wins_needed: int_field(graph, node, CLASS, "winsNeeded"),
         won: bool_field(graph, node, CLASS, "won"),
         additional_info: string_field(graph, node, CLASS, "additionalInfo"),
-        client_player: reference_field(graph, node, CLASS, "clientPlayer"),
+        client_player,
+        client_player_typed: client_player.and_then(|player| project_player_view(graph, player)),
         end_time: reference_field(graph, node, CLASS, "endTime"),
         game_info: string_field(graph, node, CLASS, "gameInfo"),
         match_info: string_field(graph, node, CLASS, "matchInfo"),
-        match_view: reference_field(graph, node, CLASS, "matchView"),
-        players: reference_field(graph, node, CLASS, "players"),
+        match_view,
+        match_view_typed: match_view.and_then(|view| project_match_view(graph, view)),
+        players,
+        players_typed: players.and_then(|items| project_collection(graph, items, project_player_view)),
         start_time: reference_field(graph, node, CLASS, "startTime"),
+    })
+}
+
+fn project_match_view(graph: &ObjectGraph, node: NodeId) -> Option<MatchViewProjection> {
+    const CLASS: &str = "mage.view.MatchView";
+    if !is_class(graph, node, CLASS) {
+        return None;
+    }
+    let games = reference_field(graph, node, CLASS, "games");
+    let match_id = reference_field(graph, node, CLASS, "matchId");
+    let table_id = reference_field(graph, node, CLASS, "tableId");
+    Some(MatchViewProjection {
+        is_tournament: bool_field(graph, node, CLASS, "isTournament"),
+        rated: bool_field(graph, node, CLASS, "rated"),
+        replay_available: bool_field(graph, node, CLASS, "replayAvailable"),
+        deck_type: string_field(graph, node, CLASS, "deckType"),
+        end_time: reference_field(graph, node, CLASS, "endTime"),
+        game_type: string_field(graph, node, CLASS, "gameType"),
+        games,
+        games_uuids: games.and_then(|items| project_uuid_collection(graph, items)),
+        match_id,
+        match_id_uuid: match_id.and_then(|id| uuid_string_node(graph, id)),
+        match_name: string_field(graph, node, CLASS, "matchName"),
+        players: string_field(graph, node, CLASS, "players"),
+        result: string_field(graph, node, CLASS, "result"),
+        start_time: reference_field(graph, node, CLASS, "startTime"),
+        table_id,
+        table_id_uuid: table_id.and_then(|id| uuid_string_node(graph, id)),
     })
 }
 
@@ -5485,6 +5543,204 @@ mod tests {
         assert_eq!(seat.player_type.as_deref(), Some("HUMAN"));
         assert_eq!(seat.general_rating, Some(1650));
         assert_eq!(seat.flag_name.as_deref(), Some("CA"));
+    }
+
+
+    #[test]
+    fn projects_game_end_match_and_player_summaries_without_losing_graph_nodes() {
+        let mut builder = GraphBuilder::new();
+        let player_name = add_string(&mut builder, "Alice");
+        let match_name = add_string(&mut builder, "Evening match");
+        let match_result = add_string(&mut builder, "Alice won");
+
+        let player_class = builder
+            .add_class(descriptor(
+                "mage.view.PlayerView",
+                &[
+                    ClassField { name: "life".into(), type_code: b'I', signature: None },
+                    ClassField { name: "name".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                ],
+            ))
+            .unwrap();
+        let player = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                player,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: player_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Int(3)),
+                            FieldValue::Reference(Some(player_name)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let list_class = builder
+            .add_class(descriptor("java.util.ArrayList", &[]))
+            .unwrap();
+        let players = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                players,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: list_class,
+                        fields: vec![],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 1]),
+                            CustomData::Value(player),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let uuid_class = builder
+            .add_class(descriptor(
+                "java.util.UUID",
+                &[
+                    ClassField { name: "mostSigBits".into(), type_code: b'J', signature: None },
+                    ClassField { name: "leastSigBits".into(), type_code: b'J', signature: None },
+                ],
+            ))
+            .unwrap();
+        let game_uuid = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                game_uuid,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: uuid_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Long(0x1234_5678_9abc_def0)),
+                            FieldValue::Primitive(PrimitiveValue::Long(0x0fed_cba9_8765_4321)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+        let games = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                games,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: list_class,
+                        fields: vec![],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 1]),
+                            CustomData::Value(game_uuid),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let match_class = builder
+            .add_class(descriptor(
+                "mage.view.MatchView",
+                &[
+                    ClassField { name: "isTournament".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "rated".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "replayAvailable".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "matchId".into(), type_code: b'L', signature: Some("Ljava/util/UUID;".into()) },
+                    ClassField { name: "matchName".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "result".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "tableId".into(), type_code: b'L', signature: Some("Ljava/util/UUID;".into()) },
+                    ClassField { name: "games".into(), type_code: b'L', signature: Some("Ljava/util/List;".into()) },
+                ],
+            ))
+            .unwrap();
+        let match_view = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                match_view,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: match_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Reference(Some(game_uuid)),
+                            FieldValue::Reference(Some(match_name)),
+                            FieldValue::Reference(Some(match_result)),
+                            FieldValue::Reference(Some(game_uuid)),
+                            FieldValue::Reference(Some(games)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let game_end_class = builder
+            .add_class(descriptor(
+                "mage.view.GameEndView",
+                &[
+                    ClassField { name: "clientPlayer".into(), type_code: b'L', signature: Some("Lmage/view/PlayerView;".into()) },
+                    ClassField { name: "matchView".into(), type_code: b'L', signature: Some("Lmage/view/MatchView;".into()) },
+                    ClassField { name: "players".into(), type_code: b'L', signature: Some("Ljava/util/List;".into()) },
+                ],
+            ))
+            .unwrap();
+        let game_end = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                game_end,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: game_end_class,
+                        fields: vec![
+                            FieldValue::Reference(Some(player)),
+                            FieldValue::Reference(Some(match_view)),
+                            FieldValue::Reference(Some(players)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let graph = builder.finish().unwrap();
+        let view = project_game_end(&graph, game_end).unwrap();
+        assert_eq!(view.client_player, Some(player));
+        assert_eq!(
+            view.client_player_typed.as_ref().and_then(|item| item.name.as_deref()),
+            Some("Alice")
+        );
+        assert_eq!(view.client_player_typed.as_ref().and_then(|item| item.life), Some(3));
+        assert_eq!(view.match_view, Some(match_view));
+        assert_eq!(
+            view.match_view_typed.as_ref().and_then(|item| item.match_name.as_deref()),
+            Some("Evening match")
+        );
+        assert_eq!(
+            view.match_view_typed.as_ref().and_then(|item| item.result.as_deref()),
+            Some("Alice won")
+        );
+        assert_eq!(view.match_view_typed.as_ref().and_then(|item| item.rated), Some(true));
+        assert_eq!(
+            view.match_view_typed.as_ref().and_then(|item| item.match_id_uuid.as_deref()),
+            Some("12345678-9abc-def0-0fed-cba987654321")
+        );
+        assert_eq!(
+            view.match_view_typed.as_ref().and_then(|item| item.games_uuids.as_ref()),
+            Some(&vec![Some("12345678-9abc-def0-0fed-cba987654321".to_owned())])
+        );
+        assert_eq!(view.players, Some(players));
+        assert_eq!(
+            view.players_typed
+                .as_ref()
+                .and_then(|items| items.first().and_then(Option::as_ref))
+                .and_then(|item| item.name.as_deref()),
+            Some("Alice")
+        );
     }
 
     #[test]

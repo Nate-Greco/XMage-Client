@@ -29,7 +29,7 @@ use xmage_client_core::{
     GameSnapshotView, GameTypeOption, LobbyTableSummary, MageServerConnectionConfig,
     MageServerRpcSession, MageUserData, ManaType, SkipPriorityStepsSettings,
     UserSkipPriorityStepsSettings,
-    MultiAmountMessageView, PermanentViewProjection, PlayerView, RpcCallHandle, ServerStateView,
+    MatchViewProjection, MultiAmountMessageView, PermanentViewProjection, PlayerView, RpcCallHandle, ServerStateView,
     SessionRuntime, SessionRuntimeConfig, SessionRuntimeError, SessionRuntimeLifecycle,
     TableClientMessageView, TypedCallbackPayload, UserLoginRequest, UserRequestMessageView,
     project_lobby_table, project_lobby_table_list,
@@ -3641,10 +3641,35 @@ fn game_end_json(view: &GameEndView) -> Value {
         "game_info": view.game_info,
         "match_info": view.match_info,
         "client_player_node": node_id(view.client_player),
+        "client_player": view.client_player_typed.as_ref().map(player_json),
         "match_view_node": node_id(view.match_view),
+        "match_view": view.match_view_typed.as_ref().map(match_view_json),
         "players_node": node_id(view.players),
+        "players": view.players_typed.as_ref().map(|items| items.iter()
+            .map(|item| item.as_ref().map(player_json)).collect::<Vec<_>>()),
         "start_time_node": node_id(view.start_time),
         "end_time_node": node_id(view.end_time),
+    })
+}
+
+fn match_view_json(view: &MatchViewProjection) -> Value {
+    json!({
+        "is_tournament": view.is_tournament,
+        "rated": view.rated,
+        "replay_available": view.replay_available,
+        "deck_type": view.deck_type,
+        "end_time_node": node_id(view.end_time),
+        "game_type": view.game_type,
+        "games_node": node_id(view.games),
+        "games": view.games_uuids,
+        "match_id_node": node_id(view.match_id),
+        "match_id": view.match_id_uuid,
+        "match_name": view.match_name,
+        "players": view.players,
+        "result": view.result,
+        "start_time_node": node_id(view.start_time),
+        "table_id_node": node_id(view.table_id),
+        "table_id": view.table_id_uuid,
     })
 }
 
@@ -3992,6 +4017,47 @@ pub unsafe extern "C" fn xmage_session_test_lifecycle(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+
+    #[test]
+    fn game_end_json_includes_nested_match_and_player_summaries() {
+        let player = PlayerView {
+            name: Some("Alice".into()),
+            life: Some(20),
+            ..PlayerView::default()
+        };
+        let view = GameEndView {
+            client_player_typed: Some(player.clone()),
+            match_view_typed: Some(MatchViewProjection {
+                rated: Some(true),
+                match_id_uuid: Some("12345678-9abc-def0-0fed-cba987654321".into()),
+                match_name: Some("Evening match".into()),
+                games_uuids: Some(vec![Some(
+                    "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001".into(),
+                )]),
+                ..MatchViewProjection::default()
+            }),
+            players_typed: Some(vec![Some(player), None]),
+            ..GameEndView::default()
+        };
+
+        let value = game_end_json(&view);
+        assert_eq!(value["client_player"]["name"], "Alice");
+        assert_eq!(value["client_player"]["life"], 20);
+        assert_eq!(value["match_view"]["rated"], true);
+        assert_eq!(value["match_view"]["match_name"], "Evening match");
+        assert_eq!(
+            value["match_view"]["match_id"],
+            "12345678-9abc-def0-0fed-cba987654321"
+        );
+        assert_eq!(
+            value["match_view"]["games"][0],
+            "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001"
+        );
+        assert_eq!(value["players"][0]["name"], "Alice");
+        assert!(value["players"][1].is_null());
+        assert!(value["client_player_node"].is_null());
+    }
 
     #[test]
     fn session_lifecycle_ffi_codes_are_stable() {
