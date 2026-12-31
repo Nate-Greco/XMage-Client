@@ -29,7 +29,7 @@ use xmage_client_core::{
     GameSnapshotView, GameTypeOption, LobbyTableSummary, MageServerConnectionConfig,
     MageServerRpcSession, MageUserData, ManaType, SkipPriorityStepsSettings,
     UserSkipPriorityStepsSettings,
-    MultiAmountMessageView, PermanentViewProjection, PlayerView, RpcCallHandle, ServerStateView,
+    MatchViewProjection, MultiAmountMessageView, PermanentViewProjection, PlayerView, RpcCallHandle, ServerStateView,
     SessionRuntime, SessionRuntimeConfig, SessionRuntimeError, SessionRuntimeLifecycle,
     TableClientMessageView, TypedCallbackPayload, UserLoginRequest, UserRequestMessageView,
     project_lobby_table, project_lobby_table_list,
@@ -3641,10 +3641,35 @@ fn game_end_json(view: &GameEndView) -> Value {
         "game_info": view.game_info,
         "match_info": view.match_info,
         "client_player_node": node_id(view.client_player),
+        "client_player": view.client_player_typed.as_ref().map(player_json),
         "match_view_node": node_id(view.match_view),
+        "match_view": view.match_view_typed.as_ref().map(match_view_json),
         "players_node": node_id(view.players),
+        "players": view.players_typed.as_ref().map(|items| items.iter()
+            .map(|item| item.as_ref().map(player_json)).collect::<Vec<_>>()),
         "start_time_node": node_id(view.start_time),
         "end_time_node": node_id(view.end_time),
+    })
+}
+
+fn match_view_json(view: &MatchViewProjection) -> Value {
+    json!({
+        "is_tournament": view.is_tournament,
+        "rated": view.rated,
+        "replay_available": view.replay_available,
+        "deck_type": view.deck_type,
+        "end_time_node": node_id(view.end_time),
+        "game_type": view.game_type,
+        "games_node": node_id(view.games),
+        "games": view.games_uuids,
+        "match_id_node": node_id(view.match_id),
+        "match_id": view.match_id_uuid,
+        "match_name": view.match_name,
+        "players": view.players,
+        "result": view.result,
+        "start_time_node": node_id(view.start_time),
+        "table_id_node": node_id(view.table_id),
+        "table_id": view.table_id_uuid,
     })
 }
 
