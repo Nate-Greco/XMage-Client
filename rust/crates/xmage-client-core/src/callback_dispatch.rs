@@ -24,10 +24,13 @@ pub struct CallbackDispatchLimits {
     /// queue and reorder buffer. One additional callback may be admitted when
     /// it fills a gap, preventing a full queue of later IDs from deadlocking.
     pub max_queued_callbacks: usize,
-    /// Maximum serialized wire bytes retained across both queues. A gap-filler
-    /// may exceed this by its own bounded size to release already-retained work.
-    /// Compressed callbacks also count their bounded decompressed stream size.
+    /// Maximum raw serialized/projection bytes retained across both queues.
+    /// A gap-filler may exceed the remaining budget by its own bounded size.
     pub max_queued_wire_bytes: usize,
+    /// Estimated heap bytes retained by parsed callback object graphs, based on
+    /// allocation capacities (excluding allocator metadata). A gap-filler may
+    /// similarly exceed the remaining budget to release buffered callbacks.
+    pub max_queued_graph_bytes: usize,
     /// Limits for callbacks waiting on an earlier message ID.
     pub reorder: ReorderLimits,
 }
@@ -37,6 +40,7 @@ impl Default for CallbackDispatchLimits {
         Self {
             max_queued_callbacks: 512,
             max_queued_wire_bytes: 64 * 1024 * 1024,
+            max_queued_graph_bytes: 64 * 1024 * 1024,
             reorder: ReorderLimits::default(),
         }
     }
@@ -64,6 +68,11 @@ pub enum CallbackDispatchErrorKind {
         retained: usize,
         incoming: usize,
     },
+    GraphByteBudgetExceeded {
+        limit: usize,
+        retained: usize,
+        incoming: usize,
+    },
     Reorder(ReorderError),
 }
 
@@ -73,7 +82,8 @@ impl CallbackDispatchErrorKind {
     pub fn is_recoverable_backpressure(&self) -> bool {
         match self {
             Self::QueueFull { limit } => *limit > 0,
-            Self::WireByteBudgetExceeded { limit, incoming, .. } => incoming <= limit,
+            Self::WireByteBudgetExceeded { limit, incoming, .. }
+            | Self::GraphByteBudgetExceeded { limit, incoming, .. } => incoming <= limit,
             Self::Reorder(ReorderError::BufferFull { capacity }) => *capacity > 0,
             Self::Reorder(ReorderError::ByteBudgetExceeded {
                 limit,
@@ -109,6 +119,14 @@ impl fmt::Display for CallbackDispatchError {
                 formatter,
                 "callback wire-byte budget exceeded (limit {limit}, retained {retained}, incoming {incoming})"
             ),
+            CallbackDispatchErrorKind::GraphByteBudgetExceeded {
+                limit,
+                retained,
+                incoming,
+            } => write!(
+                formatter,
+                "callback graph-memory budget exceeded (limit {limit}, retained {retained}, incoming {incoming})"
+            ),
             CallbackDispatchErrorKind::Reorder(error) => {
                 write!(formatter, "callback reorder rejected message: {error:?}")
             }
@@ -143,8 +161,10 @@ pub struct CallbackDispatchResult {
     pub ready_callbacks: usize,
     /// Total number of callbacks retained by this dispatcher.
     pub queued_callbacks: usize,
-    /// Serialized/decompressed wire bytes currently retained.
+    /// Raw wire/projection bytes currently retained.
     pub queued_wire_bytes: usize,
+    /// Estimated heap bytes retained by parsed callback object graphs.
+    pub queued_graph_bytes: usize,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -167,6 +187,7 @@ pub struct CallbackDispatcher {
     ready: VecDeque<DecodedClientCallback>,
     queued_callbacks: usize,
     queued_wire_bytes: usize,
+    queued_graph_bytes: usize,
 }
 
 impl Default for CallbackDispatcher {
@@ -183,6 +204,7 @@ impl CallbackDispatcher {
             ready: VecDeque::new(),
             queued_callbacks: 0,
             queued_wire_bytes: 0,
+            queued_graph_bytes: 0,
         }
     }
 
@@ -259,6 +281,11 @@ impl CallbackDispatcher {
         let incoming_bytes = callback.retained_wire_bytes();
         let will_retain = self.reorder.would_retain(message_id);
         let releases_gap = self.reorder.would_release_pending(message_id);
+        let incoming_graph_bytes = if will_retain {
+            callback.payload_graph.estimated_heap_bytes()
+        } else {
+            0
+        };
 
         // Stale and duplicate messages do not consume capacity. One missing
         // message ID may bypass the limits to release callbacks already held
@@ -292,6 +319,25 @@ impl CallbackDispatcher {
             });
         }
 
+        if will_retain
+            && (incoming_graph_bytes > self.limits.max_queued_graph_bytes
+                || (!releases_gap
+                    && incoming_graph_bytes
+                        > self
+                            .limits
+                            .max_queued_graph_bytes
+                            .saturating_sub(self.queued_graph_bytes)))
+        {
+            return Err(CallbackDispatchError {
+                kind: CallbackDispatchErrorKind::GraphByteBudgetExceeded {
+                    limit: self.limits.max_queued_graph_bytes,
+                    retained: self.queued_graph_bytes,
+                    incoming: incoming_graph_bytes,
+                },
+                callback: Box::new(callback),
+            });
+        }
+
         let offered = self
             .reorder
             .offer_sized(message_id, callback, incoming_bytes)
@@ -306,6 +352,7 @@ impl CallbackDispatcher {
         if will_retain {
             self.queued_callbacks += 1;
             self.queued_wire_bytes += incoming_bytes;
+            self.queued_graph_bytes = self.queued_graph_bytes.saturating_add(incoming_graph_bytes);
         }
 
         let disposition = match offered.disposition {
@@ -361,6 +408,9 @@ impl CallbackDispatcher {
         self.queued_wire_bytes = self
             .queued_wire_bytes
             .saturating_sub(callback.retained_wire_bytes());
+        self.queued_graph_bytes = self
+            .queued_graph_bytes
+            .saturating_sub(callback.payload_graph.estimated_heap_bytes());
         Some(callback)
     }
 
@@ -380,6 +430,10 @@ impl CallbackDispatcher {
         self.queued_wire_bytes
     }
 
+    pub fn queued_graph_bytes(&self) -> usize {
+        self.queued_graph_bytes
+    }
+
     pub fn expected_message_id(&self) -> i64 {
         self.reorder.expected_message_id()
     }
@@ -394,6 +448,7 @@ impl CallbackDispatcher {
             ready_callbacks: self.ready.len(),
             queued_callbacks: self.queued_callbacks,
             queued_wire_bytes: self.queued_wire_bytes,
+            queued_graph_bytes: self.queued_graph_bytes,
         }
     }
 }
@@ -401,7 +456,7 @@ impl CallbackDispatcher {
 #[cfg(test)]
 mod tests {
     use bytes::Bytes;
-    use xmage_java_ser::ObjectGraph;
+    use xmage_java_ser::{GraphBuilder, JavaString, ObjectGraph, ValueNode};
 
     use super::*;
     use crate::callback::CallbackEnvelope;
@@ -422,10 +477,36 @@ mod tests {
         }
     }
 
+    fn callback_with_graph(message_id: i32, raw_bytes: &'static [u8]) -> DecodedClientCallback {
+        let mut builder = GraphBuilder::new();
+        let node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                node,
+                ValueNode::String(JavaString::from("payload retained in parsed callback graph")),
+            )
+            .unwrap();
+        builder.add_root(node).unwrap();
+        DecodedClientCallback {
+            envelope: CallbackEnvelope::new(
+                "GAME_SELECT",
+                message_id,
+                None,
+                Bytes::from_static(raw_bytes),
+                None,
+            ),
+            payload_graph: builder.finish().unwrap(),
+            payload_node: Some(node),
+            payload_was_compressed: false,
+            decompressed_payload_bytes: 0,
+        }
+    }
+
     fn limits(max_callbacks: usize, max_bytes: usize) -> CallbackDispatchLimits {
         CallbackDispatchLimits {
             max_queued_callbacks: max_callbacks,
             max_queued_wire_bytes: max_bytes,
+            max_queued_graph_bytes: usize::MAX,
             reorder: ReorderLimits {
                 max_pending: 4,
                 max_gap: 8,
@@ -447,6 +528,18 @@ mod tests {
         }
         .is_recoverable_backpressure());
         assert!(!CallbackDispatchErrorKind::WireByteBudgetExceeded {
+            limit: 100,
+            retained: 0,
+            incoming: 101,
+        }
+        .is_recoverable_backpressure());
+        assert!(CallbackDispatchErrorKind::GraphByteBudgetExceeded {
+            limit: 100,
+            retained: 90,
+            incoming: 20,
+        }
+        .is_recoverable_backpressure());
+        assert!(!CallbackDispatchErrorKind::GraphByteBudgetExceeded {
             limit: 100,
             retained: 0,
             incoming: 101,
@@ -578,22 +671,104 @@ mod tests {
     }
 
     #[test]
-    fn queue_byte_budget_includes_raw_and_decompressed_payload_bytes() {
+    fn wire_byte_budget_counts_only_storage_retained_after_decode() {
         let mut dispatcher = CallbackDispatcher::new(1, limits(8, 8));
-        let mut large = callback(1, b"raw!!");
-        large.decompressed_payload_bytes = 4;
+        let mut decoded = callback(1, b"raw!!");
+        decoded.decompressed_payload_bytes = 4;
 
-        let error = dispatcher.offer(large).unwrap_err();
+        let result = dispatcher.offer(decoded).unwrap();
+        assert_eq!(result.queued_wire_bytes, 5);
+        assert_eq!(dispatcher.queued_wire_bytes(), 5);
+        assert_eq!(dispatcher.pop_ready().unwrap().decompressed_payload_bytes, 4);
+        assert_eq!(dispatcher.queued_wire_bytes(), 0);
+    }
+
+    #[test]
+    fn graph_byte_budget_bounds_parsed_payloads_and_is_released_on_pop() {
+        let callback = callback_with_graph(1, b"wire");
+        let graph_bytes = callback.payload_graph.estimated_heap_bytes();
+        assert!(graph_bytes > 0);
+
+        let mut dispatch_limits = limits(4, 1024);
+        dispatch_limits.max_queued_graph_bytes = graph_bytes;
+        let mut dispatcher = CallbackDispatcher::new(1, dispatch_limits);
+
+        let result = dispatcher.offer(callback).unwrap();
+        assert_eq!(result.queued_graph_bytes, graph_bytes);
+        assert_eq!(dispatcher.queued_graph_bytes(), graph_bytes);
+
+        let popped = dispatcher.pop_ready().unwrap();
+        assert_eq!(popped.payload_graph.estimated_heap_bytes(), graph_bytes);
+        assert_eq!(dispatcher.queued_graph_bytes(), 0);
+    }
+
+    #[test]
+    fn oversized_callback_graph_is_returned_without_entering_dispatch_queue() {
+        let callback = callback_with_graph(1, b"wire");
+        let graph_bytes = callback.payload_graph.estimated_heap_bytes();
+        let mut dispatch_limits = limits(4, 1024);
+        dispatch_limits.max_queued_graph_bytes = graph_bytes - 1;
+        let mut dispatcher = CallbackDispatcher::new(1, dispatch_limits);
+
+        let error = dispatcher.offer(callback).unwrap_err();
         assert_eq!(
             error.kind,
-            CallbackDispatchErrorKind::WireByteBudgetExceeded {
-                limit: 8,
+            CallbackDispatchErrorKind::GraphByteBudgetExceeded {
+                limit: graph_bytes - 1,
                 retained: 0,
-                incoming: 9,
+                incoming: graph_bytes,
             }
         );
+        assert!(!error.kind.is_recoverable_backpressure());
         assert_eq!(error.callback.envelope.message_id(), 1);
+        assert_eq!(dispatcher.queued_graph_bytes(), 0);
         assert!(dispatcher.is_empty());
+    }
+
+    #[test]
+    fn graph_memory_backpressure_can_be_retried_after_the_queue_drains() {
+        let first = callback_with_graph(1, b"one");
+        let graph_bytes = first.payload_graph.estimated_heap_bytes();
+        let mut dispatch_limits = limits(4, 1024);
+        dispatch_limits.max_queued_graph_bytes = graph_bytes;
+        let mut dispatcher = CallbackDispatcher::new(1, dispatch_limits);
+        dispatcher.offer(first).unwrap();
+
+        let rejected = dispatcher
+            .offer(callback_with_graph(2, b"two"))
+            .unwrap_err();
+        assert_eq!(
+            rejected.kind,
+            CallbackDispatchErrorKind::GraphByteBudgetExceeded {
+                limit: graph_bytes,
+                retained: graph_bytes,
+                incoming: graph_bytes,
+            }
+        );
+        assert!(rejected.kind.is_recoverable_backpressure());
+
+        assert_eq!(dispatcher.pop_ready().unwrap().envelope.message_id(), 1);
+        dispatcher.offer(*rejected.callback).unwrap();
+        assert_eq!(dispatcher.queued_graph_bytes(), graph_bytes);
+        assert_eq!(dispatcher.pop_ready().unwrap().envelope.message_id(), 2);
+        assert_eq!(dispatcher.queued_graph_bytes(), 0);
+    }
+
+    #[test]
+    fn graph_memory_budget_keeps_the_gap_filler_progress_exception() {
+        let later = callback_with_graph(2, b"two");
+        let graph_bytes = later.payload_graph.estimated_heap_bytes();
+        let mut dispatch_limits = limits(4, 1024);
+        dispatch_limits.max_queued_graph_bytes = graph_bytes;
+        let mut dispatcher = CallbackDispatcher::new(1, dispatch_limits);
+        dispatcher.offer(later).unwrap();
+
+        let result = dispatcher.offer(callback_with_graph(1, b"one")).unwrap();
+        assert_eq!(result.ready_callbacks, 2);
+        assert_eq!(dispatcher.queued_graph_bytes(), graph_bytes * 2);
+        assert_eq!(dispatcher.pop_ready().unwrap().envelope.message_id(), 1);
+        assert_eq!(dispatcher.pop_ready().unwrap().envelope.message_id(), 2);
+        assert_eq!(dispatcher.queued_graph_bytes(), 0);
     }
 
     #[test]

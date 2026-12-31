@@ -150,13 +150,11 @@ pub struct DecodedClientCallback {
 }
 
 impl DecodedClientCallback {
-    /// Serialized bytes retained by the callback dispatcher. The raw outer
-    /// record is always counted; compressed payloads additionally count their
-    /// inflated stream because both representations remain live.
+    /// Wire bytes retained by the callback dispatcher: the raw outer record
+    /// and any optional projection. Compressed payload bytes are decoded into
+    /// payload_graph and the temporary inflated buffer is released immediately.
     pub fn retained_wire_bytes(&self) -> usize {
-        self.envelope
-            .retained_bytes()
-            .saturating_add(self.decompressed_payload_bytes)
+        self.envelope.retained_bytes()
     }
 }
 
