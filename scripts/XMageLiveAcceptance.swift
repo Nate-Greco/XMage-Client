@@ -390,14 +390,23 @@ struct XMageLiveAcceptance {
                             restoredStart = true
                             print("XMAGE_LIVE_ACTIVE_GAME_START_GAME_RESTORED=true")
                         } else if event.methodName == "GAME_INIT" {
-                            guard restoredStart,
-                                  let payload = try JSONSerialization.jsonObject(
-                                      with: Data(event.payloadJSON.utf8)
-                                  ) as? [String: Any],
-                                  payload["type"] as? String == "game_snapshot",
+                            guard restoredStart else {
+                                throw AcceptanceFailure(message: "GAME_INIT arrived before START_GAME for the restored game.")
+                            }
+                            guard let payload = try JSONSerialization.jsonObject(
+                                with: Data(event.payloadJSON.utf8)
+                            ) as? [String: Any] else {
+                                throw AcceptanceFailure(message: "GAME_INIT payload was not a JSON object.")
+                            }
+                            guard payload["type"] as? String == "game_snapshot",
                                   let players = payload["player_views"] as? [[String: Any]],
                                   players.count >= 2 else {
-                                throw AcceptanceFailure(message: "GAME_INIT did not contain a valid two-player GameView for the original game.")
+                                let keys = payload.keys.sorted().joined(separator: ",")
+                                let payloadType = payload["type"] as? String ?? "missing"
+                                let playersType = payload["player_views"].map { String(describing: type(of: $0)) } ?? "missing"
+                                throw AcceptanceFailure(
+                                    message: "GAME_INIT projection mismatch: eventKind=\(event.eventKind), payloadType=\(payloadType), keys=[\(keys)], playerViewsType=\(playersType)."
+                                )
                             }
                             let restoredPlayerNames = Set(
                                 players.compactMap { $0["name"] as? String }
