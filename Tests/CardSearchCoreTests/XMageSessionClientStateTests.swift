@@ -7,6 +7,49 @@ private struct XMageRawRPCArrayResult: Decodable {
 }
 
 final class XMageSessionClientStateTests: XCTestCase {
+    func testDecodesTypedFinishedMatchListWithUUIDsAndNodeReferences() throws {
+        let response = XMageRPCResult(json: """
+        {
+          "sessionId": "server-session",
+          "result": {
+            "kind": "array",
+            "class": "java.util.ArrayList",
+            "values": []
+          },
+          "payload": null,
+          "typedResult": [
+            {
+              "is_tournament": false,
+              "rated": true,
+              "replay_available": true,
+              "deck_type": "Constructed - Freeform",
+              "end_time_node": "NodeId(1)",
+              "game_type": "Two Player Duel",
+              "games_node": "NodeId(2)",
+              "games": ["aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001"],
+              "match_id_node": "NodeId(3)",
+              "match_id": "12345678-9abc-def0-0fed-cba987654321",
+              "match_name": "Friday match",
+              "players": "Alice vs Bob",
+              "result": "Alice won",
+              "start_time_node": "NodeId(4)",
+              "table_id_node": "NodeId(5)",
+              "table_id": "11112222-3333-4444-5555-666677778888"
+            }
+          ]
+        }
+        """)
+        let matches = try XCTUnwrap(response.decodeTypedResult([XMageMatchSnapshot?].self))
+        let match = try XCTUnwrap(matches.first ?? nil)
+        XCTAssertEqual(match.matchName, "Friday match")
+        XCTAssertEqual(match.rated, true)
+        XCTAssertEqual(match.gameType, "Two Player Duel")
+        XCTAssertEqual(match.deckType, "Constructed - Freeform")
+        XCTAssertEqual(match.matchId, "12345678-9abc-def0-0fed-cba987654321")
+        XCTAssertEqual(match.tableId, "11112222-3333-4444-5555-666677778888")
+        XCTAssertEqual(match.games ?? [], ["aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001"])
+    }
+
     func testDecodesTypedTournamentResultWithNestedStandingsAndGames() throws {
         let response = XMageRPCResult(json: """
         {
