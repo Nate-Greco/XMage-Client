@@ -149,7 +149,9 @@ int32_t xmage_session_send_player_mana_type(
  * {"type":"long","value":1}, {"type":"uuid","value":"..."},
  * {"type":"enum","class":"mage.players.PlayerType","value":"HUMAN"},
  * or {"type":"null"}. Complex DTOs use dedicated typed builders.
- * Poll call_id_out through xmage_session_poll_catalog_rpc.
+ * Poll call_id_out through xmage_session_poll_catalog_rpc_json to receive the
+ * bounded Java result projection; use xmage_session_poll_catalog_rpc for
+ * completion-only polling.
  */
 int32_t xmage_session_call_json(
     XmageSessionHandle *handle,
@@ -307,6 +309,19 @@ int32_t xmage_session_poll_rpc(
 int32_t xmage_session_poll_catalog_rpc(
     XmageSessionHandle *handle,
     uint64_t call_id,
+    char **error_out
+);
+
+/*
+ * Poll a schema-catalogued RPC and return a bounded JSON projection of its
+ * Java result graph. Boolean false is preserved as a value. Returns 0 while
+ * pending, 1 when json_out is populated, or -1 on error. Free with
+ * xmage_string_free.
+ */
+int32_t xmage_session_poll_catalog_rpc_json(
+    XmageSessionHandle *handle,
+    uint64_t call_id,
+    char **json_out,
     char **error_out
 );
 

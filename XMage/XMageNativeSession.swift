@@ -666,7 +666,7 @@ public final class XMageNativeSession: XMageSessionDriving, @unchecked Sendable 
             throw XMageNativeSessionError.rpc("could not encode catalog RPC arguments")
         }
 
-        try await sendCatalogRPC {
+        try await sendCatalogRPCCompletion {
             try self.queueRPC { handle, callIDOut, errorOut in
                 withCStringPointers([method, argumentsJSON]) { pointers in
                     xmage_session_call_json(
@@ -679,6 +679,31 @@ public final class XMageNativeSession: XMageSessionDriving, @unchecked Sendable 
                 }
             }
         }
+    }
+
+    public func invokeResult(
+        method: String,
+        arguments: [XMageRPCArgument]
+    ) async throws -> XMageRPCResult {
+        let encodedArguments = try JSONEncoder().encode(arguments)
+        guard let argumentsJSON = String(data: encodedArguments, encoding: .utf8) else {
+            throw XMageNativeSessionError.rpc("could not encode catalog RPC arguments")
+        }
+
+        let json = try await sendCatalogRPC {
+            try self.queueRPC { handle, callIDOut, errorOut in
+                withCStringPointers([method, argumentsJSON]) { pointers in
+                    xmage_session_call_json(
+                        handle,
+                        pointers[0],
+                        pointers[1],
+                        callIDOut,
+                        errorOut
+                    )
+                }
+            }
+        }
+        return XMageRPCResult(json: json)
     }
 
     /// Send a Boolean prompt response without blocking callback delivery.
@@ -811,8 +836,19 @@ public final class XMageNativeSession: XMageSessionDriving, @unchecked Sendable 
         try await waitForRPC(callID)
     }
 
-    /// Generic catalog calls preserve Boolean false as a successful server result.
+    /// Generic catalog calls preserve Boolean false and return the projected result.
     private func sendCatalogRPC(
+        _ enqueue: @escaping @Sendable () throws -> UInt64
+    ) async throws -> String {
+        try beginAsyncOperation()
+        defer { endAsyncOperation() }
+        try Task.checkCancellation()
+        let callID = try enqueue()
+        return try await waitForCatalogRPCResult(callID)
+    }
+
+    /// Complete a generic RPC without projecting a result the caller discards.
+    private func sendCatalogRPCCompletion(
         _ enqueue: @escaping @Sendable () throws -> UInt64
     ) async throws {
         try beginAsyncOperation()
@@ -887,6 +923,38 @@ public final class XMageNativeSession: XMageSessionDriving, @unchecked Sendable 
         return status
     }
 
+    private func pollCatalogRPCResult(_ callID: UInt64) throws -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let handle else {
+            throw XMageNativeSessionError.rpc("session has already been shut down")
+        }
+        var jsonPointer: UnsafeMutablePointer<CChar>?
+        var errorPointer: UnsafeMutablePointer<CChar>?
+        let status = xmage_session_poll_catalog_rpc_json(
+            handle,
+            callID,
+            &jsonPointer,
+            &errorPointer
+        )
+        guard status >= 0 else {
+            let message = takeCString(&errorPointer) ?? "unknown error"
+            let rejectionPrefix = "XMAGE_RPC_REJECTED:"
+            if message.hasPrefix(rejectionPrefix) {
+                let detail = message
+                    .dropFirst(rejectionPrefix.count)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                throw XMageNativeSessionError.rpcRejected(detail)
+            }
+            throw XMageNativeSessionError.rpc(message)
+        }
+        guard status == 1 else { return nil }
+        guard let json = takeCString(&jsonPointer) else {
+            throw XMageNativeSessionError.rpc("completed RPC returned no result JSON")
+        }
+        return json
+    }
+
     private func cancelRPC(_ callID: UInt64) throws {
         lock.lock()
         defer { lock.unlock() }
@@ -922,6 +990,18 @@ public final class XMageNativeSession: XMageSessionDriving, @unchecked Sendable 
             }
         }
         try await XMageAsyncRPCPolicy.awaitCompletion(of: pollingTask)
+    }
+
+    private func waitForCatalogRPCResult(_ callID: UInt64) async throws -> String {
+        let pollingTask = Task.detached(priority: .userInitiated) {
+            while true {
+                if let result = try self.pollCatalogRPCResult(callID) {
+                    return result
+                }
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+        }
+        return try await XMageAsyncRPCPolicy.awaitCompletion(of: pollingTask)
     }
 
     /// Consumes the native handle and attempts removeListener, lease release,
