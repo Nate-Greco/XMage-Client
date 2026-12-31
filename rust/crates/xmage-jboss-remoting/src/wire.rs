@@ -888,7 +888,7 @@ impl InvocationBuilder {
                 name: "mage.game.tournament.TournamentOptions".into(),
                 fields: HashMap::from([
                     ("minimumRating".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(options.minimum_rating))),
-                    ("numberRounds".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(options.number_rounds.max(1)))),
+                    ("numberRounds".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(options.number_rounds))),
                     ("planeChase".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(options.plane_chase))),
                     ("quitRatio".to_owned(), FieldValue::Primitive(PrimitiveValue::Int(options.quit_ratio))),
                     ("watchingAllowed".to_owned(), FieldValue::Primitive(PrimitiveValue::Boolean(options.watching_allowed))),
