@@ -362,6 +362,7 @@ public final class XMageSessionController: ObservableObject {
               let playerSessionID else {
             throw XMageNativeSessionError.rpc("not connected")
         }
+        clientState.beginWatchingGame()
         do {
             try await nativeSession.watchTable(
                 tableID: tableID,
