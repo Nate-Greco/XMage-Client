@@ -210,6 +210,17 @@ int32_t xmage_session_start_match(
     char **error_out
 );
 
+/* Queue MageServer.matchQuit for a player in a running game. This is distinct
+ * from roomLeaveTableOrTournament, which is rejected after a match starts.
+ */
+int32_t xmage_session_match_quit(
+    XmageSessionHandle *handle,
+    const char *game_id,
+    const char *player_session_id,
+    uint64_t *call_id_out,
+    char **error_out
+);
+
 /* Queue MageServer.tableRemove after a failed owner join to roll back
  * the table created moments earlier. Poll with xmage_session_poll_rpc.
  */
