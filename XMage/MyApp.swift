@@ -11,7 +11,7 @@ struct MyApp: App {
             ContentView(model: model, sessionController: sessionController)
         }
 #if os(macOS)
-        Window("Connect to XMage", id: "xmage-network") {
+        Window("XMage Server", id: "xmage-network") {
             XMageConnectionView(controller: sessionController, deckSubmission: deckSubmission)
         }
         .defaultSize(width: 1040, height: 920)
