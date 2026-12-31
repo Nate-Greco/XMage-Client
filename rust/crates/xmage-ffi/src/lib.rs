@@ -3998,13 +3998,15 @@ mod tests {
                     }],
                     sideboard: vec![],
                 },
-                {
-                    let mut expected = MageUserData::default();
-                    expected.avatar_id = 5;
-                    expected.flag_name = "custom.png".into();
-                    expected.user_skip_priority_steps.stop_on_declare_attackers = false;
-                    RpcArgument::UserData(expected)
-                },
+                RpcArgument::UserData(MageUserData {
+                    avatar_id: 5,
+                    flag_name: "custom.png".into(),
+                    user_skip_priority_steps: UserSkipPriorityStepsSettings {
+                        stop_on_declare_attackers: false,
+                        ..UserSkipPriorityStepsSettings::default()
+                    },
+                    ..MageUserData::default()
+                }),
                 RpcArgument::Enum {
                     class_name: "mage.players.PlayerType".into(),
                     constant: "HUMAN".into(),
