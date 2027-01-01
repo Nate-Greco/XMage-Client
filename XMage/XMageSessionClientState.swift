@@ -181,6 +181,10 @@ private struct XMagePersonalGameMessagePayload: Decodable {
     let gameView: XMageGameSnapshot?
 }
 
+private struct XMageAbilityPickerMessagePayload: Decodable {
+    let gameView: XMageGameSnapshot?
+}
+
 public struct XMagePersonalGameInformationSnapshot: Equatable, Sendable {
     public let messageID: Int32
     public let gameID: String?
@@ -388,6 +392,8 @@ public struct XMageGamePromptSnapshot: Equatable, Sendable {
     public let maximum: Int?
     public let buttons: [String]
     public let abilityChoices: [XMageAbilityChoiceSnapshot]
+    /// Current game context attached to the AbilityPickerView, when supplied.
+    public let gameView: XMageGameSnapshot?
     public let multiAmountMessages: [XMageMultiAmountMessageSnapshot]
     public let header: String?
     public let canCancel: Bool?
@@ -505,6 +511,9 @@ public struct XMageGamePromptSnapshot: Equatable, Sendable {
         let buttonKeys = ["button1_text", "button2_text", "button3_text"]
         buttons = buttonKeys.compactMap { root[$0] as? String }.filter { !$0.isEmpty }
         abilityChoices = Self.parseAbilityChoices(root["choices"])
+        gameView = kind == "prompt.choose_ability"
+            ? event.decodePayload(XMageAbilityPickerMessagePayload.self)?.gameView
+            : nil
         multiAmountMessages = Self.parseMultiAmountMessages(root["multi_amount_messages"])
         pile1 = Self.parsePile(root["cards_view1"], idPrefix: "pile1")
         pile2 = Self.parsePile(root["cards_view2"], idPrefix: "pile2")
