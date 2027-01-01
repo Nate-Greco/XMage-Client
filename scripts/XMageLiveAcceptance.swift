@@ -1021,7 +1021,7 @@ struct XMageLiveAcceptance {
                                         playerSessionID: peerPlayerSessionID
                                     )
                                     await gameJoinResponses.record(peerUsername)
-                                    if checkPlayableCardCast {
+                                    if verifyPlayableCardCasts {
                                         try await peerSession.sendPlayerAction(
                                             .manaAutoPayment(enabled: true),
                                             gameID: gameID,
@@ -1269,6 +1269,8 @@ struct XMageLiveAcceptance {
                             verifyChat: verifySpectatorChat,
                             verifyGameUpdates: verifySpectatorGameUpdates,
                             verifyGameSelectProgression: verifyGameSelectProgression,
+                            verifyPlayableCardCasts: verifyPlayableCardCasts,
+                            playableCardCastResponses: playableCardCastResponses,
                             mulliganResponses: mulliganResponses,
                             gameSelectResponses: gameSelectResponses,
                             chatSenderSession: peerSession
@@ -1409,8 +1411,10 @@ struct XMageLiveAcceptance {
         verifyChat: Bool,
         verifyGameUpdates: Bool,
         verifyGameSelectProgression: Bool,
+        verifyPlayableCardCasts: Bool,
         mulliganResponses: MulliganPromptResponses,
         gameSelectResponses: GameSelectPromptResponses,
+        playableCardCastResponses: PlayableCardCastResponses,
         chatSenderSession: XMageNativeSession
     ) async throws {
         var watcherOptions = ownerOptions
@@ -1892,14 +1896,9 @@ struct XMageLiveAcceptance {
         let deadline = ProcessInfo.processInfo.systemUptime + 75
         var ownerCardID = await playableCardCastResponses.cardID(for: ownerName)
         var peerCardID = await playableCardCastResponses.cardID(for: peerName)
-        var ownerCardName = await playableCardCastResponses.cardName(for: ownerName)
-        var peerCardName = await playableCardCastResponses.cardName(for: peerName)
-
         while ProcessInfo.processInfo.systemUptime < deadline {
             ownerCardID = await playableCardCastResponses.cardID(for: ownerName)
             peerCardID = await playableCardCastResponses.cardID(for: peerName)
-            ownerCardName = await playableCardCastResponses.cardName(for: ownerName)
-            peerCardName = await playableCardCastResponses.cardName(for: peerName)
             if let event = try watcherSession.nextEvent() {
                 guard !event.methodName.isEmpty,
                       !event.eventKind.isEmpty,
@@ -1922,10 +1921,9 @@ struct XMageLiveAcceptance {
                       payload["type"] as? String == "game_snapshot" else {
                     continue
                 }
-                guard let ownerCardID, let peerCardID,
-                      let ownerCardName, let peerCardName else { continue }
-                if Self.spectatorPlayerHasCard(payload, playerName: ownerName, cardID: ownerCardID, cardName: ownerCardName)
-                    && Self.spectatorPlayerHasCard(payload, playerName: peerName, cardID: peerCardID, cardName: peerCardName) {
+                guard let ownerCardID, let peerCardID else { continue }
+                if Self.spectatorPlayerHasCard(payload, playerName: ownerName, cardID: ownerCardID)
+                    && Self.spectatorPlayerHasCard(payload, playerName: peerName, cardID: peerCardID) {
                     print("XMAGE_LIVE_OWNER_CREATURE_CAST_REQUESTED=true")
                     print("XMAGE_LIVE_PEER_CREATURE_CAST_REQUESTED=true")
                     print("XMAGE_LIVE_SPECTATOR_OWNER_CREATURE_ON_BATTLEFIELD=true")
@@ -1949,8 +1947,7 @@ struct XMageLiveAcceptance {
     private static func spectatorPlayerHasCard(
         _ payload: [String: Any],
         playerName: String,
-        cardID: String,
-        cardName: String
+        cardID: String
     ) -> Bool {
         guard let players = payload["player_views"] as? [[String: Any]] else {
             return false
@@ -1961,18 +1958,8 @@ struct XMageLiveAcceptance {
                   let permanents = player["battlefield_permanents"] as? [[String: Any]] else {
                 continue
             }
-            return permanents.contains { entry in
-                if (entry["key_uuid"] as? String)?.caseInsensitiveCompare(cardID) == .orderedSame {
-                    return true
-                }
-                let card = entry["card"] as? [String: Any] ?? [:]
-                let name = (card["display_name"] as? String)
-                    ?? (card["display_full_name"] as? String)
-                    ?? (card["name"] as? String)
-                let isCreature = (card["card_types"] as? [String])?.contains {
-                    $0.caseInsensitiveCompare("CREATURE") == .orderedSame
-                } ?? false
-                return isCreature && name?.caseInsensitiveCompare(cardName) == .orderedSame
+            return permanents.contains {
+                ($0["key_uuid"] as? String)?.caseInsensitiveCompare(cardID) == .orderedSame
             }
         }
         return false
