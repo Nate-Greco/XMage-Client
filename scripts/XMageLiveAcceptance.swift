@@ -303,6 +303,31 @@ struct XMageLiveAcceptance {
                                 }
                             }
                             if autoKeepInitialHand,
+                               Self.isStartingPlayerPrompt(event),
+                               answeredPromptIDs.insert(event.messageID).inserted {
+                                guard let gameID = event.objectID, !gameID.isEmpty else {
+                                    return (count, startGameCount, previous, "Starting-player prompt omitted its game UUID.")
+                                }
+                                guard let targetID = Self.startingPlayerTargetID(event) else {
+                                    return (count, startGameCount, previous, "Starting-player prompt did not contain a valid UUID in target_ids.")
+                                }
+                                while !Task.isCancelled {
+                                    if await mulliganResponses.isSpectatorReady() { break }
+                                    try? await Task.sleep(nanoseconds: 10_000_000)
+                                }
+                                guard !Task.isCancelled else {
+                                    return (count, startGameCount, previous, nil)
+                                }
+                                if await mulliganResponses.claimStartingPlayerSelection() {
+                                    try await session.sendPlayerUUID(
+                                        gameID: gameID,
+                                        playerSessionID: options.playerSessionID,
+                                        valueUUID: targetID
+                                    )
+                                    await mulliganResponses.recordStartingPlayerSelection()
+                                }
+                            }
+                            if autoKeepInitialHand,
                                Self.isMulliganPrompt(event),
                                answeredPromptIDs.insert(event.messageID).inserted {
                                 guard let gameID = event.objectID, !gameID.isEmpty else {
@@ -779,24 +804,48 @@ struct XMageLiveAcceptance {
                     var answeredPromptIDs = Set<Int32>()
                     while !Task.isCancelled {
                         do {
-                            if let event = try peerSession.nextEvent(),
-                               autoKeepInitialHand,
-                               Self.isMulliganPrompt(event),
-                               answeredPromptIDs.insert(event.messageID).inserted {
-                                guard let promptGameID = event.objectID, !promptGameID.isEmpty else {
-                                    return "The peer Mulligan prompt omitted its game UUID."
+                            if let event = try peerSession.nextEvent() {
+                                if autoKeepInitialHand,
+                                   Self.isStartingPlayerPrompt(event),
+                                   answeredPromptIDs.insert(event.messageID).inserted {
+                                    guard let promptGameID = event.objectID, !promptGameID.isEmpty else {
+                                        return "The peer starting-player prompt omitted its game UUID."
+                                    }
+                                    guard let targetID = Self.startingPlayerTargetID(event) else {
+                                        return "The peer starting-player prompt did not contain a valid UUID in target_ids."
+                                    }
+                                    while !Task.isCancelled {
+                                        if await mulliganResponses.isSpectatorReady() { break }
+                                        try? await Task.sleep(nanoseconds: 10_000_000)
+                                    }
+                                    guard !Task.isCancelled else { return nil }
+                                    if await mulliganResponses.claimStartingPlayerSelection() {
+                                        try await peerSession.sendPlayerUUID(
+                                            gameID: promptGameID,
+                                            playerSessionID: peerPlayerSessionID,
+                                            valueUUID: targetID
+                                        )
+                                        await mulliganResponses.recordStartingPlayerSelection()
+                                    }
                                 }
-                                while !Task.isCancelled {
-                                    if await mulliganResponses.isSpectatorReady() { break }
-                                    try? await Task.sleep(nanoseconds: 10_000_000)
+                                if autoKeepInitialHand,
+                                   Self.isMulliganPrompt(event),
+                                   answeredPromptIDs.insert(event.messageID).inserted {
+                                    guard let promptGameID = event.objectID, !promptGameID.isEmpty else {
+                                        return "The peer Mulligan prompt omitted its game UUID."
+                                    }
+                                    while !Task.isCancelled {
+                                        if await mulliganResponses.isSpectatorReady() { break }
+                                        try? await Task.sleep(nanoseconds: 10_000_000)
+                                    }
+                                    guard !Task.isCancelled else { return nil }
+                                    try await peerSession.sendPlayerBoolean(
+                                        gameID: promptGameID,
+                                        playerSessionID: peerPlayerSessionID,
+                                        value: false
+                                    )
+                                    await mulliganResponses.record(peerUsername)
                                 }
-                                guard !Task.isCancelled else { return nil }
-                                try await peerSession.sendPlayerBoolean(
-                                    gameID: promptGameID,
-                                    playerSessionID: peerPlayerSessionID,
-                                    value: false
-                                )
-                                await mulliganResponses.record(peerUsername)
                             }
                         } catch {
                             return error.localizedDescription
@@ -1344,6 +1393,28 @@ struct XMageLiveAcceptance {
         throw AcceptanceFailure(
             message: "Both seated players kept their initial hands, but the spectator did not receive a changed GAME_UPDATE snapshot for game \(gameID) within 30 seconds."
         )
+    }
+
+    private static func isStartingPlayerPrompt(_ event: XMageNativeEvent) -> Bool {
+        guard event.methodName == "GAME_TARGET",
+              event.eventKind == "prompt.target",
+              let data = event.payloadJSON.data(using: .utf8),
+              let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              payload["type"] as? String == "game_message",
+              let message = payload["message"] as? String else {
+            return false
+        }
+        return message.lowercased().hasPrefix("select a starting player")
+    }
+
+    private static func startingPlayerTargetID(_ event: XMageNativeEvent) -> String? {
+        guard isStartingPlayerPrompt(event),
+              let data = event.payloadJSON.data(using: .utf8),
+              let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let targetIDs = payload["target_ids"] as? [String] else {
+            return nil
+        }
+        return targetIDs.first { UUID(uuidString: $0) != nil }
     }
 
     private static func isMulliganPrompt(_ event: XMageNativeEvent) -> Bool {
