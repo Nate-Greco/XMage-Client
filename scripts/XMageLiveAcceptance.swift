@@ -405,6 +405,13 @@ struct XMageLiveAcceptance {
                                             playerSessionID: options.playerSessionID
                                         )
                                         await gameJoinResponses.record(options.username)
+                                        if checkPlayableCardCast {
+                                            try await session.sendPlayerAction(
+                                                .manaAutoPayment(enabled: true),
+                                                gameID: gameID,
+                                                playerSessionID: options.playerSessionID
+                                            )
+                                        }
                                     }
                                     await startGameCapture.record(gameID)
                                 }
@@ -1004,6 +1011,13 @@ struct XMageLiveAcceptance {
                                         playerSessionID: peerPlayerSessionID
                                     )
                                     await gameJoinResponses.record(peerUsername)
+                                    if checkPlayableCardCast {
+                                        try await peerSession.sendPlayerAction(
+                                            .manaAutoPayment(enabled: true),
+                                            gameID: gameID,
+                                            playerSessionID: peerPlayerSessionID
+                                        )
+                                    }
                                 }
                                 if autoKeepInitialHand {
                                     await mulliganResponses.recordCallback(
