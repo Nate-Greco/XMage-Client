@@ -3744,22 +3744,22 @@ private struct FoilShineOverlay: View {
 
                 // Soft, stationary glints pulse independently so the foil
                 // looks like scattered light catching the card surface.
-                twinkle(size: 34, x: 0.17, y: 0.16, delay: 0.00, duration: 1.05)
+                twinkle(size: 34, delay: 0.00, duration: 1.05)
                     .position(x: geometry.size.width * 0.17, y: geometry.size.height * 0.16)
-                twinkle(size: 25, x: 0.78, y: 0.21, delay: 0.32, duration: 0.82)
+                twinkle(size: 25, delay: 0.32, duration: 0.82)
                     .position(x: geometry.size.width * 0.78, y: geometry.size.height * 0.21)
-                twinkle(size: 39, x: 0.55, y: 0.49, delay: 0.58, duration: 1.18)
+                twinkle(size: 39, delay: 0.58, duration: 1.18)
                     .position(x: geometry.size.width * 0.55, y: geometry.size.height * 0.49)
-                twinkle(size: 28, x: 0.22, y: 0.72, delay: 0.18, duration: 0.92)
+                twinkle(size: 28, delay: 0.18, duration: 0.92)
                     .position(x: geometry.size.width * 0.22, y: geometry.size.height * 0.72)
-                twinkle(size: 35, x: 0.84, y: 0.82, delay: 0.46, duration: 1.12)
+                twinkle(size: 35, delay: 0.46, duration: 1.12)
                     .position(x: geometry.size.width * 0.84, y: geometry.size.height * 0.82)
 
-                sparkle(size: 13, x: 0.40, y: 0.27, delay: 0.22, duration: 0.88)
+                sparkle(size: 13, delay: 0.22, duration: 0.88)
                     .position(x: geometry.size.width * 0.40, y: geometry.size.height * 0.27)
-                sparkle(size: 10, x: 0.69, y: 0.66, delay: 0.67, duration: 1.02)
+                sparkle(size: 10, delay: 0.67, duration: 1.02)
                     .position(x: geometry.size.width * 0.69, y: geometry.size.height * 0.66)
-                sparkle(size: 12, x: 0.11, y: 0.48, delay: 0.43, duration: 0.96)
+                sparkle(size: 12, delay: 0.43, duration: 0.96)
                     .position(x: geometry.size.width * 0.11, y: geometry.size.height * 0.48)
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
@@ -3775,8 +3775,6 @@ private struct FoilShineOverlay: View {
 
     private func twinkle(
         size: CGFloat,
-        x: CGFloat,
-        y: CGFloat,
         delay: Double,
         duration: Double
     ) -> some View {
