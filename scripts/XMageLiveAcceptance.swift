@@ -2005,6 +2005,62 @@ struct XMageLiveAcceptance {
         }
     }
 
+    private static func nextCombatSelection(
+        _ event: XMageNativeEvent,
+        alreadySelected: Set<LiveCombatSelectionKind>
+    ) -> (kind: LiveCombatSelectionKind, uuid: String)? {
+        guard event.methodName == "GAME_SELECT",
+              event.eventKind == "prompt.select",
+              let data = event.payloadJSON.data(using: .utf8),
+              let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              payload["type"] as? String == "game_message",
+              let options = payload["options_entries"] as? [[String: Any]] else {
+            return nil
+        }
+
+        let candidates = options.compactMap { entry -> (LiveCombatSelectionKind, [Any])? in
+            guard let key = entry["key_text"] as? String,
+                  let kind = LiveCombatSelectionKind(rawValue: key),
+                  let values = entry["value_uuids"] as? [Any] else {
+                return nil
+            }
+            return (kind, values)
+        }
+        guard candidates.count == 1,
+              let (kind, values) = candidates.first,
+              !alreadySelected.contains(kind) else {
+            return nil
+        }
+
+        var selectedIDs = Set<String>()
+        let players = (payload["game_view_typed"] as? [String: Any])?["player_views"] as? [[String: Any]] ?? []
+        for player in players {
+            for permanent in player["battlefield_permanents"] as? [[String: Any]] ?? [] {
+                guard let id = permanent["key_uuid"] as? String,
+                      let card = permanent["card"] as? [String: Any],
+                      card["is_selected"] as? Bool == true else {
+                    continue
+                }
+                selectedIDs.insert(id.lowercased())
+            }
+        }
+
+        var seen = Set<String>()
+        for rawValue in values {
+            guard let uuid = rawValue as? String,
+                  UUID(uuidString: uuid) != nil else {
+                continue
+            }
+            let normalized = uuid.lowercased()
+            guard seen.insert(normalized).inserted,
+                  !selectedIDs.contains(normalized) else {
+                continue
+            }
+            return (kind, uuid)
+        }
+        return nil
+    }
+
     private static func isCombatSelectionPrompt(_ event: XMageNativeEvent) -> Bool {
         guard event.methodName == "GAME_SELECT",
               event.eventKind == "prompt.select",
