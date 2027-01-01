@@ -1787,16 +1787,74 @@ final class TinyLeadersDeckValidatorTests: XCTestCase {
         XCTAssertEqual(pack.filter(\.isBasicLand).count, 1)
     }
 
-    func testBoosterPackCollatorSupportsSmallAndSpecialtySetsWithoutStandardRarities() {
+    func testBoosterPackCollatorRejectsPoolsWithoutDocumentedStandardSlots() {
         let candidates = (1...6).map {
             BoosterPackCandidate(id: "S\($0)", rarity: "special", typeLine: "Artifact")
         }
 
+        XCTAssertFalse(BoosterPackCollator.canMakeStandardDraftBooster(from: candidates))
+        var generator = SystemRandomNumberGenerator()
+        XCTAssertTrue(BoosterPackCollator.makePack(from: candidates, using: &generator).isEmpty)
+    }
+
+    func testBoosterPackCollatorRequiresEachStandardDraftBoosterSlot() {
+        let candidates = (1...10).map {
+            BoosterPackCandidate(id: "C\($0)", rarity: "common", typeLine: "Creature")
+        } + (1...3).map {
+            BoosterPackCandidate(id: "U\($0)", rarity: "uncommon", typeLine: "Instant")
+        } + [
+            BoosterPackCandidate(id: "R1", rarity: "rare", typeLine: "Creature"),
+            BoosterPackCandidate(id: "L1", rarity: "common", typeLine: "Basic Land — Island")
+        ]
+
+        XCTAssertTrue(BoosterPackCollator.canMakeStandardDraftBooster(from: candidates))
         var generator = SystemRandomNumberGenerator()
         let pack = BoosterPackCollator.makePack(from: candidates, using: &generator)
+        XCTAssertEqual(pack.count, 15)
+        XCTAssertEqual(pack.filter { $0.normalizedRarity == "common" && !$0.isBasicLand }.count, 10)
+        XCTAssertEqual(pack.filter { $0.normalizedRarity == "uncommon" }.count, 3)
+        XCTAssertEqual(pack.filter { ["rare", "mythic"].contains($0.normalizedRarity) }.count, 1)
+        XCTAssertEqual(pack.filter(\.isBasicLand).count, 1)
+    }
 
-        XCTAssertEqual(pack.count, 6)
-        XCTAssertEqual(Set(pack.map(\.id)), Set(candidates.map(\.id)))
+    func testPlayBoosterCollatorCreatesFourteenCardsWithDocumentedBaselineSlots() {
+        var candidates: [BoosterPackCandidate] = []
+        candidates += (1...14).map {
+            BoosterPackCandidate(id: "PC\($0)", rarity: "common", typeLine: "Creature")
+        }
+        candidates += (1...6).map {
+            BoosterPackCandidate(id: "PU\($0)", rarity: "uncommon", typeLine: "Instant")
+        }
+        candidates += (1...8).map {
+            BoosterPackCandidate(id: "PR\($0)", rarity: "rare", typeLine: "Creature")
+        }
+        candidates += (1...3).map {
+            BoosterPackCandidate(id: "PM\($0)", rarity: "mythic", typeLine: "Planeswalker")
+        }
+        candidates += (1...5).map {
+            BoosterPackCandidate(id: "PL\($0)", rarity: "common", typeLine: "Basic Land — Forest")
+        }
+
+        XCTAssertTrue(BoosterPackCollator.canMakePlayBooster(from: candidates))
+        var generator = SystemRandomNumberGenerator()
+        let pack = BoosterPackCollator.makePlayBooster(from: candidates, using: &generator)
+
+        XCTAssertEqual(pack.count, 14)
+        XCTAssertEqual(Set(pack.map(\.id)).count, 14)
+        XCTAssertGreaterThanOrEqual(pack.filter { $0.normalizedRarity == "common" && !$0.isBasicLand }.count, 7)
+        XCTAssertGreaterThanOrEqual(pack.filter { $0.normalizedRarity == "uncommon" }.count, 3)
+        XCTAssertGreaterThanOrEqual(pack.filter { ["rare", "mythic"].contains($0.normalizedRarity) }.count, 1)
+        XCTAssertLessThanOrEqual(pack.filter { ["rare", "mythic"].contains($0.normalizedRarity) }.count, 3)
+        XCTAssertEqual(pack.filter(\.isBasicLand).count, 1)
+    }
+
+    func testPlayBoosterCollatorRejectsIncompletePools() {
+        let candidates = (1...10).map {
+            BoosterPackCandidate(id: "PC\($0)", rarity: "common", typeLine: "Creature")
+        }
+        XCTAssertFalse(BoosterPackCollator.canMakePlayBooster(from: candidates))
+        var generator = SystemRandomNumberGenerator()
+        XCTAssertTrue(BoosterPackCollator.makePlayBooster(from: candidates, using: &generator).isEmpty)
     }
 
     private func makeDeck() -> [TinyLeadersDeckCard] {

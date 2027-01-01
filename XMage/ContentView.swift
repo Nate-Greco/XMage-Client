@@ -2100,6 +2100,16 @@ struct ScryfallPackSet: Decodable, Hashable, Identifiable, Sendable {
     let searchURI: URL
 
     var id: String { code }
+    var releaseYear: Int? {
+        guard let releasedAt, releasedAt.count >= 4 else { return nil }
+        return Int(releasedAt.prefix(4))
+    }
+    var isPlayBooster: Bool {
+        (releasedAt ?? "") >= "2024-02-09"
+    }
+    var boosterProductLabel: String {
+        isPlayBooster ? "Play Booster" : "Draft Booster"
+    }
     var releaseDate: Date? {
         guard let releasedAt else { return nil }
         return ISO8601DateFormatter.scryfallDateFormatter.date(from: releasedAt)
@@ -2191,6 +2201,7 @@ final class DeckAppModel: ObservableObject {
     @Published var collectionSearchResults: [Card] = []
     @Published var isSearchingCollectionCards = false
     @Published var collectionPersistenceError: String?
+    @Published var collectionSaveNotification: String?
     @Published var collectionSearchError: String?
     @Published private(set) var packSets: [ScryfallPackSet] = []
     @Published var isLoadingPackSets = false
@@ -2199,6 +2210,7 @@ final class DeckAppModel: ObservableObject {
 
     private var packCardPools: [String: [Card]] = [:]
     private var packSetCatalogLoaded = false
+    private var collectionSaveNotificationID = UUID()
 
     var selectedCollectionFilter: CardCollection? {
         guard let selectedCollectionFilterID else { return nil }
@@ -2276,6 +2288,18 @@ final class DeckAppModel: ObservableObject {
             let data = try JSONEncoder().encode(collections)
             try data.write(to: collectionsFileURL, options: .atomic)
             collectionPersistenceError = nil
+            let notificationID = UUID()
+            collectionSaveNotificationID = notificationID
+            withAnimation(.easeInOut(duration: 0.2)) {
+                collectionSaveNotification = "Saved"
+            }
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(1.8))
+                guard let self, self.collectionSaveNotificationID == notificationID else { return }
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    self.collectionSaveNotification = nil
+                }
+            }
         } catch {
             collectionPersistenceError = "Could not save collections: \(error.localizedDescription)"
         }
@@ -2431,10 +2455,13 @@ final class DeckAppModel: ObservableObject {
             packSets = sets
                 .filter {
                     $0.cardCount > 0
-                        && !["token", "memorabilia"].contains($0.setType.lowercased())
+                        && ["core", "expansion"].contains($0.setType.lowercased())
                 }
                 .sorted {
-                    ($0.releasedAt ?? "") > ($1.releasedAt ?? "")
+                    let leftYear = $0.releaseYear ?? 0
+                    let rightYear = $1.releaseYear ?? 0
+                    if leftYear != rightYear { return leftYear > rightYear }
+                    return ($0.releasedAt ?? "") > ($1.releasedAt ?? "")
                 }
             packSetCatalogLoaded = true
         } catch {
@@ -2462,25 +2489,20 @@ final class DeckAppModel: ObservableObject {
                     && !(card.typeLine ?? "").localizedCaseInsensitiveContains("Token")
             }
             let boosterPrintings = nonTokenPrintings.filter { $0.booster == true }
-            let usesFallback = boosterPrintings.isEmpty
-            let eligiblePrintings = usesFallback
-                ? nonTokenPrintings
-                : boosterPrintings
-            let cards = eligiblePrintings.map { $0.makeCard() }
-
-            guard !cards.isEmpty else {
+            guard !boosterPrintings.isEmpty else {
                 throw NSError(
                     domain: "XMagePackOpener",
                     code: 4,
-                    userInfo: [NSLocalizedDescriptionKey: "Scryfall did not return any usable cards for (set.name)."]
+                    userInfo: [NSLocalizedDescriptionKey: "Scryfall does not mark any cards in \(set.name) as booster-eligible. This set is not offered as a simulated booster."]
                 )
             }
-
+            let cards = boosterPrintings.map { $0.makeCard() }
             pool = cards
             packCardPools[normalizedCode] = cards
-            packPoolNotices[normalizedCode] = usesFallback
-                ? "This release has no booster-eligible printing flags. Cards are drawn from its non-token set pool using generic collation."
-                : "(boosterPrintings.count) booster-eligible printings. Pack slots use a generic 15-card collation, not a claim of official product collation."
+            packPoolNotices[normalizedCode] = set.isPlayBooster
+                ? "Scryfall booster=true pool · \(cards.count) eligible printings. Simulated Play Booster: 7 common (the common/List slot is modeled as common), 3 uncommon, 1 rare/mythic (mythic about 1 in 7), 2 unrestricted wildcard/foil-rarity slots, and 1 basic land. List/bonus-sheet cards, foil finishes, and set-specific odds are not modeled."
+                : "Scryfall booster=true pool · \(cards.count) eligible printings. Simulated Draft Booster: 10 common, 3 uncommon, 1 rare/mythic (mythic about 1 in 8), and 1 basic land. Foil replacement and set-specific collation are not modeled.";
+
         }
 
         let cardByPrintingID = Dictionary(
@@ -2498,8 +2520,28 @@ final class DeckAppModel: ObservableObject {
                 typeLine: value.0.typeLine
             )
         }
+        let canMakePack = set.isPlayBooster
+            ? BoosterPackCollator.canMakePlayBooster(from: candidates)
+            : BoosterPackCollator.canMakeStandardDraftBooster(from: candidates)
+        guard canMakePack else {
+            throw NSError(
+                domain: "XMagePackOpener",
+                code: 5,
+                userInfo: [NSLocalizedDescriptionKey: "Scryfall's booster-eligible pool for \(set.name) does not contain the required rarity slots and basic land for a simulated \(set.boosterProductLabel). No substitute cards were added."]
+            )
+        }
         var generator = SystemRandomNumberGenerator()
-        let collated = BoosterPackCollator.makePack(from: candidates, using: &generator)
+        let collated = set.isPlayBooster
+            ? BoosterPackCollator.makePlayBooster(from: candidates, using: &generator)
+            : BoosterPackCollator.makePack(from: candidates, using: &generator)
+        let expectedCardCount = set.isPlayBooster ? 14 : 15
+        guard collated.count == expectedCardCount else {
+            throw NSError(
+                domain: "XMagePackOpener",
+                code: 6,
+                userInfo: [NSLocalizedDescriptionKey: "The set could not produce a complete \(expectedCardCount)-card simulated \(set.boosterProductLabel)."]
+            )
+        }
         return collated.compactMap { candidate in
             guard let (card, printing) = cardByPrintingID[candidate.id] else { return nil }
             return PackPull(card: card, printing: printing, packNumber: packNumber)
@@ -2854,6 +2896,7 @@ struct CardPackOpenerWindow: View {
     @State private var isOpeningPack = false
     @State private var showingSaveSheet = false
     @State private var openingError: String?
+    @State private var expandedOlderPacks: Set<Int> = []
 
     private var visibleSets: [ScryfallPackSet] {
         let query = setSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2862,6 +2905,7 @@ struct CardPackOpenerWindow: View {
             $0.name.localizedCaseInsensitiveContains(query)
                 || $0.code.localizedCaseInsensitiveContains(query)
                 || $0.setType.localizedCaseInsensitiveContains(query)
+                || String($0.releaseYear ?? 0).contains(query)
         }
     }
 
@@ -2869,60 +2913,47 @@ struct CardPackOpenerWindow: View {
         model.packSets.first { $0.code.caseInsensitiveCompare(selectedSetCode) == .orderedSame }
     }
 
+    private var packNumbers: [Int] {
+        Set(pulls.map(\.packNumber)).sorted(by: >)
+    }
+
     private var featuredPull: PackPull? {
-        pulls.first {
-            ["rare", "mythic", "mythic rare"].contains($0.rarity.lowercased())
+        guard let latestPack = packNumbers.first else { return nil }
+        return pulls.first {
+            $0.packNumber == latestPack
+                && ["rare", "mythic", "mythic rare"].contains($0.rarity.lowercased())
         }
     }
 
     var body: some View {
-        ZStack {
-            LinearGradient(
-                colors: [
-                    Color(red: 0.055, green: 0.055, blue: 0.16),
-                    Color(red: 0.16, green: 0.075, blue: 0.24),
-                    Color(red: 0.045, green: 0.15, blue: 0.22)
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            .ignoresSafeArea()
+        VStack(spacing: 0) {
+            header
+                .padding(.horizontal, 24)
+                .padding(.top, 20)
+                .padding(.bottom, 16)
 
-            Circle()
-                .fill(Color.purple.opacity(0.24))
-                .frame(width: 420, height: 420)
-                .blur(radius: 90)
-                .offset(x: -430, y: -300)
+            Divider()
 
-            Circle()
-                .fill(Color.cyan.opacity(0.16))
-                .frame(width: 380, height: 380)
-                .blur(radius: 100)
-                .offset(x: 470, y: 280)
-
-            VStack(spacing: 0) {
-                header
-                    .padding(.horizontal, 28)
-                    .padding(.top, 24)
-                    .padding(.bottom, 18)
-
-                Divider()
-                    .overlay(Color.white.opacity(0.10))
-
-                ScrollView {
-                    VStack(spacing: 24) {
-                        openerStage
-
-                        if !pulls.isEmpty {
-                            resultsSection
-                        }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    openerStage
+                    if !pulls.isEmpty {
+                        resultsSection
                     }
-                    .padding(26)
                 }
+                .padding(24)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .preferredColorScheme(.dark)
         .frame(minWidth: 980, minHeight: 760)
+        .overlay(alignment: .top) {
+            if model.collectionSaveNotification != nil {
+                CollectionSaveToast(message: model.collectionSaveNotification ?? "Saved")
+                    .padding(.top, 8)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .zIndex(10)
+            }
+        }
         .task {
             await model.loadPackSets()
             if selectedSetCode.isEmpty {
@@ -2937,292 +2968,219 @@ struct CardPackOpenerWindow: View {
     }
 
     private var header: some View {
-        HStack(alignment: .center, spacing: 16) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 15)
-                    .fill(
-                        LinearGradient(
-                            colors: [Color.pink, Color.purple, Color.blue],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                Image(systemName: "sparkles.rectangle.stack.fill")
-                    .font(.system(size: 26, weight: .bold))
-                    .foregroundStyle(.white)
-            }
-            .frame(width: 54, height: 54)
-            .shadow(color: .purple.opacity(0.55), radius: 16, y: 6)
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text("PACK LAB")
-                    .font(.system(size: 11, weight: .heavy, design: .rounded))
-                    .tracking(2.8)
-                    .foregroundStyle(.cyan)
+        HStack(spacing: 12) {
+            Image(systemName: "gift.fill")
+                .font(.system(size: 25, weight: .semibold))
+                .frame(width: 46, height: 46)
+                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+            VStack(alignment: .leading, spacing: 3) {
                 Text("Card Pack Opener")
-                    .font(.system(size: 28, weight: .bold, design: .rounded))
-                    .foregroundStyle(.white)
-                Text("Pick a release, crack a pack, chase the mythic.")
-                    .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.68))
+                    .font(.title2.weight(.semibold))
+                Text("Scryfall-verified booster-eligible printings")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
-
             Spacer()
-
             if packCount > 0 {
-                VStack(alignment: .trailing, spacing: 3) {
-                    Text("\(packCount)")
-                        .font(.system(size: 26, weight: .bold, design: .rounded).monospacedDigit())
-                        .foregroundStyle(.white)
-                    Text(packCount == 1 ? "PACK OPENED" : "PACKS OPENED")
-                        .font(.system(size: 9, weight: .heavy, design: .rounded))
-                        .tracking(1.4)
-                        .foregroundStyle(.white.opacity(0.55))
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 13))
+                Text("\(packCount) packs opened")
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(.secondary)
             }
         }
     }
 
     private var openerStage: some View {
-        HStack(alignment: .center, spacing: 30) {
-            VStack(alignment: .leading, spacing: 16) {
-                Text("CHOOSE YOUR BOOSTER")
-                    .font(.system(size: 11, weight: .heavy, design: .rounded))
-                    .tracking(1.8)
-                    .foregroundStyle(.cyan)
+        HStack(alignment: .center, spacing: 28) {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Choose a set")
+                    .font(.headline)
 
-                TextField("Find a set by name or code", text: $setSearchText)
+                TextField("Search by set, code, product type, or year", text: $setSearchText)
                     .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 13))
 
                 if model.isLoadingPackSets {
-                    HStack(spacing: 10) {
-                        ProgressView()
-                            .controlSize(.small)
-                        Text("Loading the Scryfall set catalog…")
-                            .font(.callout)
-                            .foregroundStyle(.white.opacity(0.7))
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, 12)
+                    ProgressView("Loading Scryfall set catalog…")
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 } else if let error = model.packSetLoadError {
-                    Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .font(.callout)
+                    Label(error, systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.orange)
-                    Button("Retry set catalog") {
-                        Task { await model.loadPackSets() }
-                    }
-                    .buttonStyle(.bordered)
+                    Button("Retry") { Task { await model.loadPackSets() } }
                 } else {
                     Picker("Set", selection: $selectedSetCode) {
                         ForEach(visibleSets) { set in
-                            Text("\(set.name)  ·  \(set.code.uppercased())")
+                            Text("\(set.releaseYear.map(String.init) ?? "Year unknown") · \(set.name) (\(set.code.uppercased()))")
                                 .tag(set.code)
                         }
                     }
                     .pickerStyle(.menu)
-                    .tint(.white)
                     .labelsHidden()
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(12)
-                    .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
-                    .disabled(visibleSets.isEmpty)
 
                     if let selectedSet {
                         HStack(spacing: 8) {
+                            Text(selectedSet.name)
+                                .font(.subheadline.weight(.semibold))
                             Text(selectedSet.code.uppercased())
-                                .font(.system(size: 12, weight: .black, design: .rounded))
-                                .tracking(1)
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(
-                                    LinearGradient(
-                                        colors: [Color.cyan.opacity(0.8), Color.blue.opacity(0.8)],
-                                        startPoint: .leading,
-                                        endPoint: .trailing
-                                    ),
-                                    in: Capsule()
-                                )
-                            Text(selectedSet.setType.replacingOccurrences(of: "_", with: " ").capitalized)
-                                .font(.caption)
-                                .foregroundStyle(.white.opacity(0.65))
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.secondary)
                             Spacer()
-                            Text("\(selectedSet.cardCount) cards")
+                            Text(selectedSet.releaseYear.map(String.init) ?? "Year unknown")
                                 .font(.caption.monospacedDigit())
-                                .foregroundStyle(.white.opacity(0.65))
+                                .foregroundStyle(.secondary)
                         }
                     }
                 }
 
                 Button(action: openPack) {
-                    HStack(spacing: 10) {
+                    HStack {
                         if isOpeningPack {
-                            ProgressView()
-                                .tint(.white)
-                                .controlSize(.small)
+                            ProgressView().controlSize(.small)
                         } else {
-                            Image(systemName: "burst.fill")
-                                .font(.system(size: 16, weight: .bold))
+                            Image(systemName: "sparkles")
+                                .symbolEffect(.pulse, options: .repeating, value: isOpeningPack)
                         }
-                        Text(isOpeningPack ? "Ripping the wrapper…" : "Crack a Booster")
-                            .font(.system(size: 15, weight: .bold, design: .rounded))
+                        Text(isOpeningPack ? "Opening…" : "Open Booster")
                         Spacer()
                         Image(systemName: "arrow.right")
-                            .font(.system(size: 13, weight: .bold))
                     }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 18)
-                    .frame(height: 54)
-                    .background(
-                        LinearGradient(
-                            colors: [Color.pink, Color.purple, Color.blue],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        ),
-                        in: RoundedRectangle(cornerRadius: 15)
-                    )
-                    .shadow(color: .purple.opacity(0.36), radius: 14, y: 7)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 11)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.borderedProminent)
                 .disabled(selectedSet == nil || model.isLoadingPackSets || isOpeningPack)
 
                 if let openingError {
                     Text(openingError)
                         .font(.caption)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(.red)
                 }
 
                 if let selectedSet,
                    let notice = model.packPoolNotice(for: selectedSet.code) {
                     Text(notice)
-                        .font(.caption2)
-                        .foregroundStyle(.white.opacity(0.58))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
-                    Text("Set data and printing eligibility are loaded directly from Scryfall. Specialty releases use a generic fallback when needed.")
-                        .font(.caption2)
-                        .foregroundStyle(.white.opacity(0.52))
+                    Text("Only cards explicitly marked as booster-eligible by Scryfall are used. Sets without a complete standard rarity pool are unavailable.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .frame(maxWidth: 390)
+            .frame(maxWidth: 560)
 
             Spacer(minLength: 10)
 
-            VStack(spacing: 13) {
-                PackWrapperIllustration(
-                    setName: selectedSet?.name ?? "Choose a set",
-                    setCode: selectedSet?.code ?? "MTG",
-                    isOpening: isOpeningPack
-                )
-                HStack(spacing: 6) {
-                    Image(systemName: "sparkles")
-                        .foregroundStyle(.yellow)
-                    Text("15-card simulated pack")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.75))
-                }
-                .padding(.horizontal, 13)
-                .padding(.vertical, 8)
-                .background(.white.opacity(0.08), in: Capsule())
+            VStack(spacing: 12) {
+                Image(systemName: "rectangle.stack.fill")
+                    .font(.system(size: 64, weight: .light))
+                    .symbolEffect(.pulse, options: .repeating, value: isOpeningPack)
+                    .foregroundStyle(.secondary)
+                Text(selectedSet?.isPlayBooster == true ? "14-card simulated Play Booster" : "15-card simulated Draft Booster")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                Text("Every card starts face down.")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
             }
             .frame(maxWidth: .infinity)
-            .overlay(alignment: .topTrailing) {
-                PackConfettiBurst(isActive: !pulls.isEmpty)
-                    .frame(width: 250, height: 260)
-                    .allowsHitTesting(false)
-            }
         }
-        .padding(24)
-        .background(
-            RoundedRectangle(cornerRadius: 24)
-                .fill(.white.opacity(0.065))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 24)
-                        .stroke(.white.opacity(0.12), lineWidth: 1)
-                )
-        )
+        .padding(20)
+        .background(Color.secondary.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
     }
 
     private var resultsSection: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(alignment: .center) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("YOUR PULLS")
-                        .font(.system(size: 11, weight: .heavy, design: .rounded))
-                        .tracking(2)
-                        .foregroundStyle(.cyan)
-                    Text("\(pulls.count) cards revealed")
-                        .font(.title2.weight(.bold))
-                        .foregroundStyle(.white)
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Pack history")
+                        .font(.title2.weight(.semibold))
+                    Text("\(packCount) packs · \(pulls.count) cards")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
-
                 Spacer()
-
                 if let featuredPull {
-                    HStack(spacing: 8) {
-                        Image(systemName: featuredPull.rarity.lowercased().contains("mythic")
-                            ? "crown.fill"
-                            : "star.fill")
-                            .foregroundStyle(featuredPull.rarity.lowercased().contains("mythic") ? .orange : .yellow)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("CHASE HIT")
-                                .font(.system(size: 9, weight: .heavy, design: .rounded))
-                                .tracking(1.2)
-                                .foregroundStyle(.white.opacity(0.55))
-                            Text(featuredPull.card.name)
-                                .font(.caption.weight(.bold))
-                                .foregroundStyle(.white)
-                                .lineLimit(1)
-                        }
-                    }
-                    .padding(.horizontal, 13)
-                    .padding(.vertical, 9)
-                    .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 12))
+                    Label("Chase hit: \(featuredPull.card.name)",
+                          systemImage: featuredPull.rarity.lowercased().contains("mythic") ? "crown.fill" : "star.fill")
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
                 }
-
                 Button {
                     showingSaveSheet = true
                 } label: {
-                    Label("Add pulls to collection", systemImage: "rectangle.stack.badge.plus")
-                        .font(.callout.weight(.bold))
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
+                    Label("Add to Collection", systemImage: "rectangle.stack.badge.plus")
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(.cyan)
+                .disabled(pulls.isEmpty)
             }
 
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 160, maximum: 205), spacing: 15)],
-                alignment: .leading,
-                spacing: 18
-            ) {
-                ForEach(pulls) { pull in
-                    PackPullCard(pull: pull)
-                }
+            ForEach(packNumbers, id: \.self) { packNumber in
+                packSection(packNumber, isLatest: packNumber == packNumbers.first)
             }
         }
-        .padding(22)
-        .background(
-            RoundedRectangle(cornerRadius: 24)
-                .fill(.black.opacity(0.20))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 24)
-                        .stroke(.white.opacity(0.08), lineWidth: 1)
-                )
-        )
+    }
+
+    @ViewBuilder
+    private func packSection(_ packNumber: Int, isLatest: Bool) -> some View {
+        let packPulls = pulls.filter { $0.packNumber == packNumber }
+        let set = model.packSets.first {
+            $0.code.caseInsensitiveCompare(packPulls.first?.printing.setCode ?? "") == .orderedSame
+        }
+        let title = "Pack \(packNumber) · \(set?.name ?? packPulls.first?.printing.setCode.uppercased() ?? "Unknown set")"
+
+        if isLatest {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text(title).font(.headline)
+                    Spacer()
+                    Text("\(packPulls.count) cards").font(.caption).foregroundStyle(.secondary)
+                }
+                packGrid(packPulls)
+            }
+            .padding(16)
+            .background(Color.accentColor.opacity(0.07), in: RoundedRectangle(cornerRadius: 13))
+        } else {
+            DisclosureGroup(isExpanded: Binding(
+                get: { expandedOlderPacks.contains(packNumber) },
+                set: { expanded in
+                    if expanded { expandedOlderPacks.insert(packNumber) }
+                    else { expandedOlderPacks.remove(packNumber) }
+                }
+            )) {
+                packGrid(packPulls)
+                    .padding(.top, 12)
+            } label: {
+                HStack {
+                    Text(title).font(.subheadline.weight(.semibold))
+                    Spacer()
+                    Text("\(packPulls.count) cards")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(14)
+            .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 11))
+        }
+    }
+
+    private func packGrid(_ packPulls: [PackPull]) -> some View {
+        LazyVGrid(
+            columns: [GridItem(.adaptive(minimum: 160, maximum: 205), spacing: 14)],
+            alignment: .leading,
+            spacing: 16
+        ) {
+            ForEach(packPulls) { pull in
+                PackPullCard(pull: pull)
+            }
+        }
     }
 
     private func openPack() {
         guard let selectedSet, !isOpeningPack else { return }
         isOpeningPack = true
         openingError = nil
-
         Task {
             do {
                 let nextPackNumber = packCount + 1
@@ -3230,10 +3188,11 @@ struct CardPackOpenerWindow: View {
                     for: selectedSet.code,
                     packNumber: nextPackNumber
                 )
-                withAnimation(.spring(response: 0.48, dampingFraction: 0.78)) {
+                withAnimation(.spring(response: 0.5, dampingFraction: 0.78)) {
                     pulls.append(contentsOf: newPulls)
                     packCount = nextPackNumber
                     isOpeningPack = false
+                    expandedOlderPacks.remove(nextPackNumber)
                 }
             } catch {
                 openingError = error.localizedDescription
@@ -3243,127 +3202,9 @@ struct CardPackOpenerWindow: View {
     }
 }
 
-private struct PackWrapperIllustration: View {
-    let setName: String
-    let setCode: String
-    let isOpening: Bool
-
-    var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 22)
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            Color(red: 0.96, green: 0.28, blue: 0.53),
-                            Color(red: 0.48, green: 0.22, blue: 0.88),
-                            Color(red: 0.12, green: 0.54, blue: 0.95)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-                .overlay {
-                    RoundedRectangle(cornerRadius: 22)
-                        .stroke(.white.opacity(0.56), lineWidth: 1.5)
-                }
-
-            VStack(spacing: 0) {
-                HStack {
-                    Image(systemName: "sparkles")
-                    Spacer()
-                    Text(setCode.uppercased())
-                        .font(.system(size: 10, weight: .black, design: .rounded))
-                        .tracking(2)
-                }
-                .font(.caption.weight(.bold))
-                .foregroundStyle(.white.opacity(0.95))
-
-                Spacer()
-
-                ZStack {
-                    Circle()
-                        .fill(.white.opacity(0.13))
-                        .frame(width: 126, height: 126)
-                    Image(systemName: "bolt.fill")
-                        .font(.system(size: 76, weight: .black))
-                        .symbolRenderingMode(.palette)
-                        .foregroundStyle(.white, .yellow.opacity(0.9))
-                        .shadow(color: .black.opacity(0.22), radius: 10, y: 6)
-                    Image(systemName: "sparkle")
-                        .font(.system(size: 27, weight: .black))
-                        .foregroundStyle(.yellow)
-                        .offset(x: 51, y: -49)
-                }
-
-                Spacer()
-
-                VStack(spacing: 5) {
-                    Text("MAGIC")
-                        .font(.system(size: 19, weight: .black, design: .rounded))
-                        .tracking(3)
-                    Text(setName.uppercased())
-                        .font(.system(size: 10, weight: .heavy, design: .rounded))
-                        .tracking(1.2)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.center)
-                    Text("BOOSTER PACK")
-                        .font(.system(size: 9, weight: .black, design: .rounded))
-                        .tracking(2.6)
-                        .foregroundStyle(.white.opacity(0.78))
-                }
-                .foregroundStyle(.white)
-            }
-            .padding(17)
-
-            VStack {
-                Rectangle()
-                    .fill(.white.opacity(0.38))
-                    .frame(height: 4)
-                Spacer()
-                Rectangle()
-                    .fill(.white.opacity(0.38))
-                    .frame(height: 4)
-            }
-            .padding(.horizontal, 5)
-            .padding(.vertical, 10)
-        }
-        .frame(width: 206, height: 292)
-        .shadow(color: .black.opacity(0.34), radius: 22, y: 13)
-        .rotation3DEffect(.degrees(isOpening ? 58 : -7), axis: (x: 0.2, y: 1, z: 0))
-        .rotationEffect(.degrees(isOpening ? 10 : -3))
-        .scaleEffect(isOpening ? 1.09 : 1)
-        .animation(.spring(response: 0.42, dampingFraction: 0.65), value: isOpening)
-    }
-}
-
-private struct PackConfettiBurst: View {
-    let isActive: Bool
-
-    private let symbols = ["sparkle", "star.fill", "diamond.fill", "bolt.fill", "circle.fill"]
-    private let colors: [Color] = [.yellow, .cyan, .pink, .orange, .mint]
-
-    var body: some View {
-        ZStack {
-            ForEach(0..<18, id: \.self) { index in
-                let angle = Double(index) * (Double.pi * 2 / 18)
-                let distance = isActive ? 108.0 : 12.0
-                Image(systemName: symbols[index % symbols.count])
-                    .font(.system(size: index.isMultiple(of: 3) ? 15 : 9, weight: .black))
-                    .foregroundStyle(colors[index % colors.count])
-                    .offset(
-                        x: cos(angle) * distance,
-                        y: sin(angle) * distance
-                    )
-                    .opacity(isActive ? 0.8 : 0.0)
-                    .scaleEffect(isActive ? 1 : 0.25)
-            }
-        }
-        .animation(.easeOut(duration: 0.85), value: isActive)
-    }
-}
-
 private struct PackPullCard: View {
     let pull: PackPull
+    @State private var isRevealed = false
 
     private var printingID: PrintingID {
         CardImageIdentity.printingID(
@@ -3373,71 +3214,110 @@ private struct PackPullCard: View {
         )
     }
 
-    private var rarityColor: Color {
-        switch pull.rarity.lowercased() {
-        case "mythic", "mythic rare":
-            return .orange
-        case "rare":
-            return .yellow
-        case "uncommon":
-            return .cyan
-        default:
-            return .white.opacity(0.65)
-        }
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Group {
-                if let url = pull.printing.scryfallImageURL {
-                    RemoteCardArtwork(
-                        url: url,
-                        printingID: printingID,
-                        width: 155,
-                        height: 217,
-                        priority: .browserVisible
-                    )
+            ZStack {
+                if isRevealed {
+                    if let url = pull.printing.scryfallImageURL {
+                        RemoteCardArtwork(
+                            url: url,
+                            printingID: printingID,
+                            width: 155,
+                            height: 217,
+                            priority: .browserVisible
+                        )
+                        .rotation3DEffect(.degrees(180), axis: (x: 0, y: 1, z: 0))
+                    } else {
+                        RoundedRectangle(cornerRadius: 9)
+                            .fill(Color.secondary.opacity(0.12))
+                            .overlay(Text("Artwork unavailable").font(.caption2))
+                            .frame(width: 155, height: 217)
+                            .rotation3DEffect(.degrees(180), axis: (x: 0, y: 1, z: 0))
+                    }
                 } else {
-                    RoundedRectangle(cornerRadius: 9)
-                        .fill(.white.opacity(0.08))
-                        .overlay(Image(systemName: "rectangle.portrait").font(.largeTitle).foregroundStyle(.white.opacity(0.5)))
+                    MTGCardBack()
                         .frame(width: 155, height: 217)
+                        .overlay {
+                            Button {
+                                withAnimation(.spring(response: 0.5, dampingFraction: 0.78)) {
+                                    isRevealed = true
+                                }
+                            } label: {
+                                Text("Reveal")
+                                    .font(.headline.weight(.semibold))
+                                    .padding(.horizontal, 17)
+                                    .padding(.vertical, 8)
+                                    .background(.black.opacity(0.72), in: Capsule())
+                                    .foregroundStyle(.white)
+                            }
+                            .buttonStyle(.plain)
+                        }
                 }
             }
-            .overlay(alignment: .topLeading) {
-                Text(pull.rarity.uppercased())
-                    .font(.system(size: 8, weight: .black, design: .rounded))
-                    .tracking(0.9)
-                    .foregroundStyle(.black)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 5)
-                    .background(rarityColor, in: Capsule())
-                    .padding(7)
-            }
             .clipShape(RoundedRectangle(cornerRadius: 9))
+            .rotation3DEffect(.degrees(isRevealed ? 180 : 0), axis: (x: 0, y: 1, z: 0))
+            .animation(.easeInOut(duration: 0.35), value: isRevealed)
 
-            Text(pull.card.name)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.white)
-                .lineLimit(2)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-            HStack(spacing: 5) {
-                Text(pull.printing.setCode.uppercased())
-                Text("·")
-                Text("#\(pull.printing.cardNumber)")
-                Spacer()
-                Text("Pack \(pull.packNumber)")
+            if isRevealed {
+                Text(pull.card.name)
+                    .font(.system(size: 12, weight: .semibold))
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 5) {
+                    Text(pull.printing.setCode.uppercased())
+                    Text("·")
+                    Text("#\(pull.printing.cardNumber)")
+                    Spacer()
+                }
+                .font(.system(size: 9, weight: .medium, design: .monospaced))
+                .foregroundStyle(.secondary)
+            } else {
+                Text("Face down")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                Text("Tap Reveal to turn this card over.")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
             }
-            .font(.system(size: 9, weight: .medium, design: .monospaced))
-            .foregroundStyle(.white.opacity(0.48))
         }
         .padding(10)
-        .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 14))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14)
-                .stroke(.white.opacity(0.09), lineWidth: 1)
-        )
+        .background(Color.secondary.opacity(0.055), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.secondary.opacity(0.14), lineWidth: 1))
+    }
+}
+
+private struct MTGCardBack: View {
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 9)
+                .fill(Color(red: 0.07, green: 0.12, blue: 0.22))
+            RoundedRectangle(cornerRadius: 7)
+                .stroke(Color(red: 0.78, green: 0.67, blue: 0.40), lineWidth: 3)
+                .padding(5)
+            Ellipse()
+                .fill(Color(red: 0.55, green: 0.22, blue: 0.14))
+                .frame(width: 116, height: 166)
+                .overlay(Ellipse().stroke(Color(red: 0.88, green: 0.76, blue: 0.49), lineWidth: 3))
+            Ellipse()
+                .fill(Color(red: 0.10, green: 0.27, blue: 0.48))
+                .frame(width: 94, height: 142)
+                .overlay(Ellipse().stroke(Color(red: 0.86, green: 0.75, blue: 0.48), lineWidth: 2))
+            VStack(spacing: 1) {
+                Text("MAGIC")
+                    .font(.system(size: 21, weight: .black, design: .serif))
+                    .tracking(-1)
+                Text("THE GATHERING")
+                    .font(.system(size: 6, weight: .black, design: .serif))
+                    .tracking(1)
+            }
+            .foregroundStyle(Color(red: 0.94, green: 0.84, blue: 0.58))
+            .shadow(color: .black.opacity(0.65), radius: 2)
+            Circle()
+                .stroke(Color(red: 0.88, green: 0.76, blue: 0.49), lineWidth: 2)
+                .frame(width: 23, height: 23)
+                .offset(y: 48)
+        }
+        .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.black.opacity(0.55), lineWidth: 1))
     }
 }
 
@@ -3450,6 +3330,13 @@ private struct PackCollectionSaveSheet: View {
     @State private var selectedCollectionID: UUID?
     @State private var newCollectionName = "Booster Pulls"
     @State private var saveError: String?
+    @State private var selectedPullIDs: Set<UUID>
+
+    init(model: DeckAppModel, pulls: [PackPull]) {
+        self.model = model
+        self.pulls = pulls
+        _selectedPullIDs = State(initialValue: Set(pulls.map(\.id)))
+    }
 
     var body: some View {
         NavigationStack {
@@ -3468,7 +3355,7 @@ private struct PackCollectionSaveSheet: View {
                                 systemImage: "rectangle.stack",
                                 description: Text("Switch to New Collection to create one for these pulls.")
                             )
-                            .frame(minHeight: 120)
+                            .frame(minHeight: 110)
                         } else {
                             Picker("Collection", selection: $selectedCollectionID) {
                                 ForEach(model.collections) { collection in
@@ -3481,31 +3368,41 @@ private struct PackCollectionSaveSheet: View {
                     }
                 }
 
-                Section("Cards to add") {
-                    Label("\(pulls.count) card pulls", systemImage: "rectangle.stack.fill")
-                    Text("The set code, collector number, and repeated quantities are saved with the collection.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                Section("Select pulls to add · \(selectedPullIDs.count) of \(pulls.count)") {
+                    ForEach(pulls) { pull in
+                        Toggle(isOn: Binding(
+                            get: { selectedPullIDs.contains(pull.id) },
+                            set: { selected in
+                                if selected { selectedPullIDs.insert(pull.id) }
+                                else { selectedPullIDs.remove(pull.id) }
+                            }
+                        )) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(pull.card.name)
+                                Text("Pack \(pull.packNumber) · \(pull.printing.setCode.uppercased()) #\(pull.printing.cardNumber)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
                 }
 
                 if let saveError {
-                    Text(saveError)
-                        .font(.caption)
-                        .foregroundStyle(.red)
+                    Text(saveError).font(.caption).foregroundStyle(.red)
                 }
             }
-            .navigationTitle("Save Booster Pulls")
+            .navigationTitle("Add Booster Pulls")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Add to Collection", action: save)
-                        .disabled(pulls.isEmpty || (destination == "existing" && selectedCollectionID == nil))
+                    Button("Add Selected", action: save)
+                        .disabled(selectedPullIDs.isEmpty || (destination == "existing" && selectedCollectionID == nil))
                 }
             }
         }
-        .frame(width: 500, height: 390)
+        .frame(width: 540, height: 560)
         .onAppear {
             selectedCollectionID = model.collections.first?.id
             if model.collections.isEmpty { destination = "new" }
@@ -3513,6 +3410,8 @@ private struct PackCollectionSaveSheet: View {
     }
 
     private func save() {
+        let selectedPulls = pulls.filter { selectedPullIDs.contains($0.id) }
+        guard !selectedPulls.isEmpty else { return }
         let collectionID: UUID
         if destination == "existing" {
             guard let selectedCollectionID else { return }
@@ -3525,12 +3424,26 @@ private struct PackCollectionSaveSheet: View {
             collectionID = createdID
         }
 
-        model.addPackPulls(pulls, toCollectionID: collectionID)
+        model.addPackPulls(selectedPulls, toCollectionID: collectionID)
         if let error = model.collectionPersistenceError {
             saveError = error
             return
         }
         dismiss()
+    }
+}
+
+private struct CollectionSaveToast: View {
+    let message: String
+
+    var body: some View {
+        Label(message, systemImage: "checkmark.circle.fill")
+            .font(.caption.weight(.medium))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(.regularMaterial, in: Capsule())
+            .overlay(Capsule().stroke(Color.secondary.opacity(0.18), lineWidth: 1))
+            .shadow(color: .black.opacity(0.10), radius: 5, y: 2)
     }
 }
 
@@ -3683,6 +3596,14 @@ struct CollectionsWindow: View {
             }
         }
         .frame(minWidth: 1120, minHeight: 760)
+        .overlay(alignment: .top) {
+            if model.collectionSaveNotification != nil {
+                CollectionSaveToast(message: model.collectionSaveNotification ?? "Saved")
+                    .padding(.top, 8)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .zIndex(10)
+            }
+        }
         .onAppear {
             if selectedCollectionID == nil {
                 selectedCollectionID = model.collections.first?.id
@@ -3834,6 +3755,18 @@ private struct CollectionDeckBuilderEditor: View {
         }
         .task(id: collectionID) {
             await loadCollection()
+        }
+        .task(id: collectionName) {
+            guard hasLoadedCollection else { return }
+            let requestedName = collectionName
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled, hasLoadedCollection, collectionName == requestedName else { return }
+            guard model.collection(id: collectionID)?.name != requestedName else { return }
+            if model.renameCollection(id: collectionID, to: requestedName) {
+                collectionSaveMessage = "Saved"
+            } else {
+                collectionSaveMessage = model.collectionPersistenceError ?? "Could not save collection."
+            }
         }
     }
 
@@ -5036,6 +4969,7 @@ struct DeckBuilderView: View {
   @State private var deckDisplayMode: DeckCardDisplayMode = .text
   @State private var hoveredPreviewCardID: UUID?
   @State private var cardOptionsPopoverID: UUID?
+  @State private var comparisonCollectionID: UUID?
 
   // MARK: Legality State
 
@@ -5456,6 +5390,96 @@ struct DeckBuilderView: View {
 
   }
 
+  // MARK: Collection Comparison
+
+  private var comparedCollection: CardCollection? {
+    model.collection(id: comparisonCollectionID)
+  }
+
+  private var collectionComparisonIssues: [String] {
+    guard let collection = comparedCollection else { return [] }
+    let groupedDeck = Dictionary(
+      grouping: selectedCards.filter { $0.quantity > 0 },
+      by: { CardCollection.normalizedCardName($0.card.name) }
+    )
+    var issues: [String] = []
+
+    for (normalizedName, deckEntries) in groupedDeck {
+      guard let first = deckEntries.first else { continue }
+      let collectionEntries = collection.cardSelections.filter {
+        CardCollection.normalizedCardName($0.cardName) == normalizedName
+      }
+      guard collection.contains(cardNamed: first.card.name) else {
+        issues.append("Not in collection · \(first.card.name)")
+        continue
+      }
+
+      let ownedQuantity = collectionEntries.isEmpty
+        ? 1
+        : collectionEntries.reduce(0) { $0 + $1.quantity }
+      let deckQuantity = deckEntries.reduce(0) { $0 + $1.quantity }
+      if ownedQuantity != deckQuantity {
+        issues.append("Wrong quantity · \(first.card.name): deck \(deckQuantity), collection \(ownedQuantity)")
+      }
+
+      let entriesWithPrinting = collectionEntries.filter {
+        !$0.setCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      }
+      if !entriesWithPrinting.isEmpty {
+        let wrongSetCards = deckEntries.filter { deckEntry in
+          !entriesWithPrinting.contains {
+            $0.setCode.caseInsensitiveCompare(deckEntry.selectedSet) == .orderedSame
+          }
+        }
+        for wrongSetCard in wrongSetCards {
+          let ownedSets = Array(Set(entriesWithPrinting.map { $0.setCode.uppercased() })).sorted().joined(separator: ", ")
+          issues.append("Wrong set · \(wrongSetCard.card.name): deck \(wrongSetCard.selectedSet.uppercased()), collection \(ownedSets)")
+        }
+      }
+    }
+
+    return issues.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+  }
+
+  private var collectionComparisonPanel: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      HStack(spacing: 10) {
+        Label("Compare with collection", systemImage: "rectangle.stack")
+          .font(.subheadline.weight(.semibold))
+        Picker("Collection", selection: $comparisonCollectionID) {
+          Text("Off").tag(UUID?.none)
+          ForEach(model.collections) { collection in
+            Text(collection.name).tag(Optional(collection.id))
+          }
+        }
+        .frame(maxWidth: 250)
+        .labelsHidden()
+        Spacer()
+        if comparedCollection != nil {
+          Text(collectionComparisonIssues.isEmpty ? "All cards match" : "\(collectionComparisonIssues.count) issues")
+            .font(.caption.weight(.medium))
+            .foregroundStyle(collectionComparisonIssues.isEmpty ? Color.green : Color.orange)
+        }
+      }
+
+      if comparedCollection != nil && !collectionComparisonIssues.isEmpty {
+        VStack(alignment: .leading, spacing: 4) {
+          ForEach(collectionComparisonIssues, id: \.self) { issue in
+            Label(issue, systemImage: "exclamationmark.circle")
+              .font(.caption)
+              .foregroundStyle(.orange)
+          }
+        }
+      } else if comparedCollection != nil {
+        Text("Card names, quantities, and recorded set codes match this collection.")
+          .font(.caption)
+          .foregroundStyle(.secondary)
+      }
+    }
+    .padding(11)
+    .background(Color.secondary.opacity(0.07), in: RoundedRectangle(cornerRadius: 9))
+  }
+
   // MARK: Selected Cards  // MARK: Selected Cards
 
   private var selectedSection: some View {
@@ -5479,6 +5503,10 @@ struct DeckBuilderView: View {
 
         Text("\(totalCards) cards total")
           .foregroundStyle(.secondary)
+      }
+
+      if !isCollectionMode {
+        collectionComparisonPanel
       }
 
       if !isCollectionMode

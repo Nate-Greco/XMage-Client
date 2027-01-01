@@ -1538,73 +1538,100 @@ struct BoosterPackCandidate: Equatable, Hashable, Identifiable, Sendable {
 }
 
 enum BoosterPackCollator {
+    static func canMakeStandardDraftBooster(
+        from candidates: [BoosterPackCandidate]
+    ) -> Bool {
+        let unique = uniqueCandidates(candidates)
+        let commons = unique.filter { $0.normalizedRarity == "common" && !$0.isBasicLand }.count
+        let uncommons = unique.filter { $0.normalizedRarity == "uncommon" }.count
+        let raresOrMythics = unique.filter {
+            $0.normalizedRarity == "rare" || $0.normalizedRarity == "mythic"
+        }.count
+        let basicLands = unique.filter(\.isBasicLand).count
+        return commons >= 10 && uncommons >= 3 && raresOrMythics >= 1 && basicLands >= 1
+    }
+
+    static func canMakePlayBooster(from candidates: [BoosterPackCandidate]) -> Bool {
+        let unique = uniqueCandidates(candidates)
+        let commons = unique.filter { $0.normalizedRarity == "common" && !$0.isBasicLand }.count
+        let uncommons = unique.filter { $0.normalizedRarity == "uncommon" }.count
+        let raresOrMythics = unique.filter {
+            $0.normalizedRarity == "rare" || $0.normalizedRarity == "mythic"
+        }.count
+        let basicLands = unique.filter(\.isBasicLand).count
+        let nonLandCards = unique.filter { !$0.isBasicLand }.count
+        return commons >= 7
+            && uncommons >= 3
+            && raresOrMythics >= 1
+            && basicLands >= 1
+            && nonLandCards >= 13
+    }
+
     static func makePack<Generator: RandomNumberGenerator>(
         from candidates: [BoosterPackCandidate],
         using generator: inout Generator
     ) -> [BoosterPackCandidate] {
-        var seen = Set<String>()
-        var remaining = candidates.filter { seen.insert($0.id).inserted }
+        guard canMakeStandardDraftBooster(from: candidates) else { return [] }
+        var remaining = uniqueCandidates(candidates)
         var pulls: [BoosterPackCandidate] = []
 
-        draw(
-            count: 10,
-            matching: { $0.normalizedRarity == "common" && !$0.isBasicLand },
-            from: &remaining,
-            into: &pulls,
-            using: &generator
-        )
-        draw(
-            count: 3,
-            matching: { $0.normalizedRarity == "uncommon" },
-            from: &remaining,
-            into: &pulls,
-            using: &generator
-        )
+        draw(count: 10, matching: { $0.normalizedRarity == "common" && !$0.isBasicLand },
+             from: &remaining, into: &pulls, using: &generator)
+        draw(count: 3, matching: { $0.normalizedRarity == "uncommon" },
+             from: &remaining, into: &pulls, using: &generator)
 
         let hasMythics = remaining.contains { $0.normalizedRarity == "mythic" }
         let hasRares = remaining.contains { $0.normalizedRarity == "rare" }
         let chooseMythic = hasMythics && (!hasRares || Int.random(in: 0..<8, using: &generator) == 0)
-        draw(
-            count: 1,
-            matching: { $0.normalizedRarity == (chooseMythic ? "mythic" : "rare") },
-            from: &remaining,
-            into: &pulls,
-            using: &generator
-        )
-
-        let basicLandCountBefore = pulls.count
-        draw(
-            count: 1,
-            matching: { $0.isBasicLand },
-            from: &remaining,
-            into: &pulls,
-            using: &generator
-        )
-        if pulls.count == basicLandCountBefore {
-            draw(
-                count: 1,
-                matching: { $0.normalizedRarity == "common" },
-                from: &remaining,
-                into: &pulls,
-                using: &generator
-            )
-        }
-
-        // Older, supplemental, and specialty releases do not always have the
-        // traditional rarity breakdown. Fill any remaining slots from the
-        // unselected set pool while never duplicating a printing.
-        while pulls.count < 15 && !remaining.isEmpty {
-            let preferredIndex = remaining.firstIndex {
-                $0.normalizedRarity == "common" && !$0.isBasicLand
-            } ?? remaining.firstIndex {
-                $0.normalizedRarity == "uncommon"
-            } ?? remaining.indices.first
-            guard let preferredIndex else { break }
-            pulls.append(remaining.remove(at: preferredIndex))
-        }
+        draw(count: 1, matching: { $0.normalizedRarity == (chooseMythic ? "mythic" : "rare") },
+             from: &remaining, into: &pulls, using: &generator)
+        draw(count: 1, matching: { $0.isBasicLand },
+             from: &remaining, into: &pulls, using: &generator)
 
         pulls.shuffle(using: &generator)
         return pulls
+    }
+
+    static func makePlayBooster<Generator: RandomNumberGenerator>(
+        from candidates: [BoosterPackCandidate],
+        using generator: inout Generator
+    ) -> [BoosterPackCandidate] {
+        guard canMakePlayBooster(from: candidates) else { return [] }
+        var remaining = uniqueCandidates(candidates)
+        var pulls: [BoosterPackCandidate] = []
+
+        // Play Booster baseline: six commons plus a common/List slot.
+        draw(count: 7, matching: { $0.normalizedRarity == "common" && !$0.isBasicLand },
+             from: &remaining, into: &pulls, using: &generator)
+        draw(count: 3, matching: { $0.normalizedRarity == "uncommon" },
+             from: &remaining, into: &pulls, using: &generator)
+
+        // Main-set rare/mythic slot: Wizards documents mythics at roughly one in seven.
+        let hasMythics = remaining.contains { $0.normalizedRarity == "mythic" }
+        let hasRares = remaining.contains { $0.normalizedRarity == "rare" }
+        let chooseMythic = hasMythics && (!hasRares || Int.random(in: 0..<7, using: &generator) == 0)
+        draw(count: 1, matching: { $0.normalizedRarity == (chooseMythic ? "mythic" : "rare") },
+             from: &remaining, into: &pulls, using: &generator)
+
+        // The non-foil wildcard and foil wildcard are approximated as two
+        // unrestricted rarity slots. Scryfall's set search does not provide
+        // per-product slot odds or a pack-level foil assignment.
+        draw(count: 1, matching: { !$0.isBasicLand },
+             from: &remaining, into: &pulls, using: &generator)
+        draw(count: 1, matching: { !$0.isBasicLand },
+             from: &remaining, into: &pulls, using: &generator)
+        draw(count: 1, matching: { $0.isBasicLand },
+             from: &remaining, into: &pulls, using: &generator)
+
+        pulls.shuffle(using: &generator)
+        return pulls
+    }
+
+    private static func uniqueCandidates(
+        _ candidates: [BoosterPackCandidate]
+    ) -> [BoosterPackCandidate] {
+        var seen = Set<String>()
+        return candidates.filter { seen.insert($0.id).inserted }
     }
 
     private static func draw<Generator: RandomNumberGenerator>(
