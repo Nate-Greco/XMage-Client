@@ -2220,6 +2220,33 @@ struct MTGJSONCardRecord: Decodable, Sendable {
         case manaCost, manaValue, convertedManaCost, power, toughness, loyalty, defense
         case text, layout, finishes, frameEffects, promoTypes, identifiers
     }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        uuid = try container.decode(String.self, forKey: .uuid)
+        name = try container.decode(String.self, forKey: .name)
+        number = try container.decode(String.self, forKey: .number)
+        // MTGJSON token records share most card fields but intentionally do not
+        // publish rarity. Keep them decodable and label them explicitly as tokens.
+        rarity = try container.decodeIfPresent(String.self, forKey: .rarity) ?? "token"
+        setCode = try container.decode(String.self, forKey: .setCode)
+        type = try container.decodeIfPresent(String.self, forKey: .type)
+        types = try container.decodeIfPresent([String].self, forKey: .types)
+        colors = try container.decodeIfPresent([String].self, forKey: .colors)
+        manaCost = try container.decodeIfPresent(String.self, forKey: .manaCost)
+        manaValue = try container.decodeIfPresent(Double.self, forKey: .manaValue)
+        convertedManaCost = try container.decodeIfPresent(Double.self, forKey: .convertedManaCost)
+        power = try container.decodeIfPresent(String.self, forKey: .power)
+        toughness = try container.decodeIfPresent(String.self, forKey: .toughness)
+        loyalty = try container.decodeIfPresent(String.self, forKey: .loyalty)
+        defense = try container.decodeIfPresent(String.self, forKey: .defense)
+        text = try container.decodeIfPresent(String.self, forKey: .text)
+        layout = try container.decodeIfPresent(String.self, forKey: .layout)
+        finishes = try container.decodeIfPresent([String].self, forKey: .finishes)
+        frameEffects = try container.decodeIfPresent([String].self, forKey: .frameEffects)
+        promoTypes = try container.decodeIfPresent([String].self, forKey: .promoTypes)
+        identifiers = try container.decodeIfPresent(MTGJSONCardIdentifiers.self, forKey: .identifiers)
+    }
 }
 
 struct MTGJSONSetData: Decodable, Sendable {
