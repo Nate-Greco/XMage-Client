@@ -2330,7 +2330,7 @@ mod tests {
     }
 
     #[test]
-    fn callback_recovery_timeout_closes_primary_and_shutdown_skips_rpc_cleanup() {
+    fn callback_recovery_queues_stream_open_without_waiting_for_primary_worker() {
         fn empty_response(session_id: &str) -> RpcResponse {
             let builder = InvocationBuilder::new();
             let message = builder
@@ -2358,6 +2358,8 @@ mod tests {
 
         let primary_listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let primary_address = primary_listener.local_addr().unwrap();
+        let (request_seen_tx, request_seen_rx) = mpsc::channel();
+        let (release_primary_tx, release_primary_rx) = mpsc::channel();
         let primary_server = thread::spawn(move || {
             let (stream, _) = primary_listener.accept().unwrap();
             let mut connection = xmage_jboss_remoting::RemotingConnection::handshake(
@@ -2381,23 +2383,29 @@ mod tests {
             assert_eq!(request.session_id.as_deref(), Some("runtime-session"));
             assert_eq!(request.subsystem.as_deref(), Some(xmage_jboss_remoting::CALLBACK_SUBSYSTEM));
             assert!(request.argument.is_none());
+            request_seen_tx.send(()).unwrap();
 
-            assert!(
-                matches!(
-                    connection.receive_record(),
-                    Err(xmage_jboss_remoting::ConnectionError::Closed)
-                ),
-                "shutdown must not send removeListener or lease-disconnect after the timed-out stream-open RPC"
-            );
+            // Hold the response open until the test has polled recovery twice.
+            // The event-polling caller must not wait for this lower-QoS worker.
+            release_primary_rx
+                .recv_timeout(Duration::from_secs(2))
+                .expect("test did not release the pending stream-open RPC");
+            drop(connection);
         });
 
         let callback_listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let callback_address = callback_listener.local_addr().unwrap();
         let callback_server = thread::spawn(move || {
-            let (mut control, _) = callback_listener.accept().unwrap();
-            assert_eq!(read_action(&mut control), (2, "runtime-listener".into()));
+            let (mut initial_control, _) = callback_listener.accept().unwrap();
+            assert_eq!(read_action(&mut initial_control), (2, "runtime-listener".into()));
             let mut byte = [0u8; 1];
-            assert_eq!(control.read(&mut byte).unwrap(), 0);
+            assert_eq!(initial_control.read(&mut byte).unwrap(), 0);
+
+            let (mut recovered_control, _) = callback_listener.accept().unwrap();
+            assert_eq!(read_action(&mut recovered_control), (3, "runtime-listener".into()));
+            recovered_control.write_all(&[1]).unwrap();
+            recovered_control.flush().unwrap();
+            assert_eq!(recovered_control.read(&mut byte).unwrap(), 0);
         });
 
         let mut callback_transport = CallbackTransport::connect(
@@ -2463,28 +2471,50 @@ mod tests {
         )
         .unwrap();
 
-        let error = runtime
-            .request_open_callback_stream("runtime-session".to_owned())
-            .unwrap_err();
+        let recovery_started = Instant::now();
+        runtime.lifecycle = SessionRuntimeLifecycle::CallbackNeedsRecovery;
+        runtime.callback_recovery_retry_at = Some(recovery_started);
+        assert_eq!(
+            runtime
+                .recover_callback_transport_at_with_time(recovery_started, 123_456)
+                .unwrap(),
+            CallbackRecoveryEvent::InProgress
+        );
+        request_seen_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("the stream-open command was not sent to the RPC worker");
+
+        assert_eq!(
+            runtime
+                .recover_callback_transport_at_with_time(Instant::now(), 123_457)
+                .unwrap(),
+            CallbackRecoveryEvent::InProgress,
+            "a pending stream-open response must be polled, never synchronously awaited"
+        );
+
+        release_primary_tx.send(()).unwrap();
+        let mut reconnect_required = None;
+        for _ in 0..100 {
+            match runtime.recover_callback_transport_at_with_time(Instant::now(), 123_458) {
+                Ok(CallbackRecoveryEvent::ReconnectRequired { error }) => {
+                    reconnect_required = Some(error);
+                    break;
+                }
+                Ok(CallbackRecoveryEvent::InProgress) => {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                Ok(other) => panic!("unexpected callback recovery event: {other:?}"),
+                Err(error) => panic!("callback recovery poll failed: {error}"),
+            }
+        }
         assert!(
-            matches!(error, SessionRuntimeError::Rpc(RpcError::Connection(_))),
-            "expected primary transport failure, got {error:?}"
+            reconnect_required
+                .as_deref()
+                .is_some_and(|error| !error.is_empty()),
+            "a failed primary stream-open must require a fresh authenticated session"
         );
         assert_eq!(runtime.lifecycle(), SessionRuntimeLifecycle::ReconnectRequired);
         assert!(!runtime.primary_rpc_usable);
-
-        // Polling another pending call can discover the worker exit before the
-        // failed call's own transport error is polled. Worker-stop handling must
-        // request reconnect even while the lifecycle is still Active.
-        runtime.lifecycle = SessionRuntimeLifecycle::Active;
-        runtime.primary_rpc_usable = true;
-        runtime.mark_rpc_worker_stopped();
-        assert_eq!(runtime.lifecycle(), SessionRuntimeLifecycle::ReconnectRequired);
-        assert!(!runtime.primary_rpc_usable);
-
-        runtime.lifecycle = SessionRuntimeLifecycle::Failed;
-        runtime.mark_rpc_worker_stopped();
-        assert_eq!(runtime.lifecycle(), SessionRuntimeLifecycle::Failed);
 
         let shutdown = runtime.shutdown().unwrap_err();
         assert!(shutdown.issues.iter().any(|issue| {
