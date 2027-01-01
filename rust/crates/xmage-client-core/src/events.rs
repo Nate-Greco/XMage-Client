@@ -765,6 +765,30 @@ pub struct OpaqueMapEntryView {
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ChoiceViewProjection {
+    pub class_name: Option<String>,
+    pub message: Option<String>,
+    pub sub_message: Option<String>,
+    pub required: Option<bool>,
+    pub choices_node: Option<NodeId>,
+    pub choices: Option<Vec<Option<String>>>,
+    pub key_choices_node: Option<NodeId>,
+    pub key_choices: Option<Vec<OpaqueMapEntryView>>,
+    pub search_enabled: Option<bool>,
+    pub search_text: Option<String>,
+    pub hint_type: Option<String>,
+    pub special_enabled: Option<bool>,
+    pub special_can_be_empty: Option<bool>,
+    pub special_text: Option<String>,
+    pub special_hint: Option<String>,
+    pub mana_color_choice: Option<bool>,
+    pub selected_choice: Option<String>,
+    pub selected_choice_key: Option<String>,
+    pub sort_data_node: Option<NodeId>,
+    pub hint_data_node: Option<NodeId>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct GameClientMessageView {
     pub flag: Option<bool>,
     pub max: Option<i32>,
@@ -775,6 +799,7 @@ pub struct GameClientMessageView {
     /// node and concrete runtime class rather than guessing an interface schema.
     pub choice: Option<NodeId>,
     pub choice_class_name: Option<String>,
+    pub choice_typed: Option<ChoiceViewProjection>,
     pub game_view: Option<NodeId>,
     pub game_view_typed: Option<GameSnapshotView>,
     pub message: Option<String>,
@@ -1941,6 +1966,37 @@ fn project_game_snapshot(graph: &ObjectGraph, node: NodeId) -> Option<GameSnapsh
     })
 }
 
+fn project_choice(graph: &ObjectGraph, node: NodeId) -> Option<ChoiceViewProjection> {
+    const CLASS: &str = "mage.choices.ChoiceImpl";
+    if !has_class_data(graph, node, CLASS) {
+        return None;
+    }
+    let choices_node = reference_field(graph, node, CLASS, "choices");
+    let key_choices_node = reference_field(graph, node, CLASS, "keyChoices");
+    Some(ChoiceViewProjection {
+        class_name: class_name(graph, node),
+        message: string_field(graph, node, CLASS, "message"),
+        sub_message: string_field(graph, node, CLASS, "subMessage"),
+        required: bool_field(graph, node, CLASS, "required"),
+        choices_node,
+        choices: choices_node.and_then(|items| project_string_list(graph, items)),
+        key_choices_node,
+        key_choices: key_choices_node.and_then(|items| project_opaque_map_entries(graph, items)),
+        search_enabled: bool_field(graph, node, CLASS, "searchEnabled"),
+        search_text: string_field(graph, node, CLASS, "searchText"),
+        hint_type: enum_field(graph, node, CLASS, "hintType"),
+        special_enabled: bool_field(graph, node, CLASS, "specialEnabled"),
+        special_can_be_empty: bool_field(graph, node, CLASS, "specialCanBeEmpty"),
+        special_text: string_field(graph, node, CLASS, "specialText"),
+        special_hint: string_field(graph, node, CLASS, "specialHint"),
+        mana_color_choice: bool_field(graph, node, CLASS, "manaColorChoice"),
+        selected_choice: string_field(graph, node, CLASS, "choice"),
+        selected_choice_key: string_field(graph, node, CLASS, "choiceKey"),
+        sort_data_node: reference_field(graph, node, CLASS, "sortData"),
+        hint_data_node: reference_field(graph, node, CLASS, "hintData"),
+    })
+}
+
 fn project_game_message(graph: &ObjectGraph, node: NodeId) -> Option<GameClientMessageView> {
     const CLASS: &str = "mage.view.GameClientMessage";
     if !is_class(graph, node, CLASS) {
@@ -1963,6 +2019,7 @@ fn project_game_message(graph: &ObjectGraph, node: NodeId) -> Option<GameClientM
         cards_view2,
         choice,
         choice_class_name: choice.and_then(|choice| class_name(graph, choice)),
+        choice_typed: choice.and_then(|choice| project_choice(graph, choice)),
         game_view,
         game_view_typed: game_view.and_then(|view| project_game_snapshot(graph, view)),
         message: string_field(graph, node, CLASS, "message"),
