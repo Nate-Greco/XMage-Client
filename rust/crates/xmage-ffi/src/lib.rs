@@ -3757,7 +3757,7 @@ fn user_skip_priority_steps_json(
 }
 
 fn card_json(view: &CardViewProjection) -> Value {
-    json!({
+    let mut value = json!({
         "class_name": view.class_name,
         "name": view.name,
         "display_name": view.display_name,
@@ -3782,19 +3782,135 @@ fn card_json(view: &CardViewProjection) -> Value {
         "card_types": view.card_types,
         "super_types": view.super_types,
         "permanent": view.permanent.as_ref().map(permanent_json),
+    });
+    merge_json_object(&mut value, card_flags_json(view));
+    merge_json_object(&mut value, card_text_metadata_json(view));
+    merge_json_object(&mut value, card_split_metadata_json(view));
+    merge_json_object(&mut value, card_uuid_metadata_json(view));
+    merge_json_object(&mut value, card_graph_references_json(view));
+    merge_json_object(&mut value, card_display_metadata_json(view));
+    value
+}
+
+fn card_flags_json(view: &CardViewProjection) -> Value {
+    json!({
+        "game_object": view.game_object,
+        "is_choosable": view.is_choosable,
+        "is_selected": view.is_selected,
+        "uses_various_art": view.uses_various_art,
+        "controlled_by_owner": view.controlled_by_owner,
+        "extra_deck_card": view.extra_deck_card,
+        "face_down": view.face_down,
+        "flip_card": view.flip_card,
+        "hide_info": view.hide_info,
+        "image_number": view.image_number,
+        "in_viewer_only": view.in_viewer_only,
+        "is_double_faced_card": view.is_double_faced_card,
+        "is_split_card": view.is_split_card,
+        "original_is_copy": view.original_is_copy,
+        "paid": view.paid,
+        "rotate": view.rotate,
+        "transformable": view.transformable,
+        "transformed": view.transformed,
+    })
+}
+
+fn card_text_metadata_json(view: &CardViewProjection) -> Value {
+    json!({
+        "alternate_name": view.alternate_name,
+        "image_file_name": view.image_file_name,
+        "ability_type": view.ability_type,
+    })
+}
+
+fn merge_json_object(target: &mut Value, source: Value) {
+    if let (Some(target), Value::Object(source)) = (target.as_object_mut(), source) {
+        target.extend(source);
+    }
+}
+
+fn card_split_metadata_json(view: &CardViewProjection) -> Value {
+    json!({
+        "left_split_costs_str": view.left_split_costs_str,
+        "left_split_name": view.left_split_name,
+        "left_split_rules": view.left_split_rules,
+        "left_split_type_line": view.left_split_type_line,
+        "mana_cost_left_str": view.mana_cost_left_str,
+        "mana_cost_right_str": view.mana_cost_right_str,
+        "right_split_costs_str": view.right_split_costs_str,
+        "right_split_name": view.right_split_name,
+        "right_split_rules": view.right_split_rules,
+        "right_split_spell_type": view.right_split_spell_type,
+        "right_split_type_line": view.right_split_type_line,
+        "starting_defense": view.starting_defense,
+        "starting_loyalty": view.starting_loyalty,
+    })
+}
+
+fn card_uuid_metadata_json(view: &CardViewProjection) -> Value {
+    json!({
+        "banded_cards_node": node_id(view.banded_cards),
+        "banded_card_uuids": view.banded_card_uuids,
+        "targets_node": node_id(view.targets),
+        "target_uuids": view.target_uuids,
+        "paired_card_node": node_id(view.paired_card),
+        "paired_card_uuid": view.paired_card_uuid,
+        "parent_id_node": node_id(view.parent_id),
+        "parent_id_uuid": view.parent_id_uuid,
+        "original_color_identity": view.original_color_identity,
+    })
+}
+
+fn card_graph_references_json(view: &CardViewProjection) -> Value {
+    json!({
+        "color_node": node_id(view.color),
+        "second_card_face_node": node_id(view.second_card_face),
+        "ability_node": node_id(view.ability),
+        "art_rect_node": node_id(view.art_rect),
+        "card_icons_node": node_id(view.card_icons),
+        "frame_color_node": node_id(view.frame_color),
+        "original_power_node": node_id(view.original_power),
+        "original_toughness_node": node_id(view.original_toughness),
+        "sub_types_node": node_id(view.sub_types),
+    })
+}
+
+fn card_display_metadata_json(view: &CardViewProjection) -> Value {
+    json!({
+        "counters_node": node_id(view.counters),
+        "counters": view.counters_typed.as_ref().map(|items| {
+            items
+                .iter()
+                .map(|item| item.as_ref().map(counter_json))
+                .collect::<Vec<_>>()
+        }),
+        "frame_style": view.frame_style,
+        "mage_object_type": view.mage_object_type,
     })
 }
 
 fn permanent_json(view: &PermanentViewProjection) -> Value {
     json!({
+        "attached_controller_differs": view.attached_controller_differs,
+        "attached_to_permanent": view.attached_to_permanent,
+        "cloaked": view.cloaked,
         "controlled": view.controlled,
         "copy": view.copy,
         "damage": view.damage,
+        "disguised": view.disguised,
+        "flipped": view.flipped,
+        "manifested": view.manifested,
+        "morphed": view.morphed,
+        "mutated": view.mutated,
         "tapped": view.tapped,
         "phased_in": view.phased_in,
         "summoning_sickness": view.summoning_sickness,
         "attached_to_node": node_id(view.attached_to),
+        "attached_to_uuid": view.attached_to_uuid,
         "attachments_node": node_id(view.attachments),
+        "attachment_uuids": view.attachment_uuids,
+        "mutate_view_node": node_id(view.mutate_view),
+        "original_node": node_id(view.original),
         "name_controller": view.name_controller,
         "name_owner": view.name_owner,
     })
@@ -5201,6 +5317,109 @@ mod tests {
         );
         assert!(payload["cards_view1_node"].is_null());
         assert!(payload["cards_view2_node"].is_null());
+    }
+
+    #[test]
+    fn card_json_exposes_schema_backed_metadata_and_retains_opaque_nodes() {
+        let node = |value| Some(xmage_client_core::java_serialization::NodeId(value));
+        let card = CardViewProjection {
+            game_object: Some(true),
+            is_choosable: Some(true),
+            is_selected: Some(false),
+            uses_various_art: Some(true),
+            controlled_by_owner: Some(true),
+            extra_deck_card: Some(false),
+            face_down: Some(true),
+            flip_card: Some(false),
+            hide_info: Some(false),
+            image_number: Some(17),
+            in_viewer_only: Some(true),
+            is_double_faced_card: Some(true),
+            is_split_card: Some(true),
+            original_is_copy: Some(false),
+            paid: Some(true),
+            rotate: Some(false),
+            transformable: Some(true),
+            transformed: Some(false),
+            alternate_name: Some("Alias".into()),
+            image_file_name: Some("M21-013.jpg".into()),
+            ability_type: Some("ACTIVATED".into()),
+            ability: node(1),
+            art_rect: node(2),
+            banded_cards: node(3),
+            banded_card_uuids: Some(vec![Some("aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001".into())]),
+            card_icons: node(4),
+            counters: node(5),
+            counters_typed: Some(vec![Some(xmage_client_core::CounterView {
+                count: Some(3),
+                name: Some("charge".into()),
+            })]),
+            frame_color: node(6),
+            frame_style: Some("MODERN".into()),
+            left_split_name: Some("Fire".into()),
+            left_split_rules: Some(vec![Some("Fire deals 2 damage.".into())]),
+            mage_object_type: Some("SPELL".into()),
+            paired_card: node(7),
+            paired_card_uuid: Some("aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001".into()),
+            parent_id: node(8),
+            parent_id_uuid: Some("bbbbbbbb-cccc-dddd-eeee-ffff00000002".into()),
+            target_uuids: Some(vec![Some("aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001".into())]),
+            targets: node(9),
+            permanent: Some(xmage_client_core::PermanentViewProjection {
+                attached_controller_differs: Some(true),
+                attached_to_permanent: Some(true),
+                cloaked: Some(true),
+                disguised: Some(true),
+                flipped: Some(true),
+                manifested: Some(true),
+                morphed: Some(true),
+                mutated: Some(true),
+                attached_to: node(10),
+                attached_to_uuid: Some("aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001".into()),
+                attachments: node(11),
+                attachment_uuids: Some(vec![Some("bbbbbbbb-cccc-dddd-eeee-ffff00000002".into())]),
+                mutate_view: node(12),
+                original: node(13),
+                damage: Some(4),
+                tapped: Some(true),
+                ..xmage_client_core::PermanentViewProjection::default()
+            }),
+            ..CardViewProjection::default()
+        };
+
+        let json = card_json(&card);
+        assert_eq!(json["game_object"], true);
+        assert_eq!(json["is_choosable"], true);
+        assert_eq!(json["image_number"], 17);
+        assert_eq!(json["is_split_card"], true);
+        assert_eq!(json["alternate_name"], "Alias");
+        assert_eq!(json["image_file_name"], "M21-013.jpg");
+        assert_eq!(json["ability_type"], "ACTIVATED");
+        assert_eq!(json["left_split_name"], "Fire");
+        assert_eq!(json["left_split_rules"][0], "Fire deals 2 damage.");
+        assert_eq!(json["frame_style"], "MODERN");
+        assert_eq!(json["mage_object_type"], "SPELL");
+        assert_eq!(json["banded_card_uuids"][0], "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001");
+        assert_eq!(json["target_uuids"][0], "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001");
+        assert_eq!(json["paired_card_uuid"], "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001");
+        assert_eq!(json["parent_id_uuid"], "bbbbbbbb-cccc-dddd-eeee-ffff00000002");
+        assert_eq!(json["counters"][0]["name"], "charge");
+        assert_eq!(json["counters"][0]["count"], 3);
+        assert_eq!(json["ability_node"], "NodeId(1)");
+        assert_eq!(json["art_rect_node"], "NodeId(2)");
+        assert_eq!(json["card_icons_node"], "NodeId(4)");
+        assert_eq!(json["permanent"]["attached_controller_differs"], true);
+        assert_eq!(json["permanent"]["attached_to_permanent"], true);
+        assert_eq!(json["permanent"]["cloaked"], true);
+        assert_eq!(json["permanent"]["disguised"], true);
+        assert_eq!(json["permanent"]["flipped"], true);
+        assert_eq!(json["permanent"]["manifested"], true);
+        assert_eq!(json["permanent"]["morphed"], true);
+        assert_eq!(json["permanent"]["mutated"], true);
+        assert_eq!(json["permanent"]["attached_to_uuid"], "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001");
+        assert_eq!(json["permanent"]["attachment_uuids"][0], "bbbbbbbb-cccc-dddd-eeee-ffff00000002");
+        assert_eq!(json["permanent"]["mutate_view_node"], "NodeId(12)");
+        assert_eq!(json["permanent"]["original_node"], "NodeId(13)");
     }
 
     #[test]

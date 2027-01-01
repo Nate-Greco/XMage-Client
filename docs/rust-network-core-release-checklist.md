@@ -81,6 +81,10 @@ Do not mark the client release-ready until every required item is checked.
 - [ ] Complete deeper typed DTO coverage for every lobby/table/player/game
   collection and server-defined choice/pile implementation, plus personal-info
   payloads. Unknown DTO nodes remain accessible in the retained object graph.
+  Partial coverage: [PR #109](https://github.com/Nate-Greco/XMage-Client/pull/109)
+  expands schema-pinned CardView/PermanentView metadata, counters, UUID
+  collections and opaque nested-node references; this does not complete the
+  remaining player, lobby, choice or pile DTOs.
 - [x] Add queued typed prompt-response RPC APIs for Boolean, Integer, String,
   UUID and the schema-pinned ManaType enum, with asynchronous C/Swift call IDs.
 - [ ] Add object-valued sendPlayerAction responses after its Java DTO payload and
@@ -121,8 +125,11 @@ Do not mark the client release-ready until every required item is checked.
   the stock Boolean-false cancel response from Network and Deck Builder views.
 - [x] Model GAME_ASK as the stock Yes/No question prompt and submit Boolean
   true/false responses using the callback game UUID.
-- [ ] Model multi-amount, target, selection, choice and ability prompt responses
-  only after their legal option/value DTOs are fully represented.
+- [x] Model the pinned `GAME_CHOOSE_ABILITY` UUID-to-label choices and stock
+  UUID/Boolean-false response semantics without accepting unadvertised values.
+  Implemented in [PR #108](https://github.com/Nate-Greco/XMage-Client/pull/108).
+- [ ] Model remaining multi-amount, target, selection, pile and general choice
+  prompt responses only after their legal option/value DTOs are fully represented.
 - [ ] Add server-captured golden fixtures for every callback family and complex
   prompt payload, including compressed and uncompressed variants.
 

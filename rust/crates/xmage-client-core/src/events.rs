@@ -411,6 +411,40 @@ pub struct CardViewProjection {
     pub rarity: Option<String>,
     pub color: Option<NodeId>,
     pub second_card_face: Option<NodeId>,
+    /// Complex Java DTOs remain addressable in the retained graph.
+    pub ability: Option<NodeId>,
+    pub art_rect: Option<NodeId>,
+    pub banded_cards: Option<NodeId>,
+    pub banded_card_uuids: Option<Vec<Option<String>>>,
+    pub card_icons: Option<NodeId>,
+    pub counters: Option<NodeId>,
+    pub counters_typed: Option<Vec<Option<CounterView>>>,
+    pub frame_color: Option<NodeId>,
+    pub frame_style: Option<String>,
+    pub left_split_costs_str: Option<Vec<Option<String>>>,
+    pub left_split_name: Option<String>,
+    pub left_split_rules: Option<Vec<Option<String>>>,
+    pub left_split_type_line: Option<String>,
+    pub mage_object_type: Option<String>,
+    pub mana_cost_left_str: Option<Vec<Option<String>>>,
+    pub mana_cost_right_str: Option<Vec<Option<String>>>,
+    pub original_color_identity: Option<String>,
+    pub original_power: Option<NodeId>,
+    pub original_toughness: Option<NodeId>,
+    pub paired_card: Option<NodeId>,
+    pub paired_card_uuid: Option<String>,
+    pub parent_id: Option<NodeId>,
+    pub parent_id_uuid: Option<String>,
+    pub right_split_costs_str: Option<Vec<Option<String>>>,
+    pub right_split_name: Option<String>,
+    pub right_split_rules: Option<Vec<Option<String>>>,
+    pub right_split_spell_type: Option<String>,
+    pub right_split_type_line: Option<String>,
+    pub starting_defense: Option<String>,
+    pub starting_loyalty: Option<String>,
+    pub sub_types: Option<NodeId>,
+    pub targets: Option<NodeId>,
+    pub target_uuids: Option<Vec<Option<String>>>,
     pub permanent: Option<PermanentViewProjection>,
 }
 
@@ -431,7 +465,13 @@ pub struct PermanentViewProjection {
     pub summoning_sickness: Option<bool>,
     pub tapped: Option<bool>,
     pub attached_to: Option<NodeId>,
+    pub attached_to_uuid: Option<String>,
     pub attachments: Option<NodeId>,
+    pub attachment_uuids: Option<Vec<Option<String>>>,
+    /// MutateView and the original card are kept as graph references until
+    /// their nested server DTOs have an independently verified projection.
+    pub mutate_view: Option<NodeId>,
+    pub original: Option<NodeId>,
     pub name_controller: Option<String>,
     pub name_owner: Option<String>,
 }
@@ -1238,30 +1278,47 @@ fn project_card_view(graph: &ObjectGraph, node: NodeId) -> Option<CardViewProjec
     let rules = reference_field(graph, node, CARD, "rules");
     let card_types = reference_field(graph, node, CARD, "cardTypes");
     let super_types = reference_field(graph, node, CARD, "superTypes");
-    let permanent = has_class_data(graph, node, PERMANENT).then(|| PermanentViewProjection {
-        attached_controller_differs: bool_field(
-            graph,
-            node,
-            PERMANENT,
-            "attachedControllerDiffers",
-        ),
-        attached_to_permanent: bool_field(graph, node, PERMANENT, "attachedToPermanent"),
-        cloaked: bool_field(graph, node, PERMANENT, "cloaked"),
-        controlled: bool_field(graph, node, PERMANENT, "controlled"),
-        copy: bool_field(graph, node, PERMANENT, "copy"),
-        damage: int_field(graph, node, PERMANENT, "damage"),
-        disguised: bool_field(graph, node, PERMANENT, "disguised"),
-        flipped: bool_field(graph, node, PERMANENT, "flipped"),
-        manifested: bool_field(graph, node, PERMANENT, "manifested"),
-        morphed: bool_field(graph, node, PERMANENT, "morphed"),
-        mutated: bool_field(graph, node, PERMANENT, "mutated"),
-        phased_in: bool_field(graph, node, PERMANENT, "phasedIn"),
-        summoning_sickness: bool_field(graph, node, PERMANENT, "summoningSickness"),
-        tapped: bool_field(graph, node, PERMANENT, "tapped"),
-        attached_to: reference_field(graph, node, PERMANENT, "attachedTo"),
-        attachments: reference_field(graph, node, PERMANENT, "attachments"),
-        name_controller: string_field(graph, node, PERMANENT, "nameController"),
-        name_owner: string_field(graph, node, PERMANENT, "nameOwner"),
+    let banded_cards = reference_field(graph, node, CARD, "bandedCards");
+    let counters = reference_field(graph, node, CARD, "counters");
+    let left_split_rules = reference_field(graph, node, CARD, "leftSplitRules");
+    let mana_cost_left = reference_field(graph, node, CARD, "manaCostLeftStr");
+    let mana_cost_right = reference_field(graph, node, CARD, "manaCostRightStr");
+    let right_split_rules = reference_field(graph, node, CARD, "rightSplitRules");
+    let targets = reference_field(graph, node, CARD, "targets");
+    let paired_card = reference_field(graph, node, CARD, "pairedCard");
+    let parent_id = reference_field(graph, node, CARD, "parentId");
+    let permanent = has_class_data(graph, node, PERMANENT).then(|| {
+        let attached_to = reference_field(graph, node, PERMANENT, "attachedTo");
+        let attachments = reference_field(graph, node, PERMANENT, "attachments");
+        PermanentViewProjection {
+            attached_controller_differs: bool_field(
+                graph,
+                node,
+                PERMANENT,
+                "attachedControllerDiffers",
+            ),
+            attached_to_permanent: bool_field(graph, node, PERMANENT, "attachedToPermanent"),
+            cloaked: bool_field(graph, node, PERMANENT, "cloaked"),
+            controlled: bool_field(graph, node, PERMANENT, "controlled"),
+            copy: bool_field(graph, node, PERMANENT, "copy"),
+            damage: int_field(graph, node, PERMANENT, "damage"),
+            disguised: bool_field(graph, node, PERMANENT, "disguised"),
+            flipped: bool_field(graph, node, PERMANENT, "flipped"),
+            manifested: bool_field(graph, node, PERMANENT, "manifested"),
+            morphed: bool_field(graph, node, PERMANENT, "morphed"),
+            mutated: bool_field(graph, node, PERMANENT, "mutated"),
+            phased_in: bool_field(graph, node, PERMANENT, "phasedIn"),
+            summoning_sickness: bool_field(graph, node, PERMANENT, "summoningSickness"),
+            tapped: bool_field(graph, node, PERMANENT, "tapped"),
+            attached_to,
+            attached_to_uuid: attached_to.and_then(|id| uuid_string_node(graph, id)),
+            attachments,
+            attachment_uuids: attachments.and_then(|items| project_uuid_collection(graph, items)),
+            mutate_view: reference_field(graph, node, PERMANENT, "mutateView"),
+            original: reference_field(graph, node, PERMANENT, "original"),
+            name_controller: string_field(graph, node, PERMANENT, "nameController"),
+            name_owner: string_field(graph, node, PERMANENT, "nameOwner"),
+        }
     });
 
     Some(CardViewProjection {
@@ -1312,6 +1369,41 @@ fn project_card_view(graph: &ObjectGraph, node: NodeId) -> Option<CardViewProjec
         rarity: enum_field(graph, node, CARD, "rarity"),
         color: reference_field(graph, node, CARD, "color"),
         second_card_face: reference_field(graph, node, CARD, "secondCardFace"),
+        ability: reference_field(graph, node, CARD, "ability"),
+        art_rect: reference_field(graph, node, CARD, "artRect"),
+        banded_cards,
+        banded_card_uuids: banded_cards.and_then(|items| project_uuid_collection(graph, items)),
+        card_icons: reference_field(graph, node, CARD, "cardIcons"),
+        counters,
+        counters_typed: counters.and_then(|items| project_collection(graph, items, project_counter_view)),
+        frame_color: reference_field(graph, node, CARD, "frameColor"),
+        frame_style: enum_field(graph, node, CARD, "frameStyle"),
+        left_split_costs_str: reference_field(graph, node, CARD, "leftSplitCostsStr")
+            .and_then(|items| project_string_list(graph, items)),
+        left_split_name: string_field(graph, node, CARD, "leftSplitName"),
+        left_split_rules: left_split_rules.and_then(|items| project_string_list(graph, items)),
+        left_split_type_line: string_field(graph, node, CARD, "leftSplitTypeLine"),
+        mage_object_type: enum_field(graph, node, CARD, "mageObjectType"),
+        mana_cost_left_str: mana_cost_left.and_then(|items| project_string_list(graph, items)),
+        mana_cost_right_str: mana_cost_right.and_then(|items| project_string_list(graph, items)),
+        original_color_identity: string_field(graph, node, CARD, "originalColorIdentity"),
+        original_power: reference_field(graph, node, CARD, "originalPower"),
+        original_toughness: reference_field(graph, node, CARD, "originalToughness"),
+        paired_card,
+        paired_card_uuid: paired_card.and_then(|id| uuid_string_node(graph, id)),
+        parent_id,
+        parent_id_uuid: parent_id.and_then(|id| uuid_string_node(graph, id)),
+        right_split_costs_str: reference_field(graph, node, CARD, "rightSplitCostsStr")
+            .and_then(|items| project_string_list(graph, items)),
+        right_split_name: string_field(graph, node, CARD, "rightSplitName"),
+        right_split_rules: right_split_rules.and_then(|items| project_string_list(graph, items)),
+        right_split_spell_type: string_field(graph, node, CARD, "rightSplitSpellType"),
+        right_split_type_line: string_field(graph, node, CARD, "rightSplitTypeLine"),
+        starting_defense: string_field(graph, node, CARD, "startingDefense"),
+        starting_loyalty: string_field(graph, node, CARD, "startingLoyalty"),
+        sub_types: reference_field(graph, node, CARD, "subTypes"),
+        targets,
+        target_uuids: targets.and_then(|items| project_uuid_collection(graph, items)),
         permanent,
     })
 }
@@ -2426,6 +2518,49 @@ mod tests {
             .unwrap();
         node
     }
+
+    fn add_reference_array(
+        builder: &mut GraphBuilder,
+        class: xmage_java_ser::ClassId,
+        values: Vec<Option<NodeId>>,
+    ) -> NodeId {
+        let node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                node,
+                ValueNode::Array {
+                    class,
+                    elements: ArrayElements::References(values),
+                },
+            )
+            .unwrap();
+        node
+    }
+
+    fn add_uuid(
+        builder: &mut GraphBuilder,
+        class: xmage_java_ser::ClassId,
+        most_significant_bits: i64,
+        least_significant_bits: i64,
+    ) -> NodeId {
+        let node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                node,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Long(most_significant_bits)),
+                            FieldValue::Primitive(PrimitiveValue::Long(least_significant_bits)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+        node
+    }
     fn callback(graph: ObjectGraph, node: NodeId, method: &str) -> DecodedClientCallback {
         DecodedClientCallback {
             envelope: CallbackEnvelope::new(
@@ -3144,6 +3279,328 @@ mod tests {
         assert_eq!(view.can_attack, Some(true));
         assert_eq!(view.zone.as_deref(), Some("BATTLEFIELD"));
         assert_eq!(view.permanent, None);
+    }
+
+    #[test]
+    fn projects_card_view_split_metadata_counters_and_uuid_collections() {
+        let mut builder = GraphBuilder::new();
+
+        let simple_class = builder
+            .add_class(descriptor(
+                "mage.view.SimpleCardView",
+                &[
+                    ClassField {
+                        name: "gameObject".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "cardNumber".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
+                ],
+            ))
+            .unwrap();
+
+        let card_fields = [
+            ("leftSplitName", b'L', Some("Ljava/lang/String;")),
+            ("leftSplitRules", b'L', Some("Ljava/util/List;")),
+            ("leftSplitCostsStr", b'L', Some("Ljava/util/List;")),
+            ("leftSplitTypeLine", b'L', Some("Ljava/lang/String;")),
+            ("manaCostLeftStr", b'L', Some("Ljava/util/List;")),
+            ("manaCostRightStr", b'L', Some("Ljava/util/List;")),
+            ("rightSplitName", b'L', Some("Ljava/lang/String;")),
+            ("rightSplitRules", b'L', Some("Ljava/util/List;")),
+            ("rightSplitCostsStr", b'L', Some("Ljava/util/List;")),
+            ("rightSplitTypeLine", b'L', Some("Ljava/lang/String;")),
+            ("rightSplitSpellType", b'L', Some("Ljava/lang/String;")),
+            ("startingDefense", b'L', Some("Ljava/lang/String;")),
+            ("startingLoyalty", b'L', Some("Ljava/lang/String;")),
+            ("frameStyle", b'L', Some("Lmage/cards/FrameStyle;")),
+            ("mageObjectType", b'L', Some("Lmage/constants/MageObjectType;")),
+            ("counters", b'L', Some("Ljava/util/List;")),
+            ("targets", b'L', Some("Ljava/util/List;")),
+            ("bandedCards", b'L', Some("Ljava/util/List;")),
+            ("pairedCard", b'L', Some("Ljava/util/UUID;")),
+            ("parentId", b'L', Some("Ljava/util/UUID;")),
+            ("ability", b'L', Some("Lmage/view/CardView;")),
+            ("artRect", b'L', Some("Lmage/cards/ArtRect;")),
+            ("cardIcons", b'L', Some("Ljava/util/List;")),
+            ("frameColor", b'L', Some("Lmage/ObjectColor;")),
+            ("originalPower", b'L', Some("Lmage/MageInt;")),
+            ("originalToughness", b'L', Some("Lmage/MageInt;")),
+            ("originalColorIdentity", b'L', Some("Ljava/lang/String;")),
+            ("subTypes", b'L', Some("Lmage/util/SubTypes;")),
+        ]
+        .map(|(name, type_code, signature)| ClassField {
+            name: name.into(),
+            type_code,
+            signature: signature.map(str::to_owned),
+        });
+        let mut card_descriptor = descriptor("mage.view.CardView", &card_fields);
+        card_descriptor.superclass = Some(simple_class);
+        let card_class = builder.add_class(card_descriptor).unwrap();
+
+        let permanent_fields = [
+            ("damage", b'I', None),
+            ("tapped", b'Z', None),
+            ("attachedTo", b'L', Some("Ljava/util/UUID;")),
+            ("attachments", b'L', Some("Ljava/util/List;")),
+            ("mutateView", b'L', Some("Lmage/view/MutateView;")),
+            ("original", b'L', Some("Lmage/view/CardView;")),
+        ]
+        .map(|(name, type_code, signature)| ClassField {
+            name: name.into(),
+            type_code,
+            signature: signature.map(str::to_owned),
+        });
+        let mut permanent_descriptor = descriptor("mage.view.PermanentView", &permanent_fields);
+        permanent_descriptor.superclass = Some(card_class);
+        let permanent_class = builder.add_class(permanent_descriptor).unwrap();
+
+        let uuid_class = builder
+            .add_class(descriptor(
+                "java.util.UUID",
+                &[
+                    ClassField {
+                        name: "mostSigBits".into(),
+                        type_code: b'J',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "leastSigBits".into(),
+                        type_code: b'J',
+                        signature: None,
+                    },
+                ],
+            ))
+            .unwrap();
+        let string_array_class = builder
+            .add_class(descriptor("[Ljava.lang.String;", &[]))
+            .unwrap();
+        let uuid_array_class = builder
+            .add_class(descriptor("[Ljava.util.UUID;", &[]))
+            .unwrap();
+        let counter_array_class = builder
+            .add_class(descriptor("[Lmage.view.CounterView;", &[]))
+            .unwrap();
+        let counter_class = builder
+            .add_class(descriptor(
+                "mage.view.CounterView",
+                &[
+                    ClassField {
+                        name: "count".into(),
+                        type_code: b'I',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "name".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
+                ],
+            ))
+            .unwrap();
+
+        let card_number = add_string(&mut builder, "013");
+        let left_name = add_string(&mut builder, "Fire");
+        let left_rule = add_string(&mut builder, "Fire deals 2 damage.");
+        let right_name = add_string(&mut builder, "Ice");
+        let right_rule = add_string(&mut builder, "Tap target permanent.");
+        let right_spell_type = add_string(&mut builder, "Instant");
+        let left_type_line = add_string(&mut builder, "Sorcery");
+        let right_type_line = add_string(&mut builder, "Instant");
+        let starting_defense = add_string(&mut builder, "5");
+        let starting_loyalty = add_string(&mut builder, "4");
+        let left_cost = add_string(&mut builder, "{1}{R}");
+        let right_cost = add_string(&mut builder, "{1}{U}");
+        let frame_style = add_string(&mut builder, "MODERN");
+        let mage_object_type = add_string(&mut builder, "SPELL");
+        let original_identity = add_string(&mut builder, "UR");
+        let opaque_ability = add_string(&mut builder, "ability-node");
+        let opaque_art_rect = add_string(&mut builder, "art-rect-node");
+        let opaque_icons = add_string(&mut builder, "card-icons-node");
+        let opaque_frame_color = add_string(&mut builder, "frame-color-node");
+        let opaque_original_power = add_string(&mut builder, "original-power-node");
+        let opaque_original_toughness = add_string(&mut builder, "original-toughness-node");
+        let opaque_sub_types = add_string(&mut builder, "sub-types-node");
+        let opaque_mutate = add_string(&mut builder, "mutate-view-node");
+        let opaque_original_card = add_string(&mut builder, "original-card-node");
+
+        let first_uuid = add_uuid(
+            &mut builder,
+            uuid_class,
+            0x1234_5678_9abc_def0,
+            0x0fed_cba9_8765_4321,
+        );
+        let second_uuid = add_uuid(
+            &mut builder,
+            uuid_class,
+            0xaaaa_aaaa_bbbb_cccc_u64 as i64,
+            0xdddd_eeee_ffff_0001_u64 as i64,
+        );
+        let left_rules = add_reference_array(
+            &mut builder,
+            string_array_class,
+            vec![Some(left_rule)],
+        );
+        let right_rules = add_reference_array(
+            &mut builder,
+            string_array_class,
+            vec![Some(right_rule)],
+        );
+        let left_costs = add_reference_array(
+            &mut builder,
+            string_array_class,
+            vec![Some(left_cost)],
+        );
+        let right_costs = add_reference_array(
+            &mut builder,
+            string_array_class,
+            vec![Some(right_cost)],
+        );
+        let uuid_list = add_reference_array(
+            &mut builder,
+            uuid_array_class,
+            vec![Some(first_uuid), Some(second_uuid)],
+        );
+        let banded_cards = add_reference_array(
+            &mut builder,
+            uuid_array_class,
+            vec![Some(second_uuid)],
+        );
+        let counter_name = add_string(&mut builder, "charge");
+        let counter_node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                counter_node,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: counter_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Int(3)),
+                            FieldValue::Reference(Some(counter_name)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+        let counters = add_reference_array(
+            &mut builder,
+            counter_array_class,
+            vec![Some(counter_node)],
+        );
+
+        let simple_data = ClassData {
+            class: simple_class,
+            fields: vec![
+                FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                FieldValue::Reference(Some(card_number)),
+            ],
+            custom_data: vec![],
+        };
+        let card_data = ClassData {
+            class: card_class,
+            fields: vec![
+                FieldValue::Reference(Some(left_name)),
+                FieldValue::Reference(Some(left_rules)),
+                FieldValue::Reference(Some(left_costs)),
+                FieldValue::Reference(Some(left_type_line)),
+                FieldValue::Reference(Some(left_costs)),
+                FieldValue::Reference(Some(right_costs)),
+                FieldValue::Reference(Some(right_name)),
+                FieldValue::Reference(Some(right_rules)),
+                FieldValue::Reference(Some(right_costs)),
+                FieldValue::Reference(Some(right_type_line)),
+                FieldValue::Reference(Some(right_spell_type)),
+                FieldValue::Reference(Some(starting_defense)),
+                FieldValue::Reference(Some(starting_loyalty)),
+                FieldValue::Reference(Some(frame_style)),
+                FieldValue::Reference(Some(mage_object_type)),
+                FieldValue::Reference(Some(counters)),
+                FieldValue::Reference(Some(uuid_list)),
+                FieldValue::Reference(Some(banded_cards)),
+                FieldValue::Reference(Some(first_uuid)),
+                FieldValue::Reference(Some(second_uuid)),
+                FieldValue::Reference(Some(opaque_ability)),
+                FieldValue::Reference(Some(opaque_art_rect)),
+                FieldValue::Reference(Some(opaque_icons)),
+                FieldValue::Reference(Some(opaque_frame_color)),
+                FieldValue::Reference(Some(opaque_original_power)),
+                FieldValue::Reference(Some(opaque_original_toughness)),
+                FieldValue::Reference(Some(original_identity)),
+                FieldValue::Reference(Some(opaque_sub_types)),
+            ],
+            custom_data: vec![],
+        };
+        let permanent_data = ClassData {
+            class: permanent_class,
+            fields: vec![
+                FieldValue::Primitive(PrimitiveValue::Int(4)),
+                FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                FieldValue::Reference(Some(first_uuid)),
+                FieldValue::Reference(Some(uuid_list)),
+                FieldValue::Reference(Some(opaque_mutate)),
+                FieldValue::Reference(Some(opaque_original_card)),
+            ],
+            custom_data: vec![],
+        };
+        let card_node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                card_node,
+                ValueNode::Object {
+                    class_data: vec![simple_data, card_data, permanent_data],
+                },
+            )
+            .unwrap();
+
+        let graph = builder.finish().unwrap();
+        let view = project_card_view(&graph, card_node).unwrap();
+
+        assert_eq!(view.card_number.as_deref(), Some("013"));
+        assert_eq!(view.left_split_name.as_deref(), Some("Fire"));
+        assert_eq!(view.left_split_rules.as_ref().unwrap()[0].as_deref(), Some("Fire deals 2 damage."));
+        assert_eq!(view.left_split_costs_str.as_ref().unwrap()[0].as_deref(), Some("{1}{R}"));
+        assert_eq!(view.left_split_type_line.as_deref(), Some("Sorcery"));
+        assert_eq!(view.right_split_name.as_deref(), Some("Ice"));
+        assert_eq!(view.right_split_rules.as_ref().unwrap()[0].as_deref(), Some("Tap target permanent."));
+        assert_eq!(view.right_split_spell_type.as_deref(), Some("Instant"));
+        assert_eq!(view.right_split_costs_str.as_ref().unwrap()[0].as_deref(), Some("{1}{U}"));
+        assert_eq!(view.right_split_type_line.as_deref(), Some("Instant"));
+        assert_eq!(view.starting_defense.as_deref(), Some("5"));
+        assert_eq!(view.starting_loyalty.as_deref(), Some("4"));
+        assert_eq!(view.frame_style.as_deref(), Some("MODERN"));
+        assert_eq!(view.mage_object_type.as_deref(), Some("SPELL"));
+        assert_eq!(view.original_color_identity.as_deref(), Some("UR"));
+
+        assert_eq!(view.target_uuids.as_ref().unwrap().len(), 2);
+        assert_eq!(view.target_uuids.as_ref().unwrap()[0].as_deref(), Some("12345678-9abc-def0-0fed-cba987654321"));
+        assert_eq!(view.banded_card_uuids.as_ref().unwrap().len(), 1);
+        assert_eq!(view.paired_card_uuid.as_deref(), Some("12345678-9abc-def0-0fed-cba987654321"));
+        assert_eq!(view.parent_id_uuid.as_deref(), Some("aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001"));
+
+        let counters = view.counters_typed.as_ref().unwrap();
+        assert_eq!(counters[0].as_ref().unwrap().count, Some(3));
+        assert_eq!(counters[0].as_ref().unwrap().name.as_deref(), Some("charge"));
+
+        assert_eq!(view.ability, Some(opaque_ability));
+        assert_eq!(view.art_rect, Some(opaque_art_rect));
+        assert_eq!(view.card_icons, Some(opaque_icons));
+        assert_eq!(view.frame_color, Some(opaque_frame_color));
+        assert_eq!(view.original_power, Some(opaque_original_power));
+        assert_eq!(view.original_toughness, Some(opaque_original_toughness));
+        assert_eq!(view.sub_types, Some(opaque_sub_types));
+
+        let permanent = view.permanent.as_ref().unwrap();
+        assert_eq!(permanent.damage, Some(4));
+        assert_eq!(permanent.tapped, Some(true));
+        assert_eq!(permanent.attached_to_uuid.as_deref(), Some("12345678-9abc-def0-0fed-cba987654321"));
+        assert_eq!(permanent.attachment_uuids.as_ref().unwrap().len(), 2);
+        assert_eq!(permanent.mutate_view, Some(opaque_mutate));
+        assert_eq!(permanent.original, Some(opaque_original_card));
     }
 
     #[test]
