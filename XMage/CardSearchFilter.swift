@@ -1620,8 +1620,13 @@ enum BoosterPackCollator {
         }
     }
 
-    static func canMake2027BoosterPack(from candidates: [BoosterPackCandidate]) -> Bool {
-        let pool = uniqueCandidates(candidates).filter { $0.setCode == "NAU" }
+    static func canMake2027BoosterPack(
+        from candidates: [BoosterPackCandidate],
+        mainSetCode: String = "NAU"
+    ) -> Bool {
+        let pool = uniqueCandidates(candidates).filter {
+            $0.setCode.caseInsensitiveCompare(mainSetCode) == .orderedSame
+        }
         return pool.filter { $0.normalizedRarity == "common" && !$0.isBasicLand && $0.availableFinishes.contains("nonfoil") }.count >= 8
             && pool.filter { $0.normalizedRarity == "uncommon" && $0.availableFinishes.contains("nonfoil") }.count >= 3
             && pool.filter { $0.isRareOrMythic && $0.availableFinishes.contains("nonfoil") }.count >= 3
@@ -1699,14 +1704,16 @@ enum BoosterPackCollator {
 
     static func make2027BoosterPack<Generator: RandomNumberGenerator>(
         from candidates: [BoosterPackCandidate],
+        mainSetCode: String = "NAU",
         using generator: inout Generator
     ) -> [BoosterPackCandidate] {
-        guard canMake2027BoosterPack(from: candidates) else { return [] }
+        guard canMake2027BoosterPack(from: candidates, mainSetCode: mainSetCode) else { return [] }
+        let normalizedMainSetCode = mainSetCode.uppercased()
         var remaining = uniqueCandidates(candidates)
         var pulls: [BoosterPackCandidate] = []
         // The seventh common slot may instead contain a Special Guests card.
         // The exact 2027 rate is unpublished; use the historic 1.56% rate.
-        draw(count: 6, matching: { $0.setCode == "NAU" && $0.normalizedRarity == "common" && !$0.isBasicLand }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
+        draw(count: 6, matching: { $0.setCode.uppercased() == normalizedMainSetCode && $0.normalizedRarity == "common" && !$0.isBasicLand }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
         let hasSpecialGuests = remaining.contains {
             $0.setCode == "SPG" && $0.isRareOrMythic && $0.availableFinishes.contains("nonfoil")
         }
@@ -1714,25 +1721,25 @@ enum BoosterPackCollator {
             drawWeightedRarity(count: 1, weights: rareMythicWeights, matching: { $0.setCode == "SPG" },
                                finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
         } else {
-            draw(count: 1, matching: { $0.setCode == "NAU" && $0.normalizedRarity == "common" && !$0.isBasicLand }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
+            draw(count: 1, matching: { $0.setCode.uppercased() == normalizedMainSetCode && $0.normalizedRarity == "common" && !$0.isBasicLand }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
         }
 
         // 2027 foil rare/mythic flex-slot odds are unpublished; 25% is a
         // provisional estimate, not an official product probability.
         let foilFlex = Double.random(in: 0..<1, using: &generator) < estimated2027FoilRareMythicSlotChance
         if foilFlex {
-            drawWeightedRarity(count: 1, weights: rareMythicWeights, matching: { $0.setCode == "NAU" },
+            drawWeightedRarity(count: 1, weights: rareMythicWeights, matching: { $0.setCode.uppercased() == normalizedMainSetCode },
                                finish: "foil", from: &remaining, into: &pulls, using: &generator)
         }
-        draw(count: 3, matching: { $0.setCode == "NAU" && $0.normalizedRarity == "uncommon" }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
-        drawWeightedRarity(count: 1, weights: rareMythicWeights, matching: { $0.setCode == "NAU" },
+        draw(count: 3, matching: { $0.setCode.uppercased() == normalizedMainSetCode && $0.normalizedRarity == "uncommon" }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
+        drawWeightedRarity(count: 1, weights: rareMythicWeights, matching: { $0.setCode.uppercased() == normalizedMainSetCode },
                            finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
-        drawWeightedRarity(count: 1, weights: uncommonRareMythicWeights, matching: { $0.setCode == "NAU" },
+        drawWeightedRarity(count: 1, weights: uncommonRareMythicWeights, matching: { $0.setCode.uppercased() == normalizedMainSetCode },
                            finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
         if !foilFlex {
-            draw(count: 1, matching: { $0.setCode == "NAU" && $0.normalizedRarity == "common" && !$0.isBasicLand }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
+            draw(count: 1, matching: { $0.setCode.uppercased() == normalizedMainSetCode && $0.normalizedRarity == "common" && !$0.isBasicLand }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
         }
-        draw(count: 1, matching: { $0.setCode == "NAU" && $0.isBasicLand }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
+        draw(count: 1, matching: { $0.setCode.uppercased() == normalizedMainSetCode && $0.isBasicLand }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
         guard pulls.count == 14 else { return [] }
         pulls.shuffle(using: &generator)
         return pulls
