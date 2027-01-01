@@ -23,6 +23,8 @@ private actor StartGameCapture {
 private actor MulliganPromptResponses {
     private var answeredPlayers = Set<String>()
     private var spectatorReady = false
+    private var startingPlayerSelectionClaimed = false
+    private var startingPlayerSelected = false
 
     func markSpectatorReady() {
         spectatorReady = true
@@ -30,6 +32,20 @@ private actor MulliganPromptResponses {
 
     func isSpectatorReady() -> Bool {
         spectatorReady
+    }
+
+    func claimStartingPlayerSelection() -> Bool {
+        guard !startingPlayerSelectionClaimed else { return false }
+        startingPlayerSelectionClaimed = true
+        return true
+    }
+
+    func recordStartingPlayerSelection() {
+        startingPlayerSelected = true
+    }
+
+    func didSelectStartingPlayer() -> Bool {
+        startingPlayerSelected
     }
 
     func record(_ username: String) {
