@@ -1213,6 +1213,41 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertEqual(prompt?.targetOptions.map(\.isSelected), [false, true])
     }
 
+    func testTargetPromptDeduplicatesUUIDsAcrossServerCandidateSourcesCaseInsensitively() {
+        let targetID = "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001"
+        let uppercaseID = targetID.uppercased()
+        var state = XMageSessionClientState()
+        state.consume(event(
+            id: 805,
+            method: "GAME_TARGET",
+            kind: "prompt.target",
+            objectID: "12345678-1234-5678-9abc-def012345678",
+            payload: """
+            {
+              "type": "game_message",
+              "flag": false,
+              "target_ids": ["\\(targetID)"],
+              "cards_view1_typed": {
+                "entries": [
+                  {"key_uuid": "\\(targetID)", "card": {"display_name": "Forest"}}
+                ]
+              },
+              "options_entries": [
+                {"key_text": "possibleTargets", "value_uuids": ["\\(uppercaseID)"]},
+                {"key_text": "chosenTargets", "value_uuids": ["\\(uppercaseID)"]}
+              ]
+            }
+            """
+        ))
+
+        let prompt = state.latestPrompt
+        XCTAssertTrue(prompt?.supportsTargetResponse == true)
+        XCTAssertTrue(prompt?.targetOptionsComplete == true)
+        XCTAssertEqual(prompt?.targetOptions.count, 1)
+        XCTAssertEqual(prompt?.targetOptions.first?.id, targetID)
+        XCTAssertEqual(prompt?.targetOptions.first?.isSelected, true)
+    }
+
     func testTargetPromptResolvesPlayerTargetsFromTypedGameSnapshot() {
         let playerID = "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001"
         var state = XMageSessionClientState()
