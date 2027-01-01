@@ -4679,12 +4679,12 @@ mod tests {
                     ClassField {
                         name: "phase".into(),
                         type_code: b'L',
-                        signature: Some("Lmage.constants.PhaseStep;".into()),
+                        signature: Some("Lmage/constants/TurnPhase;".into()),
                     },
                     ClassField {
                         name: "step".into(),
                         type_code: b'L',
-                        signature: Some("Lmage.constants.PhaseStep;".into()),
+                        signature: Some("Lmage/constants/PhaseStep;".into()),
                     },
                     ClassField {
                         name: "activePlayerName".into(),
