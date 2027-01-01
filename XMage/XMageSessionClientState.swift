@@ -299,6 +299,13 @@ public struct XMageTargetOptionSnapshot: Equatable, Sendable, Identifiable {
     public let isSelected: Bool
 }
 
+public typealias XMageSelectableObjectSnapshot = XMageTargetOptionSnapshot
+
+public enum XMageGameSelectionKind: String, Equatable, Sendable {
+    case attackers
+    case blockers
+}
+
 public struct XMageGamePromptSnapshot: Equatable, Sendable {
     public let messageID: Int32
     /// Local connection epoch; callback message IDs restart after reconnect.
@@ -322,6 +329,10 @@ public struct XMageGamePromptSnapshot: Equatable, Sendable {
     public let targetOptionsComplete: Bool
     public let targetCanFinishSelection: Bool
     public let targetFinishLabel: String?
+    public let selectionKind: XMageGameSelectionKind?
+    public let selectionOptions: [XMageSelectableObjectSnapshot]
+    public let selectionOptionsComplete: Bool
+    public let selectionSpecialLabel: String?
 
     public var supportsAmountResponse: Bool {
         guard kind == "prompt.get_amount",
@@ -379,6 +390,12 @@ public struct XMageGamePromptSnapshot: Equatable, Sendable {
         return (targetOptionsComplete && !targetOptions.isEmpty) || targetCanFinishSelection
     }
 
+    public var supportsSelectionResponse: Bool {
+        kind == "prompt.select"
+            && gameID.flatMap(UUID.init(uuidString:)) != nil
+            && selectionKind != nil
+    }
+
     public var supportsBooleanResponse: Bool {
         kind == "prompt.ask" && gameID != nil
     }
@@ -426,6 +443,11 @@ public struct XMageGamePromptSnapshot: Equatable, Sendable {
         targetFinishLabel = optionEntries.first(where: {
             $0["key_text"] as? String == "UI.right.btn.text"
         })?["value_string"] as? String
+        let selection = Self.parseSelectionOptions(root: root, optionEntries: optionEntries)
+        selectionKind = selection.kind
+        selectionOptions = selection.options
+        selectionOptionsComplete = selection.complete
+        selectionSpecialLabel = selection.specialLabel
     }
 
     private static func parsePile(_ value: Any?, idPrefix: String) -> [XMagePileCardSnapshot]? {
@@ -501,6 +523,89 @@ public struct XMageGamePromptSnapshot: Equatable, Sendable {
             ))
         }
         return choices
+    }
+
+    private static func parseSelectionOptions(
+        root: [String: Any],
+        optionEntries: [[String: Any]]
+    ) -> (
+        kind: XMageGameSelectionKind?,
+        options: [XMageSelectableObjectSnapshot],
+        complete: Bool,
+        specialLabel: String?
+    ) {
+        let attackersEntry = optionEntries.first(where: {
+            $0["key_text"] as? String == "possibleAttackers"
+        })
+        let blockersEntry = optionEntries.first(where: {
+            $0["key_text"] as? String == "possibleBlockers"
+        })
+        guard (attackersEntry == nil) != (blockersEntry == nil) else {
+            return (nil, [], false, nil)
+        }
+
+        let kind: XMageGameSelectionKind = attackersEntry != nil ? .attackers : .blockers
+        let candidateEntry = attackersEntry ?? blockersEntry
+        guard let rawIDs = candidateEntry?["value_uuids"] as? [Any] else {
+            return (kind, [], false, nil)
+        }
+
+        var ids: [String] = []
+        var seen = Set<String>()
+        for raw in rawIDs {
+            guard let id = raw as? String,
+                  UUID(uuidString: id) != nil,
+                  seen.insert(id.lowercased()).inserted else {
+                continue
+            }
+            ids.append(id)
+        }
+
+        var labels: [String: String] = [:]
+        var selectedIDs = Set<String>()
+        let players = (root["game_view_typed"] as? [String: Any])?["player_views"] as? [Any] ?? []
+        for rawPlayer in players {
+            guard let player = rawPlayer as? [String: Any] else { continue }
+            let permanents = player["battlefield_permanents"] as? [[String: Any]] ?? []
+            for permanent in permanents {
+                guard let id = permanent["key_uuid"] as? String,
+                      UUID(uuidString: id) != nil,
+                      let card = permanent["card"] as? [String: Any] else {
+                    continue
+                }
+                let label: String?
+                if card["hide_info"] as? Bool == true {
+                    label = "Hidden card"
+                } else if card["face_down"] as? Bool == true {
+                    label = "Face-down card"
+                } else {
+                    label = (card["display_name"] as? String)
+                        ?? (card["display_full_name"] as? String)
+                        ?? (card["name"] as? String)
+                }
+                if let label, !label.isEmpty {
+                    labels[id.lowercased()] = label
+                }
+                if card["is_selected"] as? Bool == true {
+                    selectedIDs.insert(id.lowercased())
+                }
+            }
+        }
+
+        let options = ids.compactMap { id -> XMageSelectableObjectSnapshot? in
+            guard let label = labels[id.lowercased()] else { return nil }
+            return XMageSelectableObjectSnapshot(
+                id: id,
+                label: label,
+                isSelected: selectedIDs.contains(id.lowercased())
+            )
+        }
+        let specialLabel = kind == .attackers
+            ? optionEntries.first(where: {
+                $0["key_text"] as? String == "specialButton"
+            })?["value_string"] as? String
+            : nil
+        return (kind, options, options.count == ids.count, specialLabel)
     }
 
     private static func parseTargetOptions(
