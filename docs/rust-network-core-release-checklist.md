@@ -89,6 +89,10 @@ Do not mark the client release-ready until every required item is checked.
   `CommandObjectView` list (Emblem, Plane, Dungeon and Commander) while
   retaining unknown future implementations and their original graph nodes.
   Implemented in [PR #116](https://github.com/Nate-Greco/XMage-Client/pull/116).
+- [x] Project `ChoiceImpl`'s `chosenNormal`/`chosenSpecial` flags and typed
+  `sortData` integer entries / `hintData` string-list entries while retaining
+  each original map node. Unknown map values remain losslessly addressable.
+  Implemented in [PR #117](https://github.com/Nate-Greco/XMage-Client/pull/117).
 - [x] Add queued typed prompt-response RPC APIs for Boolean, Integer, String,
   UUID and the schema-pinned ManaType enum, with asynchronous C/Swift call IDs.
 - [x] Add typed `sendPlayerAction` builders for the stock `PlayerAction` cases
