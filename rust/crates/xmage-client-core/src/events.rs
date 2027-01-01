@@ -468,12 +468,19 @@ pub struct PermanentViewProjection {
     pub attached_to_uuid: Option<String>,
     pub attachments: Option<NodeId>,
     pub attachment_uuids: Option<Vec<Option<String>>>,
-    /// MutateView and the original card are kept as graph references until
-    /// their nested server DTOs have an independently verified projection.
+    /// Original node is retained even when its typed nested projection is unavailable.
     pub mutate_view: Option<NodeId>,
+    pub mutate_view_typed: Option<MutateViewProjection>,
     pub original: Option<NodeId>,
     pub name_controller: Option<String>,
     pub name_owner: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct MutateViewProjection {
+    pub id: Option<NodeId>,
+    pub id_uuid: Option<String>,
+    pub name: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -1326,6 +1333,19 @@ fn project_cards_view(graph: &ObjectGraph, node: NodeId) -> Option<CardsViewProj
     })
 }
 
+fn project_mutate_view(graph: &ObjectGraph, node: NodeId) -> Option<MutateViewProjection> {
+    const CLASS: &str = "mage.view.MutateView";
+    if !has_class_data(graph, node, CLASS) {
+        return None;
+    }
+    let id = reference_field(graph, node, CLASS, "id");
+    Some(MutateViewProjection {
+        id,
+        id_uuid: id.and_then(|value| uuid_string_node(graph, value)),
+        name: string_field(graph, node, CLASS, "name"),
+    })
+}
+
 fn project_card_view(graph: &ObjectGraph, node: NodeId) -> Option<CardViewProjection> {
     const SIMPLE: &str = "mage.view.SimpleCardView";
     const CARD: &str = "mage.view.CardView";
@@ -1351,6 +1371,7 @@ fn project_card_view(graph: &ObjectGraph, node: NodeId) -> Option<CardViewProjec
     let permanent = has_class_data(graph, node, PERMANENT).then(|| {
         let attached_to = reference_field(graph, node, PERMANENT, "attachedTo");
         let attachments = reference_field(graph, node, PERMANENT, "attachments");
+        let mutate_view = reference_field(graph, node, PERMANENT, "mutateView");
         PermanentViewProjection {
             attached_controller_differs: bool_field(
                 graph,
@@ -1375,7 +1396,8 @@ fn project_card_view(graph: &ObjectGraph, node: NodeId) -> Option<CardViewProjec
             attached_to_uuid: attached_to.and_then(|id| uuid_string_node(graph, id)),
             attachments,
             attachment_uuids: attachments.and_then(|items| project_uuid_collection(graph, items)),
-            mutate_view: reference_field(graph, node, PERMANENT, "mutateView"),
+            mutate_view,
+            mutate_view_typed: mutate_view.and_then(|view| project_mutate_view(graph, view)),
             original: reference_field(graph, node, PERMANENT, "original"),
             name_controller: string_field(graph, node, PERMANENT, "nameController"),
             name_owner: string_field(graph, node, PERMANENT, "nameOwner"),
@@ -5399,6 +5421,11 @@ mod tests {
                     type_code: b'I',
                     signature: None,
                 },
+                ClassField {
+                    name: "mutateView".into(),
+                    type_code: b'L',
+                    signature: Some("Lmage/view/MutateView;".into()),
+                },
             ],
         );
         permanent_descriptor.superclass = Some(card_class);
@@ -5406,6 +5433,7 @@ mod tests {
 
         let card_number = add_string(&mut builder, "014");
         let card_name = add_string(&mut builder, "Battlefield Permanent");
+        let mutate_view_node = builder.reserve_node().unwrap();
         let permanent_node = builder.reserve_node().unwrap();
         builder
             .define_node(
@@ -5452,6 +5480,67 @@ mod tests {
                 ],
             ))
             .unwrap();
+        let mutate_id = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                mutate_id,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: uuid_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Long(0x1234_5678_9abc_def0)),
+                            FieldValue::Primitive(PrimitiveValue::Long(0x0fed_cba9_8765_4321)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let cards_view_class = builder
+            .add_class(descriptor("mage.view.CardsView", &[]))
+            .unwrap();
+        let mut mutate_view_descriptor = descriptor(
+            "mage.view.MutateView",
+            &[
+                ClassField {
+                    name: "id".into(),
+                    type_code: b'L',
+                    signature: Some("Ljava/util/UUID;".into()),
+                },
+                ClassField {
+                    name: "name".into(),
+                    type_code: b'L',
+                    signature: Some("Ljava/lang/String;".into()),
+                },
+            ],
+        );
+        mutate_view_descriptor.superclass = Some(cards_view_class);
+        let mutate_view_class = builder.add_class(mutate_view_descriptor).unwrap();
+        let mutate_view_name = add_string(&mut builder, "Mutated creature");
+        builder
+            .define_node(
+                mutate_view_node,
+                ValueNode::Object {
+                    class_data: vec![
+                        ClassData {
+                            class: cards_view_class,
+                            fields: vec![],
+                            custom_data: vec![],
+                        },
+                        ClassData {
+                            class: mutate_view_class,
+                            fields: vec![
+                                FieldValue::Reference(Some(mutate_id)),
+                                FieldValue::Reference(Some(mutate_view_name)),
+                            ],
+                            custom_data: vec![],
+                        },
+                    ],
+                },
+            )
+            .unwrap();
+
         let key = builder.reserve_node().unwrap();
         builder
             .define_node(
@@ -5542,6 +5631,14 @@ mod tests {
         let permanent_state = permanent.permanent.as_ref().unwrap();
         assert_eq!(permanent_state.tapped, Some(true));
         assert_eq!(permanent_state.damage, Some(3));
+        assert_eq!(permanent_state.mutate_view, Some(mutate_view_node));
+        let mutate_view = permanent_state.mutate_view_typed.as_ref().unwrap();
+        assert_eq!(mutate_view.id, Some(mutate_id));
+        assert_eq!(
+            mutate_view.id_uuid.as_deref(),
+            Some("12345678-9abc-def0-0fed-cba987654321")
+        );
+        assert_eq!(mutate_view.name.as_deref(), Some("Mutated creature"));
         assert!(graph.node(battlefield).is_some());
     }
 
