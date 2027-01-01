@@ -150,8 +150,10 @@ Do not mark the client release-ready until every required item is checked.
 - [x] Model GAME_ASK as the stock Yes/No question prompt and submit Boolean
   true/false responses using the callback game UUID.
 - [x] Model the pinned `GAME_CHOOSE_ABILITY` UUID-to-label choices and stock
-  UUID/Boolean-false response semantics without accepting unadvertised values.
-  Implemented in [PR #108](https://github.com/Nate-Greco/XMage-Client/pull/108).
+  UUID/Boolean-false response semantics without accepting unadvertised values;
+  forward its nested typed `GameView` through Rust/FFI/Swift and show turn,
+  phase and active-player context beside the ability choices.
+  Original response handling: [PR #108](https://github.com/Nate-Greco/XMage-Client/pull/108).
 - [x] Model `GAME_GET_MULTI_AMOUNT` entries with per-entry min/max/default
   values, overall total validation, stock space-separated `sendPlayerString`
   response semantics, and Boolean-false cancellation only when `canCancel`
