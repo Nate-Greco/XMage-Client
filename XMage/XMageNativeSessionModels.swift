@@ -914,6 +914,27 @@ public extension XMageSessionDriving {
         throw XMageNativeSessionError.rpc("String prompt responses are unavailable on this session driver")
     }
 
+    /// Send a stock Choice response, preserving Java null for cancellation or
+    /// an explicitly empty special choice. Empty String is not equivalent.
+    func sendPlayerStringResponse(
+        gameID: String,
+        playerSessionID: String,
+        value: String?
+    ) async throws {
+        if let value {
+            try await sendPlayerString(
+                gameID: gameID,
+                playerSessionID: playerSessionID,
+                value: value
+            )
+        } else {
+            try await invoke(
+                method: "sendPlayerString",
+                arguments: [.uuid(gameID), .string(playerSessionID), .null]
+            )
+        }
+    }
+
     func sendPlayerManaType(
         firstUUID: String,
         secondUUID: String,
