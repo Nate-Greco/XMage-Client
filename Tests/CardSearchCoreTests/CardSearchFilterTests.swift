@@ -25,14 +25,15 @@ final class CardSearchFilterTests: XCTestCase {
         XCTAssertEqual(CardSearchFilter.normalizedRarity("timeshifted"), "Timeshifted")
     }
 
-    func testCardRarityDisplayPreservesEachPrintingRarity() {
-        XCTAssertEqual(CardRarity.displayName(for: "common"), "Common")
-        XCTAssertEqual(CardRarity.displayName(for: "uncommon"), "Uncommon")
-        XCTAssertEqual(CardRarity.displayName(for: "rare"), "Rare")
-        XCTAssertEqual(CardRarity.displayName(for: "mythic"), "Mythic Rare")
-        XCTAssertEqual(CardRarity.displayName(for: "special"), "Special")
-        XCTAssertEqual(CardRarity.displayName(for: "bonus"), "Bonus")
-        XCTAssertEqual(CardRarity.displayName(for: "future rarity"), "Future Rarity")
+    func testNormalizedRarityPreservesAllPrintingRarities() {
+        XCTAssertEqual(CardSearchFilter.normalizedRarity("common"), "Common")
+        XCTAssertEqual(CardSearchFilter.normalizedRarity("uncommon"), "Uncommon")
+        XCTAssertEqual(CardSearchFilter.normalizedRarity("rare"), "Rare")
+        XCTAssertEqual(CardSearchFilter.normalizedRarity("mythic"), "Mythic Rare")
+        XCTAssertEqual(CardSearchFilter.normalizedRarity("special"), "Special")
+        XCTAssertEqual(CardSearchFilter.normalizedRarity("bonus"), "Bonus")
+        XCTAssertEqual(CardSearchFilter.normalizedRarity("timeshifted"), "Timeshifted")
+        XCTAssertEqual(CardSearchFilter.normalizedRarity("future rarity"), "Future Rarity")
     }
 
     func testSpecialAndBonusRaritiesStayOutOfCommonAndRareSlots() {
