@@ -2174,6 +2174,9 @@ final class TinyLeadersDeckValidatorTests: XCTestCase {
                         {
                           "deck": [
                             { "name": "Variable Deck", "set": "tst" }
+                          ],
+                          "variable_config": [
+                            { "chance": 3, "weight": 4 }
                           ]
                         },
                         {
@@ -2185,6 +2188,9 @@ final class TinyLeadersDeckValidatorTests: XCTestCase {
                               "set": "tst",
                               "foil": true
                             }
+                          ],
+                          "variable_config": [
+                            { "chance": 1, "weight": 4 }
                           ]
                         }
                       ]
@@ -2209,6 +2215,8 @@ final class TinyLeadersDeckValidatorTests: XCTestCase {
         XCTAssertEqual(fixedDeck.allCards.first?.count, 2)
         XCTAssertEqual(file.data.cards.first(where: { $0.uuid == "TST-CARD-1" })?.rarity, "rare")
         XCTAssertEqual(variableGroup.configs.count, 2)
+        XCTAssertEqual(variableGroup.configs[0].variableSelectionWeight, 0.75, accuracy: 0.0001)
+        XCTAssertEqual(variableGroup.configs[1].variableSelectionWeight, 0.25, accuracy: 0.0001)
         XCTAssertTrue(file.data.referencedSetCodes.contains("TST"))
     }
 
