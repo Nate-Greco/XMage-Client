@@ -845,6 +845,38 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertFalse(state.latestPrompt?.supportsSelectionResponse ?? true)
     }
 
+    func testGameSelectDisablesCandidateButtonsWhenUUIDListContainsMalformedEntries() {
+        let validID = "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001"
+        var state = XMageSessionClientState()
+        state.consume(event(
+            id: 90,
+            method: "GAME_SELECT",
+            kind: "prompt.select",
+            objectID: "12345678-1234-5678-9abc-def012345678",
+            payload: """
+            {
+              "type": "game_message",
+              "game_view_typed": {
+                "player_views": [
+                  {
+                    "battlefield_permanents": [
+                      {"key_uuid": "\(validID)", "card": {"display_name": "Grizzly Bears"}}
+                    ]
+                  }
+                ]
+              },
+              "options_entries": [
+                {"key_text": "possibleAttackers", "value_uuids": ["\(validID)", null]}
+              ]
+            }
+            """
+        ))
+
+        XCTAssertTrue(state.latestPrompt?.supportsSelectionResponse == true)
+        XCTAssertFalse(state.latestPrompt?.selectionOptionsComplete ?? true)
+        XCTAssertEqual(state.latestPrompt?.selectionOptions.map(\.id), [validID])
+    }
+
     func testTargetPromptDecodesAdvertisedAndAlreadySelectedCardTargets() {
         let firstID = "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001"
         let selectedID = "bbbbbbbb-cccc-dddd-eeee-ffff00000002"
