@@ -1085,11 +1085,11 @@ final class XMageSessionClientStateTests: XCTestCase {
               "flag": true,
               "cards_view1_typed": {
                 "entries": [
-                  {"key_uuid": "\\(targetID)", "card": {"display_name": "Grizzly Bears"}}
+                  {"key_uuid": "\(targetID)", "card": {"display_name": "Grizzly Bears"}}
                 ]
               },
               "options_entries": [
-                {"key_text": "possibleTargets", "value_uuids": ["\\(targetID)"]},
+                {"key_text": "possibleTargets", "value_uuids": ["\(targetID)"]},
                 {"key_text": "chosenTargets", "value_uuids": []}
               ]
             }
@@ -1109,12 +1109,12 @@ final class XMageSessionClientStateTests: XCTestCase {
               "flag": false,
               "cards_view1_typed": {
                 "entries": [
-                  {"key_uuid": "\\(targetID)", "card": {"display_name": "Grizzly Bears", "is_selected": true}}
+                  {"key_uuid": "\(targetID)", "card": {"display_name": "Grizzly Bears", "is_selected": true}}
                 ]
               },
               "options_entries": [
-                {"key_text": "possibleTargets", "value_uuids": ["\\(targetID)"]},
-                {"key_text": "chosenTargets", "value_uuids": ["\\(targetID)"]},
+                {"key_text": "possibleTargets", "value_uuids": ["\(targetID)"]},
+                {"key_text": "chosenTargets", "value_uuids": ["\(targetID)"]},
                 {"key_text": "UI.right.btn.text", "value_string": "Done"}
               ]
             }
@@ -1134,12 +1134,12 @@ final class XMageSessionClientStateTests: XCTestCase {
               "game_view_typed": {
                 "player_views": [
                   {"battlefield_permanents": [
-                    {"key_uuid": "\\(attackerID)", "card": {"display_name": "Grizzly Bears"}}
+                    {"key_uuid": "\(attackerID)", "card": {"display_name": "Grizzly Bears"}}
                   ]}
                 ]
               },
               "options_entries": [
-                {"key_text": "possibleAttackers", "value_uuids": ["\\(attackerID)"]}
+                {"key_text": "possibleAttackers", "value_uuids": ["\(attackerID)"]}
               ]
             }
             """
@@ -1158,12 +1158,12 @@ final class XMageSessionClientStateTests: XCTestCase {
               "game_view_typed": {
                 "player_views": [
                   {"battlefield_permanents": [
-                    {"key_uuid": "\\(attackerID)", "card": {"display_name": "Grizzly Bears", "is_selected": true}}
+                    {"key_uuid": "\(attackerID)", "card": {"display_name": "Grizzly Bears", "is_selected": true}}
                   ]}
                 ]
               },
               "options_entries": [
-                {"key_text": "possibleAttackers", "value_uuids": ["\\(attackerID)"]}
+                {"key_text": "possibleAttackers", "value_uuids": ["\(attackerID)"]}
               ]
             }
             """
