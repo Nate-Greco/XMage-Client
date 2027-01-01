@@ -3728,24 +3728,23 @@ private struct FoilShineOverlay: View {
                     endPoint: .bottomTrailing
                 )
 
-                // Soft, stationary glints pulse independently so the foil
-                // looks like scattered light catching the card surface.
-                twinkle(size: 34, delay: 0.00, duration: 1.05)
+                // Stationary, diffuse highlights brighten and dim in place.
+                // They change only in color intensity, never shape or position.
+                glint(size: 34, delay: 0.00, duration: 1.05)
                     .position(x: geometry.size.width * 0.17, y: geometry.size.height * 0.16)
-                twinkle(size: 25, delay: 0.32, duration: 0.82)
+                glint(size: 29, delay: 0.32, duration: 0.82)
                     .position(x: geometry.size.width * 0.78, y: geometry.size.height * 0.21)
-                twinkle(size: 39, delay: 0.58, duration: 1.18)
+                glint(size: 42, delay: 0.58, duration: 1.18)
                     .position(x: geometry.size.width * 0.55, y: geometry.size.height * 0.49)
-                twinkle(size: 28, delay: 0.18, duration: 0.92)
+                glint(size: 34, delay: 0.18, duration: 0.92)
                     .position(x: geometry.size.width * 0.22, y: geometry.size.height * 0.72)
-                twinkle(size: 35, delay: 0.46, duration: 1.12)
+                glint(size: 39, delay: 0.46, duration: 1.12)
                     .position(x: geometry.size.width * 0.84, y: geometry.size.height * 0.82)
-
-                sparkle(size: 13, delay: 0.22, duration: 0.88)
+                glint(size: 27, delay: 0.22, duration: 0.88)
                     .position(x: geometry.size.width * 0.40, y: geometry.size.height * 0.27)
-                sparkle(size: 10, delay: 0.67, duration: 1.02)
+                glint(size: 24, delay: 0.67, duration: 1.02)
                     .position(x: geometry.size.width * 0.69, y: geometry.size.height * 0.66)
-                sparkle(size: 12, delay: 0.43, duration: 0.96)
+                glint(size: 29, delay: 0.43, duration: 0.96)
                     .position(x: geometry.size.width * 0.11, y: geometry.size.height * 0.48)
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
@@ -3759,7 +3758,7 @@ private struct FoilShineOverlay: View {
         }
     }
 
-    private func twinkle(
+    private func glint(
         size: CGFloat,
         delay: Double,
         duration: Double
@@ -3768,9 +3767,9 @@ private struct FoilShineOverlay: View {
             .fill(
                 RadialGradient(
                     colors: [
-                        .white.opacity(0.96),
-                        Color.pink.opacity(0.62),
-                        Color.purple.opacity(0.20),
+                        Color.white.opacity(isTwinkling ? 0.76 : 0.16),
+                        Color.pink.opacity(isTwinkling ? 0.52 : 0.10),
+                        Color.purple.opacity(isTwinkling ? 0.24 : 0.06),
                         .clear
                     ],
                     center: .center,
@@ -3779,8 +3778,8 @@ private struct FoilShineOverlay: View {
                 )
             )
             .frame(width: size, height: size)
-            .scaleEffect(isTwinkling ? 1.28 : 0.56)
-            .opacity(reduceMotion ? 0.42 : (isTwinkling ? 0.92 : 0.20))
+            .blur(radius: size * 0.12)
+            .opacity(reduceMotion ? 0.45 : 1)
             .blendMode(.screen)
             .animation(
                 .easeInOut(duration: duration)
@@ -3788,31 +3787,8 @@ private struct FoilShineOverlay: View {
                     .delay(delay),
                 value: isTwinkling
             )
-            .frame(width: size, height: size)
-    }
-
-    private func sparkle(
-        size: CGFloat,
-        delay: Double,
-        duration: Double
-    ) -> some View {
-        Image(systemName: "sparkle")
-            .font(.system(size: size, weight: .light))
-            .foregroundStyle(.white)
-            .shadow(color: Color.pink.opacity(0.95), radius: 5)
-            .scaleEffect(isTwinkling ? 1.20 : 0.62)
-            .opacity(reduceMotion ? 0.36 : (isTwinkling ? 0.88 : 0.12))
-            .blendMode(.screen)
-            .animation(
-                .easeInOut(duration: duration)
-                    .repeatForever(autoreverses: true)
-                    .delay(delay),
-                value: isTwinkling
-            )
-            .frame(width: size, height: size)
     }
 }
-
 private struct PackPullCard: View {
     let pull: PackPull
     @Binding var isRevealed: Bool
