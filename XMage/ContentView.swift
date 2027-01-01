@@ -2258,6 +2258,27 @@ private enum ScryfallCardSearchAPI {
 }
 
 private enum MTGJSONBoosterAPI {
+    static func fetchSetList() async throws -> [MTGJSONPackSet] {
+        guard let url = URL(string: "https://mtgjson.com/api/v5/SetList.json") else {
+            throw packDataError("Could not construct the MTGJSON set catalog URL.")
+        }
+
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 45
+        request.cachePolicy = .returnCacheDataElseLoad
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("XMage-Client/1.0", forHTTPHeaderField: "User-Agent")
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw packDataError("MTGJSON returned an invalid set catalog response.")
+        }
+        guard (200..<300).contains(httpResponse.statusCode) else {
+            throw packDataError("MTGJSON could not load its set catalog (HTTP \(httpResponse.statusCode)).")
+        }
+        return try JSONDecoder().decode(MTGJSONSetListFile.self, from: data).data
+    }
+
     static func fetchSetFile(for setCode: String) async throws -> MTGJSONSetFile {
         let normalizedCode = setCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         guard !normalizedCode.isEmpty,
@@ -2290,86 +2311,39 @@ private enum MTGJSONBoosterAPI {
     }
 }
 
-struct ScryfallPackSet: Decodable, Hashable, Identifiable, Sendable {
+struct MTGJSONPackSet: Decodable, Hashable, Identifiable, Sendable {
     let code: String
     let name: String
-    let setType: String
-    let releasedAt: String?
-    let cardCount: Int
-    let iconURI: URL?
-    let searchURI: URL
+    let type: String
+    let releaseDate: String
+    let totalSetSize: Int
 
     var id: String { code }
+    var setType: String { type }
+    var releasedAt: String? { releaseDate }
+    var cardCount: Int { totalSetSize }
+
     var releaseYear: Int? {
-        guard let releasedAt, releasedAt.count >= 4 else { return nil }
-        return Int(releasedAt.prefix(4))
+        guard releaseDate.count >= 4 else { return nil }
+        return Int(releaseDate.prefix(4))
     }
-    var is2027BoosterProduct: Bool {
-        (releasedAt ?? "") >= "2027-02-05"
+
+    private var is2027BoosterProduct: Bool {
+        releaseDate >= "2027-02-05"
     }
-    var isPlayBoosterEra: Bool {
-        (releasedAt ?? "") >= "2024-02-09"
+
+    private var isPlayBoosterEra: Bool {
+        releaseDate >= "2024-02-09"
     }
+
     var playProductName: String {
         if is2027BoosterProduct { return "Booster Pack" }
         return isPlayBoosterEra ? "Play Booster" : "Draft Booster"
     }
-    var releaseDate: Date? {
-        guard let releasedAt else { return nil }
-        return ISO8601DateFormatter.scryfallDateFormatter.date(from: releasedAt)
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case code
-        case name
-        case setType = "set_type"
-        case releasedAt = "released_at"
-        case cardCount = "card_count"
-        case iconURI = "icon_svg_uri"
-        case searchURI = "search_uri"
-    }
 }
 
-private struct ScryfallPackSetResponse: Decodable {
-    let data: [ScryfallPackSet]
-}
-
-private enum ScryfallPackSetAPI {
-    static func fetchSets() async throws -> [ScryfallPackSet] {
-        guard let url = URL(string: "https://api.scryfall.com/sets") else {
-            throw NSError(
-                domain: "XMagePackOpener",
-                code: 1,
-                userInfo: [NSLocalizedDescriptionKey: "Could not construct the Scryfall set catalog URL."]
-            )
-        }
-
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 25
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("XMage-Client/1.0", forHTTPHeaderField: "User-Agent")
-
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let httpResponse = response as? HTTPURLResponse,
-              (200..<300).contains(httpResponse.statusCode) else {
-            let apiError = try? JSONDecoder().decode(ScryfallAPIError.self, from: data)
-            throw NSError(
-                domain: "XMagePackOpener",
-                code: 2,
-                userInfo: [NSLocalizedDescriptionKey: apiError?.details ?? "Scryfall could not load its set catalog."]
-            )
-        }
-
-        return try JSONDecoder().decode(ScryfallPackSetResponse.self, from: data).data
-    }
-}
-
-private extension ISO8601DateFormatter {
-    static let scryfallDateFormatter: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withFullDate]
-        return formatter
-    }()
+private struct MTGJSONSetListFile: Decodable {
+    let data: [MTGJSONPackSet]
 }
 
 struct PackPull: Identifiable {
@@ -2447,7 +2421,7 @@ final class DeckAppModel: ObservableObject {
     @Published var collectionPersistenceError: String?
     @Published var collectionSaveNotification: String?
     @Published var collectionSearchError: String?
-    @Published private(set) var packSets: [ScryfallPackSet] = []
+    @Published private(set) var packSets: [MTGJSONPackSet] = []
     @Published private(set) var packProductOptionsBySet: [String: [MTGJSONBoosterProductOption]] = [:]
     @Published var isLoadingPackSets = false
     @Published var packSetLoadError: String?
@@ -2730,7 +2704,7 @@ final class DeckAppModel: ObservableObject {
         isLoadingPackSets = true
         packSetLoadError = nil
         packSetCatalogFailures = [:]
-        packSetLoadProgress = "Fetching Scryfall set catalog…"
+        packSetLoadProgress = "Fetching MTGJSON set catalog…"
         defer {
             isLoadingPackSets = false
             packSetLoadProgress = ""
@@ -2738,16 +2712,11 @@ final class DeckAppModel: ObservableObject {
         }
 
         do {
-            // Let MTGJSON's validated contents decide availability. Avoid both
-            // Scryfall set-type and card-count allow-lists, which can hide product
-            // sets with zero standalone cards or an uncommon supplemental type.
-            let catalogSets = try await ScryfallPackSetAPI.fetchSets()
-                .sorted {
-                    let leftYear = $0.releaseYear ?? 0
-                    let rightYear = $1.releaseYear ?? 0
-                    if leftYear != rightYear { return leftYear > rightYear }
-                    return ($0.releasedAt ?? "") > ($1.releasedAt ?? "")
-                }
+            // MTGJSON's SetList is the canonical index of its set files. It
+            // includes supplemental and product-focused sets that do not belong
+            // to a narrow card-set catalogue. Each set is validated from its file.
+            let catalogSets = try await MTGJSONBoosterAPI.fetchSetList()
+                .sorted { $0.releaseDate > $1.releaseDate }
 
             let batchSize = 16
             var setData: [String: MTGJSONSetData] = [:]
@@ -2842,7 +2811,7 @@ final class DeckAppModel: ObservableObject {
                     uniquingKeysWith: { first, _ in first }
                 )
 
-            var availableSets: [ScryfallPackSet] = []
+            var availableSets: [MTGJSONPackSet] = []
             var optionsBySet: [String: [MTGJSONBoosterProductOption]] = [:]
             var configurationsBySet: [String: [String: MTGJSONBoosterConfiguration]] = [:]
             var sealedProductsBySet: [String: [String: MTGJSONSealedProduct]] = [:]
@@ -3912,7 +3881,7 @@ struct CardPackOpenerWindow: View {
     @State private var openingError: String?
     @State private var expandedOlderPacks: Set<Int> = []
 
-    private var visibleSets: [ScryfallPackSet] {
+    private var visibleSets: [MTGJSONPackSet] {
         let query = setSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return model.packSets }
         return model.packSets.filter {
@@ -3923,7 +3892,7 @@ struct CardPackOpenerWindow: View {
         }
     }
 
-    private var selectedSet: ScryfallPackSet? {
+    private var selectedSet: MTGJSONPackSet? {
         model.packSets.first { $0.code.caseInsensitiveCompare(selectedSetCode) == .orderedSame }
     }
 
