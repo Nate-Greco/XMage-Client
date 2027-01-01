@@ -772,6 +772,8 @@ struct XMageLiveAcceptance {
                 peerOptions.listenerID = UUID().uuidString
                 peerOptions.userID = nil
 
+                let peerUsername = peerOptions.username
+                let peerPlayerSessionID = peerOptions.playerSessionID
                 let peerSession = try XMageNativeSession(options: peerOptions)
                 let peerEventPump = Task.detached(priority: .userInitiated) { () -> String? in
                     var answeredPromptIDs = Set<Int32>()
@@ -791,10 +793,10 @@ struct XMageLiveAcceptance {
                                 guard !Task.isCancelled else { return nil }
                                 try await peerSession.sendPlayerBoolean(
                                     gameID: promptGameID,
-                                    playerSessionID: peerOptions.playerSessionID,
+                                    playerSessionID: peerPlayerSessionID,
                                     value: false
                                 )
-                                await mulliganResponses.record(peerOptions.username)
+                                await mulliganResponses.record(peerUsername)
                             }
                         } catch {
                             return error.localizedDescription
