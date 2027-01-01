@@ -2138,23 +2138,27 @@ struct MTGJSONDeckCard: Decodable, Sendable {
 struct MTGJSONDeckSet: Decodable, Sendable {
     let code: String
     let name: String
-    let mainBoard: [MTGJSONDeckCard]
-    let sideBoard: [MTGJSONDeckCard]
+    let mainBoard: [MTGJSONDeckCard]?
+    let sideBoard: [MTGJSONDeckCard]?
     let commander: [MTGJSONDeckCard]?
     let displayCommander: [MTGJSONDeckCard]?
     let tokens: [MTGJSONDeckCard]?
     let planes: [MTGJSONDeckCard]?
     let schemes: [MTGJSONDeckCard]?
+    let schemeDeck: [MTGJSONDeckCard]?
+    let planarDeck: [MTGJSONDeckCard]?
     let sourceSetCodes: [String]?
 
     var allCards: [MTGJSONDeckCard] {
-        mainBoard
-            + sideBoard
+        (mainBoard ?? [])
+            + (sideBoard ?? [])
             + (commander ?? [])
             + (displayCommander ?? [])
             + (tokens ?? [])
             + (planes ?? [])
             + (schemes ?? [])
+            + (schemeDeck ?? [])
+            + (planarDeck ?? [])
     }
 
     var referencedSetCodes: Set<String> {
