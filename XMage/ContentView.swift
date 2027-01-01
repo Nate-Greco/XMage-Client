@@ -2806,7 +2806,6 @@ final class DeckAppModel: ObservableObject {
                     for (code, data) in results {
                         if let data {
                             setData[code] = data
-                            sourceCodes.formUnion(data.referencedSetCodes)
                         }
                     }
                     completedSourceFiles += batch.count
@@ -2913,16 +2912,7 @@ final class DeckAppModel: ObservableObject {
                 )
             }
 
-            var requiredSourceCodes = Set(availableSets.map { $0.code.uppercased() })
-            var sourceFrontier = Array(requiredSourceCodes)
-            while let sourceCode = sourceFrontier.popLast() {
-                for reference in setData[sourceCode]?.referencedSetCodes ?? [] {
-                    guard setData[reference] != nil,
-                          requiredSourceCodes.insert(reference).inserted else { continue }
-                    sourceFrontier.append(reference)
-                }
-            }
-            let retainedSetData = setData.filter { requiredSourceCodes.contains($0.key) }
+            let retainedSetData = setData
             let retainedProductsByUUID: [String: (setCode: String, product: MTGJSONSealedProduct)] =
                 Dictionary(
                     retainedSetData.values.flatMap { sourceSet in
@@ -2936,7 +2926,7 @@ final class DeckAppModel: ObservableObject {
             mtgjsonSetDataByCode = retainedSetData
             packProductOptionsBySet = optionsBySet
             packBoosterConfigurationsBySet = configurationsBySet
-            sealedProductsBySet = sealedProductsBySet
+            self.sealedProductsBySet = sealedProductsBySet
             sealedProductsByUUID = retainedProductsByUUID
             packSets = availableSets
             packSetCatalogLoaded = true
@@ -3424,7 +3414,7 @@ final class DeckAppModel: ObservableObject {
             var nestedOverrides = probabilityOverrides
             for (cardUUID, count) in inclusionCounts {
                 let chance = Double(count) / Double(variableGroup.configs.count)
-                let existing = nestedOverrides[cardUUID] ?? 1
+                let existing = nestedOverrides[cardUUID] ?? 0
                 nestedOverrides[cardUUID] = 1 - (1 - existing) * (1 - chance)
             }
 
