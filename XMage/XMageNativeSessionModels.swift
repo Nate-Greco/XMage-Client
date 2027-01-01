@@ -1066,6 +1066,11 @@ public protocol XMageSessionDriving: Sendable {
     ) async throws
     func invoke(method: String, arguments: [XMageRPCArgument]) async throws
     func invokeResult(method: String, arguments: [XMageRPCArgument]) async throws -> XMageRPCResult
+    func sendPlayerAction(
+        _ action: XMagePlayerAction,
+        gameID: String,
+        playerSessionID: String
+    ) async throws
     func sendPlayerBoolean(gameID: String, playerSessionID: String, value: Bool) async throws
     func sendPlayerInteger(gameID: String, playerSessionID: String, value: Int32) async throws
     func sendPlayerString(gameID: String, playerSessionID: String, value: String) async throws
@@ -1105,6 +1110,29 @@ public extension XMageSessionDriving {
 
     func invokeResult(method: String, arguments: [XMageRPCArgument]) async throws -> XMageRPCResult {
         throw XMageNativeSessionError.rpc("generic catalog RPC result polling is unavailable on this session driver")
+    }
+
+    /// Build the schema-pinned PlayerAction enum and its action-specific payload
+    /// at the session boundary. Callers never construct the arbitrary Java Object.
+    func sendPlayerAction(
+        _ action: XMagePlayerAction,
+        gameID: String,
+        playerSessionID: String
+    ) async throws {
+        guard UUID(uuidString: gameID) != nil,
+              !playerSessionID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw XMageNativeSessionError.rpc("player action requires a valid game UUID and player session ID")
+        }
+        let (name, data) = try action.rpcFields()
+        try await invoke(
+            method: "sendPlayerAction",
+            arguments: [
+                .javaEnum(className: "mage.constants.PlayerAction", value: name),
+                .uuid(gameID),
+                .string(playerSessionID),
+                data
+            ]
+        )
     }
 
     /// Legacy/test drivers without a lifecycle source are treated as terminal.

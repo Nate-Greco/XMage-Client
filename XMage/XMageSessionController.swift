@@ -1081,20 +1081,11 @@ public final class XMageSessionController: ObservableObject {
         gameID: String,
         playerSessionID: String
     ) async throws {
-        guard UUID(uuidString: gameID) != nil,
-              !playerSessionID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw XMageNativeSessionError.rpc("player action requires a valid game UUID and player session ID")
-        }
-        let (name, data) = try action.rpcFields()
         try await sendPrompt {
-            try await $0.invoke(
-                method: "sendPlayerAction",
-                arguments: [
-                    .javaEnum(className: "mage.constants.PlayerAction", value: name),
-                    .uuid(gameID),
-                    .string(playerSessionID),
-                    data
-                ]
+            try await $0.sendPlayerAction(
+                action,
+                gameID: gameID,
+                playerSessionID: playerSessionID
             )
         }
     }
