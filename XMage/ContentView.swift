@@ -2288,6 +2288,16 @@ struct PackPull: Identifiable {
         isFoil ? printing.usdFoilPrice : printing.usdPrice
     }
 
+    var estimatedUSDValue: Double? {
+        guard let estimatedUSD,
+              let amount = Double(estimatedUSD),
+              amount.isFinite,
+              amount >= 0 else {
+            return nil
+        }
+        return amount
+    }
+
     var estimatedPriceLabel: String {
         guard let estimatedUSD, let amount = Double(estimatedUSD) else {
             return "Price unavailable"
@@ -2645,9 +2655,9 @@ final class DeckAppModel: ObservableObject {
             switch productType {
             case .play:
                 if set.is2027BoosterProduct {
-                    packPoolNotices[poolKey] = "Scryfall booster=true pool · \(pool.count) printings. Simulated 2027 Booster Pack: 6 commons, 1 common/Special Guests slot, 3 uncommons, 1 rare/mythic, 1 uncommon/rare/mythic, 1 common OR foil rare/mythic, and 1 basic land. The branch is modeled 50/50 because the published guide does not give its odds. Non-playable token/art card is omitted."
+                    packPoolNotices[poolKey] = "Scryfall booster=true pool · \(pool.count) printings. Simulated 2027 Booster Pack: 6 commons, a common/Special Guests slot (Special Guests modeled at 1.56%), 3 uncommons, 1 rare/mythic, 1 uncommon/rare/mythic, a common OR foil rare/mythic flex slot (foil branch estimated at 25%), and 1 basic land. Wizards has not published these slot odds, so those two rates are estimates. Non-playable token/art card is omitted."
                 } else if set.isPlayBoosterEra {
-                    packPoolNotices[poolKey] = "Scryfall booster=true pool · \(pool.count) printings. Simulated Play Booster: 7 commons (including a common placeholder for The List), 3 uncommons, 1 rare/mythic, 1 nonfoil wildcard, 1 foil wildcard, and 1 basic land. The List insert itself and non-playable token/art card are not modeled."
+                    packPoolNotices[poolKey] = "Scryfall booster=true pool · \(pool.count) printings. Simulated Play Booster: 7 commons, 3 uncommons, 1 rare/mythic, 1 nonfoil wildcard, 1 foil wildcard, and 1 basic land. Wildcards use rarity-weighted probabilities aggregated from Wizards' published Foundations breakdown; exact rates vary by set. The List insert and non-playable token/art card are not modeled."
                 } else {
                     packPoolNotices[poolKey] = "Scryfall booster=true pool · \(pool.count) printings. Simulated Draft Booster: 10 commons, 3 uncommons, 1 rare/mythic, and 1 basic land."
                 }
@@ -3376,15 +3386,33 @@ struct CardPackOpenerWindow: View {
     private func packSection(_ packNumber: Int, isLatest: Bool) -> some View {
         let packPulls = pulls.filter { $0.packNumber == packNumber }
         let firstPull = packPulls.first
-        let title = "Pack \(packNumber) · \(firstPull?.packSetName ?? "Unknown set") · \(firstPull?.productName ?? "Booster")"
+        let pricedValues = packPulls.compactMap { $0.estimatedUSDValue }
+        let unpricedCount = packPulls.count - pricedValues.count
+        let totalValueLabel: String
+        if pricedValues.isEmpty {
+            totalValueLabel = "Value unavailable"
+        } else {
+            let total = pricedValues.reduce(0, +)
+            let formattedTotal = String(format: "$%.2f USD", total)
+            totalValueLabel = unpricedCount == 0
+                ? "Total \(formattedTotal)"
+                : "Partial \(formattedTotal) · \(unpricedCount) unpriced"
+        }
+        let setAndProduct = "\(firstPull?.packSetName ?? "Unknown set") · \(firstPull?.productName ?? "Booster")"
 
         if isLatest {
             VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Text(title).font(.headline)
+                HStack(spacing: 8) {
+                    Text("Pack \(packNumber)").font(.headline)
+                    Text(totalValueLabel)
+                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(.secondary)
                     Spacer()
                     Text("\(packPulls.count) cards").font(.caption).foregroundStyle(.secondary)
                 }
+                Text(setAndProduct)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 packGrid(packPulls)
             }
             .padding(16)
@@ -3400,11 +3428,19 @@ struct CardPackOpenerWindow: View {
                 packGrid(packPulls)
                     .padding(.top, 12)
             } label: {
-                HStack {
-                    Text(title).font(.subheadline.weight(.semibold))
-                    Spacer()
-                    Text("\(packPulls.count) cards")
-                        .font(.caption)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 8) {
+                        Text("Pack \(packNumber)").font(.subheadline.weight(.semibold))
+                        Text(totalValueLabel)
+                            .font(.caption.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text("\(packPulls.count) cards")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Text(setAndProduct)
+                        .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
             }
