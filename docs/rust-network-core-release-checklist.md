@@ -259,7 +259,8 @@ Do not mark the client release-ready until every required item is checked.
 - [ ] Verify ongoing spectator game-update delivery and remaining live table
   transitions. The manual `check_spectator_game_updates` runner now captures
   the spectator's initial `GAME_INIT`, holds both seated clients' initial
-  Mulligan prompts until that baseline is recorded, answers those stock asks
+  prompts until that baseline is recorded, selects the starting player from
+  the server-advertised `GAME_TARGET` UUIDs, answers both stock Mulligan asks
   with Boolean `false`, and requires a later same-game `GAME_UPDATE`
   snapshot with changed turn/phase/step/game-cycle/player state. Leave
   unchecked until its public-beta workflow run passes. Chat and initial
