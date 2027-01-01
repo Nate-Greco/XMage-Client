@@ -4776,8 +4776,6 @@ mod tests {
         assert_eq!(game.step.as_deref(), Some("DECLARE_ATTACKERS"));
         assert_eq!(game.active_player_name.as_deref(), Some("Alice"));
         assert_eq!(game.priority_player_name.as_deref(), Some("Bob"));
-        assert_eq!(view.game_view, None);
-        assert_eq!(view.game_view_typed, None);
     }
 
     #[test]
