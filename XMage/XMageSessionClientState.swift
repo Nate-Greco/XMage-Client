@@ -507,120 +507,68 @@ public struct XMageGamePromptSnapshot: Equatable, Sendable {
         root: [String: Any],
         optionEntries: [[String: Any]]
     ) -> (options: [XMageTargetOptionSnapshot], complete: Bool) {
-        func validUUIDs(_ value: Any?) -> [String] {
-            guard let values = value as? [Any] else { return [] }
-            var seen = Set<String>()
-            return values.compactMap { raw in
-                guard let value = raw as? String,
-                      UUID(uuidString: value) != nil,
-                      seen.insert(value.lowercased()).inserted else {
-                    return nil
-                }
-                return value
-            }
-        }
-
-        let possibleEntry = optionEntries.first(where: {
+        let possible = optionEntries.first(where: {
             $0["key_text"] as? String == "possibleTargets"
-        })
-        let chosenEntry = optionEntries.first(where: {
+        })?["value_uuids"] as? [Any] ?? []
+        let chosen = optionEntries.first(where: {
             $0["key_text"] as? String == "chosenTargets"
-        })
-        let possibleIDs = validUUIDs(root["target_ids"])
-            + validUUIDs(possibleEntry?["value_uuids"])
-        let chosenIDs = validUUIDs(chosenEntry?["value_uuids"])
-        var candidateIDs: [String] = []
+        })?["value_uuids"] as? [Any] ?? []
+
+        var ids: [String] = []
         var seen = Set<String>()
-        for id in possibleIDs + chosenIDs where seen.insert(id.lowercased()).inserted {
-            candidateIDs.append(id)
+        for raw in (root["target_ids"] as? [Any] ?? []) + possible + chosen {
+            guard let id = raw as? String,
+                  UUID(uuidString: id) != nil,
+                  seen.insert(id.lowercased()).inserted else {
+                continue
+            }
+            ids.append(id)
         }
-        guard !candidateIDs.isEmpty else { return ([], false) }
+        guard !ids.isEmpty else { return ([], false) }
 
         var labels: [String: String] = [:]
-        var cardSelectedIDs = Set<String>()
-        func addCardEntries(_ rawEntries: Any?) {
-            guard let entries = rawEntries as? [[String: Any]] else { return }
-            for entry in entries {
-                guard let id = entry["key_uuid"] as? String,
-                      UUID(uuidString: id) != nil,
-                      let card = entry["card"] as? [String: Any] else {
-                    continue
-                }
-                if card["is_selected"] as? Bool == true {
-                    cardSelectedIDs.insert(id.lowercased())
-                }
-                let faceDown = card["face_down"] as? Bool ?? false
-                let hideInfo = card["hide_info"] as? Bool ?? false
-                let label: String
-                if hideInfo {
-                    label = "Hidden card"
-                } else if faceDown {
-                    label = "Face-down card"
-                } else {
-                    guard let name = (card["display_name"] as? String)
-                        ?? (card["display_full_name"] as? String)
-                        ?? (card["name"] as? String),
-                          !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                        continue
-                    }
-                    label = name
-                }
+        let cardsView = root["cards_view1_typed"] as? [String: Any]
+        for entry in cardsView?["entries"] as? [[String: Any]] ?? [] {
+            guard let id = entry["key_uuid"] as? String,
+                  let card = entry["card"] as? [String: Any] else {
+                continue
+            }
+            let label: String?
+            if card["hide_info"] as? Bool == true {
+                label = "Hidden card"
+            } else if card["face_down"] as? Bool == true {
+                label = "Face-down card"
+            } else {
+                label = (card["display_name"] as? String)
+                    ?? (card["display_full_name"] as? String)
+                    ?? (card["name"] as? String)
+            }
+            if let label, !label.isEmpty {
                 labels[id.lowercased()] = label
             }
         }
-        func addCardsView(_ value: Any?) {
-            guard let view = value as? [String: Any] else { return }
-            addCardEntries(view["entries"])
-        }
 
-        addCardsView(root["cards_view1_typed"])
-        let gameView = root["game_view_typed"] as? [String: Any] ?? [:]
-        addCardsView(gameView["my_hand_cards"])
-        addCardsView(gameView["revealed_cards"])
-        addCardsView(gameView["stack_cards"])
-
-        for rawPlayer in gameView["player_views"] as? [Any] ?? [] {
-            guard let player = rawPlayer as? [String: Any] else { continue }
-            if let id = player["player_id_uuid"] as? String,
-               UUID(uuidString: id) != nil,
-               let name = player["name"] as? String,
-               !name.isEmpty {
-                labels[id.lowercased()] = "Player: \(name)"
+        let players = (root["game_view_typed"] as? [String: Any])?["player_views"] as? [Any] ?? []
+        for rawPlayer in players {
+            guard let player = rawPlayer as? [String: Any],
+                  let id = player["player_id_uuid"] as? String,
+                  let name = player["name"] as? String,
+                  !name.isEmpty else {
+                continue
             }
-            for key in [
-                "battlefield_cards",
-                "exile_cards",
-                "graveyard_cards",
-                "sideboard_cards",
-                "command_list_cards",
-                "helper_cards_view"
-            ] {
-                addCardsView(player[key])
-            }
-            addCardEntries(player["battlefield_permanents"])
+            labels[id.lowercased()] = "Player: \(name)"
         }
 
-        for key in ["exile_views", "revealed_views", "companion_views"] {
-            for rawView in gameView[key] as? [Any] ?? [] {
-                guard let view = rawView as? [String: Any] else { continue }
-                addCardsView(view["cards_view"])
-            }
+        let selected = Set(chosen.compactMap { ($0 as? String)?.lowercased() })
+        let options = ids.compactMap { id -> XMageTargetOptionSnapshot? in
+            guard let label = labels[id.lowercased()] else { return nil }
+            return XMageTargetOptionSnapshot(
+                id: id,
+                label: label,
+                isSelected: selected.contains(id.lowercased())
+            )
         }
-
-        guard candidateIDs.allSatisfy({ labels[$0.lowercased()] != nil }) else {
-            return ([], false)
-        }
-        let selected = Set(chosenIDs.map { $0.lowercased() }).union(cardSelectedIDs)
-        return (
-            candidateIDs.map { id in
-                XMageTargetOptionSnapshot(
-                    id: id,
-                    label: labels[id.lowercased()] ?? "Selectable object",
-                    isSelected: selected.contains(id.lowercased())
-                )
-            },
-            true
-        )
+        return (options, options.count == ids.count)
     }
 }
 
