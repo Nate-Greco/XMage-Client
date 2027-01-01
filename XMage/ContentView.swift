@@ -2727,16 +2727,11 @@ final class DeckAppModel: ObservableObject {
         }
 
         do {
-            let supportedSetTypes: Set<String> = [
-                "core", "expansion", "commander", "masters", "draft_innovation",
-                "duel_deck", "starter", "planechase", "premium_deck", "archenemy",
-                "funny", "box", "from_the_vault", "spellbook", "arsenal"
-            ]
+            // Let MTGJSON contents decide whether a set is openable. A fixed
+            // Scryfall set-type allow-list hid valid supplemental and historical
+            // product families, including masterpiece, promo, and other sets.
             let catalogSets = try await ScryfallPackSetAPI.fetchSets()
-                .filter {
-                    $0.cardCount > 0
-                        && supportedSetTypes.contains($0.setType.lowercased())
-                }
+                .filter { $0.cardCount > 0 }
                 .sorted {
                     let leftYear = $0.releaseYear ?? 0
                     let rightYear = $1.releaseYear ?? 0
@@ -2815,7 +2810,7 @@ final class DeckAppModel: ObservableObject {
 
             var cardRecords: [String: MTGJSONCardRecord] = [:]
             for data in setData.values {
-                for card in data.cards {
+                for card in data.cards + (data.tokens ?? []) {
                     cardRecords[card.uuid] = card
                 }
             }
@@ -2853,7 +2848,7 @@ final class DeckAppModel: ObservableObject {
                         var scopedCards: [String: MTGJSONBoosterCard] = [:]
                         for reference in referencedSets {
                             guard let sourceSet = setData[reference.uppercased()] else { continue }
-                            for card in sourceSet.cards {
+                            for card in sourceSet.cards + (sourceSet.tokens ?? []) {
                                 if let boosterCard = allBoosterCards[card.uuid] {
                                     scopedCards[card.uuid] = boosterCard
                                 }
@@ -3191,7 +3186,7 @@ final class DeckAppModel: ObservableObject {
         var sourceRecords: [String: MTGJSONCardRecord] = [:]
         for code in sourceCodes {
             guard let sourceSet = mtgjsonSetDataByCode[code] else { continue }
-            for record in sourceSet.cards {
+            for record in sourceSet.cards + (sourceSet.tokens ?? []) {
                 sourceRecords[record.uuid] = record
             }
         }
