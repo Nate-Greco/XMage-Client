@@ -3059,7 +3059,7 @@ final class DeckAppModel: ObservableObject {
                     userInfo: [NSLocalizedDescriptionKey: "MTGJSON card data for insert set \(code) is unavailable. The product is no longer considered openable."]
                 )
             }
-            for card in sourceSet.cards {
+            for card in sourceSet.cards + (sourceSet.tokens ?? []) {
                 sourceRecords[card.uuid] = card
             }
         }
@@ -3931,7 +3931,7 @@ struct CardPackOpenerWindow: View {
             }
             Spacer()
             if packCount > 0 {
-                Text("\(packCount) packs opened")
+                Text("\(packCount) openings")
                     .font(.subheadline.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
@@ -4603,13 +4603,13 @@ private struct PackCollectionSaveSheet: View {
                     Text(saveError).font(.caption).foregroundStyle(.red)
                 }
             }
-            .navigationTitle("Add Booster Pulls")
+            .navigationTitle("Add Pulls to Collection")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Add Selected Packs", action: save)
+                    Button("Add Selected Pulls", action: save)
                         .disabled(selectedPackNumbers.isEmpty || (destination == "existing" && selectedCollectionID == nil))
                 }
             }
