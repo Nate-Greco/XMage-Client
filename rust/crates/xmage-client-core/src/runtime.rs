@@ -2594,10 +2594,35 @@ mod tests {
         let callback_listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let callback_address = callback_listener.local_addr().unwrap();
         let callback_server = thread::spawn(move || {
-            let (mut control, _) = callback_listener.accept().unwrap();
-            assert_eq!(read_action(&mut control), (2, "runtime-listener".into()));
+            use std::io::Write;
+
+            let (initial_control, _) = callback_listener.accept().unwrap();
+            assert_eq!(
+                read_action(&mut initial_control.try_clone().unwrap()),
+                (2, "runtime-listener".into())
+            );
+            drop(initial_control);
+
+            let (mut recovered_control, _) = callback_listener.accept().unwrap();
+            recovered_control
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            assert_eq!(read_action(&mut recovered_control), (3, "runtime-listener".into()));
+            recovered_control.write_all(&[1]).unwrap();
+            recovered_control.write_all(&[4]).unwrap();
+            recovered_control.flush().unwrap();
+
+            let (mut callback, _) = callback_listener.accept().unwrap();
+            assert_eq!(read_action(&mut callback), (4, "runtime-listener".into()));
+            let mut header = [0u8; 4];
+            callback.read_exact(&mut header).unwrap();
+            assert_eq!(header, [0xac, 0xed, 0x00, 0x05]);
+            callback.write_all(&header).unwrap();
+            callback.flush().unwrap();
+
             let mut byte = [0u8; 1];
-            assert_eq!(control.read(&mut byte).unwrap(), 0);
+            assert_eq!(callback.read(&mut byte).unwrap(), 0);
+            assert_eq!(recovered_control.read(&mut byte).unwrap(), 0);
         });
 
         let mut callback_transport = CallbackTransport::connect(
@@ -2669,9 +2694,37 @@ mod tests {
             gap_deadline: None,
         };
 
-        assert_eq!(runtime.complete_callback_stream_open().unwrap(), None);
+        runtime
+            .connected
+            .as_mut()
+            .unwrap()
+            .callback_transport
+            .reconnect_control()
+            .unwrap();
+
+        assert_eq!(
+            runtime
+                .recover_callback_transport_at_with_time(now, 123_456)
+                .unwrap(),
+            CallbackRecoveryEvent::InProgress
+        );
+        assert!(
+            runtime
+                .connected
+                .as_ref()
+                .unwrap()
+                .callback_transport
+                .has_callback_socket(),
+            "the pending recovery poll must consume CREATE_CALLBACK_SOCKET before the RPC reply arrives"
+        );
+
         reply_tx.send(Ok(empty_response("runtime-session"))).unwrap();
-        assert_eq!(runtime.complete_callback_stream_open().unwrap(), Some(()));
+        assert_eq!(
+            runtime
+                .recover_callback_transport_at_with_time(Instant::now(), 123_457)
+                .unwrap(),
+            CallbackRecoveryEvent::Recovered
+        );
         assert!(
             !runtime
                 .connected
@@ -2681,7 +2734,6 @@ mod tests {
                 .stream_open_response
                 .is_exception()
         );
-        runtime.finish_callback_recovery();
         assert_eq!(runtime.lifecycle(), SessionRuntimeLifecycle::Active);
         runtime
             .connected
