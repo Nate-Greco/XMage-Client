@@ -1,6 +1,17 @@
 import XCTest
 @testable import CardSearchCore
 
+private struct SeededBoosterTestGenerator: RandomNumberGenerator {
+    var state: UInt64
+
+    mutating func next() -> UInt64 {
+        state &+= 0x9E3779B97F4A7C15
+        var value = state
+        value = (value ^ (value >> 30)) &* 0xBF58476D1CE4E5B9
+        value = (value ^ (value >> 27)) &* 0x94D049BB133111EB
+        return value ^ (value >> 31)
+    }
+}
 final class CardSearchFilterTests: XCTestCase {
     private let printings = [
         CardSearchPrinting(setCode: "M21", cardNumber: "10", rarity: "Rare"),
@@ -1849,6 +1860,41 @@ final class TinyLeadersDeckValidatorTests: XCTestCase {
         XCTAssertEqual(pack.filter(\.isFoil).count, 1)
     }
 
+    func testPlayBoosterRarityUsesSlotWeightsRatherThanPrintingCounts() {
+        var candidates: [BoosterPackCandidate] = []
+        candidates += (1...100).map {
+            BoosterPackCandidate(id: "WR-C\($0)", rarity: "common", typeLine: "Creature")
+        }
+        candidates += (1...80).map {
+            BoosterPackCandidate(id: "WR-U\($0)", rarity: "uncommon", typeLine: "Instant")
+        }
+        candidates += (1...60).map {
+            BoosterPackCandidate(id: "WR-R\($0)", rarity: "rare", typeLine: "Creature")
+        }
+        candidates += (1...20).map {
+            BoosterPackCandidate(id: "WR-M\($0)", rarity: "mythic", typeLine: "Planeswalker")
+        }
+        candidates += (1...20).map {
+            BoosterPackCandidate(id: "WR-L\($0)", rarity: "common", typeLine: "Basic Land - Forest")
+        }
+
+        var generator = SeededBoosterTestGenerator(state: 0xB0057E2)
+        var rareOrMythicCount = 0
+        var mythicCount = 0
+        let sampleCount = 2_000
+        for _ in 0..<sampleCount {
+            let pack = BoosterPackCollator.makePlayBooster(from: candidates, using: &generator)
+            XCTAssertEqual(pack.count, 14)
+            rareOrMythicCount += pack.filter { $0.isRareOrMythic }.count
+            mythicCount += pack.filter { $0.normalizedRarity == "mythic" }.count
+        }
+
+        let mythicShare = Double(mythicCount) / Double(rareOrMythicCount)
+        let averageRareOrMythicPerPack = Double(rareOrMythicCount) / Double(sampleCount)
+        XCTAssertTrue((0.11...0.17).contains(mythicShare))
+        XCTAssertTrue((1.32...1.52).contains(averageRareOrMythicPerPack))
+    }
+
     func testPlayBoosterCollatorRejectsIncompletePools() {
         let candidates = (1...10).map {
             BoosterPackCandidate(id: "PC\($0)", rarity: "common", typeLine: "Creature")
@@ -1861,19 +1907,19 @@ final class TinyLeadersDeckValidatorTests: XCTestCase {
     func test2027BoosterPackCollatorProducesFourteenCardsWithFoilRareBranch() {
         var candidates: [BoosterPackCandidate] = []
         candidates += (1...12).map {
-            BoosterPackCandidate(id: "27C\($0)", rarity: "common", typeLine: "Creature")
+            BoosterPackCandidate(id: "27C\($0)", rarity: "common", typeLine: "Creature", setCode: "NAU")
         }
         candidates += (1...8).map {
-            BoosterPackCandidate(id: "27U\($0)", rarity: "uncommon", typeLine: "Instant")
+            BoosterPackCandidate(id: "27U\($0)", rarity: "uncommon", typeLine: "Instant", setCode: "NAU")
         }
         candidates += (1...9).map {
-            BoosterPackCandidate(id: "27R\($0)", rarity: "rare", typeLine: "Creature")
+            BoosterPackCandidate(id: "27R\($0)", rarity: "rare", typeLine: "Creature", setCode: "NAU")
         }
         candidates += (1...3).map {
-            BoosterPackCandidate(id: "27M\($0)", rarity: "mythic", typeLine: "Planeswalker")
+            BoosterPackCandidate(id: "27M\($0)", rarity: "mythic", typeLine: "Planeswalker", setCode: "NAU")
         }
         candidates += (1...4).map {
-            BoosterPackCandidate(id: "27L\($0)", rarity: "common", typeLine: "Basic Land — Island")
+            BoosterPackCandidate(id: "27L\($0)", rarity: "common", typeLine: "Basic Land — Island", setCode: "NAU")
         }
 
         XCTAssertTrue(BoosterPackCollator.canMake2027BoosterPack(from: candidates))
