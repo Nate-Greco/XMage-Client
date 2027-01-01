@@ -762,6 +762,8 @@ pub struct OpaqueMapEntryView {
     pub value_string: Option<String>,
     pub value_boolean: Option<bool>,
     pub value_integer: Option<i32>,
+    /// UUID members for prompt option values such as possibleTargets/chosenTargets.
+    pub value_uuids: Option<Vec<Option<String>>>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -2166,6 +2168,7 @@ fn project_opaque_map_entries(
             "java.lang.Integer",
             "value",
         )),
+        value_uuids: value_node.and_then(|value| project_uuid_collection(graph, value)),
         value_node,
     })
 }
@@ -6327,6 +6330,119 @@ mod tests {
         assert_eq!(view.targets, Some(targets));
         assert_eq!(
             view.target_ids,
+            Some(vec![
+                Some("12345678-9abc-def0-0fed-cba987654321".to_owned()),
+                Some("00000000-0000-0000-0000-000000000002".to_owned()),
+            ])
+        );
+    }
+
+    #[test]
+    fn projects_uuid_sets_nested_in_game_prompt_options() {
+        let mut builder = GraphBuilder::new();
+        let uuid_class = builder
+            .add_class(descriptor(
+                "java.util.UUID",
+                &[
+                    ClassField {
+                        name: "mostSigBits".into(),
+                        type_code: b'J',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "leastSigBits".into(),
+                        type_code: b'J',
+                        signature: None,
+                    },
+                ],
+            ))
+            .unwrap();
+        let first_uuid = add_uuid(
+            &mut builder,
+            uuid_class,
+            0x1234_5678_9abc_def0,
+            0x0fed_cba9_8765_4321,
+        );
+        let second_uuid = add_uuid(&mut builder, uuid_class, 0, 2);
+
+        let mut set_descriptor = descriptor("java.util.HashSet", &[]);
+        set_descriptor.flags = 0x03;
+        let set_class = builder.add_class(set_descriptor).unwrap();
+        let possible_targets = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                possible_targets,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: set_class,
+                        fields: vec![],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 2]),
+                            CustomData::Value(first_uuid),
+                            CustomData::Value(second_uuid),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let key = add_string(&mut builder, "possibleTargets");
+        let mut map_descriptor = descriptor("java.util.HashMap", &[]);
+        map_descriptor.flags = 0x03;
+        let map_class = builder.add_class(map_descriptor).unwrap();
+        let options = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                options,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: map_class,
+                        fields: vec![],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 1]),
+                            CustomData::Value(key),
+                            CustomData::Value(possible_targets),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let message_class = builder
+            .add_class(descriptor(
+                "mage.view.GameClientMessage",
+                &[ClassField {
+                    name: "options".into(),
+                    type_code: b'L',
+                    signature: Some("Ljava/util/Map;".into()),
+                }],
+            ))
+            .unwrap();
+        let message = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                message,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: message_class,
+                        fields: vec![FieldValue::Reference(Some(options))],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let graph = builder.finish().unwrap();
+        let view = project_game_message(&graph, message).unwrap();
+        let entry = view
+            .options_entries
+            .as_ref()
+            .and_then(|entries| entries.first())
+            .unwrap();
+        assert_eq!(entry.key_text.as_deref(), Some("possibleTargets"));
+        assert_eq!(entry.value_node, Some(possible_targets));
+        assert_eq!(
+            entry.value_uuids,
             Some(vec![
                 Some("12345678-9abc-def0-0fed-cba987654321".to_owned()),
                 Some("00000000-0000-0000-0000-000000000002".to_owned()),
