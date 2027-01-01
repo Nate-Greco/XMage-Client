@@ -22,6 +22,15 @@ private actor StartGameCapture {
 
 private actor MulliganPromptResponses {
     private var answeredPlayers = Set<String>()
+    private var spectatorReady = false
+
+    func markSpectatorReady() {
+        spectatorReady = true
+    }
+
+    func isSpectatorReady() -> Bool {
+        spectatorReady
+    }
 
     func record(_ username: String) {
         answeredPlayers.insert(username.lowercased())
@@ -273,6 +282,7 @@ struct XMageLiveAcceptance {
                 var count = 0
                 var startGameCount = 0
                 var previous: Int32? = lastRecoveryMessageID
+                var answeredPromptIDs = Set<Int32>()
                 while !Task.isCancelled {
                     do {
                         if let event = try session.nextEvent() {
@@ -292,9 +302,17 @@ struct XMageLiveAcceptance {
                                     await startGameCapture.record(gameID)
                                 }
                             }
-                            if autoKeepInitialHand, Self.isMulliganPrompt(event) {
+                            if autoKeepInitialHand,
+                               Self.isMulliganPrompt(event),
+                               answeredPromptIDs.insert(event.messageID).inserted {
                                 guard let gameID = event.objectID, !gameID.isEmpty else {
                                     return (count, startGameCount, previous, "Mulligan prompt omitted its game UUID.")
+                                }
+                                while !Task.isCancelled && !(await mulliganResponses.isSpectatorReady()) {
+                                    try? await Task.sleep(nanoseconds: 10_000_000)
+                                }
+                                guard !Task.isCancelled else {
+                                    return (count, startGameCount, previous, nil)
                                 }
                                 try await session.sendPlayerBoolean(
                                     gameID: gameID,
@@ -765,6 +783,10 @@ struct XMageLiveAcceptance {
                                 guard let promptGameID = event.objectID, !promptGameID.isEmpty else {
                                     return "The peer Mulligan prompt omitted its game UUID."
                                 }
+                                while !Task.isCancelled && !(await mulliganResponses.isSpectatorReady()) {
+                                    try? await Task.sleep(nanoseconds: 10_000_000)
+                                }
+                                guard !Task.isCancelled else { return nil }
                                 try await peerSession.sendPlayerBoolean(
                                     gameID: promptGameID,
                                     playerSessionID: peerOptions.playerSessionID,
@@ -1253,6 +1275,8 @@ struct XMageLiveAcceptance {
     ) async throws -> SpectatorGameUpdateResult {
         var observedCallbacks = initialCallbacks
         var previousMessageID: Int32? = initialMessageID
+        await mulliganResponses.markSpectatorReady()
+        print("XMAGE_LIVE_SPECTATOR_BASELINE_CAPTURED_BEFORE_MULLIGAN=true")
         let promptDeadline = ProcessInfo.processInfo.systemUptime + 25
         var ownerAnswered = false
         var peerAnswered = false
