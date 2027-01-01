@@ -87,8 +87,10 @@ Do not mark the client release-ready until every required item is checked.
   remaining player, lobby, choice or pile DTOs.
 - [x] Add queued typed prompt-response RPC APIs for Boolean, Integer, String,
   UUID and the schema-pinned ManaType enum, with asynchronous C/Swift call IDs.
-- [ ] Add object-valued sendPlayerAction responses after its Java DTO payload and
-  legal response values can be modeled without guessing server state.
+- [x] Add typed `sendPlayerAction` builders for the stock `PlayerAction` cases
+  and their exact null, Integer, UUID or String payloads; no arbitrary Java
+  `Object` payload or mismatched action/data pair is exposed. See
+  [PR #115](https://github.com/Nate-Greco/XMage-Client/pull/115).
 - [x] Preserve unknown callback methods and original serialized callback
   bytes alongside the decoded object graph; typed projections are additive and
   never replace the retained source payload.
