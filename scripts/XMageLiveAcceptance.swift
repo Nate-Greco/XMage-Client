@@ -454,6 +454,44 @@ struct XMageLiveAcceptance {
                                 )
                                 await mulliganResponses.record(options.username)
                             }
+                            if checkPlayableCardCast,
+                               Self.isStockGameSelectPrompt(event),
+                               answeredPromptIDs.insert(event.messageID).inserted {
+                                guard let gameID = event.objectID, !gameID.isEmpty else {
+                                    return (count, startGameCount, previous, "Playable-card GAME_SELECT omitted its game UUID.")
+                                }
+                                while !Task.isCancelled {
+                                    if await mulliganResponses.isSpectatorReady() { break }
+                                    try? await Task.sleep(nanoseconds: 10_000_000)
+                                }
+                                guard !Task.isCancelled else {
+                                    return (count, startGameCount, previous, nil)
+                                }
+                                let hasCreature = await playableCardCastResponses.cardID(for: options.username) != nil
+                                if let action = Self.nextPlayableCardAction(event, hasAlreadyCastCreature: hasCreature) {
+                                    switch action {
+                                    case .land(let cardID):
+                                        try await session.sendPlayerUUID(
+                                            gameID: gameID,
+                                            playerSessionID: options.playerSessionID,
+                                            valueUUID: cardID
+                                        )
+                                    case .creature(let cardID):
+                                        try await session.sendPlayerUUID(
+                                            gameID: gameID,
+                                            playerSessionID: options.playerSessionID,
+                                            valueUUID: cardID
+                                        )
+                                        await playableCardCastResponses.record(options.username, cardID: cardID)
+                                    }
+                                } else {
+                                    try await session.sendPlayerBoolean(
+                                        gameID: gameID,
+                                        playerSessionID: options.playerSessionID,
+                                        value: false
+                                    )
+                                }
+                            }
                             if checkGameSelectProgression,
                                Self.isStockGameSelectPrompt(event),
                                answeredPromptIDs.insert(event.messageID).inserted {
@@ -795,10 +833,12 @@ struct XMageLiveAcceptance {
         verifySpectatorChat: Bool,
         verifySpectatorGameUpdates: Bool,
         verifyGameSelectProgression: Bool,
+        verifyPlayableCardCasts: Bool,
         autoKeepInitialHand: Bool,
         gameJoinResponses: GameJoinResponses,
         mulliganResponses: MulliganPromptResponses,
         gameSelectResponses: GameSelectPromptResponses,
+        playableCardCastResponses: PlayableCardCastResponses,
         keepGameActiveForReconnect: Bool,
         startGameCapture: StartGameCapture
     ) async throws -> LiveActiveGame? {
@@ -842,14 +882,28 @@ struct XMageLiveAcceptance {
         let suffix = String(runID.filter { $0.isNumber || $0.isLetter }.suffix(18))
         let tableName = "CI Join " + suffix
         let deckName = "XMage Live Acceptance"
-        let deck = [
-            XMageDeckCardEntry(
-                amount: 60,
-                cardName: "Forest",
-                setCode: "M21",
-                cardNumber: "277"
-            )
-        ]
+        let deck: [XMageDeckCardEntry]
+        if verifyPlayableCardCasts {
+            // Four copies each stay within normal constructed copy limits.
+            // These uncomplicated green creatures have no cast-time targets.
+            deck = [
+                XMageDeckCardEntry(amount: 40, cardName: "Forest", setCode: "M12", cardNumber: "246"),
+                XMageDeckCardEntry(amount: 4, cardName: "Llanowar Elves", setCode: "M12", cardNumber: "182"),
+                XMageDeckCardEntry(amount: 4, cardName: "Garruk's Companion", setCode: "M12", cardNumber: "175"),
+                XMageDeckCardEntry(amount: 4, cardName: "Giant Spider", setCode: "M12", cardNumber: "177"),
+                XMageDeckCardEntry(amount: 4, cardName: "Runeclaw Bear", setCode: "M12", cardNumber: "193"),
+                XMageDeckCardEntry(amount: 4, cardName: "Centaur Courser", setCode: "M13", cardNumber: "164")
+            ]
+        } else {
+            deck = [
+                XMageDeckCardEntry(
+                    amount: 60,
+                    cardName: "Forest",
+                    setCode: "M21",
+                    cardNumber: "277"
+                )
+            ]
+        }
 
         print("XMAGE_LIVE_TABLE_GAME_TYPE=\(gameType.name)")
         print("XMAGE_LIVE_TABLE_DECK_TYPE=\(deckType)")
@@ -997,6 +1051,42 @@ struct XMageLiveAcceptance {
                                         value: false
                                     )
                                     await mulliganResponses.record(peerUsername)
+                                }
+                                if verifyPlayableCardCasts,
+                                   Self.isStockGameSelectPrompt(event),
+                                   answeredPromptIDs.insert(event.messageID).inserted {
+                                    guard let promptGameID = event.objectID, !promptGameID.isEmpty else {
+                                        return "The peer playable-card GAME_SELECT omitted its game UUID."
+                                    }
+                                    while !Task.isCancelled {
+                                        if await mulliganResponses.isSpectatorReady() { break }
+                                        try? await Task.sleep(nanoseconds: 10_000_000)
+                                    }
+                                    guard !Task.isCancelled else { return nil }
+                                    let hasCreature = await playableCardCastResponses.cardID(for: peerUsername) != nil
+                                    if let action = Self.nextPlayableCardAction(event, hasAlreadyCastCreature: hasCreature) {
+                                        switch action {
+                                        case .land(let cardID):
+                                            try await peerSession.sendPlayerUUID(
+                                                gameID: promptGameID,
+                                                playerSessionID: peerPlayerSessionID,
+                                                valueUUID: cardID
+                                            )
+                                        case .creature(let cardID):
+                                            try await peerSession.sendPlayerUUID(
+                                                gameID: promptGameID,
+                                                playerSessionID: peerPlayerSessionID,
+                                                valueUUID: cardID
+                                            )
+                                            await playableCardCastResponses.record(peerUsername, cardID: cardID)
+                                        }
+                                    } else {
+                                        try await peerSession.sendPlayerBoolean(
+                                            gameID: promptGameID,
+                                            playerSessionID: peerPlayerSessionID,
+                                            value: false
+                                        )
+                                    }
                                 }
                                 if verifyGameSelectProgression,
                                    Self.isStockGameSelectPrompt(event),
@@ -1417,6 +1507,8 @@ struct XMageLiveAcceptance {
                         mulliganResponses: mulliganResponses,
                         verifyGameSelectProgression: verifyGameSelectProgression,
                         gameSelectResponses: gameSelectResponses,
+                        verifyPlayableCardCasts: verifyPlayableCardCasts,
+                        playableCardCastResponses: playableCardCastResponses,
                         observedCallbacks: observedCallbacks
                     )
                     observedCallbacks = updateResult.observedCallbacks
