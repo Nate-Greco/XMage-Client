@@ -3061,22 +3061,25 @@ final class DeckAppModel: ObservableObject {
             )
         }
 
-        let sourceCodes = configuration.referencedSetCodes.isEmpty
-            ? [normalizedCode]
-            : configuration.referencedSetCodes
+        let requiredCardUUIDs = Set(configuration.sheets.values.flatMap { sheet in
+            sheet.cards.compactMap { uuid, weight in weight > 0 ? uuid : nil }
+        })
         var sourceRecords: [String: MTGJSONCardRecord] = [:]
-        for code in sourceCodes {
-            guard let sourceSet = mtgjsonSetDataByCode[code.uppercased()] else {
-                throw NSError(
-                    domain: "XMagePackOpener",
-                    code: 13,
-                    userInfo: [NSLocalizedDescriptionKey: "MTGJSON card data for insert set \(code) is unavailable. The product is no longer considered openable."]
-                )
-            }
-            for card in sourceSet.cards + (sourceSet.tokens ?? []) {
-                sourceRecords[card.uuid] = card
+        for sourceSet in mtgjsonSetDataByCode.values {
+            for record in sourceSet.cards + (sourceSet.tokens ?? [])
+                where requiredCardUUIDs.contains(record.uuid) {
+                sourceRecords[record.uuid] = record
             }
         }
+        let missingCardUUIDs = requiredCardUUIDs.subtracting(sourceRecords.keys)
+        guard missingCardUUIDs.isEmpty else {
+            throw NSError(
+                domain: "XMagePackOpener",
+                code: 13,
+                userInfo: [NSLocalizedDescriptionKey: "MTGJSON card records are missing for \(missingCardUUIDs.count) exact booster-sheet UUIDs. The recipe cannot be opened safely."]
+            )
+        }
+        let sourceCodes = Array(Set(sourceRecords.values.map { $0.setCode.uppercased() })).sorted()
 
         var boosterCards: [String: MTGJSONBoosterCard] = [:]
         var resolvedCards: [String: (Card, CardPrinting)] = [:]
@@ -3192,22 +3195,25 @@ final class DeckAppModel: ObservableObject {
             throw packError("The selected MTGJSON sealed product has no validated contents.")
         }
 
-        let sourceCodes = mtgjsonProductSourceSetCodes(
-            for: contents,
+        let requiredCardUUIDs = mtgjsonCardUUIDs(
+            in: contents,
+            sourceSetCode: setCode,
+            setData: mtgjsonSetDataByCode,
+            productsByUUID: sealedProductsByUUID,
             visitedProducts: [uuid]
-        ).union([setCode])
-
+        )
         var sourceRecords: [String: MTGJSONCardRecord] = [:]
-        for code in sourceCodes {
-            guard let sourceSet = mtgjsonSetDataByCode[code] else { continue }
-            for record in sourceSet.cards + (sourceSet.tokens ?? []) {
+        for sourceSet in mtgjsonSetDataByCode.values {
+            for record in sourceSet.cards + (sourceSet.tokens ?? [])
+                where requiredCardUUIDs.contains(record.uuid) {
                 sourceRecords[record.uuid] = record
             }
         }
-
-        guard !sourceRecords.isEmpty else {
-            throw packError("MTGJSON did not provide card records for the selected sealed product.")
+        let missingCardUUIDs = requiredCardUUIDs.subtracting(sourceRecords.keys)
+        guard missingCardUUIDs.isEmpty, !sourceRecords.isEmpty else {
+            throw packError("MTGJSON did not provide exact card records for \(missingCardUUIDs.count) UUIDs referenced by this sealed product.")
         }
+        let sourceCodes = Set(sourceRecords.values.map { $0.setCode.uppercased() })
 
         var boosterCards: [String: MTGJSONBoosterCard] = [:]
         for (cardUUID, record) in sourceRecords {
@@ -3542,7 +3548,9 @@ final class DeckAppModel: ObservableObject {
             let code = pack.set.uppercased()
             if let configuration = setData[code]?.booster?.configurations[pack.code] {
                 for sheet in configuration.sheets.values {
-                    ids.formUnion(sheet.cards.keys)
+                    ids.formUnion(sheet.cards.compactMap { uuid, weight in
+                        weight > 0 ? uuid : nil
+                    })
                 }
             }
         }
