@@ -466,6 +466,44 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertNil(state.gameSnapshot)
     }
 
+    func testPersonalGameInformationKeepsMessageAndTypedGameView() {
+        var state = XMageSessionClientState()
+        state.consume(event(
+            id: 9,
+            method: "GAME_INFORM_PERSONAL",
+            kind: "message.personal_game_information",
+            objectID: "12345678-1234-5678-9abc-def012345678",
+            payload: """
+            {
+              "type": "game_message",
+              "message": "Your opponent has conceded priority.",
+              "game_view": {
+                "type": "game_snapshot",
+                "turn": 12,
+                "phase": "COMBAT",
+                "active_player_name": "Alice"
+              }
+            }
+            """
+        ))
+
+        XCTAssertEqual(state.latestPersonalGameInformation?.messageID, 9)
+        XCTAssertEqual(
+            state.latestPersonalGameInformation?.gameID,
+            "12345678-1234-5678-9abc-def012345678"
+        )
+        XCTAssertEqual(
+            state.latestPersonalGameInformation?.message,
+            "Your opponent has conceded priority."
+        )
+        XCTAssertEqual(state.latestPersonalGameInformation?.gameView?.turn, 12)
+        XCTAssertEqual(state.latestPersonalGameInformation?.gameView?.phase, "COMBAT")
+        XCTAssertEqual(state.latestPersonalGameInformation?.gameView?.activePlayerName, "Alice")
+
+        state.prepareForRestoredSession()
+        XCTAssertNil(state.latestPersonalGameInformation)
+    }
+
     func testChatMessageIsKeptAsTypedLatestChat() {
         var state = XMageSessionClientState()
         state.consume(event(

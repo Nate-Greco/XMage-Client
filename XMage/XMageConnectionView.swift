@@ -394,6 +394,25 @@ private struct XMageSessionOverviewView: View {
                 .padding(.top, 4)
             }
 
+            if let information = state.latestPersonalGameInformation,
+               let message = information.message, !message.isEmpty {
+                HStack(alignment: .top, spacing: 6) {
+                    Text("Game message")
+                        .fontWeight(.semibold)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(message)
+                            .lineLimit(3)
+                        if let turn = information.gameView?.turn {
+                            Text("Turn \(turn)")
+                                .font(.caption2)
+                                .monospacedDigit()
+                        }
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+
             if let chat = state.latestChat,
                let message = chat.message, !message.isEmpty {
                 HStack(alignment: .top, spacing: 6) {
