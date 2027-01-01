@@ -3444,9 +3444,14 @@ fn game_snapshot_json(view: &GameSnapshotView) -> Value {
         "looked_at_node": node_id(view.looked_at),
         "looked_at_views": view.looked_at_views.as_ref().map(|items| items.iter().map(|item| item.as_ref().map(looked_at_view_json)).collect::<Vec<_>>()),
         "stack_node": node_id(view.stack),
+        "stack_cards": view.stack_cards.as_ref().map(cards_view_json),
         "revealed_node": node_id(view.revealed),
+        "revealed_cards": view.revealed_cards.as_ref().map(cards_view_json),
         "revealed_views": view.revealed_views.as_ref().map(|items| items.iter().map(|item| item.as_ref().map(revealed_view_json)).collect::<Vec<_>>()),
         "my_hand_node": node_id(view.my_hand),
+        "my_hand": view.my_hand_cards.as_ref().map(cards_view_json),
+        "my_helper_emblems_node": node_id(view.my_helper_emblems),
+        "my_helper_emblems": view.my_helper_emblems_cards.as_ref().map(cards_view_json),
         "opponent_hands_node": node_id(view.opponent_hands),
         "opponent_hands": view.opponent_hands_typed.as_ref().map(named_simple_cards_map_json),
         "watched_hands_node": node_id(view.watched_hands),
@@ -3542,30 +3547,93 @@ fn playable_objects_json(view: &xmage_client_core::PlayableObjectsProjection) ->
     })
 }
 
+fn card_map_entry_json(view: &xmage_client_core::CardMapEntryView) -> Value {
+    json!({
+        "key_node": node_id(view.key_node),
+        "key_uuid": view.key_uuid,
+        "card_node": node_id(view.card_node),
+        "card": view.card.as_ref().map(card_json),
+    })
+}
+
+fn command_object_json(view: &xmage_client_core::events::CommandObjectProjection) -> Value {
+    json!({
+        "node": node_id(Some(view.node)),
+        "class_name": view.class_name,
+        "id_node": node_id(view.id),
+        "id": view.id_uuid,
+        "name": view.name,
+        "expansion_set_code": view.expansion_set_code,
+        "image_file_name": view.image_file_name,
+        "image_number": view.image_number,
+        "card_number": view.card_number,
+        "uses_various_art": view.uses_various_art,
+        "rules_node": node_id(view.rules_node),
+        "rules": view.rules,
+        "playable_stats_node": node_id(view.playable_stats_node),
+        "playable_stats": view.playable_stats.as_ref().map(playable_object_stats_json),
+        "card_view": view.card_view.as_ref().map(card_json),
+    })
+}
+
 fn player_json(view: &PlayerView) -> Value {
     json!({
         "name": view.name,
-        "life": view.life,
+        "buffer_time_left": view.buffer_time_left,
+        "controlled": view.controlled,
+        "hand_count": view.hand_count,
+        "has_left": view.has_left,
+        "has_priority": view.has_priority,
+        "initiative": view.initiative,
         "is_active": view.is_active,
         "is_human": view.is_human,
-        "has_priority": view.has_priority,
-        "has_left": view.has_left,
-        "hand_count": view.hand_count,
         "library_count": view.library_count,
+        "life": view.life,
+        "monarch": view.monarch,
+        "passed_all_turns": view.passed_all_turns,
+        "passed_turn": view.passed_turn,
+        "passed_until_end_of_turn": view.passed_until_end_of_turn,
+        "passed_until_end_step_before_my_turn": view.passed_until_end_step_before_my_turn,
+        "passed_until_next_main": view.passed_until_next_main,
+        "passed_until_stack_resolved": view.passed_until_stack_resolved,
+        "priority_time_left_secs": view.priority_time_left_secs,
+        "priority_time_saved_time_ms": view.priority_time_saved_time_ms,
+        "states_saved_size": view.states_saved_size,
         "wins": view.wins,
         "wins_needed": view.wins_needed,
         "timer_active": view.timer_active,
         "player_id_node": node_id(view.player_id),
+        "player_id": view.player_id_uuid,
         "attachments_node": node_id(view.attachments),
         "attachments": view.attachments_uuids,
         "battlefield_node": node_id(view.battlefield),
-        "graveyard_node": node_id(view.graveyard),
-        "sideboard_node": node_id(view.sideboard),
-        "top_card": view.top_card_typed.as_ref().map(card_json),
+        "battlefield_cards": view.battlefield_cards.as_ref().map(cards_view_json),
+        "battlefield_permanents": view.battlefield_permanents.as_ref().map(|items| {
+            items.iter().map(card_map_entry_json).collect::<Vec<_>>()
+        }),
+        "command_list_node": node_id(view.command_list),
+        "command_list_objects": view.command_list_objects.as_ref().map(|items| {
+            items.iter().map(|item| item.as_ref().map(command_object_json)).collect::<Vec<_>>()
+        }),
+        "counters_node": node_id(view.counters),
+        "counters": view.counters_typed.as_ref().map(|items| {
+            items.iter().map(|item| item.as_ref().map(counter_json)).collect::<Vec<_>>()
+        }),
         "designation_names_node": node_id(view.designation_names),
         "designation_names": view.designation_names_typed,
-        "counters": view.counters_typed.as_ref().map(|items| items.iter().map(|item| item.as_ref().map(counter_json)).collect::<Vec<_>>()),
+        "exile_node": node_id(view.exile),
+        "exile_cards": view.exile_cards.as_ref().map(cards_view_json),
+        "graveyard_node": node_id(view.graveyard),
+        "graveyard_cards": view.graveyard_cards.as_ref().map(cards_view_json),
+        "helper_cards_node": node_id(view.helper_cards),
+        "helper_cards": view.helper_cards_view.as_ref().map(cards_view_json),
+        "mana_pool_node": node_id(view.mana_pool),
         "mana_pool": view.mana_pool_typed.as_ref().map(mana_pool_json),
+        "sideboard_node": node_id(view.sideboard),
+        "sideboard_cards": view.sideboard_cards.as_ref().map(cards_view_json),
+        "top_card_node": node_id(view.top_card),
+        "top_card": view.top_card_typed.as_ref().map(card_json),
+        "user_data_node": node_id(view.user_data),
         "user_data": view.user_data_typed.as_ref().map(user_data_json),
     })
 }
