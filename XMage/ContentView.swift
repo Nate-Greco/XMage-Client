@@ -3853,6 +3853,14 @@ struct CardPackOpenerWindow: View {
         model.packProductOptions(for: selectedSetCode).first { $0.key == selectedProductKey }
     }
 
+    private func defaultProductKey(for setCode: String) -> String {
+        let options = model.packProductOptions(for: setCode)
+        return options.first(where: { $0.key == "default" })?.key
+            ?? options.first(where: { $0.sealedProductUUID == nil })?.key
+            ?? options.first?.key
+            ?? ""
+    }
+
     private var packNumbers: [Int] {
         Set(pulls.map(\.packNumber)).sorted(by: >)
     }
@@ -3879,12 +3887,12 @@ struct CardPackOpenerWindow: View {
         }
         .frame(minWidth: 980, minHeight: 760)
         .onChange(of: selectedSetCode) { _, newValue in
-            selectedProductKey = model.packProductOptions(for: newValue).first?.key ?? ""
+            selectedProductKey = defaultProductKey(for: newValue)
         }
         .onChange(of: model.packSets) { _, sets in
             guard selectedSetCode.isEmpty, let firstSet = sets.first else { return }
             selectedSetCode = firstSet.code
-            selectedProductKey = model.packProductOptions(for: firstSet.code).first?.key ?? ""
+            selectedProductKey = defaultProductKey(for: firstSet.code)
         }
         .overlay(alignment: .top) {
             if model.collectionSaveNotification != nil {
@@ -3898,9 +3906,9 @@ struct CardPackOpenerWindow: View {
             await model.loadPackSets()
             if selectedSetCode.isEmpty, let firstSet = model.packSets.first {
                 selectedSetCode = firstSet.code
-                selectedProductKey = model.packProductOptions(for: firstSet.code).first?.key ?? ""
+                selectedProductKey = defaultProductKey(for: firstSet.code)
             } else if selectedProductKey.isEmpty {
-                selectedProductKey = model.packProductOptions(for: selectedSetCode).first?.key ?? ""
+                selectedProductKey = defaultProductKey(for: selectedSetCode)
             }
         }
         .sheet(isPresented: $showingSaveSheet) {
@@ -4026,7 +4034,7 @@ struct CardPackOpenerWindow: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
-                    Text("Only sets and products with complete MTGJSON weighted sheets and resolvable card printings are listed.")
+                    Text("Only products with complete MTGJSON contents and resolvable card printings are listed.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -4472,7 +4480,7 @@ private struct PackPullCard: View {
                     .foregroundStyle(.tertiary)
             }
         }
-        .padding(10)
+        .padding(.vertical, 10)
         .background(Color.secondary.opacity(0.055), in: RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.secondary.opacity(0.14), lineWidth: 1))
     }
