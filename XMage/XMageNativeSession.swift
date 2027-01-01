@@ -422,7 +422,7 @@ public final class XMageNativeSession: XMageSessionDriving, @unchecked Sendable 
             method: "gameWatchStart",
             arguments: [.uuid(gameID), .string(playerSessionID)]
         )
-        guard try result.decodeResult(Bool.self) == true else {
+        guard try result.decodeBooleanResult() == true else {
             throw XMageNativeSessionError.rpcRejected("XMage did not accept gameWatchStart")
         }
     }
