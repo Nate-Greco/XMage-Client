@@ -29,6 +29,26 @@ final class CardSearchFilterTests: XCTestCase {
         XCTAssertEqual(CardRarity.displayName(for: "future rarity"), "Future Rarity")
     }
 
+    func testSpecialAndBonusRaritiesStayOutOfCommonAndRareSlots() {
+        let special = BoosterPackCandidate(
+            id: "SPECIAL-1",
+            rarity: "special",
+            typeLine: "Creature",
+            setCode: "TST"
+        )
+        let bonus = BoosterPackCandidate(
+            id: "BONUS-1",
+            rarity: "bonus",
+            typeLine: "Creature",
+            setCode: "TST"
+        )
+
+        XCTAssertEqual(special.normalizedRarity, "special")
+        XCTAssertEqual(bonus.normalizedRarity, "bonus")
+        XCTAssertFalse(special.isRareOrMythic)
+        XCTAssertFalse(bonus.isRareOrMythic)
+    }
+
     func testScryfallImageURLUsesImageAPIEndpoint() throws {
         let url = try XCTUnwrap(
             ScryfallCardImageURLBuilder.imageURL(
