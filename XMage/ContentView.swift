@@ -2084,6 +2084,103 @@ private struct ScryfallSearchCardPrices: Decodable, Sendable {
     }
 }
 
+private extension MTGJSONCardRecord {
+    var normalizedFinishes: Set<String> {
+        Set((finishes ?? []).map { $0.lowercased() })
+    }
+
+    var boosterCandidate: MTGJSONBoosterCard {
+        let printing = CardPrinting(
+            setCode: setCode.uppercased(),
+            cardNumber: number,
+            rarity: rarity,
+            isNightCard: false,
+            scryfallID: identifiers?.scryfallId,
+            finishes: Array(normalizedFinishes),
+            isBoosterFun: (promoTypes ?? []).contains { $0.caseInsensitiveCompare("boosterfun") == .orderedSame }
+                || (frameEffects ?? []).contains {
+                    ["showcase", "extendedart", "borderless", "textured", "inverted", "etched"].contains($0.lowercased())
+                }
+        )
+        let candidate = BoosterPackCandidate(
+            id: uuid,
+            rarity: rarity,
+            typeLine: type ?? "",
+            setCode: setCode,
+            availableFinishes: normalizedFinishes,
+            isBoosterFun: printing.isBoosterFun
+        )
+        return MTGJSONBoosterCard(uuid: uuid, name: name, candidate: candidate)
+    }
+
+    func makeCard() -> Card {
+        let resolvedTypeLine = type ?? ""
+        let typeHeader = resolvedTypeLine.components(separatedBy: "—").first ?? resolvedTypeLine
+        let resolvedTypes = types ?? [
+            "Artifact", "Battle", "Creature", "Enchantment", "Instant",
+            "Land", "Planeswalker", "Sorcery", "Kindred", "Tribal"
+        ].filter { typeHeader.localizedCaseInsensitiveContains($0) }
+        let integerManaValue: Int?
+        let rawManaValue = manaValue ?? convertedManaCost
+        if let rawManaValue,
+           rawManaValue.isFinite,
+           rawManaValue.rounded(.towardZero) == rawManaValue,
+           rawManaValue >= 0,
+           rawManaValue <= Double(Int.max) {
+            integerManaValue = Int(rawManaValue)
+        } else {
+            integerManaValue = nil
+        }
+
+        let normalizedLayout = (layout ?? "").lowercased()
+        let requiresFaceValueCheck = [
+            "split", "adventure", "transform", "modal_dfc", "meld", "flip"
+        ].contains(normalizedLayout)
+        let statsLine: String?
+        if resolvedTypeLine.localizedCaseInsensitiveContains("creature"),
+           let power,
+           let toughness {
+            statsLine = "\(power)/\(toughness)"
+        } else if let loyalty {
+            statsLine = "Loyalty \(loyalty)"
+        } else if let defense {
+            statsLine = "Defense \(defense)"
+        } else {
+            statsLine = nil
+        }
+
+        let colorNames: [String: String] = [
+            "W": "White", "U": "Blue", "B": "Black", "R": "Red", "G": "Green"
+        ]
+        let printing = CardPrinting(
+            setCode: setCode.uppercased(),
+            cardNumber: number,
+            rarity: rarity,
+            isNightCard: false,
+            scryfallID: identifiers?.scryfallId,
+            finishes: Array(normalizedFinishes),
+            isBoosterFun: (promoTypes ?? []).contains { $0.caseInsensitiveCompare("boosterfun") == .orderedSame }
+                || (frameEffects ?? []).contains {
+                    ["showcase", "extendedart", "borderless", "textured", "inverted", "etched"].contains($0.lowercased())
+                }
+        )
+
+        return Card(
+            id: name,
+            name: name,
+            manaCost: manaCost ?? "",
+            manaValue: integerManaValue,
+            requiresFaceManaValueCheck: requiresFaceValueCheck,
+            typeLine: resolvedTypeLine,
+            rulesText: text ?? "",
+            statsLine: statsLine,
+            types: resolvedTypes,
+            colors: (colors ?? []).compactMap { colorNames[$0] },
+            printings: [printing]
+        )
+    }
+}
+
 private struct ScryfallAPIError: Decodable, Sendable {
     let details: String?
 }
@@ -2160,6 +2257,39 @@ private enum ScryfallCardSearchAPI {
     }
 }
 
+private enum MTGJSONBoosterAPI {
+    static func fetchSetFile(for setCode: String) async throws -> MTGJSONSetFile {
+        let normalizedCode = setCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard !normalizedCode.isEmpty,
+              let url = URL(string: "https://mtgjson.com/api/v5/\(normalizedCode).json") else {
+            throw packDataError("MTGJSON set code is invalid.")
+        }
+
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 45
+        request.cachePolicy = .returnCacheDataElseLoad
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("XMage-Client/1.0", forHTTPHeaderField: "User-Agent")
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw packDataError("MTGJSON returned an invalid response for \(normalizedCode).")
+        }
+        guard (200..<300).contains(httpResponse.statusCode) else {
+            throw packDataError("MTGJSON does not have a usable set file for \(normalizedCode) (HTTP \(httpResponse.statusCode)).")
+        }
+        return try JSONDecoder().decode(MTGJSONSetFile.self, from: data)
+    }
+
+    private static func packDataError(_ message: String) -> NSError {
+        NSError(
+            domain: "XMageMTGJSONBooster",
+            code: 1,
+            userInfo: [NSLocalizedDescriptionKey: message]
+        )
+    }
+}
+
 struct ScryfallPackSet: Decodable, Hashable, Identifiable, Sendable {
     let code: String
     let name: String
@@ -2183,14 +2313,6 @@ struct ScryfallPackSet: Decodable, Hashable, Identifiable, Sendable {
     var playProductName: String {
         if is2027BoosterProduct { return "Booster Pack" }
         return isPlayBoosterEra ? "Play Booster" : "Draft Booster"
-    }
-    var supportsCollectorBooster: Bool {
-        guard ["core", "expansion"].contains(setType.lowercased()),
-              (releasedAt ?? "") >= "2019-10-04" else { return false }
-        // Nauctis is the first 2027 set with a published set-specific
-        // Collector Booster recipe. Do not guess for future sets.
-        if is2027BoosterProduct { return code.caseInsensitiveCompare("NAU") == .orderedSame }
-        return true
     }
     var releaseDate: Date? {
         guard let releasedAt else { return nil }
@@ -2337,11 +2459,14 @@ final class DeckAppModel: ObservableObject {
     @Published var collectionSaveNotification: String?
     @Published var collectionSearchError: String?
     @Published private(set) var packSets: [ScryfallPackSet] = []
+    @Published private(set) var packProductOptionsBySet: [String: [MTGJSONBoosterProductOption]] = [:]
     @Published var isLoadingPackSets = false
     @Published var packSetLoadError: String?
     @Published private(set) var packPoolNotices: [String: String] = [:]
 
-    private var packCardPools: [String: [Card]] = [:]
+    private var mtgjsonSetDataByCode: [String: MTGJSONSetData] = [:]
+    private var mtgjsonCardsByUUID: [String: MTGJSONCardRecord] = [:]
+    private var packBoosterConfigurationsBySet: [String: [String: MTGJSONBoosterConfiguration]] = [:]
     private var packSetCatalogLoaded = false
     private var collectionSaveNotificationID = UUID()
 
@@ -2577,6 +2702,10 @@ final class DeckAppModel: ObservableObject {
             )
     }
 
+    func packProductOptions(for setCode: String) -> [MTGJSONBoosterProductOption] {
+        packProductOptionsBySet[setCode.uppercased()] ?? []
+    }
+
     func loadPackSets() async {
         guard !isLoadingPackSets, !packSetCatalogLoaded else { return }
         isLoadingPackSets = true
@@ -2584,8 +2713,7 @@ final class DeckAppModel: ObservableObject {
         defer { isLoadingPackSets = false }
 
         do {
-            let sets = try await ScryfallPackSetAPI.fetchSets()
-            packSets = sets
+            let catalogSets = try await ScryfallPackSetAPI.fetchSets()
                 .filter {
                     $0.cardCount > 0
                         && ["core", "expansion"].contains($0.setType.lowercased())
@@ -2596,6 +2724,123 @@ final class DeckAppModel: ObservableObject {
                     if leftYear != rightYear { return leftYear > rightYear }
                     return ($0.releasedAt ?? "") > ($1.releasedAt ?? "")
                 }
+
+            var setData: [String: MTGJSONSetData] = [:]
+            for start in stride(from: 0, to: catalogSets.count, by: 8) {
+                let batch = Array(catalogSets[start..<min(start + 8, catalogSets.count)])
+                let results = await withTaskGroup(of: (String, MTGJSONSetData?).self) { group in
+                    for set in batch {
+                        group.addTask {
+                            do {
+                                let file = try await MTGJSONBoosterAPI.fetchSetFile(for: set.code)
+                                return (set.code.uppercased(), file.data)
+                            } catch {
+                                return (set.code.uppercased(), nil)
+                            }
+                        }
+                    }
+                    var values: [(String, MTGJSONSetData?)] = []
+                    for await value in group { values.append(value) }
+                    return values
+                }
+                for (code, data) in results {
+                    if let data { setData[code] = data }
+                }
+            }
+
+            var sourceCodes = Set<String>()
+            for (setCode, data) in setData {
+                guard let catalog = data.booster else { continue }
+                for configuration in catalog.configurations.values {
+                    let references = configuration.referencedSetCodes.isEmpty
+                        ? [setCode]
+                        : configuration.referencedSetCodes
+                    sourceCodes.formUnion(references.map { $0.uppercased() })
+                }
+            }
+
+            let missingSourceCodes = sourceCodes.subtracting(setData.keys).sorted()
+            for start in stride(from: 0, to: missingSourceCodes.count, by: 8) {
+                let batch = Array(missingSourceCodes[start..<min(start + 8, missingSourceCodes.count)])
+                let results = await withTaskGroup(of: (String, MTGJSONSetData?).self) { group in
+                    for code in batch {
+                        group.addTask {
+                            do {
+                                let file = try await MTGJSONBoosterAPI.fetchSetFile(for: code)
+                                return (code, file.data)
+                            } catch {
+                                return (code, nil)
+                            }
+                        }
+                    }
+                    var values: [(String, MTGJSONSetData?)] = []
+                    for await value in group { values.append(value) }
+                    return values
+                }
+                for (code, data) in results {
+                    if let data { setData[code] = data }
+                }
+            }
+
+            var cardRecords: [String: MTGJSONCardRecord] = [:]
+            for data in setData.values {
+                for card in data.cards {
+                    cardRecords[card.uuid] = card
+                }
+            }
+            let allBoosterCards = cardRecords.mapValues { $0.boosterCandidate }
+
+            var availableSets: [ScryfallPackSet] = []
+            var optionsBySet: [String: [MTGJSONBoosterProductOption]] = [:]
+            var configurationsBySet: [String: [String: MTGJSONBoosterConfiguration]] = [:]
+
+            for set in catalogSets {
+                let setCode = set.code.uppercased()
+                guard let setFile = setData[setCode],
+                      let catalog = setFile.booster else { continue }
+
+                var usableOptions: [MTGJSONBoosterProductOption] = []
+                var usableConfigurations: [String: MTGJSONBoosterConfiguration] = [:]
+
+                for option in catalog.productOptions(defaultProductName: set.playProductName) {
+                    guard let configuration = catalog.configurations[option.key] else { continue }
+                    let referencedSets = configuration.referencedSetCodes.isEmpty
+                        ? [setCode]
+                        : configuration.referencedSetCodes
+                    var scopedCards: [String: MTGJSONBoosterCard] = [:]
+                    for reference in referencedSets {
+                        guard let sourceSet = setData[reference.uppercased()] else { continue }
+                        for card in sourceSet.cards {
+                            if let boosterCard = allBoosterCards[card.uuid] {
+                                scopedCards[card.uuid] = boosterCard
+                            }
+                        }
+                    }
+                    if configuration.isStructurallyOpenable(cardsByUUID: scopedCards) {
+                        usableOptions.append(option)
+                        usableConfigurations[option.key] = configuration
+                    }
+                }
+
+                guard !usableOptions.isEmpty else { continue }
+                availableSets.append(set)
+                optionsBySet[setCode] = usableOptions
+                configurationsBySet[setCode] = usableConfigurations
+            }
+
+            guard !availableSets.isEmpty else {
+                throw NSError(
+                    domain: "XMagePackOpener",
+                    code: 11,
+                    userInfo: [NSLocalizedDescriptionKey: "MTGJSON did not provide any complete, verifiable booster recipes for the available Core and Expansion sets. No generic pack odds were substituted."]
+                )
+            }
+
+            mtgjsonSetDataByCode = setData
+            mtgjsonCardsByUUID = cardRecords
+            packProductOptionsBySet = optionsBySet
+            packBoosterConfigurationsBySet = configurationsBySet
+            packSets = availableSets
             packSetCatalogLoaded = true
         } catch {
             packSetLoadError = error.localizedDescription
@@ -2604,172 +2849,107 @@ final class DeckAppModel: ObservableObject {
 
     func openBoosterPack(
         for setCode: String,
-        productType: PackProductType,
+        productKey: String,
         packNumber: Int
     ) async throws -> [PackPull] {
-        let normalizedCode = setCode.lowercased()
-        guard let set = packSets.first(where: { $0.code.lowercased() == normalizedCode }) else {
+        let normalizedCode = setCode.uppercased()
+        guard let set = packSets.first(where: { $0.code.uppercased() == normalizedCode }),
+              let option = packProductOptions(for: normalizedCode).first(where: { $0.key == productKey }),
+              let configuration = packBoosterConfigurationsBySet[normalizedCode]?[productKey] else {
             throw NSError(
                 domain: "XMagePackOpener",
-                code: 3,
-                userInfo: [NSLocalizedDescriptionKey: "Choose a valid set before opening a pack."]
-            )
-        }
-        if productType == .collector && !set.supportsCollectorBooster {
-            throw NSError(
-                domain: "XMagePackOpener",
-                code: 4,
-                userInfo: [NSLocalizedDescriptionKey: "A Collector Booster recipe is not currently published for this release."]
+                code: 12,
+                userInfo: [NSLocalizedDescriptionKey: "The selected set and booster product do not have a validated MTGJSON recipe."]
             )
         }
 
-        let poolKey = "\(normalizedCode)|\(productType.rawValue)"
-        let pool: [Card]
-        if let cachedPool = packCardPools[poolKey] {
-            pool = cachedPool
-        } else {
-            let allPrintings: [ScryfallSearchCard]
-            if set.is2027BoosterProduct && set.code.caseInsensitiveCompare("NAU") == .orderedSame {
-                // The official Nauctis product guides list Special Guests in
-                // Booster Packs, and NAC/SPG cards in Collector Boosters.
-                let query = productType == .collector
-                    ? "set:nau or set:nac or set:spg"
-                    : "set:nau or set:spg"
-                allPrintings = try await ScryfallCardSearchAPI.allPrintings(query: query)
-            } else {
-                allPrintings = try await ScryfallCardSearchAPI.allPrintings(from: set.searchURI)
-            }
-
-            let boosterPrintings = allPrintings.filter { card in
-                card.booster == true
-                    && card.oversized != true
-                    && !(card.typeLine ?? "").localizedCaseInsensitiveContains("Token")
-            }
-            guard !boosterPrintings.isEmpty else {
+        let sourceCodes = configuration.referencedSetCodes.isEmpty
+            ? [normalizedCode]
+            : configuration.referencedSetCodes
+        var sourceRecords: [String: MTGJSONCardRecord] = [:]
+        for code in sourceCodes {
+            guard let sourceSet = mtgjsonSetDataByCode[code.uppercased()] else {
                 throw NSError(
                     domain: "XMagePackOpener",
-                    code: 5,
-                    userInfo: [NSLocalizedDescriptionKey: "Scryfall does not mark any cards in \(set.name) as booster-eligible for this product."]
+                    code: 13,
+                    userInfo: [NSLocalizedDescriptionKey: "MTGJSON card data for insert set \(code) is unavailable. The product is no longer considered openable."]
                 )
             }
-
-            pool = boosterPrintings.map { $0.makeCard() }
-            packCardPools[poolKey] = pool
-
-            switch productType {
-            case .play:
-                if set.is2027BoosterProduct {
-                    packPoolNotices[poolKey] = "Scryfall booster=true pool · \(pool.count) printings. Simulated 2027 Booster Pack: 6 commons, a common/Special Guests slot (Special Guests modeled at 1.56%), 3 uncommons, 1 rare/mythic, 1 uncommon/rare/mythic, a common OR foil rare/mythic flex slot (foil branch estimated at 25%), and 1 basic land. Wizards has not published these slot odds, so those two rates are estimates. Non-playable token/art card is omitted."
-                } else if set.isPlayBoosterEra {
-                    packPoolNotices[poolKey] = "Scryfall booster=true pool · \(pool.count) printings. Simulated Play Booster: 7 commons, 3 uncommons, 1 rare/mythic, 1 nonfoil wildcard, 1 foil wildcard, and 1 basic land. Wildcards use rarity-weighted probabilities aggregated from Wizards' published Foundations breakdown; exact rates vary by set. The List insert and non-playable token/art card are not modeled."
-                } else {
-                    packPoolNotices[poolKey] = "Scryfall booster=true pool · \(pool.count) printings. Simulated Draft Booster: 10 commons, 3 uncommons, 1 rare/mythic, and 1 basic land."
-                }
-            case .collector:
-                packPoolNotices[poolKey] = set.is2027BoosterProduct
-                    ? "Scryfall booster=true pools from NAU, NAC, and SPG · \(pool.count) printings. Simulated 2027 Collector Booster: 3 foil commons, 3 foil uncommons, 1 land, 1 foil rare/mythic, 1 nonfoil NAC rare/mythic, 2 nonfoil Booster Fun rare/mythics, and 1 foil Booster Fun rare/mythic. Art/token insert and exact set-specific rarity rates are not simulated."
-                    : "Scryfall booster=true pool · \(pool.count) printings. Generic published Collector Booster baseline: 5 rare/mythic, 4 uncommon, 5 common, 1 land, with 12–13 foil finishes. Exact set-specific treatment odds are not modeled."
+            for card in sourceSet.cards {
+                sourceRecords[card.uuid] = card
             }
         }
 
-        let cardByPrintingID = Dictionary(
-            uniqueKeysWithValues: pool.compactMap { card -> (String, (Card, CardPrinting))? in
-                guard let printing = card.selectablePrintings.first(where: {
-                    // 2027 Collector pools may include supplement sets.
-                    set.is2027BoosterProduct && set.code.caseInsensitiveCompare("NAU") == .orderedSame
-                        ? true
-                        : $0.setCode.caseInsensitiveCompare(set.code) == .orderedSame
-                }) else { return nil }
-                let identifier = printing.scryfallID ?? printing.id
-                return (identifier, (card, printing))
+        var boosterCards: [String: MTGJSONBoosterCard] = [:]
+        var resolvedCards: [String: (Card, CardPrinting)] = [:]
+        var scryfallByID: [String: ScryfallSearchCard] = [:]
+
+        // MTGJSON controls sheet membership and weights. Scryfall only enriches
+        // matching printings with current artwork and market-price metadata.
+        let searchQuery = sourceCodes.map { "set:\($0.lowercased())" }.joined(separator: " or ")
+        if !searchQuery.isEmpty {
+            do {
+                for result in try await ScryfallCardSearchAPI.allPrintings(query: searchQuery) {
+                    scryfallByID[result.id] = result
+                }
+            } catch {
+                // Keep exact MTGJSON printings usable when Scryfall is unavailable.
             }
+        }
+
+        for (uuid, record) in sourceRecords {
+            boosterCards[uuid] = record.boosterCandidate
+
+            let card: Card
+            if let scryfallID = record.identifiers?.scryfallId,
+               let scryfallCard = scryfallByID[scryfallID] {
+                card = scryfallCard.makeCard()
+            } else {
+                card = record.makeCard()
+            }
+
+            let expectedScryfallID = record.identifiers?.scryfallId
+            let printing = card.printings.first(where: {
+                if let expectedScryfallID {
+                    return $0.scryfallID == expectedScryfallID
+                }
+                return $0.setCode.caseInsensitiveCompare(record.setCode) == .orderedSame
+                    && ScryfallPrintingMatcher.collectorNumbersMatch($0.cardNumber, requested: record.number)
+            }) ?? record.makeCard().printings[0]
+
+            resolvedCards[uuid] = (card, printing)
+        }
+
+        guard configuration.isStructurallyOpenable(cardsByUUID: boosterCards) else {
+            throw NSError(
+                domain: "XMagePackOpener",
+                code: 14,
+                userInfo: [NSLocalizedDescriptionKey: "The MTGJSON recipe references printings or finishes that are missing from its source sets."]
+            )
+        }
+
+        var generator = SystemRandomNumberGenerator()
+        let collated = MTGJSONBoosterCollator.makePack(
+            from: configuration,
+            cardsByUUID: boosterCards,
+            using: &generator
         )
-        let candidates = cardByPrintingID.map { id, value in
-            BoosterPackCandidate(
-                id: id,
-                rarity: value.1.rarity,
-                typeLine: value.0.typeLine,
-                setCode: value.1.setCode,
-                availableFinishes: Set(value.1.finishes),
-                isBoosterFun: value.1.isBoosterFun
-            )
-        }
-
-        let is2027Product = set.is2027BoosterProduct
-        let canMakePack: Bool
-        let collated: [BoosterPackCandidate]
-        let productName: String
-        switch productType {
-        case .play:
-            productName = set.playProductName
-            if is2027Product {
-                canMakePack = BoosterPackCollator.canMake2027BoosterPack(from: candidates, mainSetCode: set.code)
-                guard canMakePack else {
-                    throw NSError(
-                        domain: "XMagePackOpener",
-                        code: 6,
-                        userInfo: [NSLocalizedDescriptionKey: "Scryfall's booster-eligible \(set.name) pool does not satisfy the documented 2027 Booster Pack slots."]
-                    )
-                }
-                var generator = SystemRandomNumberGenerator()
-                collated = BoosterPackCollator.make2027BoosterPack(from: candidates, mainSetCode: set.code, using: &generator)
-            } else if set.isPlayBoosterEra {
-                canMakePack = BoosterPackCollator.canMakePlayBooster(from: candidates)
-                guard canMakePack else {
-                    throw NSError(
-                        domain: "XMagePackOpener",
-                        code: 7,
-                        userInfo: [NSLocalizedDescriptionKey: "Scryfall's booster-eligible \(set.name) pool does not contain the required common, uncommon, rare/mythic, foil, and basic-land slots."]
-                    )
-                }
-                var generator = SystemRandomNumberGenerator()
-                collated = BoosterPackCollator.makePlayBooster(from: candidates, using: &generator)
-            } else {
-                canMakePack = BoosterPackCollator.canMakeStandardDraftBooster(from: candidates)
-                guard canMakePack else {
-                    throw NSError(
-                        domain: "XMagePackOpener",
-                        code: 8,
-                        userInfo: [NSLocalizedDescriptionKey: "Scryfall's booster-eligible \(set.name) pool does not contain the required Draft Booster rarity slots."]
-                    )
-                }
-                var generator = SystemRandomNumberGenerator()
-                collated = BoosterPackCollator.makePack(from: candidates, using: &generator)
-            }
-        case .collector:
-            productName = "Collector Booster"
-            canMakePack = BoosterPackCollator.canMakeCollectorBooster(
-                from: candidates,
-                is2027Product: is2027Product
-            )
-            guard canMakePack else {
-                throw NSError(
-                    domain: "XMagePackOpener",
-                    code: 9,
-                    userInfo: [NSLocalizedDescriptionKey: "Scryfall's booster-eligible printing pools do not contain the rarity, treatment, and foil slots required for a simulated \(productName)."]
-                )
-            }
-            var generator = SystemRandomNumberGenerator()
-            collated = BoosterPackCollator.makeCollectorBooster(
-                from: candidates,
-                is2027Product: is2027Product,
-                using: &generator
-            )
-        }
-
-        let expectedCount = productType == .collector
-            ? (is2027Product ? 12 : 15)
-            : (is2027Product || set.isPlayBoosterEra ? 14 : 15)
-        guard collated.count == expectedCount else {
+        guard !collated.isEmpty else {
             throw NSError(
                 domain: "XMagePackOpener",
-                code: 10,
-                userInfo: [NSLocalizedDescriptionKey: "The selected \(productName) could not produce all \(expectedCount) modeled cards. No unverified filler cards were inserted."]
+                code: 15,
+                userInfo: [NSLocalizedDescriptionKey: "The selected MTGJSON booster recipe could not produce a complete pack."]
             )
         }
 
-        return collated.compactMap { candidate in
-            guard let (card, printing) = cardByPrintingID[candidate.id] else { return nil }
+        let expectedCount = collated.count
+        let productName = option.displayName
+        let packKey = "\(normalizedCode)|\(productKey)"
+        let approximateSheets = configuration.sheets.values.contains { $0.balanceColors == true }
+        packPoolNotices[packKey] = "MTGJSON weighted recipe · \(configuration.sheets.count) sheets · \(configuration.boosters.count) weighted pack variants · \(expectedCount) cards. Card pull chances combine pack-variant weights and individual sheet-card weights. \(approximateSheets ? "MTGJSON flags color-balanced sheets in this recipe, so those card-level chances are marked approximate." : "The probability model uses the published sheet weights and duplicate rules.")"
+
+        let pulls = collated.compactMap { candidate -> PackPull? in
+            guard let (card, printing) = resolvedCards[candidate.id] else { return nil }
             return PackPull(
                 card: card,
                 printing: printing,
@@ -2777,13 +2957,24 @@ final class DeckAppModel: ObservableObject {
                 packSetCode: set.code,
                 packSetName: set.name,
                 productName: productName,
-                isFoil: candidate.isFoil
+                isFoil: candidate.isFoil,
+                pullProbability: candidate.pullProbability,
+                probabilityIsApproximate: candidate.probabilityIsApproximate
             )
         }
+
+        guard pulls.count == expectedCount else {
+            throw NSError(
+                domain: "XMagePackOpener",
+                code: 16,
+                userInfo: [NSLocalizedDescriptionKey: "The MTGJSON pack referenced a printing that could not be resolved. No substitute card was inserted."]
+            )
+        }
+        return pulls
     }
 
-    func packPoolNotice(for setCode: String, productType: PackProductType) -> String? {
-        packPoolNotices["\(setCode.lowercased())|\(productType.rawValue)"]
+    func packPoolNotice(for setCode: String, productKey: String) -> String? {
+        packPoolNotices["\(setCode.uppercased())|\(productKey)"]
     }
 
     func addCard(named cardName: String, toCollectionID id: UUID) {
