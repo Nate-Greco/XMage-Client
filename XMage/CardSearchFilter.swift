@@ -2282,6 +2282,41 @@ struct MTGJSONSetData: Decodable, Sendable {
     }
 }
 
+struct MTGJSONSetListEntry: Decodable, Hashable, Identifiable, Sendable {
+    let code: String
+    let name: String
+    let type: String
+    let releaseDate: String
+    let totalSetSize: Int
+
+    var id: String { code }
+    var setType: String { type }
+    var releasedAt: String? { releaseDate }
+    var cardCount: Int { totalSetSize }
+
+    var releaseYear: Int? {
+        guard releaseDate.count >= 4 else { return nil }
+        return Int(releaseDate.prefix(4))
+    }
+
+    private var is2027BoosterProduct: Bool {
+        releaseDate >= "2027-02-05"
+    }
+
+    private var isPlayBoosterEra: Bool {
+        releaseDate >= "2024-02-09"
+    }
+
+    var playProductName: String {
+        if is2027BoosterProduct { return "Booster Pack" }
+        return isPlayBoosterEra ? "Play Booster" : "Draft Booster"
+    }
+}
+
+struct MTGJSONSetListFile: Decodable, Sendable {
+    let data: [MTGJSONSetListEntry]
+}
+
 struct MTGJSONSetFile: Decodable, Sendable {
     let data: MTGJSONSetData
 }
