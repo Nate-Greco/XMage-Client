@@ -427,7 +427,7 @@ struct XMageLiveAcceptance {
                                 )
                                 await mulliganResponses.record(options.username)
                             }
-                            if verifyGameSelectProgression,
+                            if checkGameSelectProgression,
                                Self.isStockGameSelectPrompt(event),
                                answeredPromptIDs.insert(event.messageID).inserted {
                                 guard let gameID = event.objectID, !gameID.isEmpty else {
