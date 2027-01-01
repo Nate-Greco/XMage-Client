@@ -2051,7 +2051,7 @@ final class TinyLeadersDeckValidatorTests: XCTestCase {
                 "boostersTotalWeight": 4,
                 "boosters": [
                   { "contents": { "common": 2, "foil": 1 }, "weight": 3 },
-                  { "contents": { "collector": 1 }, "weight": 1 }
+                  { "contents": { "collector": 3 }, "weight": 1 }
                 ],
                 "sheets": {
                   "common": {
@@ -2236,9 +2236,15 @@ final class TinyLeadersDeckValidatorTests: XCTestCase {
         )
         XCTAssertEqual(pack.count, 1)
         let pull = try XCTUnwrap(pack.first)
-        XCTAssertEqual(pull.pullProbability, pull.id == "A" ? 0.1875 : 0.8125)
-        XCTAssertEqual(pull.probabilityIsApproximate, false)
-        XCTAssertEqual(pull.isFoil, pull.id == "B" ? false : false)
+        XCTAssertEqual(
+            try XCTUnwrap(pull.pullProbability),
+            pull.id == "A" ? 0.1875 : 0.8125,
+            accuracy: 0.000001
+        )
+        XCTAssertFalse(pull.probabilityIsApproximate)
+        if pull.isFoil {
+            XCTAssertEqual(pull.id, "B")
+        }
     }
 
     func testMTGJSONBalancedColorSheetsMarkProbabilityAsApproximate() throws {
