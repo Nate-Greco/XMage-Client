@@ -2687,7 +2687,7 @@ final class DeckAppModel: ObservableObject {
             let batchSize = 16
             var setData: [String: MTGJSONSetData] = [:]
             var completedSetFiles = 0
-            packSetLoadProgress = "Checking MTGJSON booster recipes (0/\(catalogSets.count))…"
+            packSetLoadProgress = "Checking MTGJSON set products (0/\(catalogSets.count))…"
             for start in stride(from: 0, to: catalogSets.count, by: batchSize) {
                 let batch = Array(catalogSets[start..<min(start + batchSize, catalogSets.count)])
                 let results = await withTaskGroup(of: (String, MTGJSONSetData?, String?).self) { group in
@@ -2713,7 +2713,7 @@ final class DeckAppModel: ObservableObject {
                     }
                 }
                 completedSetFiles += batch.count
-                packSetLoadProgress = "Checking MTGJSON booster recipes (\(completedSetFiles)/\(catalogSets.count))…"
+                packSetLoadProgress = "Checking MTGJSON set products (\(completedSetFiles)/\(catalogSets.count))…"
             }
 
             // MTGJSON products can reference cards, decks, boosters, and
@@ -4260,7 +4260,7 @@ struct CardPackOpenerWindow: View {
     private func packGrid(_ packPulls: [PackPull]) -> some View {
         let stacks = makePullStacks(packPulls)
         let grid = LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 175, maximum: 205), spacing: 14)],
+            columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: 5),
             alignment: .leading,
             spacing: 16
         ) {
