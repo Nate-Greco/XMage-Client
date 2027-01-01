@@ -2720,10 +2720,23 @@ final class DeckAppModel: ObservableObject {
                 packSetLoadProgress = "Checking MTGJSON set products (\(completedSetFiles)/\(catalogSets.count))…"
             }
 
-            // MTGJSON products can reference cards, decks, boosters, and
-            // nested sealed items in other sets. Fetch the direct source sets
-            // referenced by the selectable products and validate every entry.
+            // MTGJSON publishes products and deck lists in SetList and set files.
+            // Merge both feeds before following any of their cross-set references.
+            for entry in catalogSets {
+                let code = entry.code.uppercased()
+                guard let setFile = setData[code] else { continue }
+                setData[code] = setFile.merged(with: entry)
+            }
+
             var sourceCodes = Set(setData.values.flatMap(\.referencedSetCodes))
+            for entry in catalogSets {
+                for deck in entry.decks ?? [] {
+                    sourceCodes.formUnion(deck.referencedSetCodes)
+                }
+                for product in entry.sealedProduct ?? [] {
+                    sourceCodes.formUnion(product.contents?.referencedSetCodes ?? [])
+                }
+            }
             var requestedSourceCodes = Set(setData.keys)
             var completedSourceFiles = 0
             while true {
@@ -2753,11 +2766,16 @@ final class DeckAppModel: ObservableObject {
                     }
                     for (code, data, failure) in results {
                         if let data {
-                            setData[code] = data
+                            if let catalogEntry = catalogSets.first(where: {
+                                $0.code.caseInsensitiveCompare(code) == .orderedSame
+                            }) {
+                                setData[code] = data.merged(with: catalogEntry)
+                            } else {
+                                setData[code] = data
+                            }
                             // Follow the source-set references of newly loaded
-                            // deck/booster/product files until the reference
-                            // graph is complete, including nested product packs.
-                            sourceCodes.formUnion(data.referencedSetCodes)
+                            // deck/booster/product files until the reference graph is complete.
+                            sourceCodes.formUnion(setData[code]?.referencedSetCodes ?? [])
                         } else if let failure {
                             packSetCatalogFailures[code] = failure
                         }
@@ -2775,14 +2793,22 @@ final class DeckAppModel: ObservableObject {
             }
             let allBoosterCards = cardRecords.mapValues { $0.boosterCandidate }
 
+            let listedProducts = catalogSets.flatMap { entry in
+                (entry.sealedProduct ?? []).map { (entry.code.uppercased(), $0) }
+            }
+            let fileProducts = setData.values.flatMap { sourceSet in
+                (sourceSet.sealedProduct ?? []).map { (sourceSet.code.uppercased(), $0) }
+            }
             let allProductsByUUID: [String: (setCode: String, product: MTGJSONSealedProduct)] =
                 Dictionary(
-                    setData.values.flatMap { sourceSet in
-                        (sourceSet.sealedProduct ?? []).map {
-                            ($0.uuid, (sourceSet.code.uppercased(), $0))
-                        }
+                    (fileProducts + listedProducts).map { code, product in
+                        (product.uuid, (code, product))
                     },
-                    uniquingKeysWith: { first, _ in first }
+                    uniquingKeysWith: { existing, incoming in
+                        existing.product.contents == nil && incoming.product.contents != nil
+                            ? incoming
+                            : existing
+                    }
                 )
 
             var availableSets: [MTGJSONSetListEntry] = []
@@ -2792,35 +2818,27 @@ final class DeckAppModel: ObservableObject {
 
             for set in catalogSets {
                 let setCode = set.code.uppercased()
-                guard let setFile = setData[setCode] else { continue }
-
+                let setFile = setData[setCode]
                 var usableOptions: [MTGJSONBoosterProductOption] = []
                 var usableConfigurations: [String: MTGJSONBoosterConfiguration] = [:]
                 var usableSealedProducts: [String: MTGJSONSealedProduct] = [:]
 
-                if let catalog = setFile.booster {
+                if let catalog = setFile?.booster {
                     for option in catalog.productOptions(defaultProductName: set.playProductName) {
                         guard let configuration = catalog.configurations[option.key] else { continue }
-                        let referencedSets = configuration.referencedSetCodes.isEmpty
-                            ? [setCode]
-                            : configuration.referencedSetCodes
-                        var scopedCards: [String: MTGJSONBoosterCard] = [:]
-                        for reference in referencedSets {
-                            guard let sourceSet = setData[reference.uppercased()] else { continue }
-                            for card in sourceSet.cards + (sourceSet.tokens ?? []) {
-                                if let boosterCard = allBoosterCards[card.uuid] {
-                                    scopedCards[card.uuid] = boosterCard
-                                }
-                            }
-                        }
-                        if configuration.isStructurallyOpenable(cardsByUUID: scopedCards) {
+                        // MTGJSON UUIDs are globally unique. Validate against all
+                        // loaded source cards so incomplete sourceSetCodes cannot
+                        // suppress a valid insert or supplemental-set recipe.
+                        if configuration.isStructurallyOpenable(cardsByUUID: allBoosterCards) {
                             usableOptions.append(option)
                             usableConfigurations[option.key] = configuration
                         }
                     }
                 }
 
-                for product in setFile.sealedProduct ?? [] {
+                // The merged record combines the SetList and per-set product data.
+                let products = setFile?.sealedProduct ?? set.sealedProduct ?? []
+                for product in products {
                     guard let contents = product.contents,
                           isMTGJSONContentsOpenable(
                             contents,
@@ -2846,10 +2864,11 @@ final class DeckAppModel: ObservableObject {
                     usableSealedProducts[product.uuid] = product
                 }
 
-                guard !usableOptions.isEmpty else { continue }
                 usableOptions.sort {
                     $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending
                 }
+                // Preserve every canonical set even if this particular set has no
+                // complete opening recipe. Only verified recipes become options.
                 availableSets.append(set)
                 optionsBySet[setCode] = usableOptions
                 configurationsBySet[setCode] = usableConfigurations
@@ -2862,20 +2881,12 @@ final class DeckAppModel: ObservableObject {
                 throw NSError(
                     domain: "XMagePackOpener",
                     code: 11,
-                    userInfo: [NSLocalizedDescriptionKey: "MTGJSON did not provide any complete, verifiable booster recipes or sealed product contents for the available sets. No generic pack odds were substituted."]
+                    userInfo: [NSLocalizedDescriptionKey: "MTGJSON returned an empty set catalog."]
                 )
             }
 
             let retainedSetData = setData
-            let retainedProductsByUUID: [String: (setCode: String, product: MTGJSONSealedProduct)] =
-                Dictionary(
-                    retainedSetData.values.flatMap { sourceSet in
-                        (sourceSet.sealedProduct ?? []).map {
-                            ($0.uuid, (sourceSet.code.uppercased(), $0))
-                        }
-                    },
-                    uniquingKeysWith: { first, _ in first }
-                )
+            let retainedProductsByUUID = allProductsByUUID
 
             mtgjsonSetDataByCode = retainedSetData
             packProductOptionsBySet = optionsBySet
@@ -3977,7 +3988,10 @@ struct CardPackOpenerWindow: View {
             selectedProductKey = defaultProductKey(for: newValue)
         }
         .onChange(of: model.packSets) { _, sets in
-            guard selectedSetCode.isEmpty, let firstSet = sets.first else { return }
+            guard selectedSetCode.isEmpty,
+                  let firstSet = sets.first(where: { !model.packProductOptions(for: $0.code).isEmpty }) ?? sets.first else {
+                return
+            }
             selectedSetCode = firstSet.code
             selectedProductKey = defaultProductKey(for: firstSet.code)
         }
@@ -3991,7 +4005,8 @@ struct CardPackOpenerWindow: View {
         }
         .task {
             await model.loadPackSets()
-            if selectedSetCode.isEmpty, let firstSet = model.packSets.first {
+            if selectedSetCode.isEmpty,
+               let firstSet = model.packSets.first(where: { !model.packProductOptions(for: $0.code).isEmpty }) ?? model.packSets.first {
                 selectedSetCode = firstSet.code
                 selectedProductKey = defaultProductKey(for: firstSet.code)
             } else if selectedProductKey.isEmpty {
@@ -4058,7 +4073,11 @@ struct CardPackOpenerWindow: View {
 
                     if let selectedSet {
                         let productOptions = model.packProductOptions(for: selectedSet.code)
-                        if productOptions.count > 1 {
+                        if productOptions.isEmpty {
+                            Text("No verified opening recipe")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.secondary)
+                        } else if productOptions.count > 1 {
                             Picker("Product", selection: $selectedProductKey) {
                                 ForEach(productOptions) { option in
                                     Text(option.displayName).tag(option.key)
@@ -4120,8 +4139,8 @@ struct CardPackOpenerWindow: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-                } else {
-                    Text("Only products with complete MTGJSON contents and resolvable card printings are listed.")
+                } else if selectedSet != nil {
+                    Text("This set is in the MTGJSON catalog, but no complete, verifiable card-opening recipe is currently available.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

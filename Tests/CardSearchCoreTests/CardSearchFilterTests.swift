@@ -2151,6 +2151,106 @@ final class TinyLeadersDeckValidatorTests: XCTestCase {
         XCTAssertEqual(setsByCode["MPS"]?.setType, "masterpiece")
     }
 
+    func testMTGJSONSetListDecodesEmbeddedProductsDecksAndGroupedContents() throws {
+        let json = """
+        {
+          "data": [
+            {
+              "code": "AKH",
+              "name": "Amonkhet",
+              "type": "expansion",
+              "releaseDate": "2017-04-28",
+              "totalSetSize": 287,
+              "decks": [
+                {
+                  "code": "akh",
+                  "name": "Fixed Content",
+                  "mainBoard": [{ "count": 2, "uuid": "AKH-CARD-1" }],
+                  "sideBoard": [],
+                  "sourceSetCodes": ["akh"]
+                }
+              ],
+              "sealedProduct": [
+                {
+                  "uuid": "AKH-TOOLKIT",
+                  "name": "Amonkhet Deck Builder's Toolkit",
+                  "category": "KIT",
+                  "subtype": "DECK_BUILDERS_TOOLKIT",
+                  "cardCount": 100,
+                  "contents": {
+                    "deck": [{ "name": "Fixed Content", "set": "akh" }],
+                    "sealed": [
+                      { "count": 2, "name": "Amonkhet Booster Pack", "set": "akh", "uuid": "AKH-BOOSTER" },
+                      { "count": 1, "name": "Kaladesh Booster Pack", "set": "kld" },
+                      { "count": 1, "name": "Aether Revolt Booster Pack", "set": "aer" }
+                    ],
+                    "variable": [
+                      {
+                        "configs": [
+                          {
+                            "deck": [
+                              { "name": "Blue and Black", "set": "akh" },
+                              { "name": "Black and Green", "set": "akh" },
+                              { "name": "Black and Red", "set": "akh" },
+                              { "name": "Blue and Colorless", "set": "akh" }
+                            ],
+                            "variable_config": [{ "chance": 1, "weight": 330 }]
+                          },
+                          {
+                            "deck": [
+                              { "name": "Blue and Green", "set": "akh" },
+                              { "name": "Blue and White", "set": "akh" },
+                              { "name": "Green and White", "set": "akh" },
+                              { "name": "Red and White", "set": "akh" }
+                            ],
+                            "variable_config": [{ "chance": 1, "weight": 330 }]
+                          }
+                        ]
+                      }
+                    ],
+                    "other": [{ "name": "Deck Builder's Guide" }]
+                  }
+                }
+              ]
+            },
+            {
+              "code": "MM3",
+              "name": "Modern Masters 2017",
+              "type": "masters",
+              "releaseDate": "2017-03-17",
+              "totalSetSize": 494
+            },
+            {
+              "code": "KLD",
+              "name": "Kaladesh",
+              "type": "expansion",
+              "releaseDate": "2016-09-30",
+              "totalSetSize": 264
+            }
+          ]
+        }
+        """
+        let file = try JSONDecoder().decode(MTGJSONSetListFile.self, from: Data(json.utf8))
+        let byCode = Dictionary(uniqueKeysWithValues: file.data.map { ($0.code, $0) })
+        let amonkhet = try XCTUnwrap(byCode["AKH"])
+        let toolkit = try XCTUnwrap(amonkhet.sealedProduct?.first)
+        let group = try XCTUnwrap(toolkit.contents?.variable?.first)
+
+        XCTAssertEqual(Set(file.data.map(\.code)), ["AKH", "MM3", "KLD"])
+        XCTAssertEqual(byCode["MM3"]?.name, "Modern Masters 2017")
+        XCTAssertEqual(byCode["KLD"]?.releaseYear, 2016)
+        XCTAssertEqual(amonkhet.decks?.first?.allCards.first?.count, 2)
+        XCTAssertEqual(toolkit.subtype, "DECK_BUILDERS_TOOLKIT")
+        XCTAssertEqual(group.configs.count, 2)
+        XCTAssertEqual(group.configs[0].deck?.count, 4)
+        XCTAssertEqual(group.configs[1].deck?.count, 4)
+        XCTAssertEqual(group.configs[0].variableSelectionWeight, 1.0 / 330.0, accuracy: 0.000001)
+        XCTAssertEqual(toolkit.contents?.sealed?.count, 3)
+        XCTAssertEqual(toolkit.contents?.sealed?.first?.uuid, "AKH-BOOSTER")
+        XCTAssertEqual(toolkit.contents?.other?.first?.name, "Deck Builder's Guide")
+        XCTAssertTrue(toolkit.contents?.hasOpenableEntries == true)
+    }
+
     func testMTGJSONSealedProductDecodesDeckBuilderToolkitContentsAndRarities() throws {
         let json = """
         {

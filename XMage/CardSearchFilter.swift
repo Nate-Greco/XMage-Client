@@ -2057,51 +2057,57 @@ struct MTGJSONBoosterProductOption: Hashable, Identifiable, Sendable {
 
 // MARK: - MTGJSON sealed product contents
 
-struct MTGJSONSealedProductCard: Decodable, Sendable {
+struct MTGJSONSealedProductCard: Decodable, Hashable, Sendable {
     let uuid: String?
     let name: String
     let number: String
     let set: String
     let foil: Bool?
     let etched: Bool?
+    let token: Bool?
 }
 
-struct MTGJSONSealedProductDeck: Decodable, Sendable {
+struct MTGJSONSealedProductDeck: Decodable, Hashable, Sendable {
     let name: String
     let set: String
 }
 
-struct MTGJSONSealedProductPack: Decodable, Sendable {
+struct MTGJSONSealedProductPack: Decodable, Hashable, Sendable {
     let code: String
     let set: String
 }
 
-struct MTGJSONSealedProductSealed: Decodable, Sendable {
+struct MTGJSONSealedProductSealed: Decodable, Hashable, Sendable {
     let count: Int
     let name: String
     let set: String
     let uuid: String?
 }
 
-struct MTGJSONVariableConfig: Decodable, Sendable {
+struct MTGJSONVariableConfig: Decodable, Hashable, Sendable {
     let chance: Double?
     let weight: Double?
 }
 
-struct MTGJSONSealedProductVariable: Decodable, Sendable {
+struct MTGJSONSealedProductVariable: Decodable, Hashable, Sendable {
     let configs: [MTGJSONSealedProductContents]
 }
 
-struct MTGJSONSealedProductContents: Decodable, Sendable {
+struct MTGJSONSealedProductOther: Decodable, Hashable, Sendable {
+    let name: String
+}
+
+struct MTGJSONSealedProductContents: Decodable, Hashable, Sendable {
     let card: [MTGJSONSealedProductCard]?
     let deck: [MTGJSONSealedProductDeck]?
     let pack: [MTGJSONSealedProductPack]?
     let sealed: [MTGJSONSealedProductSealed]?
     let variable: [MTGJSONSealedProductVariable]?
     let variableConfig: [MTGJSONVariableConfig]?
+    let other: [MTGJSONSealedProductOther]?
 
     enum CodingKeys: String, CodingKey {
-        case card, deck, pack, sealed, variable
+        case card, deck, pack, sealed, variable, other
         case variableConfig = "variable_config"
     }
 
@@ -2135,7 +2141,7 @@ struct MTGJSONSealedProductContents: Decodable, Sendable {
     }
 }
 
-struct MTGJSONSealedProduct: Decodable, Sendable, Identifiable {
+struct MTGJSONSealedProduct: Decodable, Hashable, Sendable, Identifiable {
     let uuid: String
     let name: String
     let category: String?
@@ -2146,14 +2152,14 @@ struct MTGJSONSealedProduct: Decodable, Sendable, Identifiable {
     var id: String { uuid }
 }
 
-struct MTGJSONDeckCard: Decodable, Sendable {
+struct MTGJSONDeckCard: Decodable, Hashable, Sendable {
     let count: Int
     let uuid: String?
     let isFoil: Bool?
     let isEtched: Bool?
 }
 
-struct MTGJSONDeckSet: Decodable, Sendable {
+struct MTGJSONDeckSet: Decodable, Hashable, Sendable {
     let code: String
     let name: String
     let mainBoard: [MTGJSONDeckCard]?
@@ -2180,7 +2186,8 @@ struct MTGJSONDeckSet: Decodable, Sendable {
     }
 
     var referencedSetCodes: Set<String> {
-        Set((sourceSetCodes ?? [code]).map { $0.uppercased() })
+        let sourceCodes = sourceSetCodes?.isEmpty == false ? sourceSetCodes! : [code]
+        return Set(sourceCodes.map { $0.uppercased() })
     }
 }
 
@@ -2262,6 +2269,38 @@ struct MTGJSONSetData: Decodable, Sendable {
         case code, name, cards, booster, decks, sealedProduct, tokens
     }
 
+    func merged(with setListEntry: MTGJSONSetListEntry) -> MTGJSONSetData {
+        var mergedDecks = decks ?? []
+        for listedDeck in setListEntry.decks ?? [] {
+            if let index = mergedDecks.firstIndex(where: {
+                $0.code.caseInsensitiveCompare(listedDeck.code) == .orderedSame
+                    && $0.name.localizedCaseInsensitiveCompare(listedDeck.name) == .orderedSame
+            }) {
+                mergedDecks[index] = listedDeck
+            } else {
+                mergedDecks.append(listedDeck)
+            }
+        }
+        var mergedProducts = sealedProduct ?? []
+        for listedProduct in setListEntry.sealedProduct ?? [] {
+            if let index = mergedProducts.firstIndex(where: { $0.uuid == listedProduct.uuid }) {
+                if mergedProducts[index].contents == nil, listedProduct.contents != nil {
+                    mergedProducts[index] = listedProduct
+                } else if listedProduct.contents != nil {
+                    mergedProducts[index] = listedProduct
+                }
+            } else {
+                mergedProducts.append(listedProduct)
+            }
+        }
+        return MTGJSONSetData(
+            code: code, name: name, cards: cards, booster: booster,
+            decks: mergedDecks.isEmpty ? nil : mergedDecks,
+            sealedProduct: mergedProducts.isEmpty ? nil : mergedProducts,
+            tokens: tokens
+        )
+    }
+
     var referencedSetCodes: Set<String> {
         var codes = Set<String>()
         if let booster {
@@ -2288,6 +2327,9 @@ struct MTGJSONSetListEntry: Decodable, Hashable, Identifiable, Sendable {
     let type: String
     let releaseDate: String
     let totalSetSize: Int
+    // MTGJSON 5.3+ publishes product and preconstructed-deck data in SetList.
+    let sealedProduct: [MTGJSONSealedProduct]?
+    let decks: [MTGJSONDeckSet]?
 
     var id: String { code }
     var setType: String { type }
