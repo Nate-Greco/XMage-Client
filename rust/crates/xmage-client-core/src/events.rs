@@ -3079,6 +3079,77 @@ mod tests {
             )
             .unwrap();
 
+        let plane_id = add_uuid(&mut builder, uuid_class, 3, 3);
+        let dungeon_id = add_uuid(&mut builder, uuid_class, 4, 4);
+        let plane_name = add_string(&mut builder, "Planechase Plane");
+        let dungeon_name = add_string(&mut builder, "Dungeon Room");
+        let plane_image = add_string(&mut builder, "plane_image");
+        let dungeon_image = add_string(&mut builder, "dungeon_image");
+        let plane_rules = add_string(&mut builder, "Plane rule.");
+        let dungeon_rules = add_string(&mut builder, "Dungeon rule.");
+        let plane_rules_list = make_string_list(&mut builder, list_class, plane_rules);
+        let dungeon_rules_list = make_string_list(&mut builder, list_class, dungeon_rules);
+
+        let make_non_card_command_object = |builder: &mut GraphBuilder,
+                                            class_name: &str,
+                                            id: NodeId,
+                                            name: NodeId,
+                                            image: NodeId,
+                                            rules: NodeId| {
+            let class = builder
+                .add_class(descriptor(
+                    class_name,
+                    &[
+                        ClassField { name: "imageNumber".into(), type_code: b'I', signature: None },
+                        ClassField { name: "expansionSetCode".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                        ClassField { name: "id".into(), type_code: b'L', signature: Some("Ljava/util/UUID;".into()) },
+                        ClassField { name: "imageFileName".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                        ClassField { name: "name".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                        ClassField { name: "playableStats".into(), type_code: b'L', signature: Some("Lmage/players/PlayableObjectStats;".into()) },
+                        ClassField { name: "rules".into(), type_code: b'L', signature: Some("Ljava/util/List;".into()) },
+                    ],
+                ))
+                .unwrap();
+            let node = builder.reserve_node().unwrap();
+            builder
+                .define_node(
+                    node,
+                    ValueNode::Object {
+                        class_data: vec![ClassData {
+                            class,
+                            fields: vec![
+                                FieldValue::Primitive(PrimitiveValue::Int(2)),
+                                FieldValue::Reference(Some(set_code)),
+                                FieldValue::Reference(Some(id)),
+                                FieldValue::Reference(Some(image)),
+                                FieldValue::Reference(Some(name)),
+                                FieldValue::Reference(None),
+                                FieldValue::Reference(Some(rules)),
+                            ],
+                            custom_data: vec![],
+                        }],
+                    },
+                )
+                .unwrap();
+            node
+        };
+        let plane = make_non_card_command_object(
+            &mut builder,
+            "mage.view.PlaneView",
+            plane_id,
+            plane_name,
+            plane_image,
+            plane_rules_list,
+        );
+        let dungeon = make_non_card_command_object(
+            &mut builder,
+            "mage.view.DungeonView",
+            dungeon_id,
+            dungeon_name,
+            dungeon_image,
+            dungeon_rules_list,
+        );
+
         let simple_class = builder
             .add_class(descriptor(
                 "mage.view.SimpleCardView",
@@ -3166,8 +3237,10 @@ mod tests {
                         class: list_class,
                         fields: vec![],
                         custom_data: vec![
-                            CustomData::Block(vec![0, 0, 0, 3]),
+                            CustomData::Block(vec![0, 0, 0, 5]),
                             CustomData::Value(emblem),
+                            CustomData::Value(plane),
+                            CustomData::Value(dungeon),
                             CustomData::Value(commander),
                             CustomData::Value(unknown),
                         ],
@@ -3203,7 +3276,7 @@ mod tests {
         let graph = builder.finish().unwrap();
         let view = project_player_view(&graph, player).unwrap();
         let objects = view.command_list_objects.as_ref().unwrap();
-        assert_eq!(objects.len(), 3);
+        assert_eq!(objects.len(), 5);
 
         let emblem_view = objects[0].as_ref().unwrap();
         assert_eq!(emblem_view.node, emblem);
@@ -3214,13 +3287,23 @@ mod tests {
         assert_eq!(emblem_view.card_number.as_deref(), Some("001"));
         assert_eq!(emblem_view.rules.as_ref().unwrap()[0].as_deref(), Some("You are the monarch."));
 
-        let commander_view = objects[1].as_ref().unwrap();
+        let plane_view = objects[1].as_ref().unwrap();
+        assert_eq!(plane_view.class_name.as_deref(), Some("mage.view.PlaneView"));
+        assert_eq!(plane_view.name.as_deref(), Some("Planechase Plane"));
+        assert_eq!(plane_view.id_uuid.as_deref(), Some("00000000-0000-0003-0000-000000000003"));
+
+        let dungeon_view = objects[2].as_ref().unwrap();
+        assert_eq!(dungeon_view.class_name.as_deref(), Some("mage.view.DungeonView"));
+        assert_eq!(dungeon_view.name.as_deref(), Some("Dungeon Room"));
+        assert_eq!(dungeon_view.rules.as_ref().unwrap()[0].as_deref(), Some("Dungeon rule."));
+
+        let commander_view = objects[3].as_ref().unwrap();
         assert_eq!(commander_view.class_name.as_deref(), Some("mage.view.CommanderView"));
         assert_eq!(commander_view.name.as_deref(), Some("Grizzly Bears"));
         assert_eq!(commander_view.id_uuid.as_deref(), Some("00000000-0000-0002-0000-000000000002"));
         assert!(commander_view.card_view.is_some());
 
-        let unknown_view = objects[2].as_ref().unwrap();
+        let unknown_view = objects[4].as_ref().unwrap();
         assert_eq!(unknown_view.node, unknown);
         assert_eq!(unknown_view.class_name.as_deref(), Some("mage.view.FutureCommandObjectView"));
         assert!(unknown_view.name.is_none());
