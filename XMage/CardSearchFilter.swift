@@ -1524,6 +1524,8 @@ struct BoosterPackCandidate: Equatable, Hashable, Identifiable, Sendable {
     let availableFinishes: Set<String>
     let isBoosterFun: Bool
     var isFoil: Bool
+    var pullProbability: Double?
+    var probabilityIsApproximate: Bool
 
     init(
         id: String,
@@ -1532,7 +1534,9 @@ struct BoosterPackCandidate: Equatable, Hashable, Identifiable, Sendable {
         setCode: String = "",
         availableFinishes: Set<String> = ["nonfoil", "foil"],
         isBoosterFun: Bool = false,
-        isFoil: Bool = false
+        isFoil: Bool = false,
+        pullProbability: Double? = nil,
+        probabilityIsApproximate: Bool = false
     ) {
         self.id = id
         self.rarity = rarity
@@ -1541,6 +1545,8 @@ struct BoosterPackCandidate: Equatable, Hashable, Identifiable, Sendable {
         self.availableFinishes = availableFinishes
         self.isBoosterFun = isBoosterFun
         self.isFoil = isFoil
+        self.pullProbability = pullProbability
+        self.probabilityIsApproximate = probabilityIsApproximate
     }
 
     var isBasicLand: Bool {
@@ -1867,5 +1873,398 @@ enum BoosterPackCollator {
             }
             pulls.append(selected)
         }
+    }
+}
+
+
+// MARK: - MTGJSON booster collation
+
+/// One MTGJSON printing, joined to the application's exact-printing candidate.
+struct MTGJSONBoosterCard: Hashable, Sendable {
+    let uuid: String
+    let name: String
+    let candidate: BoosterPackCandidate
+
+    init(uuid: String, name: String, candidate: BoosterPackCandidate) {
+        self.uuid = uuid
+        self.name = name
+        self.candidate = candidate
+    }
+}
+
+struct MTGJSONBoosterPackConfiguration: Decodable, Sendable {
+    let contents: [String: Int]
+    let weight: Int
+}
+
+struct MTGJSONBoosterSheet: Decodable, Sendable {
+    let allowDuplicates: Bool?
+    let balanceColors: Bool?
+    let cards: [String: Int]
+    let fixed: Bool?
+    let foil: Bool
+    let totalWeight: Int
+}
+
+struct MTGJSONBoosterConfiguration: Decodable, Sendable {
+    let boosters: [MTGJSONBoosterPackConfiguration]
+    let boostersTotalWeight: Int?
+    let name: String?
+    let sheets: [String: MTGJSONBoosterSheet]
+    let sourceSetCodes: [String]?
+
+    var totalBoosterWeight: Int {
+        let declared = boostersTotalWeight ?? 0
+        return declared > 0 ? declared : boosters.reduce(0) { $0 + max(0, $1.weight) }
+    }
+
+    var referencedSetCodes: [String] {
+        Array(Set((sourceSetCodes ?? []).map { $0.uppercased() })).sorted()
+    }
+
+    func isStructurallyOpenable(cardsByUUID: [String: MTGJSONBoosterCard]) -> Bool {
+        let viablePacks = boosters.filter { $0.weight > 0 && !$0.contents.isEmpty }
+        guard !viablePacks.isEmpty, totalBoosterWeight > 0 else { return false }
+
+        for pack in viablePacks {
+            for (sheetName, rawCount) in pack.contents where rawCount > 0 {
+                guard let sheet = sheets[sheetName],
+                      sheet.totalWeight > 0,
+                      !sheet.cards.isEmpty else {
+                    return false
+                }
+
+                let entries = sheet.cards.compactMap { uuid, weight -> MTGJSONBoosterCard? in
+                    guard weight > 0, let card = cardsByUUID[uuid] else { return nil }
+                    let requiredFinish = sheet.foil ? "foil" : "nonfoil"
+                    guard card.candidate.availableFinishes.contains(requiredFinish) else { return nil }
+                    return card
+                }
+                guard entries.count == sheet.cards.filter({ $0.value > 0 }).count else {
+                    return false
+                }
+
+                if sheet.allowDuplicates != true {
+                    let distinctNames = Set(entries.map {
+                        $0.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+                    })
+                    guard distinctNames.count >= rawCount else { return false }
+                }
+            }
+        }
+        return true
+    }
+}
+
+struct MTGJSONBoosterCatalog: Decodable, Sendable {
+    let configurations: [String: MTGJSONBoosterConfiguration]
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: MTGJSONDynamicCodingKey.self)
+        var decoded: [String: MTGJSONBoosterConfiguration] = [:]
+
+        for key in container.allKeys {
+            if let configuration = try? container.decode(MTGJSONBoosterConfiguration.self, forKey: key) {
+                decoded[key.stringValue] = configuration
+                continue
+            }
+
+            // Some MTGJSON clients expose named alternatives under "boosters";
+            // accept that shape as well as the flat keyed form documented by MTGJSON.
+            if key.stringValue.caseInsensitiveCompare("boosters") == .orderedSame,
+               let named = try? container.decode([String: MTGJSONBoosterConfiguration].self, forKey: key) {
+                for (name, configuration) in named {
+                    decoded[name] = configuration
+                }
+            }
+        }
+
+        configurations = decoded
+    }
+
+    func productOptions(defaultProductName: String) -> [MTGJSONBoosterProductOption] {
+        configurations.keys.sorted { lhs, rhs in
+            let left = productDisplayName(for: lhs, defaultProductName: defaultProductName)
+            let right = productDisplayName(for: rhs, defaultProductName: defaultProductName)
+            return left.localizedCaseInsensitiveCompare(right) == .orderedAscending
+        }.compactMap { key in
+            guard let configuration = configurations[key],
+                  configuration.totalBoosterWeight > 0,
+                  !configuration.boosters.isEmpty else { return nil }
+            return MTGJSONBoosterProductOption(
+                key: key,
+                displayName: productDisplayName(for: key, defaultProductName: defaultProductName)
+            )
+        }
+    }
+
+    private func productDisplayName(for key: String, defaultProductName: String) -> String {
+        if key.caseInsensitiveCompare("default") == .orderedSame {
+            return defaultProductName
+        }
+        if let configuredName = configurations[key]?.name?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !configuredName.isEmpty {
+            return configuredName
+        }
+        let readable = key
+            .replacingOccurrences(of: "_", with: " ")
+            .replacingOccurrences(of: "-", with: " ")
+        return readable.localizedCapitalized
+    }
+}
+
+struct MTGJSONBoosterProductOption: Hashable, Identifiable, Sendable {
+    let key: String
+    let displayName: String
+
+    var id: String { key }
+}
+
+struct MTGJSONCardIdentifiers: Decodable, Sendable {
+    let scryfallId: String?
+
+    enum CodingKeys: String, CodingKey {
+        case scryfallId
+    }
+}
+
+struct MTGJSONCardRecord: Decodable, Sendable {
+    let uuid: String
+    let name: String
+    let number: String
+    let rarity: String
+    let setCode: String
+    let type: String?
+    let types: [String]?
+    let colors: [String]?
+    let manaCost: String?
+    let manaValue: Double?
+    let convertedManaCost: Double?
+    let power: String?
+    let toughness: String?
+    let loyalty: String?
+    let defense: String?
+    let text: String?
+    let layout: String?
+    let finishes: [String]?
+    let frameEffects: [String]?
+    let promoTypes: [String]?
+    let identifiers: MTGJSONCardIdentifiers?
+
+    enum CodingKeys: String, CodingKey {
+        case uuid, name, number, rarity, setCode, type, types, colors
+        case manaCost, manaValue, convertedManaCost, power, toughness, loyalty, defense
+        case text, layout, finishes, frameEffects, promoTypes, identifiers
+    }
+}
+
+struct MTGJSONSetData: Decodable, Sendable {
+    let code: String
+    let name: String
+    let cards: [MTGJSONCardRecord]
+    let booster: MTGJSONBoosterCatalog?
+
+    enum CodingKeys: String, CodingKey {
+        case code, name, cards, booster
+    }
+}
+
+struct MTGJSONSetFile: Decodable, Sendable {
+    let data: MTGJSONSetData
+}
+
+struct MTGJSONDynamicCodingKey: CodingKey {
+    let stringValue: String
+    let intValue: Int?
+
+    init?(stringValue: String) {
+        self.stringValue = stringValue
+        self.intValue = nil
+    }
+
+    init?(intValue: Int) {
+        self.stringValue = String(intValue)
+        self.intValue = intValue
+    }
+}
+
+enum MTGJSONBoosterCollator {
+    static func makePack<Generator: RandomNumberGenerator>(
+        from configuration: MTGJSONBoosterConfiguration,
+        cardsByUUID: [String: MTGJSONBoosterCard],
+        using generator: inout Generator
+    ) -> [BoosterPackCandidate] {
+        guard configuration.isStructurallyOpenable(cardsByUUID: cardsByUUID),
+              let packConfiguration = weightedElement(
+                configuration.boosters,
+                weight: { $0.weight },
+                using: &generator
+              ) else {
+            return []
+        }
+
+        var pulls: [BoosterPackCandidate] = []
+        for sheetName in packConfiguration.contents.keys.sorted() {
+            guard let count = packConfiguration.contents[sheetName],
+                  count > 0,
+                  let sheet = configuration.sheets[sheetName] else {
+                continue
+            }
+
+            var remaining = sheet.cards.compactMap { uuid, weight -> (MTGJSONBoosterCard, Int)? in
+                guard weight > 0, let card = cardsByUUID[uuid] else { return nil }
+                return (card, weight)
+            }
+
+            for _ in 0..<count {
+                guard let selectedIndex = weightedIndex(
+                    weights: remaining.map(\.1),
+                    using: &generator
+                ) else {
+                    return []
+                }
+
+                let (selectedCard, _) = remaining[selectedIndex]
+                var candidate = selectedCard.candidate
+                candidate.isFoil = sheet.foil
+                candidate.pullProbability = pullProbability(
+                    for: selectedCard.uuid,
+                    in: configuration,
+                    cardsByUUID: cardsByUUID
+                )?.value
+                candidate.probabilityIsApproximate = pullProbability(
+                    for: selectedCard.uuid,
+                    in: configuration,
+                    cardsByUUID: cardsByUUID
+                )?.isApproximate ?? false
+                pulls.append(candidate)
+
+                if sheet.allowDuplicates != true {
+                    let selectedName = normalizedName(selectedCard.name)
+                    remaining.removeAll { normalizedName($0.0.name) == selectedName }
+                }
+            }
+        }
+
+        guard pulls.count == packConfiguration.contents.values.reduce(0, +) else {
+            return []
+        }
+        pulls.shuffle(using: &generator)
+        return pulls
+    }
+
+    static func pullProbability(
+        for cardUUID: String,
+        in configuration: MTGJSONBoosterConfiguration,
+        cardsByUUID: [String: MTGJSONBoosterCard]
+    ) -> (value: Double, isApproximate: Bool)? {
+        let validPackOptions = configuration.boosters.filter { $0.weight > 0 && !$0.contents.isEmpty }
+        let totalPackWeight = validPackOptions.reduce(0) { $0 + $1.weight }
+        guard totalPackWeight > 0 else { return nil }
+
+        var weightedProbability = 0.0
+        var approximate = false
+
+        for pack in validPackOptions {
+            var probabilityAbsentFromPack = 1.0
+            var packApproximate = false
+
+            for (sheetName, drawCount) in pack.contents where drawCount > 0 {
+                guard let sheet = configuration.sheets[sheetName],
+                      let targetWeight = sheet.cards[cardUUID],
+                      targetWeight > 0 else {
+                    continue
+                }
+
+                let totalWeight = sheet.cards.values.filter { $0 > 0 }.reduce(0, +)
+                guard totalWeight > 0 else { continue }
+
+                let sheetProbability: Double
+                if sheet.allowDuplicates == true {
+                    let singleDrawProbability = Double(targetWeight) / Double(totalWeight)
+                    sheetProbability = 1 - pow(1 - singleDrawProbability, Double(drawCount))
+                } else {
+                    let target = cardsByUUID[cardUUID]
+                    let targetName = target.map { normalizedName($0.name) }
+                    let sameNameWeight = sheet.cards.reduce(0) { partial, entry in
+                        guard entry.value > 0,
+                              let card = cardsByUUID[entry.key],
+                              targetName == normalizedName(card.name) else {
+                            return partial
+                        }
+                        return partial + entry.value
+                    }
+                    guard sameNameWeight > 0 else { continue }
+
+                    // Weighted cards represent copies on a sheet. Drawing without
+                    // replacement gives a hypergeometric inclusion probability.
+                    let draws = min(drawCount, totalWeight)
+                    var absentProbability = 1.0
+                    if draws > 0 {
+                        for drawIndex in 0..<draws {
+                            let remainingTotal = totalWeight - drawIndex
+                            let remainingOther = totalWeight - sameNameWeight - drawIndex
+                            if remainingOther <= 0 {
+                                absentProbability = 0
+                                break
+                            }
+                            absentProbability *= Double(remainingOther) / Double(remainingTotal)
+                        }
+                    }
+                    let nameInclusionProbability = 1 - absentProbability
+                    sheetProbability = nameInclusionProbability
+                        * Double(targetWeight) / Double(sameNameWeight)
+                }
+
+                probabilityAbsentFromPack *= max(0, 1 - min(1, sheetProbability))
+                packApproximate = packApproximate || (sheet.balanceColors == true)
+            }
+
+            let probabilityInPack = 1 - probabilityAbsentFromPack
+            weightedProbability += Double(pack.weight) / Double(totalPackWeight) * probabilityInPack
+            approximate = approximate || packApproximate
+        }
+
+        return (
+            value: max(0, min(1, weightedProbability)),
+            isApproximate: approximate
+        )
+    }
+
+    private static func normalizedName(_ value: String) -> String {
+        value.trimmingCharacters(in: .whitespacesAndNewlines)
+            .folding(
+                options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
+                locale: Locale(identifier: "en_US_POSIX")
+            )
+    }
+
+    private static func weightedElement<Element, Generator: RandomNumberGenerator>(
+        _ values: [Element],
+        weight: (Element) -> Int,
+        using generator: inout Generator
+    ) -> Element? {
+        guard let index = weightedIndex(weights: values.map(weight), using: &generator) else {
+            return nil
+        }
+        return values[index]
+    }
+
+    private static func weightedIndex<Generator: RandomNumberGenerator>(
+        weights: [Int],
+        using generator: inout Generator
+    ) -> Int? {
+        let positiveWeights = weights.map { max(0, $0) }
+        let total = positiveWeights.reduce(0, +)
+        guard total > 0 else { return nil }
+
+        var target = Int.random(in: 0..<total, using: &generator)
+        for (index, weight) in positiveWeights.enumerated() where weight > 0 {
+            if target < weight { return index }
+            target -= weight
+        }
+        return nil
     }
 }
