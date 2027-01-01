@@ -2065,6 +2065,8 @@ fn project_choice(graph: &ObjectGraph, node: NodeId) -> Option<ChoiceViewProject
     }
     let choices_node = reference_field(graph, node, CLASS, "choices");
     let key_choices_node = reference_field(graph, node, CLASS, "keyChoices");
+    let sort_data_node = reference_field(graph, node, CLASS, "sortData");
+    let hint_data_node = reference_field(graph, node, CLASS, "hintData");
     Some(ChoiceViewProjection {
         class_name: class_name(graph, node),
         message: string_field(graph, node, CLASS, "message"),
@@ -2086,12 +2088,10 @@ fn project_choice(graph: &ObjectGraph, node: NodeId) -> Option<ChoiceViewProject
         mana_color_choice: bool_field(graph, node, CLASS, "manaColorChoice"),
         selected_choice: string_field(graph, node, CLASS, "choice"),
         selected_choice_key: string_field(graph, node, CLASS, "choiceKey"),
-        sort_data_node: reference_field(graph, node, CLASS, "sortData"),
-        sort_data: reference_field(graph, node, CLASS, "sortData")
-            .and_then(|items| project_opaque_map_entries(graph, items)),
-        hint_data_node: reference_field(graph, node, CLASS, "hintData"),
-        hint_data: reference_field(graph, node, CLASS, "hintData")
-            .and_then(|items| project_opaque_map_entries(graph, items)),
+        sort_data_node,
+        sort_data: sort_data_node.and_then(|items| project_opaque_map_entries(graph, items)),
+        hint_data_node,
+        hint_data: hint_data_node.and_then(|items| project_opaque_map_entries(graph, items)),
     })
 }
 
