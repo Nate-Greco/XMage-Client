@@ -139,6 +139,15 @@ public final class XMageNativeSession: XMageSessionDriving, @unchecked Sendable 
         operationGate.leave()
     }
 
+    private func sessionHandleForAsyncOperation() throws -> OpaquePointer {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let handle else {
+            throw XMageNativeSessionError.rpc("session has already been shut down")
+        }
+        return handle
+    }
+
     public func nextEvent() throws -> XMageNativeEvent? {
         lock.lock()
         defer { lock.unlock() }
@@ -240,14 +249,7 @@ public final class XMageNativeSession: XMageSessionDriving, @unchecked Sendable 
         // The operation gate keeps the native handle alive during this async
         // diagnostic request. Copy it under the short session lock, then release
         // that lock before the C hook waits for the primary-RPC response.
-        let sessionHandle: OpaquePointer
-        lock.lock()
-        guard let handle else {
-            lock.unlock()
-            throw XMageNativeSessionError.rpc("session has already been shut down")
-        }
-        sessionHandle = handle
-        lock.unlock()
+        let sessionHandle = try sessionHandleForAsyncOperation()
 
         return try await Task.detached(priority: .utility) {
             try Self.liveAcceptancePlayerSessionValidSynchronously(
