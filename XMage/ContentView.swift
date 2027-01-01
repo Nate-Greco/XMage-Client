@@ -3178,15 +3178,10 @@ final class DeckAppModel: ObservableObject {
             throw packError("The selected MTGJSON sealed product has no validated contents.")
         }
 
-        var sourceCodes: Set<String> = [setCode]
-        var frontier = [setCode]
-        while let current = frontier.popLast() {
-            for reference in mtgjsonSetDataByCode[current]?.referencedSetCodes ?? [] {
-                guard mtgjsonSetDataByCode[reference] != nil,
-                      sourceCodes.insert(reference).inserted else { continue }
-                frontier.append(reference)
-            }
-        }
+        let sourceCodes = mtgjsonProductSourceSetCodes(
+            for: contents,
+            visitedProducts: [uuid]
+        ).union([setCode])
 
         var sourceRecords: [String: MTGJSONCardRecord] = [:]
         for code in sourceCodes {
@@ -3283,6 +3278,43 @@ final class DeckAppModel: ObservableObject {
             + (boosterCount > 0 ? "\(boosterCount) cards came from included booster recipes. " : "")
             + (variableCardCount > 0 ? "Variable deck contents use the published MTGJSON configuration alternatives to calculate inclusion chances." : "Fixed deck and card contents are shown at their listed quantities.")
         return pulls
+    }
+
+    private func mtgjsonProductSourceSetCodes(
+        for contents: MTGJSONSealedProductContents,
+        visitedProducts: Set<String>
+    ) -> Set<String> {
+        var sourceCodes = contents.referencedSetCodes
+
+        for deckReference in contents.deck ?? [] {
+            let code = deckReference.set.uppercased()
+            if let deck = mtgjsonSetDataByCode[code]?.decks?.first(where: {
+                $0.name.localizedCaseInsensitiveCompare(deckReference.name) == .orderedSame
+            }) {
+                sourceCodes.formUnion(deck.referencedSetCodes)
+            }
+        }
+
+        for pack in contents.pack ?? [] {
+            let code = pack.set.uppercased()
+            if let configuration = mtgjsonSetDataByCode[code]?.booster?.configurations[pack.code] {
+                sourceCodes.formUnion(configuration.referencedSetCodes)
+            }
+        }
+
+        for sealed in contents.sealed ?? [] {
+            guard !visitedProducts.contains(sealed.uuid),
+                  let nested = sealedProductsByUUID[sealed.uuid],
+                  let nestedContents = nested.product.contents else { continue }
+            sourceCodes.formUnion(
+                mtgjsonProductSourceSetCodes(
+                    for: nestedContents,
+                    visitedProducts: visitedProducts.union([sealed.uuid])
+                )
+            )
+        }
+
+        return sourceCodes
     }
 
     private func expandMTGJSONContents(
