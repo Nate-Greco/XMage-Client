@@ -665,6 +665,23 @@ struct XMageGamePromptResponseView: View {
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
+                    } else if prompt.kind == "prompt.choose_pile" {
+                        if prompt.supportsPileResponse,
+                           let pile1 = prompt.pile1,
+                           let pile2 = prompt.pile2 {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(prompt.message ?? "Choose a pile")
+                                    .font(.subheadline)
+                                HStack(alignment: .top, spacing: 10) {
+                                    pileChoiceButton(prompt, cards: pile1, pile1: true)
+                                    pileChoiceButton(prompt, cards: pile2, pile1: false)
+                                }
+                            }
+                        } else {
+                            Text("This pile choice is missing a valid game ID or typed pile data.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     } else if prompt.kind == "prompt.choose_ability" {
                         if prompt.supportsAbilityResponse {
                             VStack(alignment: .leading, spacing: 6) {
@@ -788,6 +805,56 @@ struct XMageGamePromptResponseView: View {
         defer { isSubmitting = false }
         do {
             try await controller.cancelAmountPrompt(prompt)
+            responseMessage = nil
+        } catch {
+            responseMessage = error.localizedDescription
+        }
+    }
+
+    private func pileChoiceButton(
+        _ prompt: XMageGamePromptSnapshot,
+        cards: [XMagePileCardSnapshot],
+        pile1: Bool
+    ) -> some View {
+        Button {
+            Task { await choosePile(prompt, pile1: pile1) }
+        } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(pile1 ? "Pile 1" : "Pile 2")
+                    .font(.subheadline.weight(.semibold))
+                Text("\(cards.count) cards")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                if cards.isEmpty {
+                    Text("Empty pile")
+                        .font(.caption)
+                } else {
+                    ForEach(cards.prefix(8)) { card in
+                        Text(card.displayName)
+                            .font(.caption)
+                            .lineLimit(1)
+                    }
+                    if cards.count > 8 {
+                        Text("+ \(cards.count - 8) more")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(8)
+        }
+        .buttonStyle(.bordered)
+        .disabled(isSubmitting)
+    }
+
+    @MainActor
+    private func choosePile(_ prompt: XMageGamePromptSnapshot, pile1: Bool) async {
+        guard prompt.supportsPileResponse, !isSubmitting else { return }
+        isSubmitting = true
+        defer { isSubmitting = false }
+        do {
+            try await controller.choosePilePrompt(prompt, pile1: pile1)
             responseMessage = nil
         } catch {
             responseMessage = error.localizedDescription

@@ -646,6 +646,92 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertFalse(state.latestPrompt?.supportsMultiAmountResponse ?? true)
     }
 
+    func testPileChoicePromptDecodesBothCardListsAndHidesFaceDownNames() {
+        var state = XMageSessionClientState()
+        state.consume(event(
+            id: 62,
+            method: "GAME_CHOOSE_PILE",
+            kind: "prompt.choose_pile",
+            objectID: "12345678-1234-5678-9abc-def012345678",
+            payload: """
+            {
+              "type": "game_message",
+              "message": "Choose a pile",
+              "cards_view1": {
+                "entries": [
+                  {
+                    "key_uuid": "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001",
+                    "card": {
+                      "name": "Forest",
+                      "display_name": "Forest",
+                      "card_number": "277",
+                      "expansion_set_code": "M21"
+                    }
+                  }
+                ]
+              },
+              "cards_view2": {
+                "entries": [
+                  {
+                    "key_uuid": "bbbbbbbb-cccc-dddd-eeee-ffff00000002",
+                    "card": {
+                      "name": "Island",
+                      "display_name": "Island",
+                      "face_down": true
+                    }
+                  }
+                ]
+              }
+            }
+            """
+        ))
+
+        let prompt = state.latestPrompt
+        XCTAssertEqual(prompt?.kind, "prompt.choose_pile")
+        XCTAssertEqual(prompt?.message, "Choose a pile")
+        XCTAssertTrue(prompt?.supportsPileResponse == true)
+        XCTAssertEqual(prompt?.pile1?.count, 1)
+        XCTAssertEqual(prompt?.pile1?.first?.id, "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001")
+        XCTAssertEqual(prompt?.pile1?.first?.displayName, "Forest")
+        XCTAssertEqual(prompt?.pile1?.first?.cardNumber, "277")
+        XCTAssertEqual(prompt?.pile1?.first?.expansionSetCode, "M21")
+        XCTAssertEqual(prompt?.pile2?.first?.id, "bbbbbbbb-cccc-dddd-eeee-ffff00000002")
+        XCTAssertNil(prompt?.pile2?.first?.name)
+        XCTAssertEqual(prompt?.pile2?.first?.displayName, "Face-down card")
+    }
+
+    func testPileChoicePromptRequiresBothPileViewsAndValidGameID() {
+        var state = XMageSessionClientState()
+        state.consume(event(
+            id: 63,
+            method: "GAME_CHOOSE_PILE",
+            kind: "prompt.choose_pile",
+            objectID: "12345678-1234-5678-9abc-def012345678",
+            payload: """
+            {
+              "type": "game_message",
+              "cards_view1": {"entries": []}
+            }
+            """
+        ))
+        XCTAssertFalse(state.latestPrompt?.supportsPileResponse ?? true)
+
+        state.consume(event(
+            id: 64,
+            method: "GAME_CHOOSE_PILE",
+            kind: "prompt.choose_pile",
+            payload: """
+            {
+              "type": "game_message",
+              "cards_view1": {"entries": []},
+              "cards_view2": {"entries": []}
+            }
+            """
+        ))
+        XCTAssertNil(state.latestPrompt?.gameID)
+        XCTAssertFalse(state.latestPrompt?.supportsPileResponse ?? true)
+    }
+
     func testAbilityPickerPromptDecodesAdvertisedUUIDChoices() {
         var state = XMageSessionClientState()
         state.consume(event(

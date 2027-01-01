@@ -133,8 +133,12 @@ Do not mark the client release-ready until every required item is checked.
   response semantics, and Boolean-false cancellation only when `canCancel`
   is true. No option values are guessed.
   Implemented in [PR #110](https://github.com/Nate-Greco/XMage-Client/pull/110).
-- [ ] Model remaining target, selection, pile and general choice prompt
-  responses only after their legal option/value DTOs are fully represented.
+- [x] Model `GAME_CHOOSE_PILE` with the two pinned CardsView lists and the
+  stock Boolean response (true selects pile 1; false selects pile 2), without a
+  cancellation action. Face-down/hidden card names are masked in the UI.
+  Implemented in [PR #111](https://github.com/Nate-Greco/XMage-Client/pull/111).
+- [ ] Model remaining target, selection and general `Choice` prompt responses
+  only after their legal option/value DTOs are fully represented.
 - [ ] Add server-captured golden fixtures for every callback family and complex
   prompt payload, including compressed and uncompressed variants.
 
