@@ -2111,6 +2111,46 @@ final class TinyLeadersDeckValidatorTests: XCTestCase {
         )
     }
 
+    func testMTGJSONSetListIncludesHistoricalAndSupplementalSetFamilies() throws {
+        let json = """
+        {
+          "data": [
+            {
+              "code": "MM3",
+              "name": "Modern Masters 2017",
+              "type": "masters",
+              "releaseDate": "2017-03-17",
+              "totalSetSize": 494
+            },
+            {
+              "code": "KLD",
+              "name": "Kaladesh",
+              "type": "expansion",
+              "releaseDate": "2016-09-30",
+              "totalSetSize": 264
+            },
+            {
+              "code": "MPS",
+              "name": "Masterpiece Series",
+              "type": "masterpiece",
+              "releaseDate": "2016-09-30",
+              "totalSetSize": 54
+            }
+          ]
+        }
+        """
+
+        let file = try JSONDecoder().decode(MTGJSONSetListFile.self, from: Data(json.utf8))
+        let setsByCode = Dictionary(uniqueKeysWithValues: file.data.map { ($0.code, $0) })
+
+        XCTAssertEqual(file.data.count, 3)
+        XCTAssertEqual(setsByCode["MM3"]?.name, "Modern Masters 2017")
+        XCTAssertEqual(setsByCode["MM3"]?.releaseYear, 2017)
+        XCTAssertEqual(setsByCode["MM3"]?.playProductName, "Draft Booster")
+        XCTAssertEqual(setsByCode["KLD"]?.releaseYear, 2016)
+        XCTAssertEqual(setsByCode["MPS"]?.setType, "masterpiece")
+    }
+
     func testMTGJSONSealedProductDecodesDeckBuilderToolkitContentsAndRarities() throws {
         let json = """
         {
