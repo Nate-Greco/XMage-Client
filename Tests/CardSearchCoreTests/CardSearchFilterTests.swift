@@ -2111,6 +2111,107 @@ final class TinyLeadersDeckValidatorTests: XCTestCase {
         )
     }
 
+    func testMTGJSONSealedProductDecodesDeckBuilderToolkitContentsAndRarities() throws {
+        let json = """
+        {
+          "data": {
+            "code": "TST",
+            "name": "Test Set",
+            "cards": [
+              {
+                "uuid": "TST-CARD-1",
+                "name": "Rare Toolkit Card",
+                "number": "1",
+                "rarity": "rare",
+                "setCode": "TST",
+                "type": "Creature",
+                "finishes": ["nonfoil"]
+              },
+              {
+                "uuid": "TST-CARD-2",
+                "name": "Foil Toolkit Card",
+                "number": "2",
+                "rarity": "uncommon",
+                "setCode": "TST",
+                "type": "Instant",
+                "finishes": ["foil", "nonfoil"]
+              }
+            ],
+            "decks": [
+              {
+                "code": "TST",
+                "name": "Fixed Content",
+                "mainBoard": [
+                  { "count": 2, "uuid": "TST-CARD-1" }
+                ],
+                "sideBoard": [],
+                "sourceSetCodes": ["TST"]
+              },
+              {
+                "code": "TST",
+                "name": "Variable Deck",
+                "mainBoard": [
+                  { "count": 1, "uuid": "TST-CARD-2", "isFoil": true }
+                ],
+                "sideBoard": [],
+                "sourceSetCodes": ["TST"]
+              }
+            ],
+            "sealedProduct": [
+              {
+                "uuid": "TST-TOOLKIT",
+                "name": "Test Set Deck Builder's Toolkit",
+                "category": "KIT",
+                "subtype": "DECK_BUILDERS_TOOLKIT",
+                "cardCount": 3,
+                "contents": {
+                  "deck": [
+                    { "name": "Fixed Content", "set": "tst" }
+                  ],
+                  "variable": [
+                    {
+                      "configs": [
+                        {
+                          "deck": [
+                            { "name": "Variable Deck", "set": "tst" }
+                          ]
+                        },
+                        {
+                          "card": [
+                            {
+                              "uuid": "TST-CARD-2",
+                              "name": "Foil Toolkit Card",
+                              "number": "2",
+                              "set": "tst",
+                              "foil": true
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+        """
+
+        let file = try JSONDecoder().decode(MTGJSONSetFile.self, from: Data(json.utf8))
+        let product = try XCTUnwrap(file.data.sealedProduct?.first)
+        let fixedDeck = try XCTUnwrap(file.data.decks?.first)
+        let variableGroup = try XCTUnwrap(product.contents?.variable?.first)
+
+        XCTAssertEqual(product.name, "Test Set Deck Builder's Toolkit")
+        XCTAssertEqual(product.category, "KIT")
+        XCTAssertEqual(product.subtype, "DECK_BUILDERS_TOOLKIT")
+        XCTAssertEqual(product.cardCount, 3)
+        XCTAssertEqual(fixedDeck.allCards.first?.count, 2)
+        XCTAssertEqual(file.data.cards.first(where: { $0.uuid == "TST-CARD-1" })?.rarity, "rare")
+        XCTAssertEqual(variableGroup.configs.count, 2)
+        XCTAssertTrue(file.data.referencedSetCodes.contains("TST"))
+    }
+
     func testMTGJSONBoosterValidationRejectsMissingCardOrWrongFinish() {
         let sheet = MTGJSONBoosterSheet(
             allowDuplicates: false,
