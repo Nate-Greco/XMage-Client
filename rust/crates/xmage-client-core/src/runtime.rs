@@ -832,20 +832,17 @@ impl SessionRuntime {
     /// after callback-channel recovery. MageServer.ping extends the user
     /// session and is distinct from JBoss's internal ClientHolder lease ping.
     #[cfg(feature = "live-acceptance-fault-injection")]
-    pub fn validate_player_session_for_live_acceptance(
+    pub fn queue_player_session_validation_for_live_acceptance(
         &self,
         player_session_id: &str,
-    ) -> Result<bool, SessionRuntimeError> {
-        let response = self
-            .call(
-                "ping",
-                vec![
-                    RpcArgument::String(player_session_id.to_owned()),
-                    RpcArgument::String("xmage-live-acceptance-recovery-check".to_owned()),
-                ],
-            )?
-            .wait()?;
-        Ok(response.result_boolean() == Some(true))
+    ) -> Result<RpcCallHandle, SessionRuntimeError> {
+        self.call(
+            "ping",
+            vec![
+                RpcArgument::String(player_session_id.to_owned()),
+                RpcArgument::String("xmage-live-acceptance-recovery-check".to_owned()),
+            ],
+        )
     }
 
     /// Inject an abrupt action-2 disconnect in the manual live-acceptance build.
