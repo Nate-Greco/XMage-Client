@@ -391,9 +391,13 @@ public struct XMageGamePromptSnapshot: Equatable, Sendable {
     }
 
     public var supportsSelectionResponse: Bool {
-        kind == "prompt.select"
-            && gameID.flatMap(UUID.init(uuidString:)) != nil
-            && selectionKind != nil
+        guard kind == "prompt.select",
+              let gameID,
+              UUID(uuidString: gameID) != nil,
+              selectionKind != nil else {
+            return false
+        }
+        return true
     }
 
     public var supportsBooleanResponse: Bool {
@@ -552,12 +556,14 @@ public struct XMageGamePromptSnapshot: Equatable, Sendable {
 
         var ids: [String] = []
         var seen = Set<String>()
+        var candidatesValid = true
         for raw in rawIDs {
             guard let id = raw as? String,
-                  UUID(uuidString: id) != nil,
-                  seen.insert(id.lowercased()).inserted else {
+                  UUID(uuidString: id) != nil else {
+                candidatesValid = false
                 continue
             }
+            guard seen.insert(id.lowercased()).inserted else { continue }
             ids.append(id)
         }
 
@@ -605,7 +611,7 @@ public struct XMageGamePromptSnapshot: Equatable, Sendable {
                 $0["key_text"] as? String == "specialButton"
             })?["value_string"] as? String
             : nil
-        return (kind, options, options.count == ids.count, specialLabel)
+        return (kind, options, candidatesValid && options.count == ids.count, specialLabel)
     }
 
     private static func parseTargetOptions(
