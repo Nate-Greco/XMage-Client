@@ -4013,6 +4013,7 @@ fn game_message_json(view: &GameClientMessageView) -> Value {
             entries.iter().map(opaque_map_entry_json).collect::<Vec<_>>()
         }),
         "targets_node": node_id(view.targets),
+        "target_value_class_names": view.target_value_class_names,
         "target_ids": view.target_ids,
     })
 }
@@ -5736,6 +5737,12 @@ mod tests {
         let view = GameClientMessageView {
             cards_view1_typed: Some(xmage_client_core::CardsViewProjection::default()),
             cards_view2_typed: Some(xmage_client_core::CardsViewProjection::default()),
+            targets: node(8),
+            target_value_class_names: Some(vec![
+                Some("mage.view.CardView".into()),
+                None,
+            ]),
+            target_ids: Some(vec![Some("aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001".into())]),
             game_view_typed: Some(xmage_client_core::GameSnapshotView {
                 turn: Some(12),
                 phase: Some("COMBAT".into()),
@@ -5807,6 +5814,10 @@ mod tests {
         );
         assert!(payload["options_entries"][2]["value_uuids"][1].is_null());
         assert_eq!(payload["options_entries"][3]["value_strings"][0], "Choose carefully");
+        assert_eq!(payload["targets_node"], "NodeId(8)");
+        assert_eq!(payload["target_value_class_names"][0], "mage.view.CardView");
+        assert!(payload["target_value_class_names"][1].is_null());
+        assert_eq!(payload["target_ids"][0], "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001");
         assert!(payload["options_entries"][3]["value_strings"][1].is_null());
     }
 
