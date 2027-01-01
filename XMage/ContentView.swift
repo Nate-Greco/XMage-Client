@@ -2203,13 +2203,52 @@ final class DeckAppModel: ObservableObject {
         return id
     }
 
-    func renameCollection(id: UUID, to name: String) {
+    @discardableResult
+    func renameCollection(id: UUID, to name: String) -> Bool {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
-              let index = collections.firstIndex(where: { $0.id == id }),
-              collections[index].name != trimmed else { return }
+              let index = collections.firstIndex(where: { $0.id == id }) else {
+            collectionPersistenceError = "Collection names cannot be empty."
+            return false
+        }
+
+        let normalizedName = trimmed.folding(
+            options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
+            locale: Locale(identifier: "en_US_POSIX")
+        )
+        let duplicateExists = collections.enumerated().contains { otherIndex, collection in
+            guard otherIndex != index else { return false }
+            let otherName = collection.name.folding(
+                options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
+                locale: Locale(identifier: "en_US_POSIX")
+            )
+            return otherName == normalizedName
+        }
+        guard !duplicateExists else {
+            collectionPersistenceError = "A collection with that name already exists."
+            return false
+        }
+
         collections[index].name = trimmed
         saveCollections()
+        return collectionPersistenceError == nil
+    }
+
+    @discardableResult
+    func saveCollection(
+        id: UUID,
+        name: String,
+        selectedCards: [SelectedCard],
+        preservingCardNames: [String]
+    ) -> Bool {
+        guard renameCollection(id: id, to: name) else { return false }
+        updateCollectionCards(
+            id: id,
+            selectedCards: selectedCards,
+            preservingCardNames: preservingCardNames
+        )
+        saveCollections()
+        return collectionPersistenceError == nil
     }
 
     func deleteCollection(id: UUID) {
@@ -2739,6 +2778,7 @@ private struct CollectionDeckBuilderEditor: View {
     @State private var loadError: String?
     @State private var loadWarning: String?
     @State private var preservedCardNames: [String] = []
+    @State private var collectionSaveMessage: String?
 
     private var selectedCardsBinding: Binding<[SelectedCard]> {
         Binding(
@@ -2758,12 +2798,24 @@ private struct CollectionDeckBuilderEditor: View {
     private var collectionNameBinding: Binding<String> {
         Binding(
             get: { collectionName },
-            set: { newName in
-                collectionName = newName
-                guard !newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-                model.renameCollection(id: collectionID, to: newName)
-            }
+            set: { collectionName = $0 }
         )
+    }
+
+    private func saveCollection() {
+        let saved = model.saveCollection(
+            id: collectionID,
+            name: collectionName,
+            selectedCards: selectedCards,
+            preservingCardNames: preservedCardNames
+        )
+        if saved {
+            collectionName = model.collection(id: collectionID)?.name ?? collectionName
+            collectionSaveMessage = "Saved"
+        } else {
+            collectionName = model.collection(id: collectionID)?.name ?? collectionName
+            collectionSaveMessage = model.collectionPersistenceError ?? "Could not save collection."
+        }
     }
 
     var body: some View {
@@ -2805,6 +2857,20 @@ private struct CollectionDeckBuilderEditor: View {
         }
         .frame(minWidth: 1120, minHeight: 760)
         .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button(action: saveCollection) {
+                    Label("Save", systemImage: "square.and.arrow.down")
+                }
+                .disabled(!hasLoadedCollection)
+                .help("Save this collection and its current name")
+            }
+            ToolbarItem(placement: .automatic) {
+                if let collectionSaveMessage {
+                    Text(collectionSaveMessage)
+                        .font(.caption)
+                        .foregroundStyle(collectionSaveMessage == "Saved" ? .secondary : .red)
+                }
+            }
             ToolbarItem(placement: .automatic) {
                 Button(role: .destructive, action: onDelete) {
                     Label("Delete Collection", systemImage: "trash")
