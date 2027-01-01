@@ -2038,6 +2038,254 @@ final class TinyLeadersDeckValidatorTests: XCTestCase {
         XCTAssertEqual(pack.filter { $0.isRareOrMythic && $0.isBoosterFun && !$0.isFoil }.count, 2)
     }
 
+    func testMTGJSONBoosterCatalogDecodesWeightedProductRecipes() throws {
+        let json = """
+        {
+          "data": {
+            "code": "TST",
+            "name": "Test Set",
+            "cards": [],
+            "booster": {
+              "default": {
+                "name": "Play Booster",
+                "boostersTotalWeight": 4,
+                "boosters": [
+                  { "contents": { "common": 2, "foil": 1 }, "weight": 3 },
+                  { "contents": { "collector": 1 }, "weight": 1 }
+                ],
+                "sheets": {
+                  "common": {
+                    "allowDuplicates": false,
+                    "cards": { "TST-C1": 70, "TST-C2": 30 },
+                    "foil": false,
+                    "totalWeight": 100
+                  },
+                  "foil": {
+                    "cards": { "TST-C3": 100 },
+                    "foil": true,
+                    "totalWeight": 100
+                  },
+                  "collector": {
+                    "cards": { "TST-R1": 100 },
+                    "foil": false,
+                    "totalWeight": 100
+                  }
+                },
+                "sourceSetCodes": ["TST"]
+              },
+              "collector": {
+                "name": "Collector Booster",
+                "boosters": [
+                  { "contents": { "collector": 2 }, "weight": 1 }
+                ],
+                "sheets": {
+                  "collector": {
+                    "cards": { "TST-R1": 100 },
+                    "foil": false,
+                    "totalWeight": 100
+                  }
+                },
+                "sourceSetCodes": ["TST"]
+              }
+            }
+          }
+        }
+        """
+
+        let data = try JSONDecoder().decode(MTGJSONSetFile.self, from: Data(json.utf8))
+        let options = try XCTUnwrap(data.data.booster).productOptions(defaultProductName: "Draft Booster")
+
+        XCTAssertEqual(Set(options.map(\.key)), ["default", "collector"])
+        XCTAssertEqual(
+            options.first(where: { $0.key == "default" })?.displayName,
+            "Play Booster"
+        )
+        XCTAssertEqual(
+            options.first(where: { $0.key == "collector" })?.displayName,
+            "Collector Booster"
+        )
+        XCTAssertEqual(
+            options.first(where: { $0.key == "default" })?.cardCountLabel,
+            "3 cards"
+        )
+    }
+
+    func testMTGJSONBoosterValidationRejectsMissingCardOrWrongFinish() {
+        let sheet = MTGJSONBoosterSheet(
+            allowDuplicates: false,
+            balanceColors: false,
+            cards: ["A": 1, "B": 1],
+            fixed: false,
+            foil: true,
+            totalWeight: 2
+        )
+        let configuration = MTGJSONBoosterConfiguration(
+            boosters: [
+                MTGJSONBoosterPackConfiguration(
+                    contents: ["foil-slot": 1],
+                    weight: 1
+                )
+            ],
+            boostersTotalWeight: 1,
+            name: "Test Booster",
+            sheets: ["foil-slot": sheet],
+            sourceSetCodes: ["TST"]
+        )
+        let cardA = MTGJSONBoosterCard(
+            uuid: "A",
+            name: "Card A",
+            candidate: BoosterPackCandidate(
+                id: "A",
+                rarity: "rare",
+                typeLine: "Creature",
+                setCode: "TST",
+                availableFinishes: ["nonfoil"]
+            )
+        )
+        let cardB = MTGJSONBoosterCard(
+            uuid: "B",
+            name: "Card B",
+            candidate: BoosterPackCandidate(
+                id: "B",
+                rarity: "rare",
+                typeLine: "Creature",
+                setCode: "TST",
+                availableFinishes: ["foil"]
+            )
+        )
+
+        XCTAssertFalse(configuration.isStructurallyOpenable(cardsByUUID: ["A": cardA]))
+        XCTAssertFalse(configuration.isStructurallyOpenable(cardsByUUID: ["A": cardA, "B": cardB]))
+    }
+
+    func testMTGJSONCollatorUsesWeightedVariantsAndReportsCardPullProbability() throws {
+        let configuration = MTGJSONBoosterConfiguration(
+            boosters: [
+                MTGJSONBoosterPackConfiguration(
+                    contents: ["regular": 1],
+                    weight: 3
+                ),
+                MTGJSONBoosterPackConfiguration(
+                    contents: ["foil": 1],
+                    weight: 1
+                )
+            ],
+            boostersTotalWeight: 4,
+            name: "Weighted Test Booster",
+            sheets: [
+                "regular": MTGJSONBoosterSheet(
+                    allowDuplicates: false,
+                    balanceColors: false,
+                    cards: ["A": 1, "B": 3],
+                    fixed: false,
+                    foil: false,
+                    totalWeight: 4
+                ),
+                "foil": MTGJSONBoosterSheet(
+                    allowDuplicates: false,
+                    balanceColors: false,
+                    cards: ["B": 1],
+                    fixed: false,
+                    foil: true,
+                    totalWeight: 1
+                )
+            ],
+            sourceSetCodes: ["TST"]
+        )
+        let cardA = MTGJSONBoosterCard(
+            uuid: "A",
+            name: "Card A",
+            candidate: BoosterPackCandidate(
+                id: "A",
+                rarity: "common",
+                typeLine: "Creature",
+                setCode: "TST",
+                availableFinishes: ["nonfoil"]
+            )
+        )
+        let cardB = MTGJSONBoosterCard(
+            uuid: "B",
+            name: "Card B",
+            candidate: BoosterPackCandidate(
+                id: "B",
+                rarity: "rare",
+                typeLine: "Creature",
+                setCode: "TST",
+                availableFinishes: ["nonfoil", "foil"]
+            )
+        )
+        let cards = ["A": cardA, "B": cardB]
+
+        XCTAssertTrue(configuration.isStructurallyOpenable(cardsByUUID: cards))
+        let probabilityA = try XCTUnwrap(
+            MTGJSONBoosterCollator.pullProbability(for: "A", in: configuration, cardsByUUID: cards)
+        )
+        let probabilityB = try XCTUnwrap(
+            MTGJSONBoosterCollator.pullProbability(for: "B", in: configuration, cardsByUUID: cards)
+        )
+        XCTAssertEqual(probabilityA.value, 0.1875, accuracy: 0.000001)
+        XCTAssertEqual(probabilityB.value, 0.8125, accuracy: 0.000001)
+        XCTAssertFalse(probabilityA.isApproximate)
+        XCTAssertFalse(probabilityB.isApproximate)
+
+        var generator = SeededBoosterTestGenerator(state: 0xB0057E2)
+        let pack = MTGJSONBoosterCollator.makePack(
+            from: configuration,
+            cardsByUUID: cards,
+            using: &generator
+        )
+        XCTAssertEqual(pack.count, 1)
+        let pull = try XCTUnwrap(pack.first)
+        XCTAssertEqual(pull.pullProbability, pull.id == "A" ? 0.1875 : 0.8125)
+        XCTAssertEqual(pull.probabilityIsApproximate, false)
+        XCTAssertEqual(pull.isFoil, pull.id == "B" ? false : false)
+    }
+
+    func testMTGJSONBalancedColorSheetsMarkProbabilityAsApproximate() throws {
+        let configuration = MTGJSONBoosterConfiguration(
+            boosters: [
+                MTGJSONBoosterPackConfiguration(
+                    contents: ["balanced": 1],
+                    weight: 1
+                )
+            ],
+            boostersTotalWeight: 1,
+            name: "Color Balanced Booster",
+            sheets: [
+                "balanced": MTGJSONBoosterSheet(
+                    allowDuplicates: false,
+                    balanceColors: true,
+                    cards: ["A": 1],
+                    fixed: false,
+                    foil: false,
+                    totalWeight: 1
+                )
+            ],
+            sourceSetCodes: ["TST"]
+        )
+        let card = MTGJSONBoosterCard(
+            uuid: "A",
+            name: "Card A",
+            candidate: BoosterPackCandidate(
+                id: "A",
+                rarity: "common",
+                typeLine: "Creature",
+                setCode: "TST",
+                availableFinishes: ["nonfoil"]
+            )
+        )
+
+        let probability = try XCTUnwrap(
+            MTGJSONBoosterCollator.pullProbability(
+                for: "A",
+                in: configuration,
+                cardsByUUID: ["A": card]
+            )
+        )
+        XCTAssertEqual(probability.value, 1, accuracy: 0.000001)
+        XCTAssertTrue(probability.isApproximate)
+    }
+
     private func makeDeck() -> [TinyLeadersDeckCard] {
         var deck = [
             TinyLeadersDeckCard(
