@@ -196,6 +196,16 @@ public struct XMageAbilityChoiceSnapshot: Equatable, Sendable, Identifiable {
     public let idNode: String?
 }
 
+public struct XMageMultiAmountMessageSnapshot: Equatable, Sendable, Identifiable {
+    public let index: Int
+    public let message: String?
+    public let minimum: Int
+    public let maximum: Int
+    public let defaultValue: Int?
+
+    public var id: Int { index }
+}
+
 public struct XMageGamePromptSnapshot: Equatable, Sendable {
     public let messageID: Int32
     /// Local connection epoch; callback message IDs restart after reconnect.
@@ -209,6 +219,9 @@ public struct XMageGamePromptSnapshot: Equatable, Sendable {
     public let maximum: Int?
     public let buttons: [String]
     public let abilityChoices: [XMageAbilityChoiceSnapshot]
+    public let multiAmountMessages: [XMageMultiAmountMessageSnapshot]
+    public let header: String?
+    public let canCancel: Bool?
 
     public var supportsAmountResponse: Bool {
         guard kind == "prompt.get_amount",
@@ -218,6 +231,24 @@ public struct XMageGamePromptSnapshot: Equatable, Sendable {
             return false
         }
         return minimum <= maximum
+    }
+
+    public var supportsMultiAmountResponse: Bool {
+        guard kind == "prompt.get_multi_amount",
+              let gameID, UUID(uuidString: gameID) != nil,
+              let minimum, let maximum,
+              minimum <= maximum,
+              Int32(exactly: minimum) != nil,
+              Int32(exactly: maximum) != nil,
+              !multiAmountMessages.isEmpty else {
+            return false
+        }
+        return multiAmountMessages.allSatisfy { item in
+            item.minimum <= item.maximum
+                && Int32(exactly: item.minimum) != nil
+                && Int32(exactly: item.maximum) != nil
+                && (item.defaultValue.map { $0 >= item.minimum && $0 <= item.maximum && Int32(exactly: $0) != nil } ?? true)
+        }
     }
 
     public var supportsBooleanResponse: Bool {
@@ -244,7 +275,11 @@ public struct XMageGamePromptSnapshot: Equatable, Sendable {
         self.sessionGeneration = sessionGeneration
         gameID = event.objectID
         kind = event.eventKind
-        title = root["title"] as? String
+        let optionEntries = root["options_entries"] as? [[String: Any]] ?? []
+        let optionTitle = optionEntries.first(where: { $0["key_text"] as? String == "title" })?["value_string"] as? String
+        title = (root["title"] as? String) ?? optionTitle
+        header = optionEntries.first(where: { $0["key_text"] as? String == "header" })?["value_string"] as? String
+        canCancel = optionEntries.first(where: { $0["key_text"] as? String == "canCancel" })?["value_boolean"] as? Bool
         message = root["message"] as? String
         minimum = root["min"] as? Int
         maximum = root["max"] as? Int
@@ -252,6 +287,33 @@ public struct XMageGamePromptSnapshot: Equatable, Sendable {
         let buttonKeys = ["button1_text", "button2_text", "button3_text"]
         buttons = buttonKeys.compactMap { root[$0] as? String }.filter { !$0.isEmpty }
         abilityChoices = Self.parseAbilityChoices(root["choices"])
+        multiAmountMessages = Self.parseMultiAmountMessages(root["multi_amount_messages"])
+    }
+
+    private static func parseMultiAmountMessages(_ value: Any?) -> [XMageMultiAmountMessageSnapshot] {
+        guard let entries = value as? [Any], !entries.isEmpty else { return [] }
+        var messages: [XMageMultiAmountMessageSnapshot] = []
+        messages.reserveCapacity(entries.count)
+        for (index, rawEntry) in entries.enumerated() {
+            guard let entry = rawEntry as? [String: Any],
+                  let minimum = entry["min"] as? Int,
+                  let maximum = entry["max"] as? Int,
+                  minimum <= maximum else {
+                return []
+            }
+            let defaultValue = entry["default_value"] as? Int
+            if let defaultValue, (defaultValue < minimum || defaultValue > maximum) {
+                return []
+            }
+            messages.append(XMageMultiAmountMessageSnapshot(
+                index: index,
+                message: entry["message"] as? String,
+                minimum: minimum,
+                maximum: maximum,
+                defaultValue: defaultValue
+            ))
+        }
+        return messages
     }
 
     private static func parseAbilityChoices(_ value: Any?) -> [XMageAbilityChoiceSnapshot] {

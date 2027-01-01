@@ -149,6 +149,177 @@ final class XMageSessionControllerIntegrationTests: XCTestCase {
         XCTAssertEqual(driver.shutdownCount, 1)
     }
 
+    func testMultiAmountPromptValidatesEntriesAndTotalBeforeSendingStringResponse() async throws {
+        let gameID = "12345678-1234-5678-9abc-def012345678"
+        let callback = XMageNativeEvent(
+            messageID: 84,
+            methodName: "GAME_GET_MULTI_AMOUNT",
+            eventKind: "prompt.get_multi_amount",
+            objectID: gameID,
+            payloadJSON: """
+            {
+              "type": "game_message",
+              "min": 5,
+              "max": 8,
+              "multi_amount_messages": [
+                {"default_value": 2, "min": 0, "max": 5, "message": "Red mana"},
+                {"default_value": 3, "min": 0, "max": 5, "message": "Green mana"}
+              ],
+              "options_entries": [
+                {"key_text": "header", "value_string": "Distribute mana"},
+                {"key_text": "canCancel", "value_boolean": false}
+              ]
+            }
+            """,
+            rawWireBytes: Data([0x01])
+        )
+        let driver = FakeSessionDriver(steps: [.callback(callback)])
+        let controller = XMageSessionController(sessionFactory: { _ in driver })
+        let options = makeConnectionOptions(username: "multi-amount-test")
+        try await controller.connect(options: options)
+
+        let promptReady = await waitUntil {
+            controller.clientState.latestPrompt?.supportsMultiAmountResponse == true
+        }
+        XCTAssertTrue(promptReady)
+        let prompt = try XCTUnwrap(controller.clientState.latestPrompt)
+        XCTAssertEqual(prompt.header, "Distribute mana")
+        XCTAssertEqual(prompt.canCancel, false)
+
+        do {
+            try await controller.cancelMultiAmountPrompt(prompt)
+            XCTFail("cancellation must be rejected when canCancel is false")
+        } catch {
+            XCTAssertTrue(error is XMageNativeSessionError)
+        }
+        XCTAssertEqual(driver.booleanResponseCount, 0)
+
+        do {
+            try await controller.submitMultiAmountPrompt(prompt, values: [6, 0])
+            XCTFail("an entry above its server-supplied maximum must not be submitted")
+        } catch {
+            XCTAssertTrue(error is XMageNativeSessionError)
+        }
+        do {
+            try await controller.submitMultiAmountPrompt(prompt, values: [2, 2])
+            XCTFail("a total below the server-supplied minimum must not be submitted")
+        } catch {
+            XCTAssertTrue(error is XMageNativeSessionError)
+        }
+        XCTAssertEqual(driver.stringResponseCount, 0)
+
+        try await controller.submitMultiAmountPrompt(prompt, values: [2, 3])
+        XCTAssertEqual(driver.stringResponseCount, 1)
+        XCTAssertEqual(driver.lastStringResponseGameID, gameID)
+        XCTAssertEqual(driver.lastStringResponsePlayerSessionID, options.playerSessionID)
+        XCTAssertEqual(driver.lastStringResponseValue, "2 3")
+        XCTAssertEqual(driver.booleanResponseCount, 0)
+        XCTAssertNil(controller.clientState.latestPrompt)
+
+        await controller.disconnect()
+        XCTAssertEqual(driver.shutdownCount, 1)
+    }
+
+    func testMultiAmountCancellationRequiresServerCanCancelOption() async throws {
+        let gameID = "12345678-1234-5678-9abc-def012345678"
+        let callback = XMageNativeEvent(
+            messageID: 85,
+            methodName: "GAME_GET_MULTI_AMOUNT",
+            eventKind: "prompt.get_multi_amount",
+            objectID: gameID,
+            payloadJSON: """
+            {
+              "type": "game_message",
+              "min": 0,
+              "max": 5,
+              "multi_amount_messages": [
+                {"default_value": 1, "min": 0, "max": 5, "message": "Choose amount"}
+              ],
+              "options_entries": [
+                {"key_text": "canCancel", "value_boolean": true}
+              ]
+            }
+            """,
+            rawWireBytes: Data([0x01])
+        )
+        let driver = FakeSessionDriver(steps: [.callback(callback)])
+        let controller = XMageSessionController(sessionFactory: { _ in driver })
+        let options = makeConnectionOptions(username: "multi-amount-cancel")
+        try await controller.connect(options: options)
+
+        let promptReady = await waitUntil {
+            controller.clientState.latestPrompt?.supportsMultiAmountResponse == true
+        }
+        XCTAssertTrue(promptReady)
+        let prompt = try XCTUnwrap(controller.clientState.latestPrompt)
+        XCTAssertEqual(prompt.canCancel, true)
+
+        try await controller.cancelMultiAmountPrompt(prompt)
+        XCTAssertEqual(driver.booleanResponseCount, 1)
+        XCTAssertEqual(driver.lastBooleanResponseGameID, gameID)
+        XCTAssertEqual(driver.lastBooleanResponsePlayerSessionID, options.playerSessionID)
+        XCTAssertEqual(driver.lastBooleanResponseValue, false)
+        XCTAssertEqual(driver.stringResponseCount, 0)
+        XCTAssertNil(controller.clientState.latestPrompt)
+
+        await controller.disconnect()
+        XCTAssertEqual(driver.shutdownCount, 1)
+    }
+
+    func testMultiAmountPromptFromPreviousSessionCannotSubmit() async throws {
+        let gameID = "12345678-1234-5678-9abc-def012345678"
+        let callback = XMageNativeEvent(
+            messageID: 86,
+            methodName: "GAME_GET_MULTI_AMOUNT",
+            eventKind: "prompt.get_multi_amount",
+            objectID: gameID,
+            payloadJSON: """
+            {
+              "type": "game_message",
+              "min": 0,
+              "max": 5,
+              "multi_amount_messages": [
+                {"default_value": 1, "min": 0, "max": 5, "message": "Choose amount"}
+              ]
+            }
+            """,
+            rawWireBytes: Data([0x01])
+        )
+        let firstDriver = FakeSessionDriver(steps: [.callback(callback)])
+        let secondDriver = FakeSessionDriver(steps: [.callback(callback)])
+        let factory = FakeSessionFactory(drivers: [firstDriver, secondDriver])
+        let controller = XMageSessionController(sessionFactory: { options in
+            try factory.make(options)
+        })
+
+        try await controller.connect(options: makeConnectionOptions(username: "multi-amount-first"))
+        let firstPromptReady = await waitUntil {
+            controller.clientState.latestPrompt?.supportsMultiAmountResponse == true
+        }
+        XCTAssertTrue(firstPromptReady)
+        let oldPrompt = try XCTUnwrap(controller.clientState.latestPrompt)
+
+        try await controller.connect(options: makeConnectionOptions(username: "multi-amount-second"))
+        let replacementPromptReady = await waitUntil {
+            controller.clientState.latestPrompt?.sessionGeneration == 2
+        }
+        XCTAssertTrue(replacementPromptReady)
+
+        do {
+            try await controller.submitMultiAmountPrompt(oldPrompt, values: [1])
+            XCTFail("a previous-session prompt must not submit a string response")
+        } catch {
+            XCTAssertTrue(error is XMageNativeSessionError)
+        }
+
+        XCTAssertEqual(firstDriver.stringResponseCount, 0)
+        XCTAssertEqual(secondDriver.stringResponseCount, 0)
+        XCTAssertEqual(firstDriver.shutdownCount, 1)
+
+        await controller.disconnect()
+        XCTAssertEqual(secondDriver.shutdownCount, 1)
+    }
+
     func testAbilityPickerPromptFromPreviousSessionCannotSubmit() async throws {
         let gameID = "12345678-1234-5678-9abc-def012345678"
         let choiceID = "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001"
@@ -918,6 +1089,10 @@ private final class FakeSessionDriver: XMageSessionDriving, @unchecked Sendable 
     private var currentLifecycle = XMageNativeSessionLifecycle.active
     private var booleanResponseCalls = 0
     private var lastBooleanGameID: String?
+    private var stringResponseCalls = 0
+    private var lastStringGameID: String?
+    private var lastStringPlayerSessionID: String?
+    private var lastStringValue: String?
     private var lastBooleanPlayerSessionID: String?
     private var lastBooleanValue: Bool?
     private var uuidResponseCalls = 0
@@ -967,6 +1142,30 @@ private final class FakeSessionDriver: XMageSessionDriving, @unchecked Sendable 
         return lastBooleanValue
     }
 
+    var stringResponseCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return stringResponseCalls
+    }
+
+    var lastStringResponseGameID: String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return lastStringGameID
+    }
+
+    var lastStringResponsePlayerSessionID: String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return lastStringPlayerSessionID
+    }
+
+    var lastStringResponseValue: String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return lastStringValue
+    }
+
     var uuidResponseCount: Int {
         lock.lock()
         defer { lock.unlock() }
@@ -997,6 +1196,15 @@ private final class FakeSessionDriver: XMageSessionDriving, @unchecked Sendable 
         lastBooleanGameID = gameID
         lastBooleanPlayerSessionID = playerSessionID
         lastBooleanValue = value
+        lock.unlock()
+    }
+
+    func sendPlayerString(gameID: String, playerSessionID: String, value: String) async throws {
+        lock.lock()
+        stringResponseCalls += 1
+        lastStringGameID = gameID
+        lastStringPlayerSessionID = playerSessionID
+        lastStringValue = value
         lock.unlock()
     }
 

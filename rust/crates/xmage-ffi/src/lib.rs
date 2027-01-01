@@ -28,7 +28,7 @@ use xmage_client_core::{
     ClientMageVersion, DraftClientMessageView, DraftPickView, GameClientMessageView, GameEndView,
     GameSnapshotView, GameTypeOption, LobbyTableSummary, MageServerConnectionConfig,
     MageServerRpcSession, MageUserData, ManaType, SkipPriorityStepsSettings,
-    UserSkipPriorityStepsSettings, MatchViewProjection, MultiAmountMessageView,
+    UserSkipPriorityStepsSettings, MatchViewProjection, MultiAmountMessageView, OpaqueMapEntryView,
     PermanentViewProjection, PlayerView, RpcCallHandle, ServerStateView,
     SessionRuntime, SessionRuntimeConfig, SessionRuntimeError, SessionRuntimeLifecycle,
     RoomUserSummary, RoomUsersSummary, TournamentGameSummary, TournamentPlayerSummary,
@@ -3932,8 +3932,23 @@ fn game_message_json(view: &GameClientMessageView) -> Value {
         "messages_node": node_id(view.messages),
         "multi_amount_messages": view.multi_amount_messages.as_ref().map(|messages| messages.iter().map(|item| item.as_ref().map(multi_amount_json)).collect::<Vec<_>>()),
         "options_node": node_id(view.options),
+        "options_entries": view.options_entries.as_ref().map(|entries| {
+            entries.iter().map(opaque_map_entry_json).collect::<Vec<_>>()
+        }),
         "targets_node": node_id(view.targets),
         "target_ids": view.target_ids,
+    })
+}
+
+fn opaque_map_entry_json(view: &OpaqueMapEntryView) -> Value {
+    json!({
+        "key_node": node_id(view.key_node),
+        "key_text": view.key_text,
+        "value_node": node_id(view.value_node),
+        "value_class_name": view.value_class_name,
+        "value_string": view.value_string,
+        "value_boolean": view.value_boolean,
+        "value_integer": view.value_integer,
     })
 }
 
@@ -5300,10 +5315,31 @@ mod tests {
     }
 
     #[test]
-    fn game_message_json_includes_typed_card_views() {
+    fn game_message_json_includes_typed_card_views_and_prompt_options() {
+        let node = |value| Some(xmage_client_core::java_serialization::NodeId(value));
         let view = GameClientMessageView {
             cards_view1_typed: Some(xmage_client_core::CardsViewProjection::default()),
             cards_view2_typed: Some(xmage_client_core::CardsViewProjection::default()),
+            multi_amount_messages: Some(vec![Some(MultiAmountMessageView {
+                default_value: Some(2),
+                min: Some(0),
+                max: Some(10),
+                message: Some("Choose red mana".into()),
+            })]),
+            options_entries: Some(vec![
+                OpaqueMapEntryView {
+                    key_text: Some("header".into()),
+                    value_string: Some("Distribute mana".into()),
+                    ..OpaqueMapEntryView::default()
+                },
+                OpaqueMapEntryView {
+                    key_text: Some("canCancel".into()),
+                    value_node: node(7),
+                    value_class_name: Some("java.lang.Boolean".into()),
+                    value_boolean: Some(true),
+                    ..OpaqueMapEntryView::default()
+                },
+            ]),
             ..GameClientMessageView::default()
         };
         let payload = game_message_json(&view);
@@ -5317,6 +5353,14 @@ mod tests {
         );
         assert!(payload["cards_view1_node"].is_null());
         assert!(payload["cards_view2_node"].is_null());
+        assert_eq!(payload["multi_amount_messages"][0]["default_value"], 2);
+        assert_eq!(payload["multi_amount_messages"][0]["min"], 0);
+        assert_eq!(payload["multi_amount_messages"][0]["max"], 10);
+        assert_eq!(payload["multi_amount_messages"][0]["message"], "Choose red mana");
+        assert_eq!(payload["options_entries"][0]["key_text"], "header");
+        assert_eq!(payload["options_entries"][0]["value_string"], "Distribute mana");
+        assert_eq!(payload["options_entries"][1]["key_text"], "canCancel");
+        assert_eq!(payload["options_entries"][1]["value_boolean"], true);
     }
 
     #[test]
