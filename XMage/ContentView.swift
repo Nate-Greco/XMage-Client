@@ -3416,11 +3416,9 @@ struct CardPackOpenerWindow: View {
                 HStack(spacing: 8) {
                     Text("Pack \(packNumber)").font(.headline)
                     if let totalValueLabel {
-                        if let totalValueLabel {
-                            Text(totalValueLabel)
-                                .font(.caption.weight(.semibold).monospacedDigit())
-                                .foregroundStyle(.secondary)
-                        }
+                        Text(totalValueLabel)
+                            .font(.caption.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(.secondary)
                     }
                     Spacer()
                     Text("\(packPulls.count) cards").font(.caption).foregroundStyle(.secondary)
@@ -3446,9 +3444,11 @@ struct CardPackOpenerWindow: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 8) {
                         Text("Pack \(packNumber)").font(.subheadline.weight(.semibold))
-                        Text(totalValueLabel)
-                            .font(.caption.weight(.semibold).monospacedDigit())
-                            .foregroundStyle(.secondary)
+                        if let totalValueLabel {
+                            Text(totalValueLabel)
+                                .font(.caption.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
                         Spacer()
                         Text("\(packPulls.count) cards")
                             .font(.caption)
