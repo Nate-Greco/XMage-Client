@@ -1226,15 +1226,15 @@ final class XMageSessionClientStateTests: XCTestCase {
             {
               "type": "game_message",
               "flag": false,
-              "target_ids": ["\\(targetID)"],
+              "target_ids": ["\(targetID)"],
               "cards_view1_typed": {
                 "entries": [
-                  {"key_uuid": "\\(targetID)", "card": {"display_name": "Forest"}}
+                  {"key_uuid": "\(targetID)", "card": {"display_name": "Forest"}}
                 ]
               },
               "options_entries": [
-                {"key_text": "possibleTargets", "value_uuids": ["\\(uppercaseID)"]},
-                {"key_text": "chosenTargets", "value_uuids": ["\\(uppercaseID)"]}
+                {"key_text": "possibleTargets", "value_uuids": ["\(uppercaseID)"]},
+                {"key_text": "chosenTargets", "value_uuids": ["\(uppercaseID)"]}
               ]
             }
             """
