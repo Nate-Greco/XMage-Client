@@ -740,7 +740,7 @@ extension XMagePlayerAction {
         case .resetAutoAnswers:
             return ("REQUEST_AUTO_ANSWER_RESET_ALL", .null)
         case .autoAnswerByAbility(let abilityID, let message, let yes):
-            let key = try Self.validUUID(abilityID) + "#" + message
+            let key = try Self.validUUID(abilityID).lowercased() + "#" + message
             return (yes ? "REQUEST_AUTO_ANSWER_ID_YES" : "REQUEST_AUTO_ANSWER_ID_NO", .string(key))
         case .autoAnswerByText(let message, let yes):
             return (yes ? "REQUEST_AUTO_ANSWER_TEXT_YES" : "REQUEST_AUTO_ANSWER_TEXT_NO", .string(message))
