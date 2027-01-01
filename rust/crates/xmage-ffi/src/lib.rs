@@ -28,7 +28,7 @@ use xmage_client_core::{
     ClientMageVersion, DraftClientMessageView, DraftPickView, GameClientMessageView, GameEndView,
     GameSnapshotView, GameTypeOption, LobbyTableSummary, MageServerConnectionConfig,
     MageServerRpcSession, MageUserData, ManaType, SkipPriorityStepsSettings,
-    UserSkipPriorityStepsSettings, MatchViewProjection, MultiAmountMessageView, OpaqueMapEntryView,
+    UserSkipPriorityStepsSettings, MatchViewProjection, MultiAmountMessageView, OpaqueMapEntryView, ChoiceViewProjection,
     PermanentViewProjection, PlayerView, RpcCallHandle, ServerStateView,
     SessionRuntime, SessionRuntimeConfig, SessionRuntimeError, SessionRuntimeLifecycle,
     RoomUserSummary, RoomUsersSummary, TournamentGameSummary, TournamentPlayerSummary,
@@ -3928,6 +3928,8 @@ fn game_message_json(view: &GameClientMessageView) -> Value {
         "cards_view2_node": node_id(view.cards_view2),
         "cards_view2": view.cards_view2_typed.as_ref().map(cards_view_json),
         "choice_node": node_id(view.choice),
+        "choice_class_name": view.choice_class_name,
+        "choice": view.choice_typed.as_ref().map(choice_json),
         "game_view_node": node_id(view.game_view),
         "messages_node": node_id(view.messages),
         "multi_amount_messages": view.multi_amount_messages.as_ref().map(|messages| messages.iter().map(|item| item.as_ref().map(multi_amount_json)).collect::<Vec<_>>()),
@@ -3938,6 +3940,39 @@ fn game_message_json(view: &GameClientMessageView) -> Value {
         "targets_node": node_id(view.targets),
         "target_ids": view.target_ids,
     })
+}
+
+fn choice_json(view: &ChoiceViewProjection) -> Value {
+    let mut value = json!({
+        "class_name": view.class_name,
+        "message": view.message,
+        "sub_message": view.sub_message,
+        "required": view.required,
+        "choices_node": node_id(view.choices_node),
+        "key_choices_node": node_id(view.key_choices_node),
+        "key_choices": view.key_choices.as_ref().map(|entries| {
+            entries.iter().map(opaque_map_entry_json).collect::<Vec<_>>()
+        }),
+        "search_enabled": view.search_enabled,
+        "search_text": view.search_text,
+        "hint_type": view.hint_type,
+        "special_enabled": view.special_enabled,
+        "special_can_be_empty": view.special_can_be_empty,
+        "special_text": view.special_text,
+        "special_hint": view.special_hint,
+        "mana_color_choice": view.mana_color_choice,
+        "selected_choice": view.selected_choice,
+        "selected_choice_key": view.selected_choice_key,
+        "sort_data_node": node_id(view.sort_data_node),
+        "hint_data_node": node_id(view.hint_data_node),
+    });
+    merge_json_object(
+        &mut value,
+        json!({
+            "choices": view.choices,
+        }),
+    );
+    value
 }
 
 fn opaque_map_entry_json(view: &OpaqueMapEntryView) -> Value {
@@ -5312,6 +5347,54 @@ mod tests {
             card_number: "392".into(),
         };
         assert!(DeckCardEntry::try_from(invalid).is_err());
+    }
+
+    #[test]
+    fn game_message_json_includes_typed_choice_options_and_special_rules() {
+        let choice = ChoiceViewProjection {
+            class_name: Some("mage.choices.ChoiceImpl".into()),
+            message: Some("Choose a mode".into()),
+            sub_message: Some("Optional selection".into()),
+            required: Some(false),
+            choices_node: Some(xmage_client_core::java_serialization::NodeId(1)),
+            choices: Some(vec![Some("Draw".into()), Some("Discard".into())]),
+            key_choices_node: Some(xmage_client_core::java_serialization::NodeId(2)),
+            key_choices: Some(vec![OpaqueMapEntryView {
+                key_text: Some("left".into()),
+                value_string: Some("Left option".into()),
+                ..OpaqueMapEntryView::default()
+            }]),
+            search_enabled: Some(true),
+            search_text: Some("Search options".into()),
+            hint_type: Some("TEXT".into()),
+            special_enabled: Some(true),
+            special_can_be_empty: Some(true),
+            special_text: Some("Special".into()),
+            special_hint: Some("Choose a special action".into()),
+            mana_color_choice: Some(false),
+            selected_choice: None,
+            selected_choice_key: None,
+            sort_data_node: Some(xmage_client_core::java_serialization::NodeId(3)),
+            hint_data_node: Some(xmage_client_core::java_serialization::NodeId(4)),
+        };
+        let message = GameClientMessageView {
+            choice: Some(xmage_client_core::java_serialization::NodeId(5)),
+            choice_class_name: Some("mage.choices.ChoiceImpl".into()),
+            choice_typed: Some(choice),
+            ..GameClientMessageView::default()
+        };
+        let payload = game_message_json(&message);
+        assert_eq!(payload["choice_class_name"], "mage.choices.ChoiceImpl");
+        assert_eq!(payload["choice"]["required"], false);
+        assert_eq!(payload["choice"]["choices"][0], "Draw");
+        assert_eq!(payload["choice"]["choices"][1], "Discard");
+        assert_eq!(payload["choice"]["key_choices"][0]["key_text"], "left");
+        assert_eq!(payload["choice"]["key_choices"][0]["value_string"], "Left option");
+        assert_eq!(payload["choice"]["special_enabled"], true);
+        assert_eq!(payload["choice"]["special_can_be_empty"], true);
+        assert_eq!(payload["choice"]["search_enabled"], true);
+        assert_eq!(payload["choice"]["sort_data_node"], "NodeId(3)");
+        assert_eq!(payload["choice"]["hint_data_node"], "NodeId(4)");
     }
 
     #[test]
