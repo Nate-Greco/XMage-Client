@@ -537,6 +537,7 @@ public struct XMageGamePromptSnapshot: Equatable, Sendable {
         guard !candidateIDs.isEmpty else { return ([], false) }
 
         var labels: [String: String] = [:]
+        var cardSelectedIDs = Set<String>()
         func addCardEntries(_ rawEntries: Any?) {
             guard let entries = rawEntries as? [[String: Any]] else { return }
             for entry in entries {
@@ -544,6 +545,9 @@ public struct XMageGamePromptSnapshot: Equatable, Sendable {
                       UUID(uuidString: id) != nil,
                       let card = entry["card"] as? [String: Any] else {
                     continue
+                }
+                if card["is_selected"] as? Bool == true {
+                    cardSelectedIDs.insert(id.lowercased())
                 }
                 let faceDown = card["face_down"] as? Bool ?? false
                 let hideInfo = card["hide_info"] as? Bool ?? false
@@ -606,7 +610,7 @@ public struct XMageGamePromptSnapshot: Equatable, Sendable {
         guard candidateIDs.allSatisfy({ labels[$0.lowercased()] != nil }) else {
             return ([], false)
         }
-        let selected = Set(chosenIDs.map { $0.lowercased() })
+        let selected = Set(chosenIDs.map { $0.lowercased() }).union(cardSelectedIDs)
         return (
             candidateIDs.map { id in
                 XMageTargetOptionSnapshot(
