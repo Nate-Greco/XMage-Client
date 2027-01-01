@@ -4297,17 +4297,41 @@ pub unsafe extern "C" fn xmage_session_test_player_session_valid(
             return -1;
         }
     };
-    let mut valid = false;
-    let status = run_live_acceptance_hook(handle, error_out, |runtime| {
-        valid = runtime
-            .validate_player_session_for_live_acceptance(&player_session_id)
-            .map_err(|error| error.to_string())?;
-        Ok(())
-    });
-    if status == 0 {
-        unsafe { *valid_out = u8::from(valid) };
+    let validation = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return Err("session handle must not be null".to_owned());
+        }
+        let handle = unsafe { &*handle };
+        // Queue the ping while the runtime mutex protects its RPC worker state,
+        // then release the mutex before waiting for the server response. Callback
+        // polling can continue while this diagnostic request is in flight.
+        let call = {
+            let mut state = handle
+                .state
+                .lock()
+                .map_err(|_| "session handle is poisoned".to_owned())?;
+            state
+                .runtime
+                .queue_player_session_validation_for_live_acceptance(&player_session_id)
+                .map_err(|error| error.to_string())?
+        };
+        let response = call.wait().map_err(|error| error.to_string())?;
+        Ok::<bool, String>(response.result_boolean() == Some(true))
+    }));
+    match validation {
+        Ok(Ok(valid)) => {
+            unsafe { *valid_out = u8::from(valid) };
+            0
+        }
+        Ok(Err(error)) => {
+            set_error(error_out, error);
+            -1
+        }
+        Err(_) => {
+            set_error(error_out, "Rust networking core panicked while validating the live player session");
+            -1
+        }
     }
-    status
 }
 
 /// Report whether the server has completed the action-4 callback socket handshake.
