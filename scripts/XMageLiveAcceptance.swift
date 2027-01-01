@@ -471,7 +471,7 @@ struct XMageLiveAcceptance {
                                 await mulliganResponses.record(options.username)
                             }
                             if checkPlayableCardCast,
-                               Self.isEmptyGameSelectionCompletionPrompt(event),
+                               Self.isCombatSelectionPrompt(event),
                                answeredPromptIDs.insert(event.messageID).inserted {
                                 guard let gameID = event.objectID, !gameID.isEmpty else {
                                     return (count, startGameCount, previous, "Empty combat selection omitted its game UUID.")
@@ -1093,7 +1093,7 @@ struct XMageLiveAcceptance {
                                     await mulliganResponses.record(peerUsername)
                                 }
                                 if verifyPlayableCardCasts,
-                                   Self.isEmptyGameSelectionCompletionPrompt(event),
+                                   Self.isCombatSelectionPrompt(event),
                                    answeredPromptIDs.insert(event.messageID).inserted {
                                     guard let promptGameID = event.objectID, !promptGameID.isEmpty else {
                                         return "The peer empty combat selection omitted its game UUID."
@@ -1868,7 +1868,7 @@ struct XMageLiveAcceptance {
         }
     }
 
-    private static func isEmptyGameSelectionCompletionPrompt(_ event: XMageNativeEvent) -> Bool {
+    private static func isCombatSelectionPrompt(_ event: XMageNativeEvent) -> Bool {
         guard event.methodName == "GAME_SELECT",
               event.eventKind == "prompt.select",
               let data = event.payloadJSON.data(using: .utf8),
@@ -1877,15 +1877,11 @@ struct XMageLiveAcceptance {
               let options = payload["options_entries"] as? [[String: Any]] else {
             return false
         }
-        let selections = options.filter { entry in
+        let selectionCount = options.filter { entry in
             let key = entry["key_text"] as? String
             return key == "possibleAttackers" || key == "possibleBlockers"
-        }
-        guard selections.count == 1,
-              let ids = selections[0]["value_uuids"] as? [Any] else {
-            return false
-        }
-        return ids.isEmpty
+        }.count
+        return selectionCount == 1
     }
 
     private static func nextPlayableCardAction(
