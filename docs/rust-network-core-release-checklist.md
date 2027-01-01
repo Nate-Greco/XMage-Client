@@ -257,8 +257,14 @@ Do not mark the client release-ready until every required item is checked.
   typed `CHATMESSAGE`, left with `chatLeave`, and logged out. The peer and
   owner quit and the temporary table was removed.
 - [ ] Verify ongoing spectator game-update delivery and remaining live table
-  transitions. Initial `GAME_INIT` delivery and chat have passed; later game
-  state mutations have not yet been tested from a spectator session.
+  transitions. The manual `check_spectator_game_updates` runner now captures
+  the spectator's initial `GAME_INIT`, holds both seated clients' initial
+  Mulligan prompts until that baseline is recorded, answers those stock asks
+  with Boolean `false`, and requires a later same-game `GAME_UPDATE`
+  snapshot with changed turn/phase/step/game-cycle/player state. Leave
+  unchecked until its public-beta workflow run passes. Chat and initial
+  `GAME_INIT` are already verified; full gameplay and remaining table
+  transitions remain open.
 - [ ] Play a game vs AI and exercise each prompt family, including cancel,
   timeout, multi-choice and variable-amount prompts.
 - [ ] Verify live `GAME_TARGET` target toggles/completion and `GAME_SELECT` attacker/blocker toggles, completion and `All attack` against the pinned
