@@ -417,6 +417,8 @@ struct XMageGamePromptResponseView: View {
 
     @State private var amountText = ""
     @State private var multiAmountTextValues: [String: String] = [:]
+    @State private var choiceSearchText = ""
+    @State private var choiceSpecialMode = false
     @State private var isSubmitting = false
     @State private var responseMessage: String?
 
@@ -682,6 +684,79 @@ struct XMageGamePromptResponseView: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
+                    } else if prompt.kind == "prompt.choose_choice" {
+                        if prompt.supportsChoiceResponse, let choice = prompt.choice {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(choice.message ?? prompt.message ?? "Choose an option")
+                                    .font(.subheadline.weight(.semibold))
+                                if let subMessage = choice.subMessage, !subMessage.isEmpty {
+                                    Text(subMessage)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                if choice.searchEnabled {
+                                    TextField(
+                                        choice.searchText ?? "Search choices",
+                                        text: $choiceSearchText
+                                    )
+                                    .textFieldStyle(.roundedBorder)
+                                }
+                                if choice.specialEnabled {
+                                    Toggle(choice.specialText ?? "Special", isOn: $choiceSpecialMode)
+                                    if let hint = choice.specialHint, !hint.isEmpty {
+                                        Text(hint)
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                if let hintType = choice.hintType, !hintType.isEmpty {
+                                    Text(hintType)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                                ForEach(filteredChoiceOptions(prompt)) { option in
+                                    Button {
+                                        Task {
+                                            await chooseChoice(
+                                                prompt,
+                                                optionID: option.id,
+                                                special: choiceSpecialMode
+                                            )
+                                        }
+                                    } label: {
+                                        HStack {
+                                            Text(option.label)
+                                            Spacer()
+                                            Text(choice.isKeyChoice ? option.responseValue : "")
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .disabled(isSubmitting)
+                                }
+                                HStack {
+                                    if choice.canCancel {
+                                        Button("Cancel") {
+                                            Task { await cancelChoice(prompt) }
+                                        }
+                                        .buttonStyle(.bordered)
+                                        .disabled(isSubmitting)
+                                    }
+                                    if choice.specialEnabled && choice.specialCanBeEmpty {
+                                        Button("Use special without a selection") {
+                                            Task { await submitEmptySpecialChoice(prompt) }
+                                        }
+                                        .buttonStyle(.bordered)
+                                        .disabled(isSubmitting || !choiceSpecialMode)
+                                    }
+                                }
+                            }
+                        } else {
+                            Text("This Choice prompt has no valid options or supported special-empty response.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     } else if prompt.kind == "prompt.choose_ability" {
                         if prompt.supportsAbilityResponse {
                             VStack(alignment: .leading, spacing: 6) {
@@ -732,6 +807,8 @@ struct XMageGamePromptResponseView: View {
     private func reset(for prompt: XMageGamePromptSnapshot) {
         amountText = prompt.minimum.map { String($0) } ?? ""
         multiAmountTextValues = [:]
+        choiceSearchText = ""
+        choiceSpecialMode = false
         responseMessage = nil
         isSubmitting = false
     }
@@ -855,6 +932,64 @@ struct XMageGamePromptResponseView: View {
         defer { isSubmitting = false }
         do {
             try await controller.choosePilePrompt(prompt, pile1: pile1)
+            responseMessage = nil
+        } catch {
+            responseMessage = error.localizedDescription
+        }
+    }
+
+    private func filteredChoiceOptions(_ prompt: XMageGamePromptSnapshot) -> [XMageChoiceOptionSnapshot] {
+        guard let choice = prompt.choice else { return [] }
+        guard choice.searchEnabled else { return choice.options }
+        let query = choiceSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return choice.options }
+        return choice.options.filter {
+            $0.label.localizedCaseInsensitiveContains(query)
+                || $0.responseValue.localizedCaseInsensitiveContains(query)
+        }
+    }
+
+    @MainActor
+    private func chooseChoice(
+        _ prompt: XMageGamePromptSnapshot,
+        optionID: String,
+        special: Bool
+    ) async {
+        guard prompt.supportsChoiceResponse, !isSubmitting else { return }
+        isSubmitting = true
+        defer { isSubmitting = false }
+        do {
+            try await controller.chooseChoicePrompt(prompt, optionID: optionID, special: special)
+            responseMessage = nil
+        } catch {
+            responseMessage = error.localizedDescription
+        }
+    }
+
+    @MainActor
+    private func cancelChoice(_ prompt: XMageGamePromptSnapshot) async {
+        guard prompt.supportsChoiceResponse, prompt.choice?.canCancel == true, !isSubmitting else { return }
+        isSubmitting = true
+        defer { isSubmitting = false }
+        do {
+            try await controller.cancelChoicePrompt(prompt)
+            responseMessage = nil
+        } catch {
+            responseMessage = error.localizedDescription
+        }
+    }
+
+    @MainActor
+    private func submitEmptySpecialChoice(_ prompt: XMageGamePromptSnapshot) async {
+        guard prompt.supportsChoiceResponse,
+              prompt.choice?.specialEnabled == true,
+              prompt.choice?.specialCanBeEmpty == true,
+              choiceSpecialMode,
+              !isSubmitting else { return }
+        isSubmitting = true
+        defer { isSubmitting = false }
+        do {
+            try await controller.submitEmptySpecialChoicePrompt(prompt)
             responseMessage = nil
         } catch {
             responseMessage = error.localizedDescription

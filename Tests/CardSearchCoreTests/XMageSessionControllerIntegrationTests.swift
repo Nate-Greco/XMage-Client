@@ -131,6 +131,189 @@ final class XMageSessionControllerIntegrationTests: XCTestCase {
         XCTAssertEqual(driver.shutdownCount, 1)
     }
 
+    func testChoicePromptSubmitsSelectedValueAndSpecialPrefix() async throws {
+        let gameID = "12345678-1234-5678-9abc-def012345678"
+        let callback = XMageNativeEvent(
+            messageID: 74,
+            methodName: "GAME_CHOOSE_CHOICE",
+            eventKind: "prompt.choose_choice",
+            objectID: gameID,
+            payloadJSON: """
+            {
+              "type": "game_message",
+              "choice": {
+                "class_name": "mage.choices.ChoiceImpl",
+                "required": true,
+                "choices": ["Draw a card", "Discard a card"],
+                "key_choices": [],
+                "special_enabled": true,
+                "special_can_be_empty": false
+              }
+            }
+            """,
+            rawWireBytes: Data([0x01])
+        )
+        let driver = FakeSessionDriver(steps: [.callback(callback)])
+        let controller = XMageSessionController(sessionFactory: { _ in driver })
+        let options = makeConnectionOptions(username: "choice-simple")
+        try await controller.connect(options: options)
+
+        let ready = await waitUntil {
+            controller.clientState.latestPrompt?.supportsChoiceResponse == true
+        }
+        XCTAssertTrue(ready)
+        let prompt = try XCTUnwrap(controller.clientState.latestPrompt)
+        let option = try XCTUnwrap(prompt.choice?.options.first)
+        try await controller.chooseChoicePrompt(prompt, optionID: option.id, special: true)
+
+        XCTAssertEqual(driver.stringResponseCount, 1)
+        XCTAssertEqual(driver.lastStringResponseGameID, gameID)
+        XCTAssertEqual(driver.lastStringResponsePlayerSessionID, options.playerSessionID)
+        XCTAssertEqual(driver.lastStringResponseValue, "#Draw a card")
+        XCTAssertNil(controller.clientState.latestPrompt)
+
+        await controller.disconnect()
+        XCTAssertEqual(driver.shutdownCount, 1)
+    }
+
+    func testChoicePromptSubmitsKeyNotLabelForKeyedChoices() async throws {
+        let gameID = "12345678-1234-5678-9abc-def012345678"
+        let callback = XMageNativeEvent(
+            messageID: 75,
+            methodName: "GAME_CHOOSE_CHOICE",
+            eventKind: "prompt.choose_choice",
+            objectID: gameID,
+            payloadJSON: """
+            {
+              "type": "game_message",
+              "choice": {
+                "class_name": "mage.choices.ChoiceImpl",
+                "required": true,
+                "choices": [],
+                "key_choices": [
+                  {"key_text": "left", "value_string": "Left option"},
+                  {"key_text": "right", "value_string": "Right option"}
+                ],
+                "special_enabled": false
+              }
+            }
+            """,
+            rawWireBytes: Data([0x01])
+        )
+        let driver = FakeSessionDriver(steps: [.callback(callback)])
+        let controller = XMageSessionController(sessionFactory: { _ in driver })
+        let options = makeConnectionOptions(username: "choice-keyed")
+        try await controller.connect(options: options)
+
+        let ready = await waitUntil {
+            controller.clientState.latestPrompt?.supportsChoiceResponse == true
+        }
+        XCTAssertTrue(ready)
+        let prompt = try XCTUnwrap(controller.clientState.latestPrompt)
+        let option = try XCTUnwrap(prompt.choice?.options.first(where: { $0.label == "Left option" }))
+        try await controller.chooseChoicePrompt(prompt, optionID: option.id, special: false)
+
+        XCTAssertEqual(driver.lastStringResponseValue, "left")
+        XCTAssertEqual(driver.stringResponseCount, 1)
+        await controller.disconnect()
+    }
+
+    func testOptionalChoiceCancellationSendsJavaNullNotEmptyString() async throws {
+        let gameID = "12345678-1234-5678-9abc-def012345678"
+        let callback = XMageNativeEvent(
+            messageID: 76,
+            methodName: "GAME_CHOOSE_CHOICE",
+            eventKind: "prompt.choose_choice",
+            objectID: gameID,
+            payloadJSON: """
+            {
+              "type": "game_message",
+              "choice": {
+                "class_name": "mage.choices.ChoiceImpl",
+                "required": false,
+                "choices": ["Accept"],
+                "key_choices": [],
+                "special_enabled": false
+              }
+            }
+            """,
+            rawWireBytes: Data([0x01])
+        )
+        let driver = FakeSessionDriver(steps: [.callback(callback)])
+        let controller = XMageSessionController(sessionFactory: { _ in driver })
+        let options = makeConnectionOptions(username: "choice-null")
+        try await controller.connect(options: options)
+
+        let ready = await waitUntil {
+            controller.clientState.latestPrompt?.supportsChoiceResponse == true
+        }
+        XCTAssertTrue(ready)
+        let prompt = try XCTUnwrap(controller.clientState.latestPrompt)
+        try await controller.cancelChoicePrompt(prompt)
+
+        XCTAssertEqual(driver.lastCatalogInvokeMethod, "sendPlayerString")
+        XCTAssertEqual(driver.stringResponseCount, 0)
+        guard let arguments = driver.lastCatalogInvokeArguments else {
+            return XCTFail("expected a catalog sendPlayerString invocation")
+        }
+        XCTAssertEqual(arguments.count, 3)
+        guard case .uuid(let sentGameID) = arguments[0],
+              case .string(let sentPlayerSessionID) = arguments[1],
+              case .null = arguments[2] else {
+            return XCTFail("expected game UUID, player-session string and Java null")
+        }
+        XCTAssertEqual(sentGameID, gameID)
+        XCTAssertEqual(sentPlayerSessionID, options.playerSessionID)
+        await controller.disconnect()
+    }
+
+    func testSpecialEmptyChoiceSendsJavaNullOnlyWhenAllowed() async throws {
+        let gameID = "12345678-1234-5678-9abc-def012345678"
+        let callback = XMageNativeEvent(
+            messageID: 77,
+            methodName: "GAME_CHOOSE_CHOICE",
+            eventKind: "prompt.choose_choice",
+            objectID: gameID,
+            payloadJSON: """
+            {
+              "type": "game_message",
+              "choice": {
+                "class_name": "mage.choices.ChoiceImpl",
+                "required": true,
+                "choices": [],
+                "key_choices": [],
+                "special_enabled": true,
+                "special_can_be_empty": true
+              }
+            }
+            """,
+            rawWireBytes: Data([0x01])
+        )
+        let driver = FakeSessionDriver(steps: [.callback(callback)])
+        let controller = XMageSessionController(sessionFactory: { _ in driver })
+        let options = makeConnectionOptions(username: "choice-special-empty")
+        try await controller.connect(options: options)
+
+        let ready = await waitUntil {
+            controller.clientState.latestPrompt?.supportsChoiceResponse == true
+        }
+        XCTAssertTrue(ready)
+        let prompt = try XCTUnwrap(controller.clientState.latestPrompt)
+        try await controller.submitEmptySpecialChoicePrompt(prompt)
+
+        XCTAssertEqual(driver.lastCatalogInvokeMethod, "sendPlayerString")
+        XCTAssertEqual(driver.stringResponseCount, 0)
+        guard let arguments = driver.lastCatalogInvokeArguments else {
+            return XCTFail("expected Java null for empty special selection")
+        }
+        XCTAssertEqual(arguments.count, 3)
+        if case .null = arguments[2] {
+        } else {
+            XCTFail("expected a Java null third argument")
+        }
+        await controller.disconnect()
+    }
+
     func testAbilityPickerPromptOnlySubmitsAnAdvertisedUUIDChoice() async throws {
         let gameID = "12345678-1234-5678-9abc-def012345678"
         let firstChoiceID = "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001"
@@ -1219,6 +1402,7 @@ private final class FakeSessionDriver: XMageSessionDriving, @unchecked Sendable 
     private var steps: [Step]
     private var shutdownCalls = 0
     private var currentLifecycle = XMageNativeSessionLifecycle.active
+    private var catalogInvokeCalls: [(method: String, arguments: [XMageRPCArgument])] = []
     private var booleanResponseCalls = 0
     private var lastBooleanGameID: String?
     private var stringResponseCalls = 0
@@ -1248,6 +1432,18 @@ private final class FakeSessionDriver: XMageSessionDriving, @unchecked Sendable 
         lock.lock()
         defer { lock.unlock() }
         return shutdownCalls
+    }
+
+    var lastCatalogInvokeMethod: String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return catalogInvokeCalls.last?.method
+    }
+
+    var lastCatalogInvokeArguments: [XMageRPCArgument]? {
+        lock.lock()
+        defer { lock.unlock() }
+        return catalogInvokeCalls.last?.arguments
     }
 
     var booleanResponseCount: Int {
@@ -1320,6 +1516,18 @@ private final class FakeSessionDriver: XMageSessionDriving, @unchecked Sendable 
         lock.lock()
         defer { lock.unlock() }
         return lastUUIDValue
+    }
+
+    var lastCatalogInvoke: (method: String, arguments: [XMageRPCArgument])? {
+        lock.lock()
+        defer { lock.unlock() }
+        return catalogInvokeCalls.last
+    }
+
+    func invoke(method: String, arguments: [XMageRPCArgument]) async throws {
+        lock.lock()
+        catalogInvokeCalls.append((method: method, arguments: arguments))
+        lock.unlock()
     }
 
     func sendPlayerBoolean(gameID: String, playerSessionID: String, value: Bool) async throws {

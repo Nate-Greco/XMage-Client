@@ -732,6 +732,154 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertFalse(state.latestPrompt?.supportsPileResponse ?? true)
     }
 
+    func testGeneralChoicePromptDecodesSimpleAndKeyedChoicesAndSpecialRules() {
+        var state = XMageSessionClientState()
+        state.consume(event(
+            id: 61,
+            method: "GAME_CHOOSE_CHOICE",
+            kind: "prompt.choose_choice",
+            objectID: "12345678-1234-5678-9abc-def012345678",
+            payload: """
+            {
+              "type": "game_message",
+              "message": "Choose a mode",
+              "choice": {
+                "class_name": "mage.choices.ChoiceImpl",
+                "message": "Choose a mode",
+                "sub_message": "You may choose an optional action.",
+                "required": false,
+                "choices": ["Draw a card", "Discard a card"],
+                "key_choices": [],
+                "search_enabled": true,
+                "search_text": "Search modes",
+                "hint_type": "TEXT",
+                "special_enabled": true,
+                "special_can_be_empty": true,
+                "special_text": "Special",
+                "special_hint": "Choose a special action",
+                "mana_color_choice": false
+              }
+            }
+            """
+        ))
+
+        let simplePrompt = state.latestPrompt
+        XCTAssertEqual(simplePrompt?.kind, "prompt.choose_choice")
+        XCTAssertTrue(simplePrompt?.supportsChoiceResponse == true)
+        XCTAssertEqual(simplePrompt?.choice?.message, "Choose a mode")
+        XCTAssertEqual(simplePrompt?.choice?.subMessage, "You may choose an optional action.")
+        XCTAssertEqual(simplePrompt?.choice?.required, false)
+        XCTAssertEqual(simplePrompt?.choice?.options.map(\.label), ["Draw a card", "Discard a card"])
+        XCTAssertEqual(simplePrompt?.choice?.options.map(\.responseValue), ["Draw a card", "Discard a card"])
+        XCTAssertFalse(simplePrompt?.choice?.isKeyChoice ?? true)
+        XCTAssertTrue(simplePrompt?.choice?.searchEnabled == true)
+        XCTAssertEqual(simplePrompt?.choice?.searchText, "Search modes")
+        XCTAssertTrue(simplePrompt?.choice?.specialEnabled == true)
+        XCTAssertTrue(simplePrompt?.choice?.specialCanBeEmpty == true)
+        XCTAssertEqual(simplePrompt?.choice?.specialText, "Special")
+        XCTAssertEqual(simplePrompt?.choice?.specialHint, "Choose a special action")
+
+        state.consume(event(
+            id: 62,
+            method: "GAME_CHOOSE_CHOICE",
+            kind: "prompt.choose_choice",
+            objectID: "12345678-1234-5678-9abc-def012345678",
+            payload: """
+            {
+              "type": "game_message",
+              "choice": {
+                "class_name": "mage.choices.ChoiceImpl",
+                "required": true,
+                "choices": [],
+                "key_choices": [
+                  {"key_text": "left", "value_string": "Left option"},
+                  {"key_text": "right", "value_string": "Right option"}
+                ],
+                "special_enabled": false,
+                "special_can_be_empty": false
+              }
+            }
+            """
+        ))
+        let keyedPrompt = state.latestPrompt
+        XCTAssertTrue(keyedPrompt?.supportsChoiceResponse == true)
+        XCTAssertTrue(keyedPrompt?.choice?.isKeyChoice == true)
+        XCTAssertEqual(keyedPrompt?.choice?.options.map(\.label), ["Left option", "Right option"])
+        XCTAssertEqual(keyedPrompt?.choice?.options.map(\.responseValue), ["left", "right"])
+        XCTAssertFalse(keyedPrompt?.choice?.canCancel ?? true)
+    }
+
+    func testEmptyOptionalChoiceStillSupportsStockCancellation() {
+        var state = XMageSessionClientState()
+        state.consume(event(
+            id: 65,
+            method: "GAME_CHOOSE_CHOICE",
+            kind: "prompt.choose_choice",
+            objectID: "12345678-1234-5678-9abc-def012345678",
+            payload: """
+            {
+              "type": "game_message",
+              "choice": {
+                "class_name": "mage.choices.ChoiceImpl",
+                "required": false,
+                "choices": [],
+                "key_choices": [],
+                "special_enabled": false,
+                "special_can_be_empty": false
+              }
+            }
+            """
+        ))
+        XCTAssertTrue(state.latestPrompt?.supportsChoiceResponse == true)
+        XCTAssertTrue(state.latestPrompt?.choice?.canCancel == true)
+        XCTAssertTrue(state.latestPrompt?.choice?.options.isEmpty == true)
+    }
+
+    func testGeneralChoicePromptSupportsSpecialEmptyOnlyWhenAdvertised() {
+        var state = XMageSessionClientState()
+        state.consume(event(
+            id: 63,
+            method: "GAME_CHOOSE_CHOICE",
+            kind: "prompt.choose_choice",
+            objectID: "12345678-1234-5678-9abc-def012345678",
+            payload: """
+            {
+              "type": "game_message",
+              "choice": {
+                "class_name": "mage.choices.ChoiceImpl",
+                "required": true,
+                "choices": [],
+                "key_choices": [],
+                "special_enabled": true,
+                "special_can_be_empty": true
+              }
+            }
+            """
+        ))
+        XCTAssertTrue(state.latestPrompt?.supportsChoiceResponse == true)
+
+        state.consume(event(
+            id: 64,
+            method: "GAME_CHOOSE_CHOICE",
+            kind: "prompt.choose_choice",
+            objectID: "12345678-1234-5678-9abc-def012345678",
+            payload: """
+            {
+              "type": "game_message",
+              "choice": {
+                "class_name": "mage.choices.ChoiceImpl",
+                "required": true,
+                "choices": [],
+                "key_choices": [],
+                "special_enabled": true,
+                "special_can_be_empty": false
+              }
+            }
+            """
+        ))
+        XCTAssertFalse(state.latestPrompt?.supportsChoiceResponse ?? true)
+    }
+
     func testAbilityPickerPromptDecodesAdvertisedUUIDChoices() {
         var state = XMageSessionClientState()
         state.consume(event(

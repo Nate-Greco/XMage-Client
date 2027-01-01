@@ -221,6 +221,77 @@ public struct XMagePileCardSnapshot: Equatable, Sendable, Identifiable {
     }
 }
 
+public struct XMageChoiceOptionSnapshot: Equatable, Sendable, Identifiable {
+    public let id: String
+    public let label: String
+    /// Exact value/key submitted to MageServer.sendPlayerString.
+    public let responseValue: String
+}
+
+public struct XMageChoicePromptSnapshot: Equatable, Sendable {
+    public let message: String?
+    public let subMessage: String?
+    public let required: Bool?
+    public let options: [XMageChoiceOptionSnapshot]
+    public let isKeyChoice: Bool
+    public let searchEnabled: Bool
+    public let searchText: String?
+    public let hintType: String?
+    public let specialEnabled: Bool
+    public let specialCanBeEmpty: Bool
+    public let specialText: String?
+    public let specialHint: String?
+    public let manaColorChoice: Bool?
+
+    init?(json: [String: Any]) {
+        message = json["message"] as? String
+        subMessage = json["sub_message"] as? String
+        required = json["required"] as? Bool
+        searchEnabled = json["search_enabled"] as? Bool ?? false
+        searchText = json["search_text"] as? String
+        hintType = json["hint_type"] as? String
+        specialEnabled = json["special_enabled"] as? Bool ?? false
+        specialCanBeEmpty = json["special_can_be_empty"] as? Bool ?? false
+        specialText = json["special_text"] as? String
+        specialHint = json["special_hint"] as? String
+        manaColorChoice = json["mana_color_choice"] as? Bool
+
+        let keyedEntries = json["key_choices"] as? [[String: Any]] ?? []
+        let keyedOptions = keyedEntries.compactMap { entry -> XMageChoiceOptionSnapshot? in
+            guard let key = entry["key_text"] as? String,
+                  let label = entry["value_string"] as? String,
+                  !key.isEmpty else {
+                return nil
+            }
+            return XMageChoiceOptionSnapshot(
+                id: "key:\(key)",
+                label: label,
+                responseValue: key
+            )
+        }
+
+        if !keyedOptions.isEmpty {
+            options = keyedOptions
+            isKeyChoice = true
+        } else {
+            let values = (json["choices"] as? [Any] ?? []).compactMap { $0 as? String }
+            options = values.enumerated().map { index, value in
+                XMageChoiceOptionSnapshot(
+                    id: "choice:\(index):\(value)",
+                    label: value,
+                    responseValue: value
+                )
+            }
+            isKeyChoice = false
+        }
+    }
+
+    public var canCancel: Bool { required == false }
+    public var supportsResponse: Bool {
+        !options.isEmpty || canCancel || (specialEnabled && specialCanBeEmpty)
+    }
+}
+
 public struct XMageGamePromptSnapshot: Equatable, Sendable {
     public let messageID: Int32
     /// Local connection epoch; callback message IDs restart after reconnect.
@@ -239,6 +310,7 @@ public struct XMageGamePromptSnapshot: Equatable, Sendable {
     public let canCancel: Bool?
     public let pile1: [XMagePileCardSnapshot]?
     public let pile2: [XMagePileCardSnapshot]?
+    public let choice: XMageChoicePromptSnapshot?
 
     public var supportsAmountResponse: Bool {
         guard kind == "prompt.get_amount",
@@ -275,6 +347,16 @@ public struct XMageGamePromptSnapshot: Equatable, Sendable {
             return false
         }
         return pile1 != nil && pile2 != nil
+    }
+
+    public var supportsChoiceResponse: Bool {
+        guard kind == "prompt.choose_choice",
+              let gameID,
+              UUID(uuidString: gameID) != nil,
+              let choice else {
+            return false
+        }
+        return choice.supportsResponse
     }
 
     public var supportsBooleanResponse: Bool {
@@ -316,6 +398,7 @@ public struct XMageGamePromptSnapshot: Equatable, Sendable {
         multiAmountMessages = Self.parseMultiAmountMessages(root["multi_amount_messages"])
         pile1 = Self.parsePile(root["cards_view1"], idPrefix: "pile1")
         pile2 = Self.parsePile(root["cards_view2"], idPrefix: "pile2")
+        choice = (root["choice"] as? [String: Any]).flatMap(XMageChoicePromptSnapshot.init(json:))
     }
 
     private static func parsePile(_ value: Any?, idPrefix: String) -> [XMagePileCardSnapshot]? {
