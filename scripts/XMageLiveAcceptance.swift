@@ -1344,6 +1344,7 @@ struct XMageLiveAcceptance {
                 message: "Did not receive and answer the initial Mulligan GAME_ASK from both seated players (owner=\(ownerAnswered), peer=\(peerAnswered))."
             )
         }
+        print("XMAGE_LIVE_STARTING_PLAYER_SELECTION_ACCEPTED=\(await mulliganResponses.didSelectStartingPlayer())")
         print("XMAGE_LIVE_OWNER_MULLIGAN_KEPT=true")
         print("XMAGE_LIVE_PEER_MULLIGAN_KEPT=true")
 
