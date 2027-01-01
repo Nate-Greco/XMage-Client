@@ -36,7 +36,7 @@ struct MyApp: App {
         .windowResizability(.contentMinSize)
 
         Window("Battlefield Preview", id: "battlefield-preview") {
-            XMageBattlefieldWindow()
+            XMageBattlefieldWindow(controller: sessionController)
         }
         .defaultSize(width: 1500, height: 960)
         .windowResizability(.contentMinSize)
