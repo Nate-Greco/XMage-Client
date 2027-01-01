@@ -1341,6 +1341,13 @@ impl SessionRuntime {
         // The worker owns the primary socket; poll its reply channel on the next
         // event-loop iteration instead.
         if self.callback_stream_open_in_flight.is_some() {
+            // OpenCallbackStream causes JBoss to request a replacement action-4
+            // socket over the action-2 control channel. Keep servicing that
+            // command while the primary RPC reply is pending; otherwise waiting
+            // for the reply before polling action-2 can deadlock the handshake.
+            if let Err(error) = self.poll_callback_recovery_control() {
+                return self.handle_callback_recovery_error(now, error);
+            }
             return match self.complete_callback_stream_open() {
                 Ok(Some(())) => {
                     self.finish_callback_recovery();
@@ -1409,6 +1416,23 @@ impl SessionRuntime {
                 self.callback_recovery_retry_at = None;
                 Ok(CallbackRecoveryEvent::TerminalFailure { error: message })
             }
+        }
+    }
+
+    fn poll_callback_recovery_control(&mut self) -> Result<(), SessionRuntimeError> {
+        let result = self
+            .connected
+            .as_mut()
+            .expect("runtime owns connected session")
+            .callback_transport
+            .try_receive_control_command();
+        match result {
+            Ok(_) => Ok(()),
+            // A transient action-2 loss while stream-open is pending is resolved
+            // by the in-flight RPC result and the next bounded recovery attempt.
+            // Keep polling the RPC reply rather than replacing the socket twice.
+            Err(error) if callback_error_needs_recovery(&error) => Ok(()),
+            Err(error) => Err(SessionRuntimeError::CallbackTransport(error)),
         }
     }
 
