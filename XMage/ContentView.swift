@@ -2321,6 +2321,7 @@ struct PackPull: Identifiable {
     let packSetName: String
     let productName: String
     let isFoil: Bool
+    let isEtched: Bool
     let pullProbability: Double?
     let probabilityIsApproximate: Bool
     let probabilityContext: String
@@ -2333,6 +2334,7 @@ struct PackPull: Identifiable {
         packSetName: String = "",
         productName: String = "Booster",
         isFoil: Bool = false,
+        isEtched: Bool = false,
         pullProbability: Double? = nil,
         probabilityIsApproximate: Bool = false,
         probabilityContext: String = "chance in this pack"
@@ -2345,6 +2347,7 @@ struct PackPull: Identifiable {
         self.packSetName = packSetName.isEmpty ? printing.setCode : packSetName
         self.productName = productName
         self.isFoil = isFoil
+        self.isEtched = isEtched
         self.pullProbability = pullProbability
         self.probabilityIsApproximate = probabilityIsApproximate
         self.probabilityContext = probabilityContext
@@ -2356,6 +2359,7 @@ struct PackPull: Identifiable {
 private struct MTGJSONProductCardPull {
     let uuid: String
     let isFoil: Bool
+    let isEtched: Bool
     let pullProbability: Double?
     let probabilityIsApproximate: Bool
     let probabilityContext: String
@@ -3260,6 +3264,7 @@ final class DeckAppModel: ObservableObject {
                 packSetName: setName,
                 productName: productName,
                 isFoil: productPull.isFoil,
+                isEtched: productPull.isEtched,
                 pullProbability: productPull.pullProbability,
                 probabilityIsApproximate: productPull.probabilityIsApproximate,
                 probabilityContext: productPull.probabilityContext
@@ -3330,6 +3335,7 @@ final class DeckAppModel: ObservableObject {
         func appendCard(
             uuid: String,
             isFoil: Bool,
+            isEtched: Bool = false,
             probability: Double,
             context: String
         ) {
@@ -3337,6 +3343,7 @@ final class DeckAppModel: ObservableObject {
                 MTGJSONProductCardPull(
                     uuid: uuid,
                     isFoil: isFoil,
+                    isEtched: isEtched,
                     pullProbability: probabilityOverrides[uuid] ?? probability,
                     probabilityIsApproximate: false,
                     probabilityContext: context
@@ -3350,7 +3357,8 @@ final class DeckAppModel: ObservableObject {
             }
             appendCard(
                 uuid: cardUUID,
-                isFoil: card.foil == true || card.etched == true,
+                isFoil: card.foil == true,
+                isEtched: card.etched == true,
                 probability: 1,
                 context: "chance in this product"
             )
@@ -3372,7 +3380,8 @@ final class DeckAppModel: ObservableObject {
                 for _ in 0..<entry.count {
                     appendCard(
                         uuid: entryUUID,
-                        isFoil: entry.isFoil == true || entry.isEtched == true,
+                        isFoil: entry.isFoil == true,
+                        isEtched: entry.isEtched == true,
                         probability: 1,
                         context: "chance in this product"
                     )
@@ -3408,6 +3417,7 @@ final class DeckAppModel: ObservableObject {
                     MTGJSONProductCardPull(
                         uuid: candidate.id,
                         isFoil: candidate.isFoil,
+                        isEtched: false,
                         pullProbability: combinedProbability,
                         probabilityIsApproximate: candidate.probabilityIsApproximate,
                         probabilityContext: productInclusionChance == nil
@@ -4238,7 +4248,7 @@ struct CardPackOpenerWindow: View {
         for pull in packPulls {
             let printingIdentity = pull.printing.scryfallID
                 ?? "\(pull.printing.setCode):\(pull.printing.cardNumber):\(pull.card.name)"
-            let finish = pull.isFoil ? "foil" : "nonfoil"
+            let finish = pull.isEtched ? "etched" : (pull.isFoil ? "foil" : "nonfoil")
             let key = "\(printingIdentity)|\(finish)"
             if grouped[key] == nil {
                 orderedKeys.append(key)
