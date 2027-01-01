@@ -1555,9 +1555,11 @@ struct XMageLiveAcceptance {
         verifyGameUpdates: Bool,
         verifyGameSelectProgression: Bool,
         verifyPlayableCardCasts: Bool,
+        verifyCombatSelection: Bool,
         mulliganResponses: MulliganPromptResponses,
         gameSelectResponses: GameSelectPromptResponses,
         playableCardCastResponses: PlayableCardCastResponses,
+        combatSelectionResponses: CombatSelectionResponses,
         chatSenderSession: XMageNativeSession
     ) async throws {
         var watcherOptions = ownerOptions
@@ -1683,7 +1685,9 @@ struct XMageLiveAcceptance {
                         verifyGameSelectProgression: verifyGameSelectProgression,
                         gameSelectResponses: gameSelectResponses,
                         verifyPlayableCardCasts: verifyPlayableCardCasts,
+                        verifyCombatSelection: verifyCombatSelection,
                         playableCardCastResponses: playableCardCastResponses,
+                        combatSelectionResponses: combatSelectionResponses,
                         observedCallbacks: observedCallbacks
                     )
                     observedCallbacks = updateResult.observedCallbacks
@@ -1789,7 +1793,9 @@ struct XMageLiveAcceptance {
         verifyGameSelectProgression: Bool,
         gameSelectResponses: GameSelectPromptResponses,
         verifyPlayableCardCasts: Bool,
+        verifyCombatSelection: Bool,
         playableCardCastResponses: PlayableCardCastResponses,
+        combatSelectionResponses: CombatSelectionResponses,
         observedCallbacks initialCallbacks: [String]
     ) async throws -> SpectatorGameUpdateResult {
         var observedCallbacks = initialCallbacks
@@ -1865,7 +1871,7 @@ struct XMageLiveAcceptance {
                     )
                 }
                 if verifyPlayableCardCasts {
-                    return try await verifySpectatorPlayableCardCasts(
+                    let castResult = try await verifySpectatorPlayableCardCasts(
                         watcherSession: watcherSession,
                         gameID: gameID,
                         ownerName: ownerName,
@@ -1875,6 +1881,16 @@ struct XMageLiveAcceptance {
                         observedCallbacks: observedCallbacks,
                         previousMessageID: previousMessageID
                     )
+                    if verifyCombatSelection {
+                        return try await verifySpectatorCombatSelection(
+                            watcherSession: watcherSession,
+                            gameID: gameID,
+                            combatSelectionResponses: combatSelectionResponses,
+                            observedCallbacks: castResult.observedCallbacks,
+                            previousMessageID: castResult.previousMessageID
+                        )
+                    }
+                    return castResult
                 }
                 return SpectatorGameUpdateResult(
                     previousMessageID: previousMessageID,
@@ -2091,6 +2107,81 @@ struct XMageLiveAcceptance {
         if let landID { return .land(landID) }
         if let creature { return .creature(creature.id, creature.name) }
         return nil
+    }
+
+    private static func verifySpectatorCombatSelection(
+        watcherSession: XMageNativeSession,
+        gameID: String,
+        combatSelectionResponses: CombatSelectionResponses,
+        observedCallbacks initialCallbacks: [String],
+        previousMessageID initialPreviousMessageID: Int32?
+    ) async throws -> SpectatorGameUpdateResult {
+        var observedCallbacks = initialCallbacks
+        var previousMessageID = initialPreviousMessageID
+        let deadline = ProcessInfo.processInfo.systemUptime + 90
+
+        while ProcessInfo.processInfo.systemUptime < deadline {
+            let attackerID = await combatSelectionResponses.selectedUUIDs(for: .attackers).first
+            let blockerID = await combatSelectionResponses.selectedUUIDs(for: .blockers).first
+            if let event = try watcherSession.nextEvent() {
+                guard !event.methodName.isEmpty,
+                      !event.eventKind.isEmpty,
+                      !event.rawWireBytes.isEmpty else {
+                    throw AcceptanceFailure(message: "Spectator combat verification received an incomplete callback.")
+                }
+                if let previousMessageID, event.messageID <= previousMessageID {
+                    throw AcceptanceFailure(message: "Spectator callback message IDs were not strictly increasing during combat verification.")
+                }
+                previousMessageID = event.messageID
+                if observedCallbacks.count < 64 {
+                    observedCallbacks.append("\(event.methodName)#\(event.messageID) object=\(event.objectID ?? "nil")")
+                }
+                guard event.methodName == "GAME_UPDATE",
+                      event.eventKind == "update.game_snapshot",
+                      event.objectID == gameID,
+                      let attackerID,
+                      let blockerID,
+                      let payload = try JSONSerialization.jsonObject(
+                        with: Data(event.payloadJSON.utf8)
+                      ) as? [String: Any],
+                      payload["type"] as? String == "game_snapshot" else {
+                    continue
+                }
+                if Self.spectatorCombatGroupContains(payload, attackerID: attackerID, blockerID: blockerID) {
+                    print("XMAGE_LIVE_ATTACKER_UUID_SELECTED=true")
+                    print("XMAGE_LIVE_BLOCKER_UUID_SELECTED=true")
+                    print("XMAGE_LIVE_SPECTATOR_COMBAT_GROUP_VERIFIED=true")
+                    print("XMAGE_LIVE_COMBAT_SELECTION_ACCEPTANCE_PASSED=true")
+                    return SpectatorGameUpdateResult(
+                        previousMessageID: previousMessageID,
+                        observedCallbacks: observedCallbacks
+                    )
+                }
+            } else {
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+        }
+
+        throw AcceptanceFailure(
+            message: "Live combat did not expose a spectator combat group containing the exact selected attacker and blocker UUIDs within 90 seconds. Selections: \(await combatSelectionResponses.diagnostics())."
+        )
+    }
+
+    private static func spectatorCombatGroupContains(
+        _ payload: [String: Any],
+        attackerID: String,
+        blockerID: String
+    ) -> Bool {
+        guard let rawGroups = payload["combat_groups"] as? [Any] else { return false }
+        return rawGroups.compactMap { $0 as? [String: Any] }.contains { group in
+            func contains(_ id: String, in key: String) -> Bool {
+                let entries = (group[key] as? [String: Any])?["entries"] as? [[String: Any]] ?? []
+                return entries.contains {
+                    ($0["key_uuid"] as? String)?.caseInsensitiveCompare(id) == .orderedSame
+                }
+            }
+            return contains(attackerID, in: "attackers") && contains(blockerID, in: "blockers")
+        }
     }
 
     private static func verifySpectatorPlayableCardCasts(
