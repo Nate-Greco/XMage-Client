@@ -292,14 +292,14 @@ public struct XMageChoicePromptSnapshot: Equatable, Sendable {
     }
 }
 
-public struct XMageTargetOptionSnapshot: Equatable, Sendable, Identifiable {
-    /// UUID advertised by the current GAME_TARGET callback.
+public struct XMageSelectableObjectSnapshot: Equatable, Sendable, Identifiable {
+    /// UUID advertised by the active server prompt.
     public let id: String
     public let label: String
     public let isSelected: Bool
 }
 
-public typealias XMageSelectableObjectSnapshot = XMageTargetOptionSnapshot
+public typealias XMageTargetOptionSnapshot = XMageSelectableObjectSnapshot
 
 public enum XMageGameSelectionKind: String, Equatable, Sendable {
     case attackers
