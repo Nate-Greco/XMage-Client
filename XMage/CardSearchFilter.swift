@@ -1516,27 +1516,6 @@ enum DCKLineParser {
 }
 
 
-enum CardRarity {
-    /// Human-readable label for the authoritative rarity value returned by Scryfall.
-    /// Unknown source values are preserved rather than being coerced to a common rarity.
-    static func displayName(for sourceValue: String) -> String {
-        let value = sourceValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        switch value.lowercased() {
-        case "common": return "Common"
-        case "uncommon": return "Uncommon"
-        case "rare": return "Rare"
-        case "mythic", "mythic rare", "mythicrare": return "Mythic Rare"
-        case "special": return "Special"
-        case "bonus": return "Bonus"
-        case "timeshifted": return "Timeshifted"
-        default:
-            return value.split(whereSeparator: { $0.isWhitespace })
-                .map { $0.prefix(1).uppercased() + String($0.dropFirst()) }
-                .joined(separator: " ")
-        }
-    }
-}
-
 struct BoosterPackCandidate: Equatable, Hashable, Identifiable, Sendable {
     let id: String
     let rarity: String
