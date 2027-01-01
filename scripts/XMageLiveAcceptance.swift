@@ -30,15 +30,43 @@ private struct LiveActiveGame {
     let tableID: String
 }
 
+private final class DeferredSessionShutdowns: @unchecked Sendable {
+    private let lock = NSLock()
+    private var tasks: [Task<Void, Never>] = []
+
+    func schedule(_ session: XMageNativeSession) {
+        let task = Task.detached(priority: .utility) {
+            try? await session.shutdownAsync()
+        }
+        lock.lock()
+        tasks.append(task)
+        lock.unlock()
+    }
+
+    func waitForAll() async {
+        lock.lock()
+        let pending = tasks
+        tasks.removeAll(keepingCapacity: false)
+        lock.unlock()
+        for task in pending {
+            await task.value
+        }
+    }
+}
+
 @main
 struct XMageLiveAcceptance {
+    private static let deferredSessionShutdowns = DeferredSessionShutdowns()
+
     static func main() async {
         do {
             try await run()
         } catch {
-            fputs("XMAGE_LIVE_ACCEPTANCE_FAILED: \(error.localizedDescription)\n", stderr)
+            await deferredSessionShutdowns.waitForAll()
+            fputs("XMAGE_LIVE_ACCEPTANCE_FAILED: \(error.localizedDescription)\\n", stderr)
             exit(EXIT_FAILURE)
         }
+        await deferredSessionShutdowns.waitForAll()
     }
 
     private static func run() async throws {
@@ -107,11 +135,11 @@ struct XMageLiveAcceptance {
         var shutdownAttempted = false
         defer {
             if !shutdownAttempted {
-                try? session.shutdown()
+                deferredSessionShutdowns.schedule(session)
             }
             if let activeGame {
                 activeGame.peerEventPump.cancel()
-                try? activeGame.peerSession.shutdown()
+                deferredSessionShutdowns.schedule(activeGame.peerSession)
             }
         }
 
@@ -325,7 +353,7 @@ struct XMageLiveAcceptance {
             // Remote listener/lease cleanup may fail because this test deliberately
             // killed the primary socket. Shutdown still consumes the handle and
             // closes the local callback transport.
-            _ = try? session.shutdown()
+            _ = try? await session.shutdownAsync()
             shutdownAttempted = true
 
             // The beta's negotiated callback lease is 5 seconds. The dead
@@ -359,7 +387,7 @@ struct XMageLiveAcceptance {
                 throw AcceptanceFailure(message: "Fresh primary reconnect options reused an identifier from the disconnected session.")
             }
             let replacement = try XMageNativeSession(options: replacementOptions)
-            defer { try? replacement.shutdown() }
+            defer { deferredSessionShutdowns.schedule(replacement) }
             _ = try await replacement.listTables()
             print("XMAGE_LIVE_FRESH_AUTHENTICATION_OK=true")
             print("XMAGE_LIVE_FRESH_PRIMARY_RPC_OK=true")
@@ -484,17 +512,18 @@ struct XMageLiveAcceptance {
                 print("XMAGE_LIVE_ACTIVE_GAME_RECONNECT_PASSED=true")
             }
         } else {
-            try session.shutdown()
+            try await session.shutdownAsync()
             shutdownAttempted = true
-            try session.shutdown() // Shutdown is intentionally idempotent.
+            try await session.shutdownAsync() // Shutdown is intentionally idempotent.
         }
+        await deferredSessionShutdowns.waitForAll()
         print("XMAGE_LIVE_LOGOUT_OK=true")
 
         if checkVersionMismatch {
-            try verifyVersionMismatch(using: options)
+            try await verifyVersionMismatch(using: options)
         }
         if checkInvalidCredentials {
-            try verifyInvalidCredentials(using: options)
+            try await verifyInvalidCredentials(using: options)
         }
 
         print("XMAGE_LIVE_ACCEPTANCE_PASSED=true")
@@ -654,7 +683,7 @@ struct XMageLiveAcceptance {
                 defer {
                     if !keepPeerSessionAlive {
                         peerEventPump.cancel()
-                        try? peerSession.shutdown()
+                        deferredSessionShutdowns.schedule(peerSession)
                     }
                 }
                 print("XMAGE_LIVE_TABLE_PEER_LOGIN_OK=true")
@@ -958,12 +987,12 @@ struct XMageLiveAcceptance {
     }
     private static func verifyVersionMismatch(
         using baseOptions: XMageNativeConnectionOptions
-    ) throws {
+    ) async throws {
         var options = baseOptions
         options.clientRelease = 63
         do {
             let unexpectedSession = try XMageNativeSession(options: options)
-            try? unexpectedSession.shutdown()
+            try? await unexpectedSession.shutdownAsync()
             throw AcceptanceFailure(message: "The server accepted client 1.4.63; strict 1.4.64-V1 version validation did not reject it.")
         } catch let failure as AcceptanceFailure {
             throw failure
@@ -985,7 +1014,7 @@ struct XMageLiveAcceptance {
 
     private static func verifyInvalidCredentials(
         using baseOptions: XMageNativeConnectionOptions
-    ) throws {
+    ) async throws {
         var options = baseOptions
         options.password += ".xmage-invalid-acceptance-password"
         do {
