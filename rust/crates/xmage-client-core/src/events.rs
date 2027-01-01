@@ -3166,10 +3166,10 @@ mod tests {
             .add_class(descriptor(
                 "mage.view.SimpleCardView",
                 &[
+                    ClassField { name: "usesVariousArt".into(), type_code: b'Z', signature: None },
                     ClassField { name: "cardNumber".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
                     ClassField { name: "expansionSetCode".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
                     ClassField { name: "id".into(), type_code: b'L', signature: Some("Ljava/util/UUID;".into()) },
-                    ClassField { name: "usesVariousArt".into(), type_code: b'Z', signature: None },
                 ],
             ))
             .unwrap();
@@ -3196,10 +3196,10 @@ mod tests {
                         ClassData {
                             class: simple_class,
                             fields: vec![
+                                FieldValue::Primitive(PrimitiveValue::Boolean(false)),
                                 FieldValue::Reference(Some(card_number)),
                                 FieldValue::Reference(Some(set_code)),
                                 FieldValue::Reference(Some(commander_id)),
-                                FieldValue::Primitive(PrimitiveValue::Boolean(false)),
                             ],
                             custom_data: vec![],
                         },
