@@ -137,8 +137,12 @@ Do not mark the client release-ready until every required item is checked.
   stock Boolean response (true selects pile 1; false selects pile 2), without a
   cancellation action. Face-down/hidden card names are masked in the UI.
   Implemented in [PR #111](https://github.com/Nate-Greco/XMage-Client/pull/111).
-- [ ] Model remaining target, selection and general `Choice` prompt responses
-  only after their legal option/value DTOs are fully represented.
+- [x] Model general `GAME_CHOOSE_CHOICE` simple and keyed options, special
+  `#` mode, optional cancellation via Java null, and special-empty Java null
+  only when enabled by the server's ChoiceImpl flags.
+  Implemented in [PR #112](https://github.com/Nate-Greco/XMage-Client/pull/112).
+- [ ] Model remaining target and selection prompt responses only after their
+  legal option/value DTOs are fully represented.
 - [ ] Add server-captured golden fixtures for every callback family and complex
   prompt payload, including compressed and uncompressed variants.
 
