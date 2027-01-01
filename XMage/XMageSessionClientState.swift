@@ -176,6 +176,26 @@ public struct XMageChatSnapshot: Decodable, Equatable, Sendable {
     public let messageType: String?
 }
 
+private struct XMagePersonalGameMessagePayload: Decodable {
+    let message: String?
+    let gameView: XMageGameSnapshot?
+}
+
+public struct XMagePersonalGameInformationSnapshot: Equatable, Sendable {
+    public let messageID: Int32
+    public let gameID: String?
+    public let message: String?
+    public let gameView: XMageGameSnapshot?
+
+    fileprivate init(event: XMageApplicationEvent) {
+        messageID = event.messageID
+        gameID = event.objectID
+        let payload = event.decodePayload(XMagePersonalGameMessagePayload.self)
+        message = payload?.message
+        gameView = payload?.gameView
+    }
+}
+
 public struct XMageGameEndSnapshot: Decodable, Equatable, Sendable {
     public let loses: Int?
     public let wins: Int?
@@ -767,6 +787,7 @@ public struct XMageSessionClientState: Equatable, Sendable {
     public private(set) var gameResult: XMageGameEndSnapshot?
     public private(set) var latestPrompt: XMageGamePromptSnapshot?
     public private(set) var latestChat: XMageChatSnapshot?
+    public private(set) var latestPersonalGameInformation: XMagePersonalGameInformationSnapshot?
     public private(set) var latestTableEvent: XMageClientEventSummary?
     public private(set) var recentEvents: [XMageClientEventSummary] = []
 
@@ -777,6 +798,7 @@ public struct XMageSessionClientState: Equatable, Sendable {
     /// server's restored callbacks replace them.
     mutating func prepareForRestoredSession() {
         latestPrompt = nil
+        latestPersonalGameInformation = nil
         latestTableEvent = nil
         recentEvents.removeAll(keepingCapacity: false)
     }
@@ -810,6 +832,10 @@ public struct XMageSessionClientState: Equatable, Sendable {
         if event.eventKind == "message.chat",
            let chat = event.decodePayload(XMageChatSnapshot.self) {
             latestChat = chat
+        }
+
+        if event.eventKind == "message.personal_game_information" {
+            latestPersonalGameInformation = XMagePersonalGameInformationSnapshot(event: event)
         }
 
         if event.eventKind.hasPrefix("prompt.") {
