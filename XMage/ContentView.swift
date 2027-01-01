@@ -3428,9 +3428,30 @@ final class DeckAppModel: ObservableObject {
             guard !variableGroup.configs.isEmpty else {
                 throw packError("An MTGJSON variable contents group has no configurations.")
             }
-            let selectedConfiguration = variableGroup.configs.randomElement()!
-            var inclusionCounts: [String: Int] = [:]
-            for configuration in variableGroup.configs {
+
+            let configWeights = variableGroup.configs.map(\.variableSelectionWeight).map {
+                $0.isFinite && $0 > 0 ? $0 : 0
+            }
+            let totalWeight = configWeights.reduce(0, +)
+            guard totalWeight.isFinite, totalWeight > 0 else {
+                throw packError("An MTGJSON variable contents group has invalid chance/weight metadata.")
+            }
+
+            var generator = SystemRandomNumberGenerator()
+            let roll = Double.random(in: 0..<totalWeight, using: &generator)
+            var cumulativeWeight = 0.0
+            var selectedIndex = variableGroup.configs.count - 1
+            for (index, weight) in configWeights.enumerated() {
+                cumulativeWeight += weight
+                if roll < cumulativeWeight {
+                    selectedIndex = index
+                    break
+                }
+            }
+            let selectedConfiguration = variableGroup.configs[selectedIndex]
+
+            var inclusionWeights: [String: Double] = [:]
+            for (index, configuration) in variableGroup.configs.enumerated() {
                 let ids = mtgjsonCardUUIDs(
                     in: configuration,
                     sourceSetCode: sourceSetCode,
@@ -3439,13 +3460,13 @@ final class DeckAppModel: ObservableObject {
                     visitedProducts: visitedProducts
                 )
                 for cardUUID in ids {
-                    inclusionCounts[cardUUID, default: 0] += 1
+                    inclusionWeights[cardUUID, default: 0] += configWeights[index]
                 }
             }
 
             var nestedOverrides = probabilityOverrides
-            for (cardUUID, count) in inclusionCounts {
-                let chance = Double(count) / Double(variableGroup.configs.count)
+            for (cardUUID, inclusionWeight) in inclusionWeights {
+                let chance = min(1, max(0, inclusionWeight / totalWeight))
                 let existing = nestedOverrides[cardUUID] ?? 0
                 nestedOverrides[cardUUID] = 1 - (1 - existing) * (1 - chance)
             }
