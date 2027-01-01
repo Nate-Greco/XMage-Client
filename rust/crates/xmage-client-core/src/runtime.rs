@@ -822,6 +822,7 @@ impl SessionRuntime {
             self.lifecycle = SessionRuntimeLifecycle::ReconnectRequired;
         }
         self.primary_rpc_usable = false;
+        self.callback_stream_open_in_flight = None;
         self.callback_recovery_retry_at = None;
         self.gap_deadline_expected = None;
         self.gap_deadline = None;
@@ -1940,7 +1941,10 @@ impl SessionRuntime {
                 Ok(())
             }
             Err(TrySendError::Full(_)) => Err(SessionRuntimeError::RpcQueueFull),
-            Err(TrySendError::Disconnected(_)) => Err(SessionRuntimeError::RpcWorkerStopped),
+            Err(TrySendError::Disconnected(_)) => {
+                self.mark_rpc_worker_stopped();
+                Err(SessionRuntimeError::RpcWorkerStopped)
+            }
         }
     }
 
