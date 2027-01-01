@@ -732,6 +732,119 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertFalse(state.latestPrompt?.supportsPileResponse ?? true)
     }
 
+    func testGameSelectDecodesOnlyAdvertisedAttackersAndSpecialAction() {
+        let attackerID = "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001"
+        let unlistedID = "bbbbbbbb-cccc-dddd-eeee-ffff00000002"
+        var state = XMageSessionClientState()
+        state.consume(event(
+            id: 85,
+            method: "GAME_SELECT",
+            kind: "prompt.select",
+            objectID: "12345678-1234-5678-9abc-def012345678",
+            payload: """
+            {
+              "type": "game_message",
+              "game_view_typed": {
+                "player_views": [
+                  {
+                    "battlefield_permanents": [
+                      {"key_uuid": "\(attackerID)", "card": {"display_name": "Grizzly Bears", "is_selected": true}},
+                      {"key_uuid": "\(unlistedID)", "card": {"display_name": "Forest"}}
+                    ]
+                  }
+                ]
+              },
+              "options_entries": [
+                {"key_text": "possibleAttackers", "value_uuids": ["\(attackerID)"]},
+                {"key_text": "specialButton", "value_string": "All attack"}
+              ]
+            }
+            """
+        ))
+
+        let prompt = state.latestPrompt
+        XCTAssertTrue(prompt?.supportsSelectionResponse == true)
+        XCTAssertEqual(prompt?.selectionKind, .attackers)
+        XCTAssertTrue(prompt?.selectionOptionsComplete == true)
+        XCTAssertEqual(prompt?.selectionOptions.map(\.id), [attackerID])
+        XCTAssertEqual(prompt?.selectionOptions.first?.label, "Grizzly Bears")
+        XCTAssertEqual(prompt?.selectionOptions.first?.isSelected, true)
+        XCTAssertEqual(prompt?.selectionSpecialLabel, "All attack")
+    }
+
+    func testGameSelectDecodesBlockersWithoutAttackerSpecialAction() {
+        let blockerID = "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001"
+        var state = XMageSessionClientState()
+        state.consume(event(
+            id: 86,
+            method: "GAME_SELECT",
+            kind: "prompt.select",
+            objectID: "12345678-1234-5678-9abc-def012345678",
+            payload: """
+            {
+              "type": "game_message",
+              "game_view_typed": {
+                "player_views": [
+                  {
+                    "battlefield_permanents": [
+                      {"key_uuid": "\(blockerID)", "card": {"display_full_name": "Llanowar Elves"}}
+                    ]
+                  }
+                ]
+              },
+              "options_entries": [
+                {"key_text": "possibleBlockers", "value_uuids": ["\(blockerID)"]},
+                {"key_text": "specialButton", "value_string": "Unexpected action"}
+              ]
+            }
+            """
+        ))
+
+        let prompt = state.latestPrompt
+        XCTAssertTrue(prompt?.supportsSelectionResponse == true)
+        XCTAssertEqual(prompt?.selectionKind, .blockers)
+        XCTAssertEqual(prompt?.selectionOptions.map(\.id), [blockerID])
+        XCTAssertEqual(prompt?.selectionOptions.first?.label, "Llanowar Elves")
+        XCTAssertNil(prompt?.selectionSpecialLabel)
+    }
+
+    func testGameSelectRejectsUnknownOrAmbiguousSelectionKinds() {
+        let id = "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001"
+        var state = XMageSessionClientState()
+        state.consume(event(
+            id: 87,
+            method: "GAME_SELECT",
+            kind: "prompt.select",
+            objectID: "12345678-1234-5678-9abc-def012345678",
+            payload: """
+            {
+              "type": "game_message",
+              "options_entries": [
+                {"key_text": "possibleAttackers", "value_uuids": ["\(id)"]},
+                {"key_text": "possibleBlockers", "value_uuids": ["\(id)"]}
+              ]
+            }
+            """
+        ))
+        XCTAssertFalse(state.latestPrompt?.supportsSelectionResponse ?? true)
+
+        state.consume(event(
+            id: 88,
+            method: "GAME_SELECT",
+            kind: "prompt.select",
+            objectID: "invalid-game-id",
+            payload: """
+            {
+              "type": "game_message",
+              "options_entries": [
+                {"key_text": "possibleAttackers", "value_uuids": ["\(id)"]}
+              ]
+            }
+            """
+        ))
+        XCTAssertFalse(state.latestPrompt?.supportsSelectionResponse ?? true)
+    }
+
     func testTargetPromptDecodesAdvertisedAndAlreadySelectedCardTargets() {
         let firstID = "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001"
         let selectedID = "bbbbbbbb-cccc-dddd-eeee-ffff00000002"
