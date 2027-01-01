@@ -215,6 +215,8 @@ pub enum SessionRuntimeLifecycle {
 pub enum CallbackRecoveryEvent {
     /// Recovery is waiting for its scheduled retry deadline.
     NotDue { retry_at: Instant },
+    /// The callback stream-open RPC has been queued and is still being processed.
+    InProgress,
     /// The control channel and listener registration were re-established.
     Recovered,
     /// A transient failure was classified and a retry was scheduled.
@@ -722,6 +724,8 @@ pub struct SessionRuntime {
     rpc_control_commands: SyncSender<RpcCommand>,
     rpc_worker: Option<JoinHandle<()>>,
     renewal_in_flight: Option<Receiver<Result<Instant, RpcError>>>,
+    /// Reply from the serialized RPC worker while callback stream recovery is pending.
+    callback_stream_open_in_flight: Option<Receiver<Result<RpcResponse, RpcError>>>,
     renewal_attempts: u32,
     callback_recovery_attempts: u32,
     callback_recovery_retry_at: Option<Instant>,
@@ -782,6 +786,7 @@ impl SessionRuntime {
             rpc_control_commands: control_tx,
             rpc_worker: Some(worker),
             renewal_in_flight: None,
+            callback_stream_open_in_flight: None,
             renewal_attempts: 0,
             callback_recovery_attempts: 0,
             callback_recovery_retry_at: None,
@@ -1313,8 +1318,8 @@ impl SessionRuntime {
 
         // The callback transport may be unavailable for several seconds, but
         // its lease is maintained independently over the primary RPC channel.
-        // Complete an outstanding renewal first, then enqueue one if its
-        // negotiated deadline elapsed during the recovery backoff.
+        // Renewal and callback stream-open commands share the ordered control
+        // queue, so an already-queued renewal remains ahead of the stream-open.
         if let Some(event) = self.complete_renewal_if_ready(now)? {
             match event {
                 LeaseRenewalEvent::ReconnectRequired { error } => {
@@ -1333,58 +1338,121 @@ impl SessionRuntime {
         }
         self.schedule_renewal(now, unix_timestamp_ms)?;
 
+        // Never wait for the primary RPC worker on the callback polling thread.
+        // The worker owns the primary socket; poll its reply channel on the next
+        // event-loop iteration instead.
+        if self.callback_stream_open_in_flight.is_some() {
+            return match self.complete_callback_stream_open() {
+                Ok(Some(())) => {
+                    self.finish_callback_recovery();
+                    Ok(CallbackRecoveryEvent::Recovered)
+                }
+                Ok(None) => Ok(CallbackRecoveryEvent::InProgress),
+                Err(error) => self.handle_callback_recovery_error(now, error),
+            };
+        }
+
         let retry_at = self.callback_recovery_retry_at.unwrap_or(now);
         if now < retry_at {
             return Ok(CallbackRecoveryEvent::NotDue { retry_at });
         }
 
         match self.recover_callback_transport_once() {
-            Ok(()) => {
-                self.lifecycle = SessionRuntimeLifecycle::Active;
-                self.callback_recovery_attempts = 0;
+            Ok(()) => Ok(CallbackRecoveryEvent::InProgress),
+            Err(error) => self.handle_callback_recovery_error(now, error),
+        }
+    }
+
+    fn finish_callback_recovery(&mut self) {
+        self.lifecycle = SessionRuntimeLifecycle::Active;
+        self.callback_recovery_attempts = 0;
+        self.callback_recovery_retry_at = None;
+        self.gap_deadline_expected = None;
+        self.gap_deadline = None;
+    }
+
+    fn handle_callback_recovery_error(
+        &mut self,
+        now: Instant,
+        error: SessionRuntimeError,
+    ) -> Result<CallbackRecoveryEvent, SessionRuntimeError> {
+        let message = error.to_string();
+        let failure_class = classify_callback_recovery_failure(&error, self.lifecycle);
+        match failure_class {
+            CallbackRecoveryFailureClass::Transient => {
+                self.callback_recovery_attempts =
+                    self.callback_recovery_attempts.saturating_add(1);
+                if self.callback_recovery_attempts > self.config.max_callback_recovery_retries {
+                    self.lifecycle = SessionRuntimeLifecycle::Failed;
+                    self.callback_recovery_retry_at = None;
+                    Ok(CallbackRecoveryEvent::RetriesExhausted {
+                        attempts: self.callback_recovery_attempts.saturating_sub(1),
+                        error: message,
+                    })
+                } else {
+                    let attempt = self.callback_recovery_attempts;
+                    let delay = self.config.callback_recovery_retry_delay(attempt);
+                    let retry_at = self.schedule_callback_recovery_retry(now, delay)?;
+                    Ok(CallbackRecoveryEvent::RetryScheduled {
+                        attempt,
+                        retry_at,
+                        error: message,
+                    })
+                }
+            }
+            CallbackRecoveryFailureClass::ReconnectRequired => {
+                self.lifecycle = SessionRuntimeLifecycle::ReconnectRequired;
                 self.callback_recovery_retry_at = None;
-                self.gap_deadline_expected = None;
-                self.gap_deadline = None;
-                Ok(CallbackRecoveryEvent::Recovered)
+                Ok(CallbackRecoveryEvent::ReconnectRequired { error: message })
+            }
+            CallbackRecoveryFailureClass::Terminal => {
+                self.lifecycle = SessionRuntimeLifecycle::Failed;
+                self.callback_recovery_retry_at = None;
+                Ok(CallbackRecoveryEvent::TerminalFailure { error: message })
+            }
+        }
+    }
+
+    fn complete_callback_stream_open(
+        &mut self,
+    ) -> Result<Option<()>, SessionRuntimeError> {
+        let completion = {
+            let Some(receiver) = self.callback_stream_open_in_flight.as_ref() else {
+                return Ok(Some(()));
+            };
+            match receiver.try_recv() {
+                Ok(result) => Some(result),
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => {
+                    self.callback_stream_open_in_flight = None;
+                    self.mark_rpc_worker_stopped();
+                    return Err(SessionRuntimeError::RpcWorkerStopped);
+                }
+            }
+        };
+
+        let Some(completion) = completion else {
+            return Ok(None);
+        };
+        self.callback_stream_open_in_flight = None;
+
+        match completion {
+            Ok(response) => {
+                self.connected
+                    .as_mut()
+                    .expect("runtime owns connected session")
+                    .callback_registration
+                    .stream_open_response = response;
+                Ok(Some(()))
             }
             Err(error) => {
-                let message = error.to_string();
-                let failure_class = classify_callback_recovery_failure(&error, self.lifecycle);
-                match failure_class {
-                    CallbackRecoveryFailureClass::Transient => {
-                        self.callback_recovery_attempts =
-                            self.callback_recovery_attempts.saturating_add(1);
-                        if self.callback_recovery_attempts
-                            > self.config.max_callback_recovery_retries
-                        {
-                            self.lifecycle = SessionRuntimeLifecycle::Failed;
-                            self.callback_recovery_retry_at = None;
-                            Ok(CallbackRecoveryEvent::RetriesExhausted {
-                                attempts: self.callback_recovery_attempts.saturating_sub(1),
-                                error: message,
-                            })
-                        } else {
-                            let attempt = self.callback_recovery_attempts;
-                            let delay = self.config.callback_recovery_retry_delay(attempt);
-                            let retry_at = self.schedule_callback_recovery_retry(now, delay)?;
-                            Ok(CallbackRecoveryEvent::RetryScheduled {
-                                attempt,
-                                retry_at,
-                                error: message,
-                            })
-                        }
-                    }
-                    CallbackRecoveryFailureClass::ReconnectRequired => {
-                        self.lifecycle = SessionRuntimeLifecycle::ReconnectRequired;
-                        self.callback_recovery_retry_at = None;
-                        Ok(CallbackRecoveryEvent::ReconnectRequired { error: message })
-                    }
-                    CallbackRecoveryFailureClass::Terminal => {
-                        self.lifecycle = SessionRuntimeLifecycle::Failed;
-                        self.callback_recovery_retry_at = None;
-                        Ok(CallbackRecoveryEvent::TerminalFailure { error: message })
+                self.apply_rpc_failure_state(&error);
+                if error.has_ambiguous_primary_exchange() {
+                    if let Some(connected) = self.connected.as_mut() {
+                        connected.callback_transport.shutdown();
                     }
                 }
+                Err(SessionRuntimeError::Rpc(error))
             }
         }
     }
@@ -1423,8 +1491,13 @@ impl SessionRuntime {
     /// Prefer recover_callback_transport_at to distinguish scheduled retries
     /// from terminal and primary-reconnect outcomes.
     pub fn recover_callback_transport(&mut self) -> Result<(), SessionRuntimeError> {
-        match self.recover_callback_transport_at(Instant::now())? {
+        let now = Instant::now();
+        match self.recover_callback_transport_at(now)? {
             CallbackRecoveryEvent::Recovered => Ok(()),
+            CallbackRecoveryEvent::InProgress => Err(SessionRuntimeError::CallbackRecoveryPending {
+                retry_at: now,
+                message: "callback stream-open RPC is still in progress".to_owned(),
+            }),
             CallbackRecoveryEvent::NotDue { retry_at } => {
                 Err(SessionRuntimeError::CallbackRecoveryPending {
                     retry_at,
@@ -1454,7 +1527,9 @@ impl SessionRuntime {
     }
 
     fn recover_callback_transport_once(&mut self) -> Result<(), SessionRuntimeError> {
-        self.wait_for_renewal_during_recovery()?;
+        if self.callback_stream_open_in_flight.is_some() {
+            return Ok(());
+        }
 
         let callback_session_id = {
             let connected = self
@@ -1475,15 +1550,11 @@ impl SessionRuntime {
             connected.callback_transport.callback_session_id().to_owned()
         };
 
-        // Re-open only the empty CALLBACK stream. The existing listener remains
-        // registered, but JBoss needs this stream-open invocation to establish a
-        // replacement action-4 callback socket on the reconnected control peer.
-        let stream_open_response = self.request_open_callback_stream(callback_session_id)?;
-        self.connected
-            .as_mut()
-            .expect("runtime owns connected session")
-            .callback_registration
-            .stream_open_response = stream_open_response;
+        // Queue the action-4 stream-open on the serialized primary RPC worker.
+        // Its reply is retained and polled by recover_callback_transport_at;
+        // the user-initiated callback reader never blocks on the default-QoS worker.
+        self.request_open_callback_stream(callback_session_id)?;
+        self.callback_recovery_retry_at = None;
         Ok(())
     }
 
@@ -1856,28 +1927,18 @@ impl SessionRuntime {
     fn request_open_callback_stream(
         &mut self,
         callback_session_id: String,
-    ) -> Result<RpcResponse, SessionRuntimeError> {
+    ) -> Result<(), SessionRuntimeError> {
         let (reply, receiver) = mpsc::channel();
-        self.rpc_control_commands
-            .send(RpcCommand::OpenCallbackStream {
-                callback_session_id,
-                reply,
-            })
-            .map_err(|_| SessionRuntimeError::RpcWorkerStopped)?;
-        match receiver
-            .recv()
-            .map_err(|_| SessionRuntimeError::RpcWorkerStopped)?
-        {
-            Ok(response) => Ok(response),
-            Err(error) => {
-                self.apply_rpc_failure_state(&error);
-                if error.has_ambiguous_primary_exchange() {
-                    if let Some(connected) = self.connected.as_mut() {
-                        connected.callback_transport.shutdown();
-                    }
-                }
-                Err(SessionRuntimeError::Rpc(error))
+        match self.rpc_control_commands.try_send(RpcCommand::OpenCallbackStream {
+            callback_session_id,
+            reply,
+        }) {
+            Ok(()) => {
+                self.callback_stream_open_in_flight = Some(receiver);
+                Ok(())
             }
+            Err(TrySendError::Full(_)) => Err(SessionRuntimeError::RpcQueueFull),
+            Err(TrySendError::Disconnected(_)) => Err(SessionRuntimeError::RpcWorkerStopped),
         }
     }
 
@@ -1909,34 +1970,6 @@ impl SessionRuntime {
             .map_err(|error| error.to_string())
     }
 
-    fn wait_for_renewal_during_recovery(&mut self) -> Result<(), SessionRuntimeError> {
-        let Some(receiver) = self.renewal_in_flight.take() else {
-            return Ok(());
-        };
-        match receiver.recv() {
-            Ok(Ok(completed_at)) => {
-                if let Err(error) = self.lease_schedule.mark_renewed(completed_at) {
-                    self.lifecycle = SessionRuntimeLifecycle::Failed;
-                    return Err(error.into());
-                }
-                self.renewal_attempts = 0;
-                Ok(())
-            }
-            Ok(Err(error)) => {
-                let message = error.to_string();
-                let event = self.handle_renewal_error(Instant::now(), error);
-                if matches!(event, LeaseRenewalEvent::RetryScheduled { .. }) {
-                    Ok(())
-                } else {
-                    Err(SessionRuntimeError::RpcWorkerRequest(message))
-                }
-            }
-            Err(_) => {
-                self.lifecycle = SessionRuntimeLifecycle::Failed;
-                Err(SessionRuntimeError::RpcWorkerStopped)
-            }
-        }
-    }
 }
 
 fn refresh_gap_deadline(
@@ -3031,6 +3064,7 @@ mod tests {
             rpc_control_commands: control_tx,
             rpc_worker: None,
             renewal_in_flight: None,
+            callback_stream_open_in_flight: None,
             renewal_attempts: 0,
             callback_recovery_attempts: 1,
             callback_recovery_retry_at: None,
@@ -3086,6 +3120,7 @@ mod tests {
             rpc_control_commands: control_tx,
             rpc_worker: None,
             renewal_in_flight: None,
+            callback_stream_open_in_flight: None,
             renewal_attempts: 0,
             callback_recovery_attempts: 1,
             callback_recovery_retry_at: Some(retry_at),
