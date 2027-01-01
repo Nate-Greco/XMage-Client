@@ -4527,7 +4527,25 @@ private struct PackPullCard: View {
                     .lineLimit(2)
                     .frame(maxWidth: .infinity, alignment: .leading)
 
-                if pull.isFoil {
+                if pull.isEtched {
+                    Label("ETCHED", systemImage: "sparkles")
+                        .font(.system(size: 8, weight: .bold))
+                        .tracking(0.6)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(
+                            LinearGradient(
+                                colors: [
+                                    Color.purple.opacity(0.96),
+                                    Color.indigo.opacity(0.84)
+                                ],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            ),
+                            in: Capsule()
+                        )
+                } else if pull.isFoil {
                     Label("FOIL", systemImage: "sparkles")
                         .font(.system(size: 8, weight: .bold))
                         .tracking(0.6)
