@@ -2211,9 +2211,10 @@ struct MTGJSONSetData: Decodable, Sendable {
     let booster: MTGJSONBoosterCatalog?
     let decks: [MTGJSONDeckSet]?
     let sealedProduct: [MTGJSONSealedProduct]?
+    let tokens: [MTGJSONCardRecord]?
 
     enum CodingKeys: String, CodingKey {
-        case code, name, cards, booster, decks, sealedProduct
+        case code, name, cards, booster, decks, sealedProduct, tokens
     }
 
     var referencedSetCodes: Set<String> {
