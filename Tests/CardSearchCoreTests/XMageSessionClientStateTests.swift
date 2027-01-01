@@ -809,6 +809,32 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertFalse(keyedPrompt?.choice?.canCancel ?? true)
     }
 
+    func testEmptyOptionalChoiceStillSupportsStockCancellation() {
+        var state = XMageSessionClientState()
+        state.consume(event(
+            id: 65,
+            method: "GAME_CHOOSE_CHOICE",
+            kind: "prompt.choose_choice",
+            objectID: "12345678-1234-5678-9abc-def012345678",
+            payload: """
+            {
+              "type": "game_message",
+              "choice": {
+                "class_name": "mage.choices.ChoiceImpl",
+                "required": false,
+                "choices": [],
+                "key_choices": [],
+                "special_enabled": false,
+                "special_can_be_empty": false
+              }
+            }
+            """
+        ))
+        XCTAssertTrue(state.latestPrompt?.supportsChoiceResponse == true)
+        XCTAssertTrue(state.latestPrompt?.choice?.canCancel == true)
+        XCTAssertTrue(state.latestPrompt?.choice?.options.isEmpty == true)
+    }
+
     func testGeneralChoicePromptSupportsSpecialEmptyOnlyWhenAdvertised() {
         var state = XMageSessionClientState()
         state.consume(event(
