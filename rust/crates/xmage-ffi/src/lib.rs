@@ -5510,6 +5510,19 @@ mod tests {
                     value_boolean: Some(true),
                     ..OpaqueMapEntryView::default()
                 },
+                OpaqueMapEntryView {
+                    key_text: Some("possibleTargets".into()),
+                    value_uuids: Some(vec![
+                        Some("aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001".into()),
+                        None,
+                    ]),
+                    ..OpaqueMapEntryView::default()
+                },
+                OpaqueMapEntryView {
+                    key_text: Some("hintLines".into()),
+                    value_strings: Some(vec![Some("Choose carefully".into()), None]),
+                    ..OpaqueMapEntryView::default()
+                },
             ]),
             ..GameClientMessageView::default()
         };
@@ -5532,6 +5545,13 @@ mod tests {
         assert_eq!(payload["options_entries"][0]["value_string"], "Distribute mana");
         assert_eq!(payload["options_entries"][1]["key_text"], "canCancel");
         assert_eq!(payload["options_entries"][1]["value_boolean"], true);
+        assert_eq!(
+            payload["options_entries"][2]["value_uuids"][0],
+            "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001"
+        );
+        assert!(payload["options_entries"][2]["value_uuids"][1].is_null());
+        assert_eq!(payload["options_entries"][3]["value_strings"][0], "Choose carefully");
+        assert!(payload["options_entries"][3]["value_strings"][1].is_null());
     }
 
     #[test]
