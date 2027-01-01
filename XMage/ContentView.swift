@@ -2388,6 +2388,8 @@ struct PackPull: Identifiable {
     let packSetName: String
     let productName: String
     let isFoil: Bool
+    let pullProbability: Double?
+    let probabilityIsApproximate: Bool
 
     init(
         card: Card,
@@ -2396,7 +2398,9 @@ struct PackPull: Identifiable {
         packSetCode: String = "",
         packSetName: String = "",
         productName: String = "Booster",
-        isFoil: Bool = false
+        isFoil: Bool = false,
+        pullProbability: Double? = nil,
+        probabilityIsApproximate: Bool = false
     ) {
         self.id = UUID()
         self.card = card
@@ -2406,6 +2410,8 @@ struct PackPull: Identifiable {
         self.packSetName = packSetName.isEmpty ? printing.setCode : packSetName
         self.productName = productName
         self.isFoil = isFoil
+        self.pullProbability = pullProbability
+        self.probabilityIsApproximate = probabilityIsApproximate
     }
 
     var rarity: String { printing.rarity }
@@ -3316,7 +3322,7 @@ struct CardPackOpenerWindow: View {
 
     @State private var selectedSetCode = ""
     @State private var setSearchText = ""
-    @State private var selectedProductType: PackProductType = .play
+    @State private var selectedProductKey = ""
     @State private var revealedPullIDs: Set<UUID> = []
     @State private var pulls: [PackPull] = []
     @State private var packCount = 0
@@ -3338,6 +3344,10 @@ struct CardPackOpenerWindow: View {
 
     private var selectedSet: ScryfallPackSet? {
         model.packSets.first { $0.code.caseInsensitiveCompare(selectedSetCode) == .orderedSame }
+    }
+
+    private var selectedProductOption: MTGJSONBoosterProductOption? {
+        model.packProductOptions(for: selectedSetCode).first { $0.key == selectedProductKey }
     }
 
     private var packNumbers: [Int] {
@@ -3373,10 +3383,8 @@ struct CardPackOpenerWindow: View {
             }
         }
         .frame(minWidth: 980, minHeight: 760)
-        .onChange(of: selectedSetCode) { _, _ in
-            if selectedProductType == .collector && selectedSet?.supportsCollectorBooster != true {
-                selectedProductType = .play
-            }
+        .onChange(of: selectedSetCode) { _, newValue in
+            selectedProductKey = model.packProductOptions(for: newValue).first?.key ?? ""
         }
         .overlay(alignment: .top) {
             if model.collectionSaveNotification != nil {
@@ -3389,9 +3397,10 @@ struct CardPackOpenerWindow: View {
         .task {
             await model.loadPackSets()
             if selectedSetCode.isEmpty {
-                selectedSetCode = model.packSets.first(where: {
-                    ["expansion", "core"].contains($0.setType.lowercased())
-                })?.code ?? model.packSets.first?.code ?? ""
+                selectedSetCode = model.packSets.first?.code ?? ""
+            }
+            if selectedProductKey.isEmpty {
+                selectedProductKey = model.packProductOptions(for: selectedSetCode).first?.key ?? ""
             }
         }
         .sheet(isPresented: $showingSaveSheet) {
@@ -3431,7 +3440,7 @@ struct CardPackOpenerWindow: View {
                     .textFieldStyle(.roundedBorder)
 
                 if model.isLoadingPackSets {
-                    ProgressView("Loading Scryfall set catalog…")
+                    ProgressView("Checking MTGJSON booster recipes and card sheets…")
                         .frame(maxWidth: .infinity, alignment: .leading)
                 } else if let error = model.packSetLoadError {
                     Label(error, systemImage: "exclamationmark.triangle")
@@ -3449,15 +3458,17 @@ struct CardPackOpenerWindow: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
 
                     if let selectedSet {
-                        if selectedSet.supportsCollectorBooster {
-                            Picker("Product", selection: $selectedProductType) {
-                                Text(selectedSet.playProductName).tag(PackProductType.play)
-                                Text("Collector Booster").tag(PackProductType.collector)
+                        let productOptions = model.packProductOptions(for: selectedSet.code)
+                        if productOptions.count > 1 {
+                            Picker("Product", selection: $selectedProductKey) {
+                                ForEach(productOptions) { option in
+                                    Text(option.displayName).tag(option.key)
+                                }
                             }
-                            .pickerStyle(.segmented)
+                            .pickerStyle(productOptions.count == 2 ? .segmented : .menu)
                             .labelsHidden()
-                        } else {
-                            Text("Product: \(selectedSet.playProductName)")
+                        } else if let onlyProduct = productOptions.first {
+                            Text("Product: \(onlyProduct.displayName)")
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(.secondary)
                         }
@@ -3492,7 +3503,7 @@ struct CardPackOpenerWindow: View {
                     .padding(.vertical, 11)
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(selectedSet == nil || model.isLoadingPackSets || isOpeningPack)
+                .disabled(selectedSet == nil || selectedProductOption == nil || model.isLoadingPackSets || isOpeningPack)
 
                 if let openingError {
                     Text(openingError)
@@ -3501,13 +3512,13 @@ struct CardPackOpenerWindow: View {
                 }
 
                 if let selectedSet,
-                   let notice = model.packPoolNotice(for: selectedSet.code, productType: selectedProductType) {
+                   let notice = model.packPoolNotice(for: selectedSet.code, productKey: selectedProductKey) {
                     Text(notice)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
-                    Text("Only cards explicitly marked as booster-eligible by Scryfall are used. Sets without a complete standard rarity pool are unavailable.")
+                    Text("Only sets and products with complete MTGJSON weighted sheets and resolvable card printings are listed.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -3522,7 +3533,7 @@ struct CardPackOpenerWindow: View {
                     .font(.system(size: 64, weight: .light))
                     .symbolEffect(.pulse, options: .repeating, value: isOpeningPack)
                     .foregroundStyle(.secondary)
-                Text(selectedSet.map { selectedProductType == .collector ? "Collector Booster · \($0.is2027BoosterProduct ? 12 : 15) cards" : "\($0.playProductName) · \($0.is2027BoosterProduct || $0.isPlayBoosterEra ? 14 : 15) cards" } ?? "Choose a set")
+                Text(selectedProductOption.map { "\($0.displayName) · \($0.cardCountLabel)" } ?? "Choose a set")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
                 Text("Every card starts face down.")
@@ -3685,7 +3696,7 @@ struct CardPackOpenerWindow: View {
                 let nextPackNumber = packCount + 1
                 let newPulls = try await model.openBoosterPack(
                     for: selectedSet.code,
-                    productType: selectedProductType,
+                    productKey: selectedProductKey,
                     packNumber: nextPackNumber
                 )
                 withAnimation(.spring(response: 0.5, dampingFraction: 0.78)) {
@@ -3859,6 +3870,12 @@ private struct PackPullCard: View {
                 }
                 .font(.system(size: 9, weight: .medium, design: .monospaced))
                 .foregroundStyle(.secondary)
+
+                if let pullProbability = pull.pullProbability {
+                    Text("\(pull.probabilityIsApproximate ? "Approx. " : "")\(String(format: "%.3g%%", pullProbability * 100)) chance in this pack")
+                        .font(.caption2.weight(.medium).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
 
                 Text(pull.estimatedPriceLabel)
                     .font(.caption.weight(.semibold).monospacedDigit())
