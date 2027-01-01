@@ -2772,9 +2772,9 @@ final class DeckAppModel: ObservableObject {
                 packSetLoadProgress = "Checking MTGJSON booster recipes (\(completedSetFiles)/\(catalogSets.count))…"
             }
 
-            // MTGJSON sealed products can reference cards, decks, boosters, and
-            // other sealed products from different sets. Resolve the complete
-            // source-set closure before validating any product.
+            // MTGJSON products can reference cards, decks, boosters, and
+            // nested sealed items in other sets. Fetch the direct source sets
+            // referenced by the selectable products and validate every entry.
             var sourceCodes = Set(setData.values.flatMap(\.referencedSetCodes))
             var requestedSourceCodes = Set(setData.keys)
             var completedSourceFiles = 0
@@ -4058,9 +4058,9 @@ struct CardPackOpenerWindow: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Pack history")
+                    Text("Opening history")
                         .font(.title2.weight(.semibold))
-                    Text("\(packCount) packs · \(pulls.count) cards")
+                    Text("\(packCount) openings · \(pulls.count) cards")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -4099,7 +4099,7 @@ struct CardPackOpenerWindow: View {
         if isLatest {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
-                    Text("Pack \(packNumber)").font(.headline)
+                    Text("Pull #\(packNumber)").font(.headline)
                     Spacer()
                     Text("\(packPulls.count) cards").font(.caption).foregroundStyle(.secondary)
                 }
@@ -4123,7 +4123,7 @@ struct CardPackOpenerWindow: View {
             } label: {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 8) {
-                        Text("Pack \(packNumber)").font(.subheadline.weight(.semibold))
+                        Text("Pull #\(packNumber)").font(.subheadline.weight(.semibold))
                         Spacer()
                         Text("\(packPulls.count) cards")
                             .font(.caption)
@@ -4168,7 +4168,7 @@ struct CardPackOpenerWindow: View {
     private func packGrid(_ packPulls: [PackPull]) -> some View {
         let stacks = makePullStacks(packPulls)
         let grid = LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 160, maximum: 205), spacing: 14)],
+            columns: [GridItem(.adaptive(minimum: 175, maximum: 205), spacing: 14)],
             alignment: .leading,
             spacing: 16
         ) {
@@ -4401,7 +4401,7 @@ private struct PackPullCard: View {
                 }
                 .zIndex(1)
             }
-            .frame(width: 165, height: 225)
+            .frame(width: 175, height: 235)
             .overlay(alignment: .topTrailing) {
                 if copyCount > 1 {
                     Text("×\(copyCount)")
@@ -4555,7 +4555,7 @@ private struct PackCollectionSaveSheet: View {
                         .padding(.top, 12)
                 }
 
-                Section("Select complete packs · \(selectedPackNumbers.count) of \(packNumbers.count)") {
+                Section("Select complete pulls · \(selectedPackNumbers.count) of \(packNumbers.count)") {
                     HStack {
                         Button("Select All") { selectedPackNumbers = Set(packNumbers) }
                             .buttonStyle(.borderless)
@@ -4579,7 +4579,7 @@ private struct PackCollectionSaveSheet: View {
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text("Pull #\(packNumber) · \(first?.packSetName ?? "Unknown set")")
                                             .font(.subheadline.weight(.semibold))
-                                        Text("\(first?.productName ?? "Booster") · \(packPulls.count) cards · all cards in this pack")
+                                        Text("\(first?.productName ?? "Booster") · \(packPulls.count) cards · all cards in this pull")
                                             .font(.caption)
                                             .foregroundStyle(.secondary)
                                     }
