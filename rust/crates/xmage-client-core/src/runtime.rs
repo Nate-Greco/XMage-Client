@@ -2536,6 +2536,130 @@ mod tests {
     }
 
     #[test]
+    fn callback_stream_open_reply_is_completed_by_a_later_nonblocking_poll() {
+        fn empty_response(session_id: &str) -> RpcResponse {
+            let builder = InvocationBuilder::new();
+            let message = builder
+                .build_response(Some(session_id), false, None, None)
+                .unwrap();
+            let envelope = xmage_jboss_remoting::decode_invocation_response(
+                &message.graph,
+                message.root,
+            )
+            .unwrap();
+            RpcResponse {
+                graph: message.graph,
+                envelope,
+            }
+        }
+
+        fn read_action(stream: &mut TcpStream) -> (u8, String) {
+            let mut header = [0u8; 3];
+            stream.read_exact(&mut header).unwrap();
+            let length = u16::from_be_bytes([header[1], header[2]]) as usize;
+            let mut listener_id = vec![0u8; length];
+            stream.read_exact(&mut listener_id).unwrap();
+            (header[0], String::from_utf8(listener_id).unwrap())
+        }
+
+        let callback_listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let callback_address = callback_listener.local_addr().unwrap();
+        let callback_server = thread::spawn(move || {
+            let (mut control, _) = callback_listener.accept().unwrap();
+            assert_eq!(read_action(&mut control), (2, "runtime-listener".into()));
+            let mut byte = [0u8; 1];
+            assert_eq!(control.read(&mut byte).unwrap(), 0);
+        });
+
+        let mut callback_transport = CallbackTransport::connect(
+            CallbackTransportConfig::new(
+                callback_address,
+                "runtime-listener",
+                "127.0.0.1",
+                45678,
+                "runtime-session",
+            )
+            .with_timeouts(Duration::from_secs(2), Duration::from_secs(2)),
+        )
+        .unwrap();
+        callback_transport.set_listener_registered(true);
+        let connected = ConnectedUserSession {
+            callback_transport,
+            callback_registration: CallbackTransportRegistration {
+                add_listener_response: empty_response("runtime-session"),
+                stream_open_response: empty_response("runtime-session"),
+            },
+            login: UserLoginResult {
+                connect_user_response: empty_response("runtime-session"),
+                server_state_response: empty_response("runtime-session"),
+                server_state: ServerStateView {
+                    cards_content_version: 0,
+                    expansions_content_version: 0,
+                    test_mode: false,
+                    deck_types: Vec::new(),
+                    draft_cubes: Vec::new(),
+                    game_types: None,
+                    game_type_options: None,
+                    player_types: None,
+                    player_type_names: None,
+                    tournament_types: None,
+                    tournament_type_options: None,
+                    version: ClientMageVersion::new(1, 4, 64, "", "V1"),
+                },
+                user_data_response: empty_response("runtime-session"),
+                user_data_accepted: Some(true),
+            },
+        };
+
+        let now = Instant::now();
+        let lease = CallbackLease::new(
+            "runtime-lease",
+            "runtime-pinger",
+            "runtime-session",
+            60_000,
+        );
+        let (application_tx, _application_rx) = mpsc::sync_channel(RPC_QUEUE_CAPACITY);
+        let (control_tx, _control_rx) = mpsc::sync_channel(RPC_CONTROL_QUEUE_CAPACITY);
+        let (reply_tx, reply_rx) = mpsc::channel();
+        let mut runtime = SessionRuntime {
+            connected: Some(connected),
+            lease_schedule: CallbackLeaseSchedule::new(&lease, now).unwrap(),
+            lease,
+            config: SessionRuntimeConfig::default(),
+            lifecycle: SessionRuntimeLifecycle::CallbackNeedsRecovery,
+            primary_rpc_usable: true,
+            rpc_commands: application_tx,
+            rpc_control_commands: control_tx,
+            rpc_worker: None,
+            renewal_in_flight: None,
+            callback_stream_open_in_flight: Some(reply_rx),
+            renewal_attempts: 0,
+            callback_recovery_attempts: 0,
+            callback_recovery_retry_at: None,
+            gap_deadline_expected: None,
+            gap_deadline: None,
+        };
+
+        assert_eq!(runtime.complete_callback_stream_open().unwrap(), None);
+        reply_tx.send(Ok(empty_response("runtime-session"))).unwrap();
+        assert_eq!(runtime.complete_callback_stream_open().unwrap(), Some(()));
+        assert!(
+            !runtime
+                .connected
+                .as_ref()
+                .unwrap()
+                .callback_registration
+                .stream_open_response
+                .is_exception()
+        );
+        runtime.finish_callback_recovery();
+        assert_eq!(runtime.lifecycle(), SessionRuntimeLifecycle::Active);
+
+        drop(runtime);
+        callback_server.join().unwrap();
+    }
+
+    #[test]
     fn rpc_worker_application_barrier_waits_for_queued_calls() {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let address = listener.local_addr().unwrap();
