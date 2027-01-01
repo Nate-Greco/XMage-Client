@@ -807,7 +807,7 @@ struct XMageGamePromptResponseView: View {
                                 if prompt.targetCanFinishSelection {
                                     Button(
                                         prompt.targetFinishLabel
-                                            ?? (prompt.targetOptions.contains(where: \\.isSelected) ? "Done" : "Cancel")
+                                            ?? (prompt.targetOptions.contains(where: \.isSelected) ? "Done" : "Cancel")
                                     ) {
                                         Task { await finishTargetSelection(prompt) }
                                     }
