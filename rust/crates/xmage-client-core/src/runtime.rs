@@ -2596,11 +2596,8 @@ mod tests {
         let callback_server = thread::spawn(move || {
             use std::io::Write;
 
-            let (initial_control, _) = callback_listener.accept().unwrap();
-            assert_eq!(
-                read_action(&mut initial_control.try_clone().unwrap()),
-                (2, "runtime-listener".into())
-            );
+            let (mut initial_control, _) = callback_listener.accept().unwrap();
+            assert_eq!(read_action(&mut initial_control), (2, "runtime-listener".into()));
             drop(initial_control);
 
             let (mut recovered_control, _) = callback_listener.accept().unwrap();
