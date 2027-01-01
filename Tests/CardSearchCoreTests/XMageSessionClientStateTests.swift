@@ -1095,8 +1095,8 @@ final class XMageSessionClientStateTests: XCTestCase {
             }
             """
         ))
-        XCTAssertEqual(state.latestPrompt?.targetOptions.map(\\.id), [targetID])
-        XCTAssertEqual(state.latestPrompt?.targetOptions.map(\\.isSelected), [false])
+        XCTAssertEqual(state.latestPrompt?.targetOptions.map(\.id), [targetID])
+        XCTAssertEqual(state.latestPrompt?.targetOptions.map(\.isSelected), [false])
 
         state.consume(event(
             id: 92,
@@ -1121,7 +1121,7 @@ final class XMageSessionClientStateTests: XCTestCase {
             """
         ))
         XCTAssertTrue(state.latestPrompt?.targetCanFinishSelection == true)
-        XCTAssertEqual(state.latestPrompt?.targetOptions.map(\\.isSelected), [true])
+        XCTAssertEqual(state.latestPrompt?.targetOptions.map(\.isSelected), [true])
 
         state.consume(event(
             id: 93,
@@ -1145,7 +1145,7 @@ final class XMageSessionClientStateTests: XCTestCase {
             """
         ))
         XCTAssertEqual(state.latestPrompt?.selectionKind, .attackers)
-        XCTAssertEqual(state.latestPrompt?.selectionOptions.map(\\.isSelected), [false])
+        XCTAssertEqual(state.latestPrompt?.selectionOptions.map(\.isSelected), [false])
 
         state.consume(event(
             id: 94,
@@ -1169,7 +1169,7 @@ final class XMageSessionClientStateTests: XCTestCase {
             """
         ))
         XCTAssertEqual(state.latestPrompt?.selectionKind, .attackers)
-        XCTAssertEqual(state.latestPrompt?.selectionOptions.map(\\.isSelected), [true])
+        XCTAssertEqual(state.latestPrompt?.selectionOptions.map(\.isSelected), [true])
     }
 
     func testTargetPromptDecodesAdvertisedAndAlreadySelectedCardTargets() {
