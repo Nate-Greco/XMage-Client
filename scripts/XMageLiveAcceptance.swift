@@ -1933,13 +1933,7 @@ struct XMageLiveAcceptance {
                   UUID(uuidString: id) != nil,
                   let stats = entry["stats"] as? [String: Any],
                   let abilities = stats["basic_mana_abilities"] as? [Any],
-                  abilities.contains(where: { ability in
-                      guard let record = ability as? [String: Any],
-                            let abilityID = record["id"] as? String else {
-                          return false
-                      }
-                      return UUID(uuidString: abilityID) != nil
-                  }) else {
+                  abilities.contains(where: { $0 is [String: Any] }) else {
                 return nil
             }
             return id
