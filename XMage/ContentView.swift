@@ -3031,12 +3031,29 @@ final class DeckAppModel: ObservableObject {
     ) async throws -> [PackPull] {
         let normalizedCode = setCode.uppercased()
         guard let set = packSets.first(where: { $0.code.uppercased() == normalizedCode }),
-              let option = packProductOptions(for: normalizedCode).first(where: { $0.key == productKey }),
-              let configuration = packBoosterConfigurationsBySet[normalizedCode]?[productKey] else {
+              let option = packProductOptions(for: normalizedCode).first(where: { $0.key == productKey }) else {
             throw NSError(
                 domain: "XMagePackOpener",
                 code: 12,
-                userInfo: [NSLocalizedDescriptionKey: "The selected set and booster product do not have a validated MTGJSON recipe."]
+                userInfo: [NSLocalizedDescriptionKey: "The selected set and product do not have a validated MTGJSON contents definition."]
+            )
+        }
+
+        if let sealedProductUUID = option.sealedProductUUID {
+            return try await openMTGJSONSealedProduct(
+                uuid: sealedProductUUID,
+                setCode: normalizedCode,
+                setName: set.name,
+                productName: option.displayName,
+                packNumber: packNumber
+            )
+        }
+
+        guard let configuration = packBoosterConfigurationsBySet[normalizedCode]?[productKey] else {
+            throw NSError(
+                domain: "XMagePackOpener",
+                code: 12,
+                userInfo: [NSLocalizedDescriptionKey: "The selected booster product does not have a validated MTGJSON recipe."]
             )
         }
 
@@ -3157,6 +3174,322 @@ final class DeckAppModel: ObservableObject {
             )
         }
         return pulls
+    }
+
+    private func openMTGJSONSealedProduct(
+        uuid: String,
+        setCode: String,
+        setName: String,
+        productName: String,
+        packNumber: Int
+    ) async throws -> [PackPull] {
+        guard let product = sealedProductsBySet[setCode]?[uuid],
+              let contents = product.contents else {
+            throw packError("The selected MTGJSON sealed product has no validated contents.")
+        }
+
+        var sourceCodes: Set<String> = [setCode]
+        var frontier = [setCode]
+        while let current = frontier.popLast() {
+            for reference in mtgjsonSetDataByCode[current]?.referencedSetCodes ?? [] {
+                guard mtgjsonSetDataByCode[reference] != nil,
+                      sourceCodes.insert(reference).inserted else { continue }
+                frontier.append(reference)
+            }
+        }
+
+        var sourceRecords: [String: MTGJSONCardRecord] = [:]
+        for code in sourceCodes {
+            guard let sourceSet = mtgjsonSetDataByCode[code] else { continue }
+            for record in sourceSet.cards {
+                sourceRecords[record.uuid] = record
+            }
+        }
+
+        guard !sourceRecords.isEmpty else {
+            throw packError("MTGJSON did not provide card records for the selected sealed product.")
+        }
+
+        var boosterCards: [String: MTGJSONBoosterCard] = [:]
+        for (cardUUID, record) in sourceRecords {
+            boosterCards[cardUUID] = record.boosterCandidate
+        }
+
+        let cacheKey = "sealed:\(setCode)|\(uuid)"
+        var resolvedCards: [String: (Card, CardPrinting)]
+        if let cached = resolvedBoosterCardsByProduct[cacheKey] {
+            resolvedCards = cached
+        } else {
+            var scryfallByID: [String: ScryfallSearchCard] = [:]
+            let searchQuery = sourceCodes.sorted()
+                .map { "set:\($0.lowercased())" }
+                .joined(separator: " or ")
+            do {
+                for result in try await ScryfallCardSearchAPI.allPrintings(query: searchQuery) {
+                    scryfallByID[result.id] = result
+                }
+            } catch {
+                // A local MTGJSON record still resolves the exact card and rarity.
+            }
+
+            resolvedCards = [:]
+            for (cardUUID, record) in sourceRecords {
+                let fallbackCard = record.makeCard()
+                let card = record.identifiers?.scryfallId
+                    .flatMap { scryfallByID[$0] }?.makeCard() ?? fallbackCard
+                let expectedScryfallID = record.identifiers?.scryfallId
+                let printing = card.printings.first(where: { printing in
+                    if let expectedScryfallID {
+                        return printing.scryfallID == expectedScryfallID
+                    }
+                    return printing.setCode.caseInsensitiveCompare(record.setCode) == .orderedSame
+                        && ScryfallPrintingMatcher.collectorNumbersMatch(
+                            printing.cardNumber,
+                            requested: record.number
+                        )
+                }) ?? fallbackCard.printings[0]
+                resolvedCards[cardUUID] = (card, printing)
+            }
+            resolvedBoosterCardsByProduct[cacheKey] = resolvedCards
+        }
+
+        let productPulls = try expandMTGJSONContents(
+            contents,
+            sourceSetCode: setCode,
+            boosterCards: boosterCards,
+            setData: mtgjsonSetDataByCode,
+            productsByUUID: sealedProductsByUUID,
+            visitedProducts: [uuid]
+        )
+
+        guard !productPulls.isEmpty else {
+            throw packError("The selected MTGJSON sealed product did not produce any card pulls.")
+        }
+
+        let pulls = productPulls.compactMap { productPull -> PackPull? in
+            guard let (card, printing) = resolvedCards[productPull.uuid] else { return nil }
+            return PackPull(
+                card: card,
+                printing: printing,
+                packNumber: packNumber,
+                packSetCode: setCode,
+                packSetName: setName,
+                productName: productName,
+                isFoil: productPull.isFoil,
+                pullProbability: productPull.pullProbability,
+                probabilityIsApproximate: productPull.probabilityIsApproximate,
+                probabilityContext: productPull.probabilityContext
+            )
+        }
+
+        guard pulls.count == productPulls.count else {
+            throw packError("A card in this sealed product could not be resolved to its exact MTGJSON printing. No substitute card was inserted.")
+        }
+
+        let boosterCount = productPulls.filter { $0.probabilityContext == "chance in its booster" }.count
+        let variableCardCount = productPulls.filter { $0.probabilityContext == "chance in this product" }.count
+        packPoolNotices["\(setCode)|sealed:\(uuid)"] =
+            "MTGJSON sealed product · \(pulls.count) cards · exact card rarities and finishes. "
+            + (boosterCount > 0 ? "\(boosterCount) cards came from included booster recipes. " : "")
+            + (variableCardCount > 0 ? "Variable deck contents use the published MTGJSON configuration alternatives to calculate inclusion chances." : "Fixed deck and card contents are shown at their listed quantities.")
+        return pulls
+    }
+
+    private func expandMTGJSONContents(
+        _ contents: MTGJSONSealedProductContents,
+        sourceSetCode: String,
+        boosterCards: [String: MTGJSONBoosterCard],
+        setData: [String: MTGJSONSetData],
+        productsByUUID: [String: (setCode: String, product: MTGJSONSealedProduct)],
+        visitedProducts: Set<String>,
+        probabilityOverrides: [String: Double] = [:]
+    ) throws -> [MTGJSONProductCardPull] {
+        var result: [MTGJSONProductCardPull] = []
+
+        func appendCard(
+            uuid: String,
+            isFoil: Bool,
+            probability: Double,
+            context: String
+        ) {
+            result.append(
+                MTGJSONProductCardPull(
+                    uuid: uuid,
+                    isFoil: isFoil,
+                    pullProbability: probabilityOverrides[uuid] ?? probability,
+                    probabilityIsApproximate: false,
+                    probabilityContext: context
+                )
+            )
+        }
+
+        for card in contents.card ?? [] {
+            appendCard(
+                uuid: card.uuid,
+                isFoil: card.foil == true,
+                probability: 1,
+                context: "chance in this product"
+            )
+        }
+
+        for deckReference in contents.deck ?? [] {
+            let deckSetCode = deckReference.set.uppercased()
+            guard let deckSet = setData[deckSetCode],
+                  let deck = deckSet.decks?.first(where: {
+                      $0.name.localizedCaseInsensitiveCompare(deckReference.name) == .orderedSame
+                  }) else {
+                throw packError("MTGJSON deck \(deckReference.name) from \(deckSetCode) is unavailable.")
+            }
+            for entry in deck.allCards {
+                guard entry.count > 0 else { continue }
+                for _ in 0..<entry.count {
+                    appendCard(
+                        uuid: entry.uuid,
+                        isFoil: entry.isFoil == true || entry.isEtched == true,
+                        probability: 1,
+                        context: "chance in this product"
+                    )
+                }
+            }
+        }
+
+        for pack in contents.pack ?? [] {
+            let packSetCode = pack.set.uppercased()
+            guard let configuration = setData[packSetCode]?.booster?.configurations[pack.code],
+                  configuration.isStructurallyOpenable(cardsByUUID: boosterCards) else {
+                throw packError("The included \(pack.code) booster from \(packSetCode) has no complete MTGJSON recipe.")
+            }
+            var generator = SystemRandomNumberGenerator()
+            let candidates = MTGJSONBoosterCollator.makePack(
+                from: configuration,
+                cardsByUUID: boosterCards,
+                using: &generator
+            )
+            guard !candidates.isEmpty else {
+                throw packError("The included \(pack.code) booster from \(packSetCode) could not be collated.")
+            }
+            for candidate in candidates {
+                result.append(
+                    MTGJSONProductCardPull(
+                        uuid: candidate.id,
+                        isFoil: candidate.isFoil,
+                        pullProbability: candidate.pullProbability,
+                        probabilityIsApproximate: candidate.probabilityIsApproximate,
+                        probabilityContext: "chance in its booster"
+                    )
+                )
+            }
+        }
+
+        for sealed in contents.sealed ?? [] {
+            guard sealed.count > 0,
+                  let nested = productsByUUID[sealed.uuid],
+                  nested.setCode.caseInsensitiveCompare(sealed.set) == .orderedSame,
+                  !visitedProducts.contains(sealed.uuid),
+                  let nestedContents = nested.product.contents else {
+                throw packError("An included sealed product is missing its MTGJSON contents or creates a recursive product reference.")
+            }
+            for _ in 0..<sealed.count {
+                result.append(contentsOf: try expandMTGJSONContents(
+                    nestedContents,
+                    sourceSetCode: nested.setCode,
+                    boosterCards: boosterCards,
+                    setData: setData,
+                    productsByUUID: productsByUUID,
+                    visitedProducts: visitedProducts.union([sealed.uuid]),
+                    probabilityOverrides: probabilityOverrides
+                ))
+            }
+        }
+
+        for variableGroup in contents.variable ?? [] {
+            guard !variableGroup.configs.isEmpty else {
+                throw packError("An MTGJSON variable contents group has no configurations.")
+            }
+            let selectedConfiguration = variableGroup.configs.randomElement()!
+            var inclusionCounts: [String: Int] = [:]
+            for configuration in variableGroup.configs {
+                let ids = mtgjsonCardUUIDs(
+                    in: configuration,
+                    sourceSetCode: sourceSetCode,
+                    setData: setData,
+                    productsByUUID: productsByUUID,
+                    visitedProducts: visitedProducts
+                )
+                for cardUUID in ids {
+                    inclusionCounts[cardUUID, default: 0] += 1
+                }
+            }
+
+            var nestedOverrides = probabilityOverrides
+            for (cardUUID, count) in inclusionCounts {
+                let chance = Double(count) / Double(variableGroup.configs.count)
+                let existing = nestedOverrides[cardUUID] ?? 1
+                nestedOverrides[cardUUID] = 1 - (1 - existing) * (1 - chance)
+            }
+
+            result.append(contentsOf: try expandMTGJSONContents(
+                selectedConfiguration,
+                sourceSetCode: sourceSetCode,
+                boosterCards: boosterCards,
+                setData: setData,
+                productsByUUID: productsByUUID,
+                visitedProducts: visitedProducts,
+                probabilityOverrides: nestedOverrides
+            ))
+        }
+
+        return result
+    }
+
+    private func mtgjsonCardUUIDs(
+        in contents: MTGJSONSealedProductContents,
+        sourceSetCode: String,
+        setData: [String: MTGJSONSetData],
+        productsByUUID: [String: (setCode: String, product: MTGJSONSealedProduct)],
+        visitedProducts: Set<String>
+    ) -> Set<String> {
+        var ids = Set((contents.card ?? []).map(\.uuid))
+        for deckReference in contents.deck ?? [] {
+            let code = deckReference.set.uppercased()
+            if let deck = setData[code]?.decks?.first(where: {
+                $0.name.localizedCaseInsensitiveCompare(deckReference.name) == .orderedSame
+            }) {
+                ids.formUnion(deck.allCards.map(\.uuid))
+            }
+        }
+        for sealed in contents.sealed ?? [] {
+            guard !visitedProducts.contains(sealed.uuid),
+                  let nested = productsByUUID[sealed.uuid],
+                  let nestedContents = nested.product.contents else { continue }
+            ids.formUnion(mtgjsonCardUUIDs(
+                in: nestedContents,
+                sourceSetCode: nested.setCode,
+                setData: setData,
+                productsByUUID: productsByUUID,
+                visitedProducts: visitedProducts.union([sealed.uuid])
+            ))
+        }
+        for group in contents.variable ?? [] {
+            for configuration in group.configs {
+                ids.formUnion(mtgjsonCardUUIDs(
+                    in: configuration,
+                    sourceSetCode: sourceSetCode,
+                    setData: setData,
+                    productsByUUID: productsByUUID,
+                    visitedProducts: visitedProducts
+                ))
+            }
+        }
+        return ids
+    }
+
+    private func packError(_ message: String) -> NSError {
+        NSError(
+            domain: "XMagePackOpener",
+            code: 30,
+            userInfo: [NSLocalizedDescriptionKey: message]
+        )
     }
 
     func packPoolNotice(for setCode: String, productKey: String) -> String? {
