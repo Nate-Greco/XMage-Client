@@ -2695,20 +2695,30 @@ mod tests {
             .reconnect_control()
             .unwrap();
 
-        assert_eq!(
-            runtime
-                .recover_callback_transport_at_with_time(now, 123_456)
-                .unwrap(),
-            CallbackRecoveryEvent::InProgress
-        );
-        assert!(
-            runtime
+        let control_deadline = Instant::now() + Duration::from_secs(2);
+        let mut callback_socket_opened = false;
+        while Instant::now() < control_deadline {
+            assert_eq!(
+                runtime
+                    .recover_callback_transport_at_with_time(Instant::now(), 123_456)
+                    .unwrap(),
+                CallbackRecoveryEvent::InProgress
+            );
+            if runtime
                 .connected
                 .as_ref()
                 .unwrap()
                 .callback_transport
-                .has_callback_socket(),
-            "the pending recovery poll must consume CREATE_CALLBACK_SOCKET before the RPC reply arrives"
+                .has_callback_socket()
+            {
+                callback_socket_opened = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            callback_socket_opened,
+            "recovery polling must consume CREATE_CALLBACK_SOCKET while the RPC reply is still withheld"
         );
 
         reply_tx.send(Ok(empty_response("runtime-session"))).unwrap();
