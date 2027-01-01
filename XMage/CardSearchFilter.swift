@@ -1695,7 +1695,7 @@ enum BoosterPackCollator {
         guard pulls.count == 1 else { return [] }
         draw(count: 7, matching: { $0.normalizedRarity == "common" && !$0.isBasicLand }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
         draw(count: 3, matching: { $0.normalizedRarity == "uncommon" }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
-        drawWeightedRarity(count: 1, weights: rareMythicWeights, matching: { true },
+        drawWeightedRarity(count: 1, weights: rareMythicWeights, matching: { _ in true },
                            finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
         drawWeightedRarity(count: 1, weights: wildcardWeights, matching: { !$0.isBasicLand },
                            finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
@@ -1766,8 +1766,8 @@ enum BoosterPackCollator {
         } else {
             // Generic published Collector Booster baseline: 5 rare/mythic,
             // 4 uncommon, 5 common, 1 land, with 12–13 foil finishes.
-            drawWeightedRarity(count: 4, weights: rareMythicWeights, matching: { true }, finish: "foil", from: &remaining, into: &pulls, using: &generator)
-            drawWeightedRarity(count: 1, weights: rareMythicWeights, matching: { true }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
+            drawWeightedRarity(count: 4, weights: rareMythicWeights, matching: { _ in true }, finish: "foil", from: &remaining, into: &pulls, using: &generator)
+            drawWeightedRarity(count: 1, weights: rareMythicWeights, matching: { _ in true }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
             draw(count: 4, matching: { $0.normalizedRarity == "uncommon" }, finish: "foil", from: &remaining, into: &pulls, using: &generator)
             draw(count: 4, matching: { $0.normalizedRarity == "common" && !$0.isBasicLand }, finish: "foil", from: &remaining, into: &pulls, using: &generator)
             draw(count: 1, matching: { $0.normalizedRarity == "common" && !$0.isBasicLand }, finish: "any", from: &remaining, into: &pulls, using: &generator)
