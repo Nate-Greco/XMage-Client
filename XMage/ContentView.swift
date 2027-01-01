@@ -89,19 +89,37 @@ struct CardPrinting: Identifiable, Hashable, Sendable {
   let rarity: String
   let isNightCard: Bool
   let imageURLOverride: URL?
+  let scryfallID: String?
+  let finishes: [String]
+  let usdPrice: String?
+  let usdFoilPrice: String?
+  let usdEtchedPrice: String?
+  let isBoosterFun: Bool
 
   init(
     setCode: String,
     cardNumber: String,
     rarity: String,
     isNightCard: Bool,
-    imageURLOverride: URL? = nil
+    imageURLOverride: URL? = nil,
+    scryfallID: String? = nil,
+    finishes: [String] = ["nonfoil", "foil"],
+    usdPrice: String? = nil,
+    usdFoilPrice: String? = nil,
+    usdEtchedPrice: String? = nil,
+    isBoosterFun: Bool = false
   ) {
     self.setCode = setCode
     self.cardNumber = cardNumber
     self.rarity = rarity
     self.isNightCard = isNightCard
     self.imageURLOverride = imageURLOverride
+    self.scryfallID = scryfallID
+    self.finishes = finishes
+    self.usdPrice = usdPrice
+    self.usdFoilPrice = usdFoilPrice
+    self.usdEtchedPrice = usdEtchedPrice
+    self.isBoosterFun = isBoosterFun
   }
 
   var scryfallImageURL: URL? {
@@ -1897,6 +1915,7 @@ private struct ScryfallSearchPage: Decodable, Sendable {
 }
 
 private struct ScryfallSearchCard: Decodable, Sendable {
+    let id: String
     let name: String
     let manaCost: String?
     let manaValue: Double?
@@ -1915,8 +1934,19 @@ private struct ScryfallSearchCard: Decodable, Sendable {
     let defense: String?
     let booster: Bool?
     let oversized: Bool?
+    let finishes: [String]?
+    let prices: ScryfallSearchCardPrices?
+    let frameEffects: [String]?
+    let promoTypes: [String]?
+
+    var isBoosterFun: Bool {
+        let explicit = (promoTypes ?? []).contains { $0.caseInsensitiveCompare("boosterfun") == .orderedSame }
+        let effects: Set<String> = ["showcase", "extendedart", "borderless", "textured", "inverted", "etched"]
+        return explicit || (frameEffects ?? []).contains { effects.contains($0.lowercased()) }
+    }
 
     enum CodingKeys: String, CodingKey {
+        case id
         case name
         case manaCost = "mana_cost"
         case manaValue = "cmc"
@@ -1935,6 +1965,10 @@ private struct ScryfallSearchCard: Decodable, Sendable {
         case defense
         case booster
         case oversized
+        case finishes
+        case prices
+        case frameEffects = "frame_effects"
+        case promoTypes = "promo_types"
     }
 
     func makeCard() -> Card {
@@ -1993,7 +2027,13 @@ private struct ScryfallSearchCard: Decodable, Sendable {
             cardNumber: collectorNumber,
             rarity: rarity ?? "common",
             isNightCard: false,
-            imageURLOverride: imageURIs?.normal ?? cardFaces?.first?.imageURIs?.normal
+            imageURLOverride: imageURIs?.normal ?? cardFaces?.first?.imageURIs?.normal,
+            scryfallID: id,
+            finishes: finishes ?? ["nonfoil"],
+            usdPrice: prices?.usd,
+            usdFoilPrice: prices?.usdFoil,
+            usdEtchedPrice: prices?.usdEtched,
+            isBoosterFun: isBoosterFun
         )
 
         return Card(
@@ -2028,6 +2068,18 @@ private struct ScryfallSearchImageURIs: Decodable, Sendable {
     let normal: URL?
 }
 
+private struct ScryfallSearchCardPrices: Decodable, Sendable {
+    let usd: String?
+    let usdFoil: String?
+    let usdEtched: String?
+
+    enum CodingKeys: String, CodingKey {
+        case usd
+        case usdFoil = "usd_foil"
+        case usdEtched = "usd_etched"
+    }
+}
+
 private struct ScryfallAPIError: Decodable, Sendable {
     let details: String?
 }
@@ -2060,6 +2112,20 @@ private enum ScryfallCardSearchAPI {
             cards.append(contentsOf: page.data)
         }
         return cards
+    }
+
+    static func allPrintings(query: String) async throws -> [ScryfallSearchCard] {
+        guard var components = URLComponents(string: "https://api.scryfall.com/cards/search") else {
+            throw searchError("Could not construct the Scryfall set query.")
+        }
+        components.queryItems = [
+            URLQueryItem(name: "q", value: query),
+            URLQueryItem(name: "unique", value: "prints")
+        ]
+        guard let url = components.url else {
+            throw searchError("Could not construct the Scryfall set query.")
+        }
+        return try await allPrintings(from: url)
     }
 
     private static func fetch(_ url: URL) async throws -> ScryfallSearchPage {
@@ -2104,11 +2170,23 @@ struct ScryfallPackSet: Decodable, Hashable, Identifiable, Sendable {
         guard let releasedAt, releasedAt.count >= 4 else { return nil }
         return Int(releasedAt.prefix(4))
     }
-    var isPlayBooster: Bool {
+    var is2027BoosterProduct: Bool {
+        (releasedAt ?? "") >= "2027-02-05"
+    }
+    var isPlayBoosterEra: Bool {
         (releasedAt ?? "") >= "2024-02-09"
     }
-    var boosterProductLabel: String {
-        isPlayBooster ? "Play Booster" : "Draft Booster"
+    var playProductName: String {
+        if is2027BoosterProduct { return "Booster Pack" }
+        return isPlayBoosterEra ? "Play Booster" : "Draft Booster"
+    }
+    var supportsCollectorBooster: Bool {
+        guard ["core", "expansion"].contains(setType.lowercased()),
+              (releasedAt ?? "") >= "2019-10-04" else { return false }
+        // Nauctis is the first 2027 set with a published set-specific
+        // Collector Booster recipe. Do not guess for future sets.
+        if is2027BoosterProduct { return code.caseInsensitiveCompare("NAU") == .orderedSame }
+        return true
     }
     var releaseDate: Date? {
         guard let releasedAt else { return nil }
@@ -2168,13 +2246,54 @@ private extension ISO8601DateFormatter {
     }()
 }
 
+enum PackProductType: String, CaseIterable, Identifiable, Sendable {
+    case play
+    case collector
+
+    var id: String { rawValue }
+}
+
 struct PackPull: Identifiable {
-    let id = UUID()
+    let id: UUID
     let card: Card
     let printing: CardPrinting
     let packNumber: Int
+    let packSetCode: String
+    let packSetName: String
+    let productName: String
+    let isFoil: Bool
+
+    init(
+        card: Card,
+        printing: CardPrinting,
+        packNumber: Int,
+        packSetCode: String = "",
+        packSetName: String = "",
+        productName: String = "Booster",
+        isFoil: Bool = false
+    ) {
+        self.id = UUID()
+        self.card = card
+        self.printing = printing
+        self.packNumber = packNumber
+        self.packSetCode = packSetCode.isEmpty ? printing.setCode : packSetCode
+        self.packSetName = packSetName.isEmpty ? printing.setCode : packSetName
+        self.productName = productName
+        self.isFoil = isFoil
+    }
 
     var rarity: String { printing.rarity }
+
+    var estimatedUSD: String? {
+        isFoil ? printing.usdFoilPrice : printing.usdPrice
+    }
+
+    var estimatedPriceLabel: String {
+        guard let estimatedUSD, let amount = Double(estimatedUSD) else {
+            return "Price unavailable"
+        }
+        return String(format: "$%.2f USD", amount)
+    }
 }
 
 @MainActor
@@ -2469,7 +2588,11 @@ final class DeckAppModel: ObservableObject {
         }
     }
 
-    func openBoosterPack(for setCode: String, packNumber: Int) async throws -> [PackPull] {
+    func openBoosterPack(
+        for setCode: String,
+        productType: PackProductType,
+        packNumber: Int
+    ) async throws -> [PackPull] {
         let normalizedCode = setCode.lowercased()
         guard let set = packSets.first(where: { $0.code.lowercased() == normalizedCode }) else {
             throw NSError(
@@ -2478,78 +2601,175 @@ final class DeckAppModel: ObservableObject {
                 userInfo: [NSLocalizedDescriptionKey: "Choose a valid set before opening a pack."]
             )
         }
+        if productType == .collector && !set.supportsCollectorBooster {
+            throw NSError(
+                domain: "XMagePackOpener",
+                code: 4,
+                userInfo: [NSLocalizedDescriptionKey: "A Collector Booster recipe is not currently published for this release."]
+            )
+        }
 
+        let poolKey = "\(normalizedCode)|\(productType.rawValue)"
         let pool: [Card]
-        if let cachedPool = packCardPools[normalizedCode] {
+        if let cachedPool = packCardPools[poolKey] {
             pool = cachedPool
         } else {
-            let allPrintings = try await ScryfallCardSearchAPI.allPrintings(from: set.searchURI)
-            let nonTokenPrintings = allPrintings.filter { card in
-                card.oversized != true
+            let allPrintings: [ScryfallSearchCard]
+            if set.is2027BoosterProduct && set.code.caseInsensitiveCompare("NAU") == .orderedSame {
+                // The official Nauctis product guides list Special Guests in
+                // Booster Packs, and NAC/SPG cards in Collector Boosters.
+                let query = productType == .collector
+                    ? "set:nau or set:nac or set:spg"
+                    : "set:nau or set:spg"
+                allPrintings = try await ScryfallCardSearchAPI.allPrintings(query: query)
+            } else {
+                allPrintings = try await ScryfallCardSearchAPI.allPrintings(from: set.searchURI)
+            }
+
+            let boosterPrintings = allPrintings.filter { card in
+                card.booster == true
+                    && card.oversized != true
                     && !(card.typeLine ?? "").localizedCaseInsensitiveContains("Token")
             }
-            let boosterPrintings = nonTokenPrintings.filter { $0.booster == true }
             guard !boosterPrintings.isEmpty else {
                 throw NSError(
                     domain: "XMagePackOpener",
-                    code: 4,
-                    userInfo: [NSLocalizedDescriptionKey: "Scryfall does not mark any cards in \(set.name) as booster-eligible. This set is not offered as a simulated booster."]
+                    code: 5,
+                    userInfo: [NSLocalizedDescriptionKey: "Scryfall does not mark any cards in \(set.name) as booster-eligible for this product."]
                 )
             }
-            let cards = boosterPrintings.map { $0.makeCard() }
-            pool = cards
-            packCardPools[normalizedCode] = cards
-            packPoolNotices[normalizedCode] = set.isPlayBooster
-                ? "Scryfall booster=true pool · \(cards.count) eligible printings. Simulated Play Booster: 7 common (the common/List slot is modeled as common), 3 uncommon, 1 rare/mythic (mythic about 1 in 7), 2 unrestricted wildcard/foil-rarity slots, and 1 basic land. List/bonus-sheet cards, foil finishes, and set-specific odds are not modeled."
-                : "Scryfall booster=true pool · \(cards.count) eligible printings. Simulated Draft Booster: 10 common, 3 uncommon, 1 rare/mythic (mythic about 1 in 8), and 1 basic land. Foil replacement and set-specific collation are not modeled.";
 
+            pool = boosterPrintings.map { $0.makeCard() }
+            packCardPools[poolKey] = pool
+
+            switch productType {
+            case .play:
+                if set.is2027BoosterProduct {
+                    packPoolNotices[poolKey] = "Scryfall booster=true pool · \(pool.count) printings. Simulated 2027 Booster Pack: 6 commons, 1 common/Special Guests slot, 3 uncommons, 1 rare/mythic, 1 uncommon/rare/mythic, 1 common OR foil rare/mythic, and 1 basic land. The branch is modeled 50/50 because the published guide does not give its odds. Non-playable token/art card is omitted."
+                } else if set.isPlayBoosterEra {
+                    packPoolNotices[poolKey] = "Scryfall booster=true pool · \(pool.count) printings. Simulated Play Booster: 7 commons (including a common placeholder for The List), 3 uncommons, 1 rare/mythic, 1 nonfoil wildcard, 1 foil wildcard, and 1 basic land. The List insert itself and non-playable token/art card are not modeled."
+                } else {
+                    packPoolNotices[poolKey] = "Scryfall booster=true pool · \(pool.count) printings. Simulated Draft Booster: 10 commons, 3 uncommons, 1 rare/mythic, and 1 basic land."
+                }
+            case .collector:
+                packPoolNotices[poolKey] = set.is2027BoosterProduct
+                    ? "Scryfall booster=true pools from NAU, NAC, and SPG · \(pool.count) printings. Simulated 2027 Collector Booster: 3 foil commons, 3 foil uncommons, 1 land, 1 foil rare/mythic, 1 nonfoil NAC rare/mythic, 2 nonfoil Booster Fun rare/mythics, and 1 foil Booster Fun rare/mythic. Art/token insert and exact set-specific rarity rates are not simulated."
+                    : "Scryfall booster=true pool · \(pool.count) printings. Generic published Collector Booster baseline: 5 rare/mythic, 4 uncommon, 5 common, 1 land, with 12–13 foil finishes. Exact set-specific treatment odds are not modeled."
+            }
         }
 
         let cardByPrintingID = Dictionary(
             uniqueKeysWithValues: pool.compactMap { card -> (String, (Card, CardPrinting))? in
                 guard let printing = card.selectablePrintings.first(where: {
-                    $0.setCode.caseInsensitiveCompare(set.code) == .orderedSame
+                    // 2027 Collector pools may include supplement sets.
+                    set.is2027BoosterProduct && set.code.caseInsensitiveCompare("NAU") == .orderedSame
+                        ? true
+                        : $0.setCode.caseInsensitiveCompare(set.code) == .orderedSame
                 }) else { return nil }
-                return (printing.id, (card, printing))
+                let identifier = printing.scryfallID ?? printing.id
+                return (identifier, (card, printing))
             }
         )
         let candidates = cardByPrintingID.map { id, value in
             BoosterPackCandidate(
                 id: id,
                 rarity: value.1.rarity,
-                typeLine: value.0.typeLine
+                typeLine: value.0.typeLine,
+                setCode: value.1.setCode,
+                availableFinishes: Set(value.1.finishes),
+                isBoosterFun: value.1.isBoosterFun
             )
         }
-        let canMakePack = set.isPlayBooster
-            ? BoosterPackCollator.canMakePlayBooster(from: candidates)
-            : BoosterPackCollator.canMakeStandardDraftBooster(from: candidates)
-        guard canMakePack else {
+
+        let is2027Product = set.is2027BoosterProduct
+        let canMakePack: Bool
+        let collated: [BoosterPackCandidate]
+        let productName: String
+        switch productType {
+        case .play:
+            productName = set.playProductName
+            if is2027Product {
+                canMakePack = BoosterPackCollator.canMake2027BoosterPack(from: candidates)
+                guard canMakePack else {
+                    throw NSError(
+                        domain: "XMagePackOpener",
+                        code: 6,
+                        userInfo: [NSLocalizedDescriptionKey: "Scryfall's booster-eligible \(set.name) pool does not satisfy the documented 2027 Booster Pack slots."]
+                    )
+                }
+                var generator = SystemRandomNumberGenerator()
+                collated = BoosterPackCollator.make2027BoosterPack(from: candidates, using: &generator)
+            } else if set.isPlayBoosterEra {
+                canMakePack = BoosterPackCollator.canMakePlayBooster(from: candidates)
+                guard canMakePack else {
+                    throw NSError(
+                        domain: "XMagePackOpener",
+                        code: 7,
+                        userInfo: [NSLocalizedDescriptionKey: "Scryfall's booster-eligible \(set.name) pool does not contain the required common, uncommon, rare/mythic, foil, and basic-land slots."]
+                    )
+                }
+                var generator = SystemRandomNumberGenerator()
+                collated = BoosterPackCollator.makePlayBooster(from: candidates, using: &generator)
+            } else {
+                canMakePack = BoosterPackCollator.canMakeStandardDraftBooster(from: candidates)
+                guard canMakePack else {
+                    throw NSError(
+                        domain: "XMagePackOpener",
+                        code: 8,
+                        userInfo: [NSLocalizedDescriptionKey: "Scryfall's booster-eligible \(set.name) pool does not contain the required Draft Booster rarity slots."]
+                    )
+                }
+                var generator = SystemRandomNumberGenerator()
+                collated = BoosterPackCollator.makePack(from: candidates, using: &generator)
+            }
+        case .collector:
+            productName = "Collector Booster"
+            canMakePack = BoosterPackCollator.canMakeCollectorBooster(
+                from: candidates,
+                is2027Product: is2027Product
+            )
+            guard canMakePack else {
+                throw NSError(
+                    domain: "XMagePackOpener",
+                    code: 9,
+                    userInfo: [NSLocalizedDescriptionKey: "Scryfall's booster-eligible printing pools do not contain the rarity, treatment, and foil slots required for a simulated \(productName)."]
+                )
+            }
+            var generator = SystemRandomNumberGenerator()
+            collated = BoosterPackCollator.makeCollectorBooster(
+                from: candidates,
+                is2027Product: is2027Product,
+                using: &generator
+            )
+        }
+
+        let expectedCount = productType == .collector
+            ? (is2027Product ? 12 : 15)
+            : (is2027Product || set.isPlayBoosterEra ? 14 : 15)
+        guard collated.count == expectedCount else {
             throw NSError(
                 domain: "XMagePackOpener",
-                code: 5,
-                userInfo: [NSLocalizedDescriptionKey: "Scryfall's booster-eligible pool for \(set.name) does not contain the required rarity slots and basic land for a simulated \(set.boosterProductLabel). No substitute cards were added."]
+                code: 10,
+                userInfo: [NSLocalizedDescriptionKey: "The selected \(productName) could not produce all \(expectedCount) modeled cards. No unverified filler cards were inserted."]
             )
         }
-        var generator = SystemRandomNumberGenerator()
-        let collated = set.isPlayBooster
-            ? BoosterPackCollator.makePlayBooster(from: candidates, using: &generator)
-            : BoosterPackCollator.makePack(from: candidates, using: &generator)
-        let expectedCardCount = set.isPlayBooster ? 14 : 15
-        guard collated.count == expectedCardCount else {
-            throw NSError(
-                domain: "XMagePackOpener",
-                code: 6,
-                userInfo: [NSLocalizedDescriptionKey: "The set could not produce a complete \(expectedCardCount)-card simulated \(set.boosterProductLabel)."]
-            )
-        }
+
         return collated.compactMap { candidate in
             guard let (card, printing) = cardByPrintingID[candidate.id] else { return nil }
-            return PackPull(card: card, printing: printing, packNumber: packNumber)
+            return PackPull(
+                card: card,
+                printing: printing,
+                packNumber: packNumber,
+                packSetCode: set.code,
+                packSetName: set.name,
+                productName: productName,
+                isFoil: candidate.isFoil
+            )
         }
     }
 
-    func packPoolNotice(for setCode: String) -> String? {
-        packPoolNotices[setCode.lowercased()]
+    func packPoolNotice(for setCode: String, productType: PackProductType) -> String? {
+        packPoolNotices["\(setCode.lowercased())|\(productType.rawValue)"]
     }
 
     func addCard(named cardName: String, toCollectionID id: UUID) {
@@ -2891,6 +3111,8 @@ struct CardPackOpenerWindow: View {
 
     @State private var selectedSetCode = ""
     @State private var setSearchText = ""
+    @State private var selectedProductType: PackProductType = .play
+    @State private var revealedPullIDs: Set<UUID> = []
     @State private var pulls: [PackPull] = []
     @State private var packCount = 0
     @State private var isOpeningPack = false
@@ -2946,6 +3168,11 @@ struct CardPackOpenerWindow: View {
             }
         }
         .frame(minWidth: 980, minHeight: 760)
+        .onChange(of: selectedSetCode) { _, _ in
+            if selectedProductType == .collector && selectedSet?.supportsCollectorBooster != true {
+                selectedProductType = .play
+            }
+        }
         .overlay(alignment: .top) {
             if model.collectionSaveNotification != nil {
                 CollectionSaveToast(message: model.collectionSaveNotification ?? "Saved")
@@ -2976,7 +3203,7 @@ struct CardPackOpenerWindow: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Card Pack Opener")
                     .font(.title2.weight(.semibold))
-                Text("Scryfall-verified booster-eligible printings")
+                Text("Exact Scryfall printings · live price estimates")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -3017,6 +3244,19 @@ struct CardPackOpenerWindow: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
 
                     if let selectedSet {
+                        if selectedSet.supportsCollectorBooster {
+                            Picker("Product", selection: $selectedProductType) {
+                                Text(selectedSet.playProductName).tag(PackProductType.play)
+                                Text("Collector Booster").tag(PackProductType.collector)
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                        } else {
+                            Text("Product: \(selectedSet.playProductName)")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.secondary)
+                        }
+
                         HStack(spacing: 8) {
                             Text(selectedSet.name)
                                 .font(.subheadline.weight(.semibold))
@@ -3056,7 +3296,7 @@ struct CardPackOpenerWindow: View {
                 }
 
                 if let selectedSet,
-                   let notice = model.packPoolNotice(for: selectedSet.code) {
+                   let notice = model.packPoolNotice(for: selectedSet.code, productType: selectedProductType) {
                     Text(notice)
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -3077,7 +3317,7 @@ struct CardPackOpenerWindow: View {
                     .font(.system(size: 64, weight: .light))
                     .symbolEffect(.pulse, options: .repeating, value: isOpeningPack)
                     .foregroundStyle(.secondary)
-                Text(selectedSet?.isPlayBooster == true ? "14-card simulated Play Booster" : "15-card simulated Draft Booster")
+                Text(selectedSet.map { selectedProductType == .collector ? "Collector Booster · \($0.is2027BoosterProduct ? 12 : 15) cards" : "\($0.playProductName) · \($0.is2027BoosterProduct || $0.isPlayBoosterEra ? 14 : 15) cards" } ?? "Choose a set")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
                 Text("Every card starts face down.")
@@ -3108,6 +3348,16 @@ struct CardPackOpenerWindow: View {
                         .lineLimit(1)
                 }
                 Button {
+                    withAnimation(.spring(response: 0.48, dampingFraction: 0.78)) {
+                        revealedPullIDs.formUnion(pulls.map(\.id))
+                    }
+                } label: {
+                    Label("Reveal All", systemImage: "rectangle.stack")
+                }
+                .buttonStyle(.bordered)
+                .disabled(pulls.allSatisfy { revealedPullIDs.contains($0.id) })
+
+                Button {
                     showingSaveSheet = true
                 } label: {
                     Label("Add to Collection", systemImage: "rectangle.stack.badge.plus")
@@ -3125,10 +3375,8 @@ struct CardPackOpenerWindow: View {
     @ViewBuilder
     private func packSection(_ packNumber: Int, isLatest: Bool) -> some View {
         let packPulls = pulls.filter { $0.packNumber == packNumber }
-        let set = model.packSets.first {
-            $0.code.caseInsensitiveCompare(packPulls.first?.printing.setCode ?? "") == .orderedSame
-        }
-        let title = "Pack \(packNumber) · \(set?.name ?? packPulls.first?.printing.setCode.uppercased() ?? "Unknown set")"
+        let firstPull = packPulls.first
+        let title = "Pack \(packNumber) · \(firstPull?.packSetName ?? "Unknown set") · \(firstPull?.productName ?? "Booster")"
 
         if isLatest {
             VStack(alignment: .leading, spacing: 12) {
@@ -3172,7 +3420,16 @@ struct CardPackOpenerWindow: View {
             spacing: 16
         ) {
             ForEach(packPulls) { pull in
-                PackPullCard(pull: pull)
+                PackPullCard(
+                    pull: pull,
+                    isRevealed: Binding(
+                        get: { revealedPullIDs.contains(pull.id) },
+                        set: { revealed in
+                            if revealed { revealedPullIDs.insert(pull.id) }
+                            else { revealedPullIDs.remove(pull.id) }
+                        }
+                    )
+                )
             }
         }
     }
@@ -3186,6 +3443,7 @@ struct CardPackOpenerWindow: View {
                 let nextPackNumber = packCount + 1
                 let newPulls = try await model.openBoosterPack(
                     for: selectedSet.code,
+                    productType: selectedProductType,
                     packNumber: nextPackNumber
                 )
                 withAnimation(.spring(response: 0.5, dampingFraction: 0.78)) {
@@ -3204,36 +3462,42 @@ struct CardPackOpenerWindow: View {
 
 private struct PackPullCard: View {
     let pull: PackPull
-    @State private var isRevealed = false
+    @Binding var isRevealed: Bool
 
     private var printingID: PrintingID {
         CardImageIdentity.printingID(
             cardName: pull.card.name,
             setCode: pull.printing.setCode,
-            collectorNumber: pull.printing.cardNumber
+            collectorNumber: pull.printing.cardNumber,
+            artworkID: pull.printing.scryfallID ?? pull.printing.imageURLOverride?.absoluteString
         )
+    }
+
+    private var frontFace: some View {
+        Group {
+            if let url = pull.printing.scryfallImageURL {
+                RemoteCardArtwork(
+                    url: url,
+                    printingID: printingID,
+                    width: 155,
+                    height: 217,
+                    priority: .browserVisible
+                )
+            } else {
+                RoundedRectangle(cornerRadius: 9)
+                    .fill(Color.secondary.opacity(0.12))
+                    .overlay(Text("Artwork unavailable").font(.caption2))
+                    .frame(width: 155, height: 217)
+            }
+        }
+        .rotation3DEffect(.degrees(180), axis: (x: 0, y: 1, z: 0))
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ZStack {
                 if isRevealed {
-                    if let url = pull.printing.scryfallImageURL {
-                        RemoteCardArtwork(
-                            url: url,
-                            printingID: printingID,
-                            width: 155,
-                            height: 217,
-                            priority: .browserVisible
-                        )
-                        .rotation3DEffect(.degrees(180), axis: (x: 0, y: 1, z: 0))
-                    } else {
-                        RoundedRectangle(cornerRadius: 9)
-                            .fill(Color.secondary.opacity(0.12))
-                            .overlay(Text("Artwork unavailable").font(.caption2))
-                            .frame(width: 155, height: 217)
-                            .rotation3DEffect(.degrees(180), axis: (x: 0, y: 1, z: 0))
-                    }
+                    frontFace
                 } else {
                     MTGCardBack()
                         .frame(width: 155, height: 217)
@@ -3256,26 +3520,36 @@ private struct PackPullCard: View {
             }
             .clipShape(RoundedRectangle(cornerRadius: 9))
             .rotation3DEffect(.degrees(isRevealed ? 180 : 0), axis: (x: 0, y: 1, z: 0))
-            .animation(.easeInOut(duration: 0.35), value: isRevealed)
+            .animation(.easeInOut(duration: 0.42), value: isRevealed)
 
             if isRevealed {
                 Text(pull.card.name)
                     .font(.system(size: 12, weight: .semibold))
                     .lineLimit(2)
                     .frame(maxWidth: .infinity, alignment: .leading)
+
                 HStack(spacing: 5) {
                     Text(pull.printing.setCode.uppercased())
                     Text("·")
                     Text("#\(pull.printing.cardNumber)")
                     Spacer()
+                    if pull.isFoil {
+                        Text("FOIL")
+                            .font(.system(size: 8, weight: .bold))
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 .font(.system(size: 9, weight: .medium, design: .monospaced))
                 .foregroundStyle(.secondary)
+
+                Text(pull.estimatedPriceLabel)
+                    .font(.caption.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(.secondary)
             } else {
                 Text("Face down")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
-                Text("Tap Reveal to turn this card over.")
+                Text("Reveal to see the exact printing and price.")
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
             }
@@ -3287,37 +3561,25 @@ private struct PackPullCard: View {
 }
 
 private struct MTGCardBack: View {
+    private let cardBackURL = URL(string: "https://cards.scryfall.io/back.png")!
+    private var printingID: PrintingID {
+        CardImageIdentity.printingID(
+            cardName: "Magic: The Gathering Standard Card Back",
+            setCode: "MTG",
+            collectorNumber: "BACK",
+            artworkID: "scryfall-standard-card-back"
+        )
+    }
+
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 9)
-                .fill(Color(red: 0.07, green: 0.12, blue: 0.22))
-            RoundedRectangle(cornerRadius: 7)
-                .stroke(Color(red: 0.78, green: 0.67, blue: 0.40), lineWidth: 3)
-                .padding(5)
-            Ellipse()
-                .fill(Color(red: 0.55, green: 0.22, blue: 0.14))
-                .frame(width: 116, height: 166)
-                .overlay(Ellipse().stroke(Color(red: 0.88, green: 0.76, blue: 0.49), lineWidth: 3))
-            Ellipse()
-                .fill(Color(red: 0.10, green: 0.27, blue: 0.48))
-                .frame(width: 94, height: 142)
-                .overlay(Ellipse().stroke(Color(red: 0.86, green: 0.75, blue: 0.48), lineWidth: 2))
-            VStack(spacing: 1) {
-                Text("MAGIC")
-                    .font(.system(size: 21, weight: .black, design: .serif))
-                    .tracking(-1)
-                Text("THE GATHERING")
-                    .font(.system(size: 6, weight: .black, design: .serif))
-                    .tracking(1)
-            }
-            .foregroundStyle(Color(red: 0.94, green: 0.84, blue: 0.58))
-            .shadow(color: .black.opacity(0.65), radius: 2)
-            Circle()
-                .stroke(Color(red: 0.88, green: 0.76, blue: 0.49), lineWidth: 2)
-                .frame(width: 23, height: 23)
-                .offset(y: 48)
-        }
-        .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.black.opacity(0.55), lineWidth: 1))
+        RemoteCardArtwork(
+            url: cardBackURL,
+            printingID: printingID,
+            width: 155,
+            height: 217,
+            priority: .browserVisible
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 9))
     }
 }
 
@@ -3330,12 +3592,16 @@ private struct PackCollectionSaveSheet: View {
     @State private var selectedCollectionID: UUID?
     @State private var newCollectionName = "Booster Pulls"
     @State private var saveError: String?
-    @State private var selectedPullIDs: Set<UUID>
+    @State private var selectedPackNumbers: Set<Int>
+
+    private var packNumbers: [Int] {
+        Set(pulls.map(\.packNumber)).sorted()
+    }
 
     init(model: DeckAppModel, pulls: [PackPull]) {
         self.model = model
         self.pulls = pulls
-        _selectedPullIDs = State(initialValue: Set(pulls.map(\.id)))
+        _selectedPackNumbers = State(initialValue: Set(pulls.map(\.packNumber)))
     }
 
     var body: some View {
@@ -3368,23 +3634,40 @@ private struct PackCollectionSaveSheet: View {
                     }
                 }
 
-                Section("Select pulls to add · \(selectedPullIDs.count) of \(pulls.count)") {
-                    ForEach(pulls) { pull in
-                        Toggle(isOn: Binding(
-                            get: { selectedPullIDs.contains(pull.id) },
-                            set: { selected in
-                                if selected { selectedPullIDs.insert(pull.id) }
-                                else { selectedPullIDs.remove(pull.id) }
-                            }
-                        )) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(pull.card.name)
-                                Text("Pack \(pull.packNumber) · \(pull.printing.setCode.uppercased()) #\(pull.printing.cardNumber)")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                Section("Select complete packs · \(selectedPackNumbers.count) of \(packNumbers.count)") {
+                    HStack {
+                        Button("Select All") { selectedPackNumbers = Set(packNumbers) }
+                            .buttonStyle(.borderless)
+                        Spacer()
+                        Button("Clear") { selectedPackNumbers.removeAll() }
+                            .buttonStyle(.borderless)
+                    }
+
+                    ScrollView(.vertical) {
+                        LazyVStack(alignment: .leading, spacing: 8) {
+                            ForEach(packNumbers, id: \.self) { packNumber in
+                                let packPulls = pulls.filter { $0.packNumber == packNumber }
+                                let first = packPulls.first
+                                Toggle(isOn: Binding(
+                                    get: { selectedPackNumbers.contains(packNumber) },
+                                    set: { selected in
+                                        if selected { selectedPackNumbers.insert(packNumber) }
+                                        else { selectedPackNumbers.remove(packNumber) }
+                                    }
+                                )) {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("Pull #\(packNumber) · \(first?.packSetName ?? "Unknown set")")
+                                            .font(.subheadline.weight(.semibold))
+                                        Text("\(first?.productName ?? "Booster") · \(packPulls.count) cards · all cards in this pack")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                .padding(.vertical, 3)
                             }
                         }
                     }
+                    .frame(minHeight: 170, maxHeight: 380)
                 }
 
                 if let saveError {
@@ -3397,12 +3680,12 @@ private struct PackCollectionSaveSheet: View {
                     Button("Cancel") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Add Selected", action: save)
-                        .disabled(selectedPullIDs.isEmpty || (destination == "existing" && selectedCollectionID == nil))
+                    Button("Add Selected Packs", action: save)
+                        .disabled(selectedPackNumbers.isEmpty || (destination == "existing" && selectedCollectionID == nil))
                 }
             }
         }
-        .frame(width: 540, height: 560)
+        .frame(width: 560, height: 600)
         .onAppear {
             selectedCollectionID = model.collections.first?.id
             if model.collections.isEmpty { destination = "new" }
@@ -3410,7 +3693,7 @@ private struct PackCollectionSaveSheet: View {
     }
 
     private func save() {
-        let selectedPulls = pulls.filter { selectedPullIDs.contains($0.id) }
+        let selectedPulls = pulls.filter { selectedPackNumbers.contains($0.packNumber) }
         guard !selectedPulls.isEmpty else { return }
         let collectionID: UUID
         if destination == "existing" {

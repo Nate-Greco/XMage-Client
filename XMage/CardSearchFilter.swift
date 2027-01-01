@@ -1516,6 +1516,28 @@ struct BoosterPackCandidate: Equatable, Hashable, Identifiable, Sendable {
     let id: String
     let rarity: String
     let typeLine: String
+    let setCode: String
+    let availableFinishes: Set<String>
+    let isBoosterFun: Bool
+    var isFoil: Bool
+
+    init(
+        id: String,
+        rarity: String,
+        typeLine: String,
+        setCode: String = "",
+        availableFinishes: Set<String> = ["nonfoil", "foil"],
+        isBoosterFun: Bool = false,
+        isFoil: Bool = false
+    ) {
+        self.id = id
+        self.rarity = rarity
+        self.typeLine = typeLine
+        self.setCode = setCode.uppercased()
+        self.availableFinishes = availableFinishes
+        self.isBoosterFun = isBoosterFun
+        self.isFoil = isFoil
+    }
 
     var isBasicLand: Bool {
         typeLine.localizedCaseInsensitiveContains("Basic Land")
@@ -1523,48 +1545,84 @@ struct BoosterPackCandidate: Equatable, Hashable, Identifiable, Sendable {
 
     var normalizedRarity: String {
         switch rarity.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-        case "mythic", "mythic rare", "mythicrare":
-            return "mythic"
-        case "rare":
-            return "rare"
-        case "uncommon":
-            return "uncommon"
-        case "common":
-            return "common"
-        default:
-            return rarity.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        case "mythic", "mythic rare", "mythicrare": return "mythic"
+        case "rare": return "rare"
+        case "uncommon": return "uncommon"
+        case "common": return "common"
+        default: return rarity.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         }
+    }
+
+    var isRareOrMythic: Bool {
+        normalizedRarity == "rare" || normalizedRarity == "mythic"
     }
 }
 
 enum BoosterPackCollator {
-    static func canMakeStandardDraftBooster(
-        from candidates: [BoosterPackCandidate]
-    ) -> Bool {
-        let unique = uniqueCandidates(candidates)
-        let commons = unique.filter { $0.normalizedRarity == "common" && !$0.isBasicLand }.count
-        let uncommons = unique.filter { $0.normalizedRarity == "uncommon" }.count
-        let raresOrMythics = unique.filter {
-            $0.normalizedRarity == "rare" || $0.normalizedRarity == "mythic"
-        }.count
-        let basicLands = unique.filter(\.isBasicLand).count
-        return commons >= 10 && uncommons >= 3 && raresOrMythics >= 1 && basicLands >= 1
+    static func canMakeStandardDraftBooster(from candidates: [BoosterPackCandidate]) -> Bool {
+        let pool = uniqueCandidates(candidates)
+        return pool.filter { $0.normalizedRarity == "common" && !$0.isBasicLand && $0.availableFinishes.contains("nonfoil") }.count >= 10
+            && pool.filter { $0.normalizedRarity == "uncommon" && $0.availableFinishes.contains("nonfoil") }.count >= 3
+            && pool.contains { $0.isRareOrMythic && $0.availableFinishes.contains("nonfoil") }
+            && pool.contains { $0.isBasicLand && $0.availableFinishes.contains("nonfoil") }
     }
 
     static func canMakePlayBooster(from candidates: [BoosterPackCandidate]) -> Bool {
-        let unique = uniqueCandidates(candidates)
-        let commons = unique.filter { $0.normalizedRarity == "common" && !$0.isBasicLand }.count
-        let uncommons = unique.filter { $0.normalizedRarity == "uncommon" }.count
-        let raresOrMythics = unique.filter {
-            $0.normalizedRarity == "rare" || $0.normalizedRarity == "mythic"
-        }.count
-        let basicLands = unique.filter(\.isBasicLand).count
-        let nonLandCards = unique.filter { !$0.isBasicLand }.count
-        return commons >= 7
-            && uncommons >= 3
-            && raresOrMythics >= 1
-            && basicLands >= 1
-            && nonLandCards >= 13
+        let pool = uniqueCandidates(candidates)
+        return pool.contains { foilCandidate in
+            guard foilCandidate.availableFinishes.contains("foil") else { return false }
+            let remaining = pool.filter { $0.id != foilCandidate.id }
+            let commons = remaining.filter {
+                $0.normalizedRarity == "common" && !$0.isBasicLand && $0.availableFinishes.contains("nonfoil")
+            }.count
+            let uncommons = remaining.filter {
+                $0.normalizedRarity == "uncommon" && $0.availableFinishes.contains("nonfoil")
+            }.count
+            let rares = remaining.filter {
+                $0.isRareOrMythic && $0.availableFinishes.contains("nonfoil")
+            }.count
+            let otherNonlands = remaining.filter {
+                !$0.isBasicLand && $0.availableFinishes.contains("nonfoil")
+            }.count
+            let basicLands = remaining.filter {
+                $0.isBasicLand && $0.availableFinishes.contains("nonfoil")
+            }.count
+            return commons >= 7 && uncommons >= 3 && rares >= 1
+                && otherNonlands >= 12 && basicLands >= 1
+        }
+    }
+
+    static func canMake2027BoosterPack(from candidates: [BoosterPackCandidate]) -> Bool {
+        let pool = uniqueCandidates(candidates)
+        return pool.filter { $0.normalizedRarity == "common" && !$0.isBasicLand && $0.availableFinishes.contains("nonfoil") }.count >= 8
+            && pool.filter { $0.normalizedRarity == "uncommon" && $0.availableFinishes.contains("nonfoil") }.count >= 3
+            && pool.filter { $0.isRareOrMythic && $0.availableFinishes.contains("nonfoil") }.count >= 3
+            && pool.contains { $0.isRareOrMythic && $0.availableFinishes.contains("foil") }
+            && pool.contains { $0.isBasicLand && $0.availableFinishes.contains("nonfoil") }
+    }
+
+    static func canMakeCollectorBooster(
+        from candidates: [BoosterPackCandidate],
+        is2027Product: Bool = false
+    ) -> Bool {
+        let pool = uniqueCandidates(candidates)
+        let basicLand = pool.contains { $0.isBasicLand && !$0.availableFinishes.isEmpty }
+        if is2027Product {
+            let boosterFunRareFoil = pool.filter { $0.isRareOrMythic && $0.isBoosterFun && $0.availableFinishes.contains("foil") }.count
+            let boosterFunRareNonfoil = pool.filter { $0.isRareOrMythic && $0.isBoosterFun && $0.availableFinishes.contains("nonfoil") }.count
+            return pool.filter { $0.normalizedRarity == "common" && !$0.isBasicLand && $0.availableFinishes.contains("foil") }.count >= 3
+                && pool.filter { $0.normalizedRarity == "uncommon" && $0.availableFinishes.contains("foil") }.count >= 3
+                && basicLand
+                && pool.contains { $0.isRareOrMythic && $0.setCode == "NAU" && !$0.isBoosterFun && $0.availableFinishes.contains("foil") }
+                && pool.contains { $0.isRareOrMythic && $0.setCode == "NAC" && !$0.isBoosterFun && $0.availableFinishes.contains("nonfoil") }
+                && boosterFunRareNonfoil >= 2 && boosterFunRareFoil >= 1
+        }
+        return pool.filter { $0.isRareOrMythic && $0.availableFinishes.contains("foil") }.count >= 4
+            && pool.filter { $0.isRareOrMythic && $0.availableFinishes.contains("nonfoil") }.count >= 1
+            && pool.filter { $0.normalizedRarity == "uncommon" && $0.availableFinishes.contains("foil") }.count >= 4
+            && pool.filter { $0.normalizedRarity == "common" && !$0.isBasicLand && $0.availableFinishes.contains("foil") }.count >= 4
+            && pool.filter { $0.normalizedRarity == "common" && !$0.isBasicLand && $0.availableFinishes.contains("nonfoil") }.count >= 1
+            && pool.contains { $0.isBasicLand && $0.availableFinishes.contains("nonfoil") }
     }
 
     static func makePack<Generator: RandomNumberGenerator>(
@@ -1574,20 +1632,13 @@ enum BoosterPackCollator {
         guard canMakeStandardDraftBooster(from: candidates) else { return [] }
         var remaining = uniqueCandidates(candidates)
         var pulls: [BoosterPackCandidate] = []
-
-        draw(count: 10, matching: { $0.normalizedRarity == "common" && !$0.isBasicLand },
-             from: &remaining, into: &pulls, using: &generator)
-        draw(count: 3, matching: { $0.normalizedRarity == "uncommon" },
-             from: &remaining, into: &pulls, using: &generator)
-
-        let hasMythics = remaining.contains { $0.normalizedRarity == "mythic" }
-        let hasRares = remaining.contains { $0.normalizedRarity == "rare" }
+        draw(count: 10, matching: { $0.normalizedRarity == "common" && !$0.isBasicLand }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
+        draw(count: 3, matching: { $0.normalizedRarity == "uncommon" }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
+        let hasMythics = remaining.contains { $0.normalizedRarity == "mythic" && $0.availableFinishes.contains("nonfoil") }
+        let hasRares = remaining.contains { $0.normalizedRarity == "rare" && $0.availableFinishes.contains("nonfoil") }
         let chooseMythic = hasMythics && (!hasRares || Int.random(in: 0..<8, using: &generator) == 0)
-        draw(count: 1, matching: { $0.normalizedRarity == (chooseMythic ? "mythic" : "rare") },
-             from: &remaining, into: &pulls, using: &generator)
-        draw(count: 1, matching: { $0.isBasicLand },
-             from: &remaining, into: &pulls, using: &generator)
-
+        draw(count: 1, matching: { $0.normalizedRarity == (chooseMythic ? "mythic" : "rare") }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
+        draw(count: 1, matching: { $0.isBasicLand }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
         pulls.shuffle(using: &generator)
         return pulls
     }
@@ -1597,39 +1648,109 @@ enum BoosterPackCollator {
         using generator: inout Generator
     ) -> [BoosterPackCandidate] {
         guard canMakePlayBooster(from: candidates) else { return [] }
-        var remaining = uniqueCandidates(candidates)
-        var pulls: [BoosterPackCandidate] = []
-
-        // Play Booster baseline: six commons plus a common/List slot.
-        draw(count: 7, matching: { $0.normalizedRarity == "common" && !$0.isBasicLand },
-             from: &remaining, into: &pulls, using: &generator)
-        draw(count: 3, matching: { $0.normalizedRarity == "uncommon" },
-             from: &remaining, into: &pulls, using: &generator)
-
-        // Main-set rare/mythic slot: Wizards documents mythics at roughly one in seven.
-        let hasMythics = remaining.contains { $0.normalizedRarity == "mythic" }
-        let hasRares = remaining.contains { $0.normalizedRarity == "rare" }
-        let chooseMythic = hasMythics && (!hasRares || Int.random(in: 0..<7, using: &generator) == 0)
-        draw(count: 1, matching: { $0.normalizedRarity == (chooseMythic ? "mythic" : "rare") },
-             from: &remaining, into: &pulls, using: &generator)
-
-        // The non-foil wildcard and foil wildcard are approximated as two
-        // unrestricted rarity slots. Scryfall's set search does not provide
-        // per-product slot odds or a pack-level foil assignment.
-        draw(count: 1, matching: { !$0.isBasicLand },
-             from: &remaining, into: &pulls, using: &generator)
-        draw(count: 1, matching: { !$0.isBasicLand },
-             from: &remaining, into: &pulls, using: &generator)
-        draw(count: 1, matching: { $0.isBasicLand },
-             from: &remaining, into: &pulls, using: &generator)
-
+        let pool = uniqueCandidates(candidates)
+        let foilCandidates = pool.filter { foilCandidate in
+            guard foilCandidate.availableFinishes.contains("foil") else { return false }
+            let remaining = pool.filter { $0.id != foilCandidate.id }
+            return remaining.filter {
+                $0.normalizedRarity == "common" && !$0.isBasicLand && $0.availableFinishes.contains("nonfoil")
+            }.count >= 7
+                && remaining.filter {
+                    $0.normalizedRarity == "uncommon" && $0.availableFinishes.contains("nonfoil")
+                }.count >= 3
+                && remaining.contains {
+                    $0.isRareOrMythic && $0.availableFinishes.contains("nonfoil")
+                }
+                && remaining.filter {
+                    !$0.isBasicLand && $0.availableFinishes.contains("nonfoil")
+                }.count >= 12
+                && remaining.contains {
+                    $0.isBasicLand && $0.availableFinishes.contains("nonfoil")
+                }
+        }
+        guard var foilPull = foilCandidates.randomElement(using: &generator) else { return [] }
+        foilPull.isFoil = true
+        var remaining = pool.filter { $0.id != foilPull.id }
+        var pulls: [BoosterPackCandidate] = [foilPull]
+        draw(count: 7, matching: { $0.normalizedRarity == "common" && !$0.isBasicLand }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
+        draw(count: 3, matching: { $0.normalizedRarity == "uncommon" }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
+        draw(count: 1, matching: { $0.isRareOrMythic }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
+        draw(count: 1, matching: { !$0.isBasicLand }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
+        draw(count: 1, matching: { $0.isBasicLand }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
+        guard pulls.count == 14 else { return [] }
         pulls.shuffle(using: &generator)
         return pulls
     }
 
-    private static func uniqueCandidates(
-        _ candidates: [BoosterPackCandidate]
+    static func make2027BoosterPack<Generator: RandomNumberGenerator>(
+        from candidates: [BoosterPackCandidate],
+        using generator: inout Generator
     ) -> [BoosterPackCandidate] {
+        guard canMake2027BoosterPack(from: candidates) else { return [] }
+        var remaining = uniqueCandidates(candidates)
+        var pulls: [BoosterPackCandidate] = []
+        // The seventh common slot may instead be a Special Guests card.
+        // The official guide does not state its insertion probability, so the
+        // simulator uses a 50/50 choice when an eligible SPG printing exists.
+        draw(count: 6, matching: { $0.normalizedRarity == "common" && !$0.isBasicLand }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
+        let hasSpecialGuests = remaining.contains { $0.setCode == "SPG" && $0.availableFinishes.contains("nonfoil") }
+        if hasSpecialGuests && Bool.random(using: &generator) {
+            draw(count: 1, matching: { $0.setCode == "SPG" }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
+        } else {
+            draw(count: 1, matching: { $0.normalizedRarity == "common" && !$0.isBasicLand }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
+        }
+
+        // The flex slot can be a non-foil common or a foil rare/mythic.
+        // Draw the foil branch first so it cannot be consumed by earlier slots.
+        let foilFlex = Bool.random(using: &generator)
+        if foilFlex {
+            draw(count: 1, matching: { $0.isRareOrMythic }, finish: "foil", from: &remaining, into: &pulls, using: &generator)
+        }
+        draw(count: 3, matching: { $0.normalizedRarity == "uncommon" }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
+        draw(count: 1, matching: { $0.isRareOrMythic }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
+        draw(count: 1, matching: { $0.normalizedRarity == "uncommon" || $0.isRareOrMythic }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
+        if !foilFlex {
+            draw(count: 1, matching: { $0.normalizedRarity == "common" && !$0.isBasicLand }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
+        }
+        draw(count: 1, matching: { $0.isBasicLand }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
+        guard pulls.count == 14 else { return [] }
+        pulls.shuffle(using: &generator)
+        return pulls
+    }
+
+    static func makeCollectorBooster<Generator: RandomNumberGenerator>(
+        from candidates: [BoosterPackCandidate],
+        is2027Product: Bool = false,
+        using generator: inout Generator
+    ) -> [BoosterPackCandidate] {
+        guard canMakeCollectorBooster(from: candidates, is2027Product: is2027Product) else { return [] }
+        var remaining = uniqueCandidates(candidates)
+        var pulls: [BoosterPackCandidate] = []
+
+        if is2027Product {
+            draw(count: 3, matching: { $0.normalizedRarity == "common" && !$0.isBasicLand }, finish: "foil", from: &remaining, into: &pulls, using: &generator)
+            draw(count: 3, matching: { $0.normalizedRarity == "uncommon" }, finish: "foil", from: &remaining, into: &pulls, using: &generator)
+            draw(count: 1, matching: { $0.isBasicLand }, finish: nil, from: &remaining, into: &pulls, using: &generator)
+            draw(count: 1, matching: { $0.isRareOrMythic && $0.setCode == "NAU" && !$0.isBoosterFun }, finish: "foil", from: &remaining, into: &pulls, using: &generator)
+            draw(count: 1, matching: { $0.isRareOrMythic && $0.setCode == "NAC" && !$0.isBoosterFun }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
+            draw(count: 2, matching: { $0.isRareOrMythic && $0.isBoosterFun }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
+            draw(count: 1, matching: { $0.isRareOrMythic && $0.isBoosterFun }, finish: "foil", from: &remaining, into: &pulls, using: &generator)
+        } else {
+            // Generic published Collector Booster baseline: 5 rare/mythic,
+            // 4 uncommon, 5 common, 1 land, with 12–13 foil finishes.
+            draw(count: 4, matching: { $0.isRareOrMythic }, finish: "foil", from: &remaining, into: &pulls, using: &generator)
+            draw(count: 1, matching: { $0.isRareOrMythic }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
+            draw(count: 4, matching: { $0.normalizedRarity == "uncommon" }, finish: "foil", from: &remaining, into: &pulls, using: &generator)
+            draw(count: 4, matching: { $0.normalizedRarity == "common" && !$0.isBasicLand }, finish: "foil", from: &remaining, into: &pulls, using: &generator)
+            draw(count: 1, matching: { $0.normalizedRarity == "common" && !$0.isBasicLand }, finish: "any", from: &remaining, into: &pulls, using: &generator)
+            draw(count: 1, matching: { $0.isBasicLand }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
+        }
+        guard pulls.count == (is2027Product ? 12 : 15) else { return [] }
+        pulls.shuffle(using: &generator)
+        return pulls
+    }
+
+    private static func uniqueCandidates(_ candidates: [BoosterPackCandidate]) -> [BoosterPackCandidate] {
         var seen = Set<String>()
         return candidates.filter { seen.insert($0.id).inserted }
     }
@@ -1637,17 +1758,30 @@ enum BoosterPackCollator {
     private static func draw<Generator: RandomNumberGenerator>(
         count: Int,
         matching predicate: (BoosterPackCandidate) -> Bool,
+        finish: String?,
         from remaining: inout [BoosterPackCandidate],
         into pulls: inout [BoosterPackCandidate],
         using generator: inout Generator
     ) {
         guard count > 0 else { return }
         for _ in 0..<count {
-            let matchingIndices = remaining.indices.filter { predicate(remaining[$0]) }
-            guard let selectedIndex = matchingIndices.randomElement(using: &generator) else {
-                return
+            let matchingIndices = remaining.indices.filter {
+                predicate(remaining[$0])
+                    && (finish == nil || finish == "any"
+                        ? !(remaining[$0].availableFinishes.isEmpty)
+                        : remaining[$0].availableFinishes.contains(finish!))
             }
-            pulls.append(remaining.remove(at: selectedIndex))
+            guard let selectedIndex = matchingIndices.randomElement(using: &generator) else { return }
+            var selected = remaining.remove(at: selectedIndex)
+            if finish == "foil" {
+                selected.isFoil = true
+            } else if finish == nil || finish == "any" {
+                selected.isFoil = selected.availableFinishes.contains("foil")
+                    && Bool.random(using: &generator)
+            } else {
+                selected.isFoil = false
+            }
+            pulls.append(selected)
         }
     }
 }

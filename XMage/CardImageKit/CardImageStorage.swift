@@ -7,13 +7,18 @@ public enum CardImageIdentity {
     public static func printingID(
         cardName: String,
         setCode: String,
-        collectorNumber: String
+        collectorNumber: String,
+        artworkID: String? = nil
     ) -> PrintingID {
         let name = cardName
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
+        let artwork = artworkID?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        let artworkSuffix = artwork.flatMap { $0.isEmpty ? nil : "|art|\($0)" } ?? ""
         return PrintingID(
-            "xmage|\(setCode.lowercased())|\(collectorNumber.lowercased())|\(name)"
+            "xmage|\(setCode.lowercased())|\(collectorNumber.lowercased())|\(name)\(artworkSuffix)"
         )
     }
 }

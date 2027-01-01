@@ -1846,6 +1846,7 @@ final class TinyLeadersDeckValidatorTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(pack.filter { ["rare", "mythic"].contains($0.normalizedRarity) }.count, 1)
         XCTAssertLessThanOrEqual(pack.filter { ["rare", "mythic"].contains($0.normalizedRarity) }.count, 3)
         XCTAssertEqual(pack.filter(\.isBasicLand).count, 1)
+        XCTAssertEqual(pack.filter(\.isFoil).count, 1)
     }
 
     func testPlayBoosterCollatorRejectsIncompletePools() {
@@ -1855,6 +1856,103 @@ final class TinyLeadersDeckValidatorTests: XCTestCase {
         XCTAssertFalse(BoosterPackCollator.canMakePlayBooster(from: candidates))
         var generator = SystemRandomNumberGenerator()
         XCTAssertTrue(BoosterPackCollator.makePlayBooster(from: candidates, using: &generator).isEmpty)
+    }
+
+    func test2027BoosterPackCollatorProducesFourteenCardsWithFoilRareBranch() {
+        var candidates: [BoosterPackCandidate] = []
+        candidates += (1...12).map {
+            BoosterPackCandidate(id: "27C\($0)", rarity: "common", typeLine: "Creature")
+        }
+        candidates += (1...8).map {
+            BoosterPackCandidate(id: "27U\($0)", rarity: "uncommon", typeLine: "Instant")
+        }
+        candidates += (1...9).map {
+            BoosterPackCandidate(id: "27R\($0)", rarity: "rare", typeLine: "Creature")
+        }
+        candidates += (1...3).map {
+            BoosterPackCandidate(id: "27M\($0)", rarity: "mythic", typeLine: "Planeswalker")
+        }
+        candidates += (1...4).map {
+            BoosterPackCandidate(id: "27L\($0)", rarity: "common", typeLine: "Basic Land — Island")
+        }
+
+        XCTAssertTrue(BoosterPackCollator.canMake2027BoosterPack(from: candidates))
+        var generator = SystemRandomNumberGenerator()
+        let pack = BoosterPackCollator.make2027BoosterPack(from: candidates, using: &generator)
+
+        XCTAssertEqual(pack.count, 14)
+        XCTAssertEqual(Set(pack.map(\.id)).count, 14)
+        XCTAssertTrue((7...8).contains(pack.filter { $0.normalizedRarity == "common" && !$0.isBasicLand }.count))
+        XCTAssertTrue((3...4).contains(pack.filter { $0.normalizedRarity == "uncommon" }.count))
+        XCTAssertEqual(pack.filter(\.isBasicLand).count, 1)
+        XCTAssertLessThanOrEqual(pack.filter(\.isFoil).count, 1)
+    }
+
+    func testCollectorBoosterCollatorCreatesFifteenCardsAndTwelveOrThirteenFoils() {
+        var candidates: [BoosterPackCandidate] = []
+        candidates += (1...16).map {
+            BoosterPackCandidate(id: "CB-C\($0)", rarity: "common", typeLine: "Creature")
+        }
+        candidates += (1...8).map {
+            BoosterPackCandidate(id: "CB-U\($0)", rarity: "uncommon", typeLine: "Instant")
+        }
+        candidates += (1...10).map {
+            BoosterPackCandidate(id: "CB-R\($0)", rarity: "rare", typeLine: "Creature")
+        }
+        candidates += (1...4).map {
+            BoosterPackCandidate(id: "CB-M\($0)", rarity: "mythic", typeLine: "Planeswalker")
+        }
+        candidates += (1...3).map {
+            BoosterPackCandidate(id: "CB-L\($0)", rarity: "common", typeLine: "Basic Land — Forest")
+        }
+
+        XCTAssertTrue(BoosterPackCollator.canMakeCollectorBooster(from: candidates))
+        var generator = SystemRandomNumberGenerator()
+        let pack = BoosterPackCollator.makeCollectorBooster(from: candidates, using: &generator)
+
+        XCTAssertEqual(pack.count, 15)
+        XCTAssertEqual(Set(pack.map(\.id)).count, 15)
+        XCTAssertTrue((12...13).contains(pack.filter(\.isFoil).count))
+        XCTAssertEqual(pack.filter(\.isBasicLand).count, 1)
+        XCTAssertEqual(pack.filter { $0.isRareOrMythic }.count, 5)
+        XCTAssertEqual(pack.filter { $0.normalizedRarity == "uncommon" }.count, 4)
+        XCTAssertEqual(pack.filter { $0.normalizedRarity == "common" && !$0.isBasicLand }.count, 5)
+    }
+
+    func test2027CollectorBoosterRequiresPublishedRelatedSetPoolsAndBoosterFun() {
+        var candidates: [BoosterPackCandidate] = []
+        candidates += (1...4).map {
+            BoosterPackCandidate(id: "N27C\($0)", rarity: "common", typeLine: "Creature", setCode: "NAU", availableFinishes: ["foil"])
+        }
+        candidates += (1...4).map {
+            BoosterPackCandidate(id: "N27U\($0)", rarity: "uncommon", typeLine: "Instant", setCode: "NAU", availableFinishes: ["foil"])
+        }
+        candidates.append(
+            BoosterPackCandidate(id: "N27L1", rarity: "common", typeLine: "Basic Land — Island", setCode: "NAU", availableFinishes: ["foil", "nonfoil"])
+        )
+        candidates.append(
+            BoosterPackCandidate(id: "N27R1", rarity: "rare", typeLine: "Creature", setCode: "NAU", availableFinishes: ["foil"])
+        )
+        candidates.append(
+            BoosterPackCandidate(id: "N27C1R", rarity: "rare", typeLine: "Creature", setCode: "NAC", availableFinishes: ["nonfoil"])
+        )
+        candidates += (1...3).map {
+            BoosterPackCandidate(id: "N27SPG-N\($0)", rarity: "mythic", typeLine: "Creature", setCode: "SPG", availableFinishes: ["nonfoil"], isBoosterFun: true)
+        }
+        candidates += (1...2).map {
+            BoosterPackCandidate(id: "N27SPG-F\($0)", rarity: "mythic", typeLine: "Creature", setCode: "SPG", availableFinishes: ["foil"], isBoosterFun: true)
+        }
+
+        XCTAssertTrue(BoosterPackCollator.canMakeCollectorBooster(from: candidates, is2027Product: true))
+        var generator = SystemRandomNumberGenerator()
+        let pack = BoosterPackCollator.makeCollectorBooster(from: candidates, is2027Product: true, using: &generator)
+
+        XCTAssertEqual(pack.count, 12)
+        XCTAssertEqual(pack.filter { $0.normalizedRarity == "common" && !$0.isBasicLand && $0.isFoil }.count, 3)
+        XCTAssertEqual(pack.filter { $0.normalizedRarity == "uncommon" && $0.isFoil }.count, 3)
+        XCTAssertEqual(pack.filter { $0.isRareOrMythic && $0.setCode == "NAC" && !$0.isFoil }.count, 1)
+        XCTAssertEqual(pack.filter { $0.isRareOrMythic && $0.isBoosterFun && $0.isFoil }.count, 1)
+        XCTAssertEqual(pack.filter { $0.isRareOrMythic && $0.isBoosterFun && !$0.isFoil }.count, 2)
     }
 
     private func makeDeck() -> [TinyLeadersDeckCard] {
