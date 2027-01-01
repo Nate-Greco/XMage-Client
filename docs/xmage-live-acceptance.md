@@ -193,6 +193,24 @@ changed typed state field. This verifies the pass/end-priority response path;
 it does not verify attacker/blocker target toggles, `All attack`, or a full
 turn/combat sequence.
 
+## Optional live GAME_SELECT priority progression acceptance
+
+The `check_game_select_progression` dispatch input reuses the verified
+two-player game and spectator baseline, then watches for stock
+`GAME_SELECT` / `prompt.select` callbacks on either seated session. Each
+distinct prompt is answered once with Boolean `false`, matching the pinned
+XMage load-test client's end-priority behavior. The spectator must then
+receive a subsequent `GAME_UPDATE` for the same game UUID with a changed
+typed state field. This confirms the pass-priority response path, but does
+not verify attacker/blocker target toggles, `All attack`, or full combat.
+
+The check passed on January 1, 2027 against `beta.xmage.today:17171`
+(XMage `1.4.64-V1`):
+[GitHub Actions run #85](https://github.com/Nate-Greco/XMage-Client/actions/runs/53184774598).
+One seated player's `GAME_SELECT` response was accepted; the spectator then
+received a same-game update with changed game cycle, phase, step and priority
+player. Both players quit and the temporary table was absent at cleanup.
+
 ## Scope and limitations
 
 The default live run remains a transport/session acceptance test. It does not
@@ -200,9 +218,9 @@ create a table unless `check_table_join` is explicitly enabled, send chat
 unless `check_spectator_chat` is enabled, or advance a game beyond the initial
 Mulligan prompts unless `check_spectator_game_updates` or
 `check_game_select_progression` is enabled. The opt-in create/join,
-spectator-watch, spectator-chat and initial spectator game-update checks have
-passed on the pinned beta. The `GAME_SELECT` progression check still needs its
-own live run. AI gameplay, remaining prompt families, full turn/combat
+spectator-watch, spectator-chat, initial spectator game-update and stock
+`GAME_SELECT` pass-priority checks have passed on the pinned beta. AI gameplay,
+remaining prompt families, attacker/blocker target selection, full turn/combat
 transitions, and forced-failure recovery remain unverified. Do not mark full
 live compatibility complete until those remaining scenarios have run
 successfully against the pinned server and the server/JDK build details and
