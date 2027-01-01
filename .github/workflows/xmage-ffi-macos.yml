@@ -2,7 +2,7 @@ name: XMage native Swift bridge
 
 on:
   push:
-    branches: [main, feat/rust-network-core]
+    branches: [main, feat/rust-network-core, gibbity-changes]
     paths:
       - "rust/**"
       - "XMage/**"
@@ -55,7 +55,7 @@ jobs:
           @main
           struct Smoke {
               static func main() async {
-                  precondition(XMageNativeSession.apiVersion == 2)
+                  precondition(XMageNativeSession.apiVersion == 3)
                   precondition(XMageNativeSessionError.isRetryableStartupError(
                       XMageNativeSessionError.classifiedStart(
                           "connection timed out",
