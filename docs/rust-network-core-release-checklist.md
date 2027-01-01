@@ -263,8 +263,18 @@ Do not mark the client release-ready until every required item is checked.
   waited six seconds for the old five-second ClientHolder lease to expire,
   authenticated a fresh session with new transport/player/lease/pinger/listener
   IDs, verified a table-list RPC, and shut down cleanly.
-- [ ] Verify reconnect during an active game and confirm no stale or reordered
-  prompts are delivered.
+- [x] Verify primary reconnect during an active two-player game against
+  the pinned beta on January 1, 2027:
+  [GitHub Actions run #53081382577](https://github.com/Nate-Greco/XMage-Client/actions/runs/53081382577).
+  The runner created/joined a Two Player Duel, observed the original
+  `START_GAME`, dropped the owner's primary RPC, observed `ReconnectRequired`,
+  waited for the previous lease to expire, authenticated a fresh session, and
+  received `GAME_INIT` for the exact same game UUID with both player views.
+  Reconnect callback message IDs were strictly increasing; both players quit
+  and cleanup/logout completed. The server was XMage 1.4.64-V1 at
+  `beta.xmage.today:17171`.
+- [ ] Exercise live prompt responses after active-game reconnect, including
+  verifying that no stale or duplicated prompt is surfaced to either player.
 - [ ] Capture and check in sanitized wire fixtures for any protocol shape not
   already represented in the JDK-only corpus.
 
