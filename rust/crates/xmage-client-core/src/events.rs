@@ -631,6 +631,27 @@ pub struct UserDataProjection {
     pub user_skip_priority_steps_typed: Option<UserSkipPriorityStepsProjection>,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CommandObjectProjection {
+    /// Original object node remains addressable for unsupported fields/types.
+    pub node: NodeId,
+    pub class_name: Option<String>,
+    pub id: Option<NodeId>,
+    pub id_uuid: Option<String>,
+    pub name: Option<String>,
+    pub expansion_set_code: Option<String>,
+    pub image_file_name: Option<String>,
+    pub image_number: Option<i32>,
+    pub card_number: Option<String>,
+    pub uses_various_art: Option<bool>,
+    pub rules_node: Option<NodeId>,
+    pub rules: Option<Vec<Option<String>>>,
+    pub playable_stats_node: Option<NodeId>,
+    pub playable_stats: Option<PlayableObjectStatsProjection>,
+    /// CommanderView is a CardView; its full card projection is available here.
+    pub card_view: Option<CardViewProjection>,
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct PlayerView {
     pub buffer_time_left: Option<i32>,
@@ -680,7 +701,7 @@ pub struct PlayerView {
     pub battlefield_permanents: Option<Vec<CardMapEntryView>>,
     pub graveyard_cards: Option<CardsViewProjection>,
     pub sideboard_cards: Option<CardsViewProjection>,
-    pub command_list_cards: Option<CardsViewProjection>,
+    pub command_list_objects: Option<Vec<Option<CommandObjectProjection>>>,
     pub helper_cards_view: Option<CardsViewProjection>,
     pub counters_typed: Option<Vec<Option<CounterView>>>,
     pub mana_pool_typed: Option<ManaPoolView>,
@@ -1751,13 +1772,74 @@ fn project_player_view(graph: &ObjectGraph, node: NodeId) -> Option<PlayerView> 
             .and_then(|items| project_card_map_entries(graph, items)),
         graveyard_cards: graveyard.and_then(|cards| project_cards_view(graph, cards)),
         sideboard_cards: sideboard.and_then(|cards| project_cards_view(graph, cards)),
-        command_list_cards: command_list.and_then(|cards| project_cards_view(graph, cards)),
+        command_list_objects: command_list
+            .and_then(|items| project_collection(graph, items, project_command_object)),
         helper_cards_view: helper_cards.and_then(|cards| project_cards_view(graph, cards)),
         counters_typed: counters
             .and_then(|items| project_collection(graph, items, project_counter_view)),
         mana_pool_typed: mana_pool.and_then(|pool| project_mana_pool(graph, pool)),
         user_data,
         user_data_typed: user_data.and_then(|data| project_user_data(graph, data)),
+    })
+}
+
+fn project_command_object(
+    graph: &ObjectGraph,
+    node: NodeId,
+) -> Option<CommandObjectProjection> {
+    const SIMPLE_CARD: &str = "mage.view.SimpleCardView";
+    const CARD: &str = "mage.view.CardView";
+    const COMMANDER: &str = "mage.view.CommanderView";
+
+    let class_name = class_name(graph, node)?;
+    let commander = class_name == COMMANDER;
+    let known = commander
+        || matches!(
+            class_name.as_str(),
+            "mage.view.EmblemView" | "mage.view.PlaneView" | "mage.view.DungeonView"
+        );
+    if !known {
+        return Some(CommandObjectProjection {
+            node,
+            class_name: Some(class_name),
+            id: None,
+            id_uuid: None,
+            name: None,
+            expansion_set_code: None,
+            image_file_name: None,
+            image_number: None,
+            card_number: None,
+            uses_various_art: None,
+            rules_node: None,
+            rules: None,
+            playable_stats_node: None,
+            playable_stats: None,
+            card_view: None,
+        });
+    }
+
+    let identity_class = if commander { SIMPLE_CARD } else { class_name.as_str() };
+    let detail_class = if commander { CARD } else { class_name.as_str() };
+    let id = reference_field(graph, node, identity_class, "id");
+    let rules_node = reference_field(graph, node, detail_class, "rules");
+    let playable_stats_node = reference_field(graph, node, identity_class, "playableStats");
+    Some(CommandObjectProjection {
+        node,
+        class_name: Some(class_name.clone()),
+        id,
+        id_uuid: id.and_then(|id| uuid_string_node(graph, id)),
+        name: string_field(graph, node, detail_class, "name"),
+        expansion_set_code: string_field(graph, node, identity_class, "expansionSetCode"),
+        image_file_name: string_field(graph, node, detail_class, "imageFileName"),
+        image_number: int_field(graph, node, detail_class, "imageNumber"),
+        card_number: string_field(graph, node, identity_class, "cardNumber"),
+        uses_various_art: bool_field(graph, node, identity_class, "usesVariousArt"),
+        rules_node,
+        rules: rules_node.and_then(|items| project_string_list(graph, items)),
+        playable_stats_node,
+        playable_stats: playable_stats_node
+            .and_then(|stats| project_playable_object_stats(graph, stats)),
+        card_view: commander.then(|| project_card_view(graph, node)).flatten(),
     })
 }
 
@@ -2911,6 +2993,185 @@ mod tests {
         assert_eq!(view.flag, Some(true));
         assert_eq!(view.message.as_deref(), Some("Choose an amount"));
         assert_eq!(view.targets, None);
+    }
+
+    #[test]
+    fn projects_player_command_list_with_polymorphic_command_objects() {
+        let mut builder = GraphBuilder::new();
+        let uuid_class = builder
+            .add_class(descriptor(
+                "java.util.UUID",
+                &[
+                    ClassField { name: "mostSigBits".into(), type_code: b'J', signature: None },
+                    ClassField { name: "leastSigBits".into(), type_code: b'J', signature: None },
+                ],
+            ))
+            .unwrap();
+
+        let mut list_descriptor = descriptor("java.util.ArrayList", &[]);
+        list_descriptor.flags = 0x03;
+        let list_class = builder.add_class(list_descriptor).unwrap();
+
+        let make_object = |builder: &mut GraphBuilder, class_name: &str, n: i64| {
+            let id = add_uuid(builder, uuid_class, n, n);
+            let name = add_string(builder, class_name);
+            let class = builder
+                .add_class(descriptor(
+                    class_name,
+                    &[
+                        ClassField { name: "id".into(), type_code: b'L', signature: Some("Ljava/util/UUID;".into()) },
+                        ClassField { name: "name".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ],
+                ))
+                .unwrap();
+            let node = builder.reserve_node().unwrap();
+            builder
+                .define_node(
+                    node,
+                    ValueNode::Object {
+                        class_data: vec![ClassData {
+                            class,
+                            fields: vec![
+                                FieldValue::Reference(Some(id)),
+                                FieldValue::Reference(Some(name)),
+                            ],
+                            custom_data: vec![],
+                        }],
+                    },
+                )
+                .unwrap();
+            node
+        };
+
+        let emblem = make_object(&mut builder, "mage.view.EmblemView", 1);
+        let plane = make_object(&mut builder, "mage.view.PlaneView", 2);
+        let dungeon = make_object(&mut builder, "mage.view.DungeonView", 3);
+
+        let commander_id = add_uuid(&mut builder, uuid_class, 4, 4);
+        let commander_name = add_string(&mut builder, "Commander");
+        let simple_card = builder
+            .add_class(descriptor(
+                "mage.view.SimpleCardView",
+                &[ClassField { name: "id".into(), type_code: b'L', signature: Some("Ljava/util/UUID;".into()) }],
+            ))
+            .unwrap();
+        let mut card_descriptor = descriptor(
+            "mage.view.CardView",
+            &[ClassField { name: "name".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) }],
+        );
+        card_descriptor.superclass = Some(simple_card);
+        let card = builder.add_class(card_descriptor).unwrap();
+
+        let mut commander_descriptor = descriptor("mage.view.CommanderView", &[]);
+        commander_descriptor.superclass = Some(card);
+        let commander_class = builder.add_class(commander_descriptor).unwrap();
+        let commander = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                commander,
+                ValueNode::Object {
+                    class_data: vec![
+                        ClassData {
+                            class: simple_card,
+                            fields: vec![FieldValue::Reference(Some(commander_id))],
+                            custom_data: vec![],
+                        },
+                        ClassData {
+                            class: card,
+                            fields: vec![FieldValue::Reference(Some(commander_name))],
+                            custom_data: vec![],
+                        },
+                        ClassData { class: commander_class, fields: vec![], custom_data: vec![] },
+                    ],
+                },
+            )
+            .unwrap();
+
+        let unknown_class = builder
+            .add_class(descriptor("mage.view.FutureCommandObjectView", &[]))
+            .unwrap();
+        let unknown = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                unknown,
+                ValueNode::Object {
+                    class_data: vec![ClassData { class: unknown_class, fields: vec![], custom_data: vec![] }],
+                },
+            )
+            .unwrap();
+
+        let command_list = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                command_list,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: list_class,
+                        fields: vec![],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 5]),
+                            CustomData::Value(emblem),
+                            CustomData::Value(plane),
+                            CustomData::Value(dungeon),
+                            CustomData::Value(commander),
+                            CustomData::Value(unknown),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let player_class = builder
+            .add_class(descriptor(
+                "mage.view.PlayerView",
+                &[ClassField { name: "commandList".into(), type_code: b'L', signature: Some("Ljava/util/List;".into()) }],
+            ))
+            .unwrap();
+        let player = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                player,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: player_class,
+                        fields: vec![FieldValue::Reference(Some(command_list))],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let graph = builder.finish().unwrap();
+        let objects = project_player_view(&graph, player)
+            .unwrap()
+            .command_list_objects
+            .unwrap();
+        assert_eq!(objects.len(), 5);
+
+        for (index, expected) in [
+            "mage.view.EmblemView",
+            "mage.view.PlaneView",
+            "mage.view.DungeonView",
+            "mage.view.CommanderView",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(objects[index].as_ref().unwrap().class_name.as_deref(), Some(expected));
+            assert_eq!(objects[index].as_ref().unwrap().id_uuid.as_deref(), Some(
+                format!("00000000-0000-000{n}-0000-00000000000{n}", n = index + 1).as_str()
+            ));
+        }
+        assert_eq!(objects[0].as_ref().unwrap().name.as_deref(), Some("mage.view.EmblemView"));
+        assert_eq!(objects[1].as_ref().unwrap().name.as_deref(), Some("mage.view.PlaneView"));
+        assert_eq!(objects[2].as_ref().unwrap().name.as_deref(), Some("mage.view.DungeonView"));
+        assert_eq!(objects[3].as_ref().unwrap().name.as_deref(), Some("Commander"));
+        assert!(objects[3].as_ref().unwrap().card_view.is_some());
+
+        let unknown_view = objects[4].as_ref().unwrap();
+        assert_eq!(unknown_view.node, unknown);
+        assert_eq!(unknown_view.class_name.as_deref(), Some("mage.view.FutureCommandObjectView"));
+        assert!(unknown_view.name.is_none());
     }
 
     #[test]
