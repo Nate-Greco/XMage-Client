@@ -27,7 +27,7 @@ use xmage_client_core::{
     CallbackTransportError, CardViewProjection, ChatMessageView, ClientEvent, ClientEventKind,
     ClientMageVersion, DraftClientMessageView, DraftPickView, GameClientMessageView, GameEndView,
     GameSnapshotView, GameTypeOption, LobbyTableSummary, MageServerConnectionConfig,
-    MageServerRpcSession, MageUserData, ManaType, SkipPriorityStepsSettings,
+    MageServerRpcSession, MageUserData, ManaType, MutateViewProjection, SkipPriorityStepsSettings,
     UserSkipPriorityStepsSettings, MatchViewProjection, MultiAmountMessageView, OpaqueMapEntryView, ChoiceViewProjection,
     PermanentViewProjection, PlayerView, RpcCallHandle, ServerStateView,
     SessionRuntime, SessionRuntimeConfig, SessionRuntimeError, SessionRuntimeLifecycle,
@@ -3963,6 +3963,14 @@ fn card_display_metadata_json(view: &CardViewProjection) -> Value {
     })
 }
 
+fn mutate_view_json(view: &MutateViewProjection) -> Value {
+    json!({
+        "id_node": node_id(view.id),
+        "id": view.id_uuid,
+        "name": view.name,
+    })
+}
+
 fn permanent_json(view: &PermanentViewProjection) -> Value {
     json!({
         "attached_controller_differs": view.attached_controller_differs,
@@ -3984,6 +3992,7 @@ fn permanent_json(view: &PermanentViewProjection) -> Value {
         "attachments_node": node_id(view.attachments),
         "attachment_uuids": view.attachment_uuids,
         "mutate_view_node": node_id(view.mutate_view),
+        "mutate_view": view.mutate_view_typed.as_ref().map(mutate_view_json),
         "original_node": node_id(view.original),
         "name_controller": view.name_controller,
         "name_owner": view.name_owner,
@@ -4536,6 +4545,25 @@ mod tests {
         SimpleCardMapEntryView, SimpleCardViewProjection, SimpleCardsViewProjection,
     };
 
+    #[test]
+    fn permanent_json_includes_typed_mutate_view() {
+        let view = PermanentViewProjection {
+            mutate_view_typed: Some(MutateViewProjection {
+                id: None,
+                id_uuid: Some("12345678-9abc-def0-0fed-cba987654321".into()),
+                name: Some("Mutated creature".into()),
+            }),
+            ..PermanentViewProjection::default()
+        };
+
+        let value = permanent_json(&view);
+        assert_eq!(
+            value["mutate_view"]["id"],
+            "12345678-9abc-def0-0fed-cba987654321"
+        );
+        assert_eq!(value["mutate_view"]["name"], "Mutated creature");
+        assert!(value["mutate_view_node"].is_null());
+    }
 
 
     #[test]

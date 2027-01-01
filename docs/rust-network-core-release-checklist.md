@@ -92,6 +92,9 @@ Do not mark the client release-ready until every required item is checked.
   permanents and command-list objects; retain their source node references.
   Cover the FFI boundary with nested collection/command-object regression tests
   and preserve target value runtime-class metadata.
+- [x] Project the schema-pinned `mage.view.MutateView` nested in a
+  `PermanentView` as typed UUID/name fields through Rust and FFI JSON while
+  retaining its source node; cover graph projection and FFI serialization.
 - [ ] Complete deeper typed DTO coverage for every lobby/table/player/game
   collection and server-defined choice/pile implementation, plus personal-info
   payloads. Unknown DTO nodes remain accessible in the retained object graph.
