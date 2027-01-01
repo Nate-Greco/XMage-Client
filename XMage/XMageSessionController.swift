@@ -809,6 +809,68 @@ public final class XMageSessionController: ObservableObject {
         clientState.dismissPrompt(prompt)
     }
 
+    /// Submit a simple choice value or key, prefixing it only for special mode.
+    public func chooseChoicePrompt(
+        _ prompt: XMageGamePromptSnapshot,
+        optionID: String,
+        special: Bool
+    ) async throws {
+        guard prompt.sessionGeneration == connectionGeneration,
+              clientState.latestPrompt == prompt,
+              prompt.supportsChoiceResponse,
+              let gameID = prompt.gameID,
+              let playerSessionID,
+              let choice = prompt.choice,
+              let option = choice.options.first(where: { $0.id == optionID }),
+              !special || choice.specialEnabled else {
+            throw XMageNativeSessionError.rpc("choice selection is invalid or the prompt is no longer active")
+        }
+        let response = (special ? "#" : "") + option.responseValue
+        try await sendPlayerStringResponse(
+            gameID: gameID,
+            playerSessionID: playerSessionID,
+            value: response
+        )
+        clientState.dismissPrompt(prompt)
+    }
+
+    /// Cancel an optional Choice using Java null (not an empty string).
+    public func cancelChoicePrompt(_ prompt: XMageGamePromptSnapshot) async throws {
+        guard prompt.sessionGeneration == connectionGeneration,
+              clientState.latestPrompt == prompt,
+              prompt.supportsChoiceResponse,
+              prompt.choice?.canCancel == true,
+              let gameID = prompt.gameID,
+              let playerSessionID else {
+            throw XMageNativeSessionError.rpc("this choice is required or is no longer active")
+        }
+        try await sendPlayerStringResponse(
+            gameID: gameID,
+            playerSessionID: playerSessionID,
+            value: nil
+        )
+        clientState.dismissPrompt(prompt)
+    }
+
+    /// Submit the stock null response for a special Choice that may be empty.
+    public func submitEmptySpecialChoicePrompt(_ prompt: XMageGamePromptSnapshot) async throws {
+        guard prompt.sessionGeneration == connectionGeneration,
+              clientState.latestPrompt == prompt,
+              prompt.supportsChoiceResponse,
+              prompt.choice?.specialEnabled == true,
+              prompt.choice?.specialCanBeEmpty == true,
+              let gameID = prompt.gameID,
+              let playerSessionID else {
+            throw XMageNativeSessionError.rpc("this special choice cannot be empty or is no longer active")
+        }
+        try await sendPlayerStringResponse(
+            gameID: gameID,
+            playerSessionID: playerSessionID,
+            value: nil
+        )
+        clientState.dismissPrompt(prompt)
+    }
+
     /// Choose pile 1 (true) or pile 2 (false) for GAME_CHOOSE_PILE.
     /// XMage's stock PickPileDialog has exactly these two actions and no cancel.
     public func choosePilePrompt(
@@ -899,6 +961,20 @@ public final class XMageSessionController: ObservableObject {
     ) async throws {
         try await sendPrompt {
             try await $0.sendPlayerString(
+                gameID: gameID,
+                playerSessionID: playerSessionID,
+                value: value
+            )
+        }
+    }
+
+    public func sendPlayerStringResponse(
+        gameID: String,
+        playerSessionID: String,
+        value: String?
+    ) async throws {
+        try await sendPrompt {
+            try await $0.sendPlayerStringResponse(
                 gameID: gameID,
                 playerSessionID: playerSessionID,
                 value: value
