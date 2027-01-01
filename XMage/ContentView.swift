@@ -4487,72 +4487,86 @@ private struct PackPullCard: View {
                 FoilShineOverlay()
             }
         }
+        // Counter-rotate the card face so its artwork reads correctly after
+        // the card stack performs its 180-degree reveal animation.
         .rotation3DEffect(.degrees(180), axis: (x: 0, y: 1, z: 0))
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ZStack {
-                if copyCount >= 3 {
+    private var cardFaces: some View {
+        ZStack {
+            if copyCount >= 3 {
+                MTGCardBack()
+                    .frame(width: 155, height: 217)
+                    .offset(x: 8, y: -8)
+                    .opacity(0.72)
+            }
+            if copyCount >= 2 {
+                MTGCardBack()
+                    .frame(width: 155, height: 217)
+                    .offset(x: 4, y: -4)
+                    .opacity(0.88)
+            }
+
+            Group {
+                if isRevealed {
+                    frontFace
+                } else {
                     MTGCardBack()
                         .frame(width: 155, height: 217)
-                        .offset(x: 8, y: -8)
-                        .opacity(0.72)
-                }
-                if copyCount >= 2 {
-                    MTGCardBack()
-                        .frame(width: 155, height: 217)
-                        .offset(x: 4, y: -4)
-                        .opacity(0.88)
-                }
-                Group {
-                    if isRevealed {
-                        frontFace
-                    } else {
-                        MTGCardBack()
-                            .frame(width: 155, height: 217)
-                            .overlay {
-                                Button {
-                                    withAnimation(.spring(response: 0.5, dampingFraction: 0.78)) {
-                                        isRevealed = true
-                                    }
-                                } label: {
-                                    Text("Reveal")
-                                        .font(.headline.weight(.semibold))
-                                        .padding(.horizontal, 17)
-                                        .padding(.vertical, 8)
-                                        .background(.black.opacity(0.72), in: Capsule())
-                                        .foregroundStyle(.white)
+                        .overlay {
+                            Button {
+                                withAnimation(.spring(response: 0.5, dampingFraction: 0.78)) {
+                                    isRevealed = true
                                 }
-                                .buttonStyle(.plain)
+                            } label: {
+                                Text("Reveal")
+                                    .font(.headline.weight(.semibold))
+                                    .padding(.horizontal, 17)
+                                    .padding(.vertical, 8)
+                                    .background(.black.opacity(0.72), in: Capsule())
+                                    .foregroundStyle(.white)
                             }
+                            .buttonStyle(.plain)
+                        }
+                }
+            }
+            .zIndex(1)
+        }
+        .frame(width: 175, height: 235)
+        .clipShape(RoundedRectangle(cornerRadius: 9))
+        .rotation3DEffect(.degrees(isRevealed ? 180 : 0), axis: (x: 0, y: 1, z: 0))
+        .animation(.easeInOut(duration: 0.42), value: isRevealed)
+    }
+
+    private var copyCountBadge: some View {
+        Text("×\\(copyCount)")
+            .font(.caption.weight(.bold).monospacedDigit())
+            .foregroundStyle(.white)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(.black.opacity(0.82), in: Capsule())
+            .overlay(Capsule().stroke(.white.opacity(0.5), lineWidth: 0.8))
+    }
+
+    var body: some View {
+        VStack(alignment: .center, spacing: 8) {
+            // Keep the multiplicity badge outside the rotating face layer.
+            // It remains upright and readable throughout the flip animation.
+            cardFaces
+                .overlay(alignment: .topTrailing) {
+                    if copyCount > 1 {
+                        copyCountBadge
+                            .offset(x: -1, y: 1)
+                            .zIndex(2)
                     }
                 }
-                .zIndex(1)
-            }
-            .frame(width: 175, height: 235)
-            .overlay(alignment: .topTrailing) {
-                if copyCount > 1 {
-                    Text("×\(copyCount)")
-                        .font(.caption.weight(.bold).monospacedDigit())
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .background(.black.opacity(0.82), in: Capsule())
-                        .overlay(Capsule().stroke(.white.opacity(0.5), lineWidth: 0.8))
-                        .offset(x: -1, y: 1)
-                        .zIndex(2)
-                }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 9))
-            .rotation3DEffect(.degrees(isRevealed ? 180 : 0), axis: (x: 0, y: 1, z: 0))
-            .animation(.easeInOut(duration: 0.42), value: isRevealed)
 
             if isRevealed {
                 Text(pull.card.name)
                     .font(.system(size: 12, weight: .semibold))
                     .lineLimit(2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity, alignment: .center)
 
                 if pull.isEtched {
                     Label("ETCHED", systemImage: "sparkles")
@@ -4572,6 +4586,7 @@ private struct PackPullCard: View {
                             ),
                             in: Capsule()
                         )
+                        .frame(maxWidth: .infinity, alignment: .center)
                 } else if pull.isFoil {
                     Label("FOIL", systemImage: "sparkles")
                         .font(.system(size: 8, weight: .bold))
@@ -4591,34 +4606,44 @@ private struct PackPullCard: View {
                             ),
                             in: Capsule()
                         )
+                        .frame(maxWidth: .infinity, alignment: .center)
                 }
 
                 Text(pull.rarity.capitalized)
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .center)
 
                 HStack(spacing: 5) {
                     Text(pull.printing.setCode.uppercased())
                     Text("·")
-                    Text("#\(pull.printing.cardNumber)")
+                    Text("#\\(pull.printing.cardNumber)")
                 }
                 .font(.system(size: 9, weight: .medium, design: .monospaced))
                 .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .center)
 
                 if let pullProbability = pull.pullProbability {
-                    Text("\(pull.probabilityIsApproximate ? "Approx. " : "")\(String(format: "%.3g%%", pullProbability * 100)) \(pull.probabilityContext)")
+                    Text("\\(pull.probabilityIsApproximate ? "Approx. " : "")\\(String(format: "%.3g%%", pullProbability * 100)) \\(pull.probabilityContext)")
                         .font(.caption2.weight(.medium).monospacedDigit())
                         .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity, alignment: .center)
                 }
             } else {
                 Text("Face down")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .center)
+
                 Text("Reveal to see the exact printing and rarity.")
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity, alignment: .center)
             }
         }
+        .frame(width: 175)
         .padding(.vertical, 10)
         .background(Color.secondary.opacity(0.055), in: RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.secondary.opacity(0.14), lineWidth: 1))
