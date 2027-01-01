@@ -1270,9 +1270,9 @@ struct XMageLiveAcceptance {
                             verifyGameUpdates: verifySpectatorGameUpdates,
                             verifyGameSelectProgression: verifyGameSelectProgression,
                             verifyPlayableCardCasts: verifyPlayableCardCasts,
-                            playableCardCastResponses: playableCardCastResponses,
                             mulliganResponses: mulliganResponses,
                             gameSelectResponses: gameSelectResponses,
+                            playableCardCastResponses: playableCardCastResponses,
                             chatSenderSession: peerSession
                         )
                     }
