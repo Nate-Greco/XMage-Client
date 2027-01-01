@@ -151,17 +151,35 @@ The seated peer and spectator resolved the same game-chat UUID; the spectator
 joined, received the exact marker from the peer as `CHATMESSAGE`, left, and
 logged out. Both players then quit and the temporary table was removed.
 
+## Optional live spectator game-update acceptance
+
+The `check_spectator_game_updates` dispatch input creates a temporary
+two-player match, authenticates a third spectator, and completes the normal
+two-stage watch flow through `roomWatchTable`, `WATCH_GAME`,
+`gameWatchStart`, and `GAME_INIT`. The test holds the seated players'
+initial Mulligan responses until the spectator's baseline snapshot has been
+captured. It then answers only the stock `GAME_ASK` Mulligan prompts with
+Boolean `false` (keep hand), matching the behavior of XMage's own
+`LoadCallbackClient`. Both seated responses must succeed, and the spectator
+must receive a subsequent `GAME_UPDATE` / `update.game_snapshot` for the
+same game UUID with at least one typed game-state field changed from the
+initial snapshot. It then logs out the spectator and uses the existing match
+quit/table cleanup path. This proves delivery of a real post-initial state
+update, not a complete playable match or the remaining prompt families.
+
 ## Scope and limitations
 
 The default live run remains a transport/session acceptance test. It does not
 create a table unless `check_table_join` is explicitly enabled, send chat
-unless `check_spectator_chat` is enabled, start an AI game, exercise gameplay
-prompts, or force Bisocket/primary-connection failure. The opt-in create/join,
-spectator-watch, and spectator-chat checks have passed on the pinned beta.
-Other table/game transitions, gameplay prompts, and forced-failure recovery
-remain unverified. Do not mark full live compatibility complete until those
-remaining scenarios have run successfully against the pinned server and the
-server/JDK build details and run URLs are recorded in the release checklist.
+unless `check_spectator_chat` is enabled, or advance a game beyond the initial
+Mulligan prompts unless `check_spectator_game_updates` is enabled. The
+opt-in create/join, spectator-watch, and spectator-chat checks have passed on
+the pinned beta. The new spectator game-update check still needs its own live
+run; AI gameplay, remaining prompt families, full turn/combat transitions, and
+forced-failure recovery remain unverified. Do not mark full live compatibility
+complete until those remaining scenarios have run successfully against the
+pinned server and the server/JDK build details and run URLs are recorded in
+the release checklist.
 
 ## Live beta locator compatibility
 
