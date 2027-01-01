@@ -832,6 +832,67 @@ public final class XMageSessionController: ObservableObject {
         clientState.dismissPrompt(prompt)
     }
 
+    /// Select a UUID explicitly advertised by GAME_SELECT's possibleAttackers or possibleBlockers.
+    public func chooseSelectionPrompt(
+        _ prompt: XMageGamePromptSnapshot,
+        optionID: String
+    ) async throws {
+        guard prompt.sessionGeneration == connectionGeneration,
+              clientState.latestPrompt == prompt,
+              prompt.supportsSelectionResponse,
+              prompt.selectionOptionsComplete,
+              let option = prompt.selectionOptions.first(where: {
+                  $0.id.caseInsensitiveCompare(optionID) == .orderedSame
+              }),
+              UUID(uuidString: option.id) != nil,
+              let gameID = prompt.gameID,
+              let playerSessionID else {
+            throw XMageNativeSessionError.rpc("selection is not advertised by the active prompt or the prompt is stale")
+        }
+        try await sendPlayerUUID(
+            gameID: gameID,
+            playerSessionID: playerSessionID,
+            valueUUID: option.id
+        )
+        clientState.dismissPrompt(prompt)
+    }
+
+    /// Complete stock attacker/blocker selection with the OK Boolean response.
+    public func finishSelectionPrompt(_ prompt: XMageGamePromptSnapshot) async throws {
+        guard prompt.sessionGeneration == connectionGeneration,
+              clientState.latestPrompt == prompt,
+              prompt.supportsSelectionResponse,
+              let gameID = prompt.gameID,
+              let playerSessionID else {
+            throw XMageNativeSessionError.rpc("selection prompt is unsupported or no longer active")
+        }
+        try await sendPlayerBoolean(
+            gameID: gameID,
+            playerSessionID: playerSessionID,
+            value: true
+        )
+        clientState.dismissPrompt(prompt)
+    }
+
+    /// Invoke the stock "All attack" action only when the server advertises it.
+    public func useSpecialSelectionPrompt(_ prompt: XMageGamePromptSnapshot) async throws {
+        guard prompt.sessionGeneration == connectionGeneration,
+              clientState.latestPrompt == prompt,
+              prompt.supportsSelectionResponse,
+              prompt.selectionKind == .attackers,
+              prompt.selectionSpecialLabel == "All attack",
+              let gameID = prompt.gameID,
+              let playerSessionID else {
+            throw XMageNativeSessionError.rpc("the advertised special selection action is unavailable")
+        }
+        try await sendPlayerStringResponse(
+            gameID: gameID,
+            playerSessionID: playerSessionID,
+            value: "special"
+        )
+        clientState.dismissPrompt(prompt)
+    }
+
     /// Submit one of the UUID-keyed choices advertised by GAME_CHOOSE_ABILITY.
     public func chooseAbilityPrompt(
         _ prompt: XMageGamePromptSnapshot,
