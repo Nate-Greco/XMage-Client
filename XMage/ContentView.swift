@@ -1429,11 +1429,15 @@ private enum AppCardImageStorage {
   static func preload(for cards: [SelectedCard]) async {
     var seen = Set<String>()
     let requests: [(PrintingID, URL)] = cards.compactMap { selectedCard in
+      let selectedPrinting = selectedCard.card.printings.first {
+        $0.setCode.caseInsensitiveCompare(selectedCard.selectedSet) == .orderedSame
+          && $0.cardNumber.caseInsensitiveCompare(selectedCard.selectedCardNumber) == .orderedSame
+      }
       let printing = CardPrinting(
         setCode: selectedCard.selectedSet,
         cardNumber: selectedCard.selectedCardNumber,
-        rarity: "rare",
-        isNightCard: false
+        rarity: selectedPrinting?.rarity ?? "unknown",
+        isNightCard: selectedPrinting?.isNightCard ?? false
       )
       guard let url = CardPrintingVisibility.preferredImageURL(
         cardName: selectedCard.card.name,
@@ -7337,11 +7341,15 @@ struct DeckBuilderView: View {
         // of transient failures or collector-number formatting. The exact
         // set + collector-number image endpoint is still a safe fallback,
         // since it cannot silently substitute another printing by name.
+        let selectedPrinting = importedCards[index].card.printings.first {
+          $0.setCode.caseInsensitiveCompare(importedCards[index].selectedSet) == .orderedSame
+            && $0.cardNumber.caseInsensitiveCompare(importedCards[index].selectedCardNumber) == .orderedSame
+        }
         let fallbackPrinting = CardPrinting(
           setCode: importedCards[index].selectedSet,
           cardNumber: importedCards[index].selectedCardNumber,
-          rarity: "rare",
-          isNightCard: false
+          rarity: selectedPrinting?.rarity ?? "unknown",
+          isNightCard: selectedPrinting?.isNightCard ?? false
         )
         if let fallbackURL = fallbackPrinting.scryfallImageURL {
           importedCards[index].verifiedArtworkURL = fallbackURL
