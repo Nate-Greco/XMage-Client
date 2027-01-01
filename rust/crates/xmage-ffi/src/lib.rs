@@ -3932,6 +3932,7 @@ fn game_message_json(view: &GameClientMessageView) -> Value {
         "choice_class_name": view.choice_class_name,
         "choice": view.choice_typed.as_ref().map(choice_json),
         "game_view_node": node_id(view.game_view),
+        "game_view": view.game_view_typed.as_ref().map(game_snapshot_json),
         "messages_node": node_id(view.messages),
         "multi_amount_messages": view.multi_amount_messages.as_ref().map(|messages| messages.iter().map(|item| item.as_ref().map(multi_amount_json)).collect::<Vec<_>>()),
         "options_node": node_id(view.options),
@@ -5516,6 +5517,12 @@ mod tests {
         let view = GameClientMessageView {
             cards_view1_typed: Some(xmage_client_core::CardsViewProjection::default()),
             cards_view2_typed: Some(xmage_client_core::CardsViewProjection::default()),
+            game_view_typed: Some(xmage_client_core::GameSnapshotView {
+                turn: Some(12),
+                phase: Some("COMBAT".into()),
+                active_player_name: Some("Alice".into()),
+                ..xmage_client_core::GameSnapshotView::default()
+            }),
             multi_amount_messages: Some(vec![Some(MultiAmountMessageView {
                 default_value: Some(2),
                 min: Some(0),
@@ -5562,6 +5569,11 @@ mod tests {
         );
         assert!(payload["cards_view1_node"].is_null());
         assert!(payload["cards_view2_node"].is_null());
+        assert_eq!(payload["game_view"]["type"], "game_snapshot");
+        assert_eq!(payload["game_view"]["turn"], 12);
+        assert_eq!(payload["game_view"]["phase"], "COMBAT");
+        assert_eq!(payload["game_view"]["active_player_name"], "Alice");
+        assert!(payload["game_view_node"].is_null());
         assert_eq!(payload["multi_amount_messages"][0]["default_value"], 2);
         assert_eq!(payload["multi_amount_messages"][0]["min"], 0);
         assert_eq!(payload["multi_amount_messages"][0]["max"], 10);
