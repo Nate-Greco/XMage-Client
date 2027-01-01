@@ -1559,6 +1559,21 @@ struct BoosterPackCandidate: Equatable, Hashable, Identifiable, Sendable {
 }
 
 enum BoosterPackCollator {
+    // Weighted wildcard rarity baseline aggregated from Wizards' published
+    // Foundations guide. Individual products can have different rates.
+    private static let wildcardWeights: [(rarity: String, weight: Double)] = [
+        ("common", 18.5), ("uncommon", 60.7), ("rare", 17.9), ("mythic", 2.9)
+    ]
+    private static let uncommonRareMythicWeights: [(rarity: String, weight: Double)] = [
+        ("uncommon", 60.7), ("rare", 17.9), ("mythic", 2.9)
+    ]
+    private static let rareMythicWeights: [(rarity: String, weight: Double)] = [
+        ("rare", 6.0), ("mythic", 1.0)
+    ]
+    // The 2027 odds are not published. These are disclosed estimates.
+    private static let specialGuestsSlotChance = 0.0156
+    private static let estimated2027FoilRareMythicSlotChance = 0.25
+
     static func canMakeStandardDraftBooster(from candidates: [BoosterPackCandidate]) -> Bool {
         let pool = uniqueCandidates(candidates)
         return pool.filter { $0.normalizedRarity == "common" && !$0.isBasicLand && $0.availableFinishes.contains("nonfoil") }.count >= 10
@@ -1650,7 +1665,7 @@ enum BoosterPackCollator {
     ) -> [BoosterPackCandidate] {
         guard canMakePlayBooster(from: candidates) else { return [] }
         let pool = uniqueCandidates(candidates)
-        let foilCandidates = pool.filter { foilCandidate in
+        let viableFoilCandidates = pool.filter { foilCandidate in
             guard !foilCandidate.isBasicLand,
                   foilCandidate.availableFinishes.contains("foil") else { return false }
             let remaining = pool.filter { $0.id != foilCandidate.id }
@@ -1670,14 +1685,20 @@ enum BoosterPackCollator {
                     $0.isBasicLand && $0.availableFinishes.contains("nonfoil")
                 }
         }
-        guard var foilPull = foilCandidates.randomElement(using: &generator) else { return [] }
-        foilPull.isFoil = true
-        var remaining = pool.filter { $0.id != foilPull.id }
-        var pulls: [BoosterPackCandidate] = [foilPull]
+        guard !viableFoilCandidates.isEmpty else { return [] }
+        let viableFoilIDs = Set(viableFoilCandidates.map { $0.id })
+        var remaining = pool
+        var pulls: [BoosterPackCandidate] = []
+        drawWeightedRarity(count: 1, weights: wildcardWeights,
+                           matching: { viableFoilIDs.contains($0.id) }, finish: "foil",
+                           from: &remaining, into: &pulls, using: &generator)
+        guard pulls.count == 1 else { return [] }
         draw(count: 7, matching: { $0.normalizedRarity == "common" && !$0.isBasicLand }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
         draw(count: 3, matching: { $0.normalizedRarity == "uncommon" }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
-        draw(count: 1, matching: { $0.isRareOrMythic }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
-        draw(count: 1, matching: { !$0.isBasicLand }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
+        drawWeightedRarity(count: 1, weights: rareMythicWeights, matching: { true },
+                           finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
+        drawWeightedRarity(count: 1, weights: wildcardWeights, matching: { !$0.isBasicLand },
+                           finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
         draw(count: 1, matching: { $0.isBasicLand }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
         guard pulls.count == 14 else { return [] }
         pulls.shuffle(using: &generator)
