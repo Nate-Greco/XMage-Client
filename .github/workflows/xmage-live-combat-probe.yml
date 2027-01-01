@@ -1,0 +1,56 @@
+name: Temporary XMage live combat probe
+
+on:
+  push:
+    branches:
+      - ci/live-combat-selection-acceptance
+
+permissions:
+  contents: read
+
+jobs:
+  live-combat-acceptance:
+    name: Live combat selection acceptance
+    runs-on: macos-latest
+    timeout-minutes: 15
+    env:
+      XMAGE_PRIMARY_HOST: ${{ secrets.XMAGE_LIVE_PRIMARY_HOST || 'beta.xmage.today' }}
+      XMAGE_PRIMARY_PORT: ${{ vars.XMAGE_LIVE_PRIMARY_PORT || '17171' }}
+      XMAGE_CALLBACK_HOST: ${{ secrets.XMAGE_LIVE_CALLBACK_HOST || '' }}
+      XMAGE_CALLBACK_PORT: ${{ vars.XMAGE_LIVE_CALLBACK_PORT || '0' }}
+      XMAGE_USERNAME: ${{ secrets.XMAGE_LIVE_USERNAME || format('ci{0}', github.run_id) }}
+      XMAGE_PASSWORD: ${{ secrets.XMAGE_LIVE_PASSWORD || '' }}
+      XMAGE_LIVE_CHECK_COMBAT_SELECTION: "true"
+      XMAGE_LIVE_IDLE_SECONDS: "12"
+      XMAGE_LIVE_CALLBACK_TIMEOUT_SECONDS: "30"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Select Xcode 27.3
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -d /Applications/Xcode_27.3.app ]; then
+            sudo xcode-select -s /Applications/Xcode_27.3.app
+          fi
+          xcodebuild -version
+
+      - name: Build native XMage library
+        run: cargo build --manifest-path rust/Cargo.toml -p xmage-ffi --release --features live-acceptance-fault-injection
+
+      - name: Compile live acceptance runner
+        run: |
+          swiftc -D XMAGE_LIVE_ACCEPTANCE_TESTING \
+            -I rust/crates/xmage-ffi/include \
+            -L rust/target/release -lxmage_ffi \
+            XMage/XMageNativeSession.swift \
+            XMage/XMageNativeSessionModels.swift \
+            XMage/XMageAsyncRPCPolicy.swift \
+            XMage/XMageTableOptionSelection.swift \
+            scripts/XMageLiveAcceptance.swift \
+            -o rust/target/release/xmage-live-acceptance
+
+      - name: Run live combat acceptance against beta
+        run: rust/target/release/xmage-live-acceptance
