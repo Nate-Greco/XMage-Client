@@ -20,6 +20,18 @@ private actor StartGameCapture {
     }
 }
 
+private actor GameJoinResponses {
+    private var joinedPlayers = Set<String>()
+
+    func record(_ username: String) {
+        joinedPlayers.insert(username.lowercased())
+    }
+
+    func contains(_ username: String) -> Bool {
+        joinedPlayers.contains(username.lowercased())
+    }
+}
+
 private actor MulliganPromptResponses {
     private var answeredPlayers = Set<String>()
     private var spectatorReady = false
@@ -307,6 +319,7 @@ struct XMageLiveAcceptance {
             // asynchronous table-create and join RPCs are waiting for replies.
             let lastRecoveryMessageID = previousMessageID
             let startGameCapture = StartGameCapture()
+            let gameJoinResponses = GameJoinResponses()
             let mulliganResponses = MulliganPromptResponses()
             let autoKeepInitialHand = checkSpectatorGameUpdates
             let eventPump = Task.detached(priority: .userInitiated) {
@@ -314,6 +327,7 @@ struct XMageLiveAcceptance {
                 var count = 0
                 var startGameCount = 0
                 var previous: Int32? = lastRecoveryMessageID
+                var joinedGameIDs = Set<String>()
                 var answeredPromptIDs = Set<Int32>()
                 while !Task.isCancelled {
                     do {
@@ -337,6 +351,13 @@ struct XMageLiveAcceptance {
                             if event.methodName == "START_GAME" {
                                 startGameCount += 1
                                 if let gameID = event.objectID, !gameID.isEmpty {
+                                    if joinedGameIDs.insert(gameID).inserted {
+                                        try await session.joinGame(
+                                            gameID: gameID,
+                                            playerSessionID: options.playerSessionID
+                                        )
+                                        await gameJoinResponses.record(options.username)
+                                    }
                                     await startGameCapture.record(gameID)
                                 }
                             }
@@ -407,6 +428,7 @@ struct XMageLiveAcceptance {
                     verifySpectatorChat: checkSpectatorChat,
                     verifySpectatorGameUpdates: checkSpectatorGameUpdates,
                     autoKeepInitialHand: autoKeepInitialHand,
+                    gameJoinResponses: gameJoinResponses,
                     mulliganResponses: mulliganResponses,
                     keepGameActiveForReconnect: checkActiveGameReconnect,
                     startGameCapture: startGameCapture
@@ -701,6 +723,7 @@ struct XMageLiveAcceptance {
         verifySpectatorChat: Bool,
         verifySpectatorGameUpdates: Bool,
         autoKeepInitialHand: Bool,
+        gameJoinResponses: GameJoinResponses,
         mulliganResponses: MulliganPromptResponses,
         keepGameActiveForReconnect: Bool,
         startGameCapture: StartGameCapture
@@ -839,10 +862,21 @@ struct XMageLiveAcceptance {
                 let peerPlayerSessionID = peerOptions.playerSessionID
                 let peerSession = try XMageNativeSession(options: peerOptions)
                 let peerEventPump = Task.detached(priority: .userInitiated) { () -> String? in
+                    var joinedGameIDs = Set<String>()
                     var answeredPromptIDs = Set<Int32>()
                     while !Task.isCancelled {
                         do {
                             if let event = try peerSession.nextEvent() {
+                                if event.methodName == "START_GAME",
+                                   let gameID = event.objectID,
+                                   !gameID.isEmpty,
+                                   joinedGameIDs.insert(gameID).inserted {
+                                    try await peerSession.joinGame(
+                                        gameID: gameID,
+                                        playerSessionID: peerPlayerSessionID
+                                    )
+                                    await gameJoinResponses.record(peerUsername)
+                                }
                                 if autoKeepInitialHand {
                                     await mulliganResponses.recordCallback(
                                         peerUsername,
@@ -995,6 +1029,25 @@ struct XMageLiveAcceptance {
                         throw AcceptanceFailure(message: "The callback socket opened after matchStart, but no START_GAME event with a game UUID was received.")
                     }
                     print("XMAGE_LIVE_START_GAME_ID=\(startedGameID)")
+
+                    if verifyPeerCallback {
+                        let joinDeadline = ProcessInfo.processInfo.systemUptime + 15
+                        var ownerGameJoined = false
+                        var peerGameJoined = false
+                        while ProcessInfo.processInfo.systemUptime < joinDeadline {
+                            ownerGameJoined = await gameJoinResponses.contains(options.username)
+                            peerGameJoined = await gameJoinResponses.contains(peerOptions.username)
+                            if ownerGameJoined && peerGameJoined { break }
+                            try await Task.sleep(nanoseconds: 10_000_000)
+                        }
+                        guard ownerGameJoined && peerGameJoined else {
+                            throw AcceptanceFailure(
+                                message: "START_GAME was received, but gameJoin did not complete for both seated players (owner=\(ownerGameJoined), peer=\(peerGameJoined))."
+                            )
+                        }
+                        print("XMAGE_LIVE_OWNER_GAME_JOIN_ACCEPTED=true")
+                        print("XMAGE_LIVE_PEER_GAME_JOIN_ACCEPTED=true")
+                    }
 
                     if verifySpectatorWatch {
                         try await verifyLiveSpectatorWatch(
