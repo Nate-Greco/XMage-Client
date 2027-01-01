@@ -427,6 +427,53 @@ public final class XMageNativeSession: XMageSessionDriving, @unchecked Sendable 
         }
     }
 
+    /// Resolve the dedicated game-chat UUID used by XMage's stock GamePanel.
+    public func gameChatID(gameID: String) async throws -> String {
+        let result = try await invokeResult(
+            method: "chatFindByGame",
+            arguments: [.uuid(gameID)]
+        )
+        guard let chatID = try result.decodeUUIDResult() else {
+            throw XMageNativeSessionError.rpc("XMage returned no game chat for game \(gameID)")
+        }
+        return chatID
+    }
+
+    /// Join the game's chat as the authenticated session user.
+    public func joinChat(chatID: String) async throws {
+        try await invoke(
+            method: "chatJoin",
+            arguments: [
+                .uuid(chatID),
+                .string(options.playerSessionID),
+                .string(options.username)
+            ]
+        )
+    }
+
+    /// Leave a chat previously joined by this session.
+    public func leaveChat(chatID: String) async throws {
+        try await invoke(
+            method: "chatLeave",
+            arguments: [
+                .uuid(chatID),
+                .string(options.playerSessionID)
+            ]
+        )
+    }
+
+    /// Send a chat message using the authenticated account's display name.
+    public func sendChatMessage(chatID: String, message: String) async throws {
+        try await invoke(
+            method: "chatSendMessage",
+            arguments: [
+                .uuid(chatID),
+                .string(options.username),
+                .string(message)
+            ]
+        )
+    }
+
     /// Create a main-room table and return the table UUID from the server's
     /// TableView response so the owner can immediately take the human seat.
     /// Once queued, creation cannot be retracted over JBoss Remoting. Always
