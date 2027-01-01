@@ -19,6 +19,12 @@ final class CardSearchFilterTests: XCTestCase {
         CardSearchPrinting(setCode: "DOM", cardNumber: "12", rarity: "Common")
     ]
 
+    func testNormalizedRarityKeepsSpecialBonusAndTimeshiftedDistinct() {
+        XCTAssertEqual(CardSearchFilter.normalizedRarity("special"), "Special")
+        XCTAssertEqual(CardSearchFilter.normalizedRarity("bonus"), "Bonus")
+        XCTAssertEqual(CardSearchFilter.normalizedRarity("timeshifted"), "Timeshifted")
+    }
+
     func testCardRarityDisplayPreservesEachPrintingRarity() {
         XCTAssertEqual(CardRarity.displayName(for: "common"), "Common")
         XCTAssertEqual(CardRarity.displayName(for: "uncommon"), "Uncommon")
