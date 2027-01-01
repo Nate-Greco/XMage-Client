@@ -1908,23 +1908,26 @@ struct MTGJSONBoosterSheet: Decodable, Sendable {
 
 struct MTGJSONBoosterConfiguration: Decodable, Sendable {
     let boosters: [MTGJSONBoosterPackConfiguration]
-    let boostersTotalWeight: Int?
+    let boostersTotalWeight: Int
     let name: String?
     let sheets: [String: MTGJSONBoosterSheet]
-    let sourceSetCodes: [String]?
+    let sourceSetCodes: [String]
 
-    var totalBoosterWeight: Int {
-        let declared = boostersTotalWeight ?? 0
-        return declared > 0 ? declared : boosters.reduce(0) { $0 + max(0, $1.weight) }
+    var totalBoosterWeight: Int { boostersTotalWeight }
+
+    var computedBoosterWeight: Int {
+        boosters.reduce(0) { $0 + max(0, $1.weight) }
     }
 
     var referencedSetCodes: [String] {
-        Array(Set((sourceSetCodes ?? []).map { $0.uppercased() })).sorted()
+        Array(Set(sourceSetCodes.map { $0.uppercased() })).sorted()
     }
 
     func isStructurallyOpenable(cardsByUUID: [String: MTGJSONBoosterCard]) -> Bool {
         let viablePacks = boosters.filter { $0.weight > 0 && !$0.contents.isEmpty }
-        guard !viablePacks.isEmpty, totalBoosterWeight > 0 else { return false }
+        guard !viablePacks.isEmpty,
+              totalBoosterWeight > 0,
+              computedBoosterWeight == totalBoosterWeight else { return false }
 
         for pack in viablePacks {
             for (sheetName, rawCount) in pack.contents where rawCount > 0 {
