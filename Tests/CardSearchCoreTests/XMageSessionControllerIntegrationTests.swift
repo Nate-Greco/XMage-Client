@@ -131,6 +131,102 @@ final class XMageSessionControllerIntegrationTests: XCTestCase {
         XCTAssertEqual(driver.shutdownCount, 1)
     }
 
+    func testTargetPromptSubmitsOnlyAdvertisedUUIDs() async throws {
+        let gameID = "12345678-1234-5678-9abc-def012345678"
+        let targetID = "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001"
+        let callback = XMageNativeEvent(
+            messageID: 73,
+            methodName: "GAME_TARGET",
+            eventKind: "prompt.target",
+            objectID: gameID,
+            payloadJSON: """
+            {
+              "type": "game_message",
+              "message": "Choose a target",
+              "flag": true,
+              "cards_view1_typed": {
+                "entries": [
+                  {"key_uuid": "\(targetID)", "card": {"display_name": "Forest"}}
+                ]
+              },
+              "options_entries": [
+                {"key_text": "possibleTargets", "value_uuids": ["\(targetID)"]}
+              ]
+            }
+            """,
+            rawWireBytes: Data([0x01])
+        )
+        let driver = FakeSessionDriver(steps: [.callback(callback)])
+        let controller = XMageSessionController(sessionFactory: { _ in driver })
+        let options = makeConnectionOptions(username: "target-select")
+        try await controller.connect(options: options)
+
+        let ready = await waitUntil {
+            controller.clientState.latestPrompt?.supportsTargetResponse == true
+        }
+        XCTAssertTrue(ready)
+        let prompt = try XCTUnwrap(controller.clientState.latestPrompt)
+
+        do {
+            try await controller.chooseTargetPrompt(
+                prompt,
+                targetID: "bbbbbbbb-cccc-dddd-eeee-ffff00000002"
+            )
+            XCTFail("An unadvertised target must not be submitted")
+        } catch {
+            XCTAssertEqual(driver.uuidResponseCount, 0)
+        }
+
+        try await controller.chooseTargetPrompt(prompt, targetID: targetID)
+        XCTAssertEqual(driver.uuidResponseCount, 1)
+        XCTAssertEqual(driver.lastUUIDResponseGameID, gameID)
+        XCTAssertEqual(driver.lastUUIDResponsePlayerSessionID, options.playerSessionID)
+        XCTAssertEqual(driver.lastUUIDResponseValue, targetID)
+        XCTAssertNil(controller.clientState.latestPrompt)
+
+        await controller.disconnect()
+        XCTAssertEqual(driver.shutdownCount, 1)
+    }
+
+    func testOptionalTargetPromptFinishesWithStockBooleanFalseResponse() async throws {
+        let gameID = "12345678-1234-5678-9abc-def012345678"
+        let callback = XMageNativeEvent(
+            messageID: 74,
+            methodName: "GAME_TARGET",
+            eventKind: "prompt.target",
+            objectID: gameID,
+            payloadJSON: """
+            {
+              "type": "game_message",
+              "message": "Finish target selection",
+              "flag": false,
+              "options_entries": [
+                {"key_text": "UI.right.btn.text", "value_string": "Cancel"}
+              ]
+            }
+            """,
+            rawWireBytes: Data([0x01])
+        )
+        let driver = FakeSessionDriver(steps: [.callback(callback)])
+        let controller = XMageSessionController(sessionFactory: { _ in driver })
+        try await controller.connect(options: makeConnectionOptions(username: "target-finish"))
+
+        let ready = await waitUntil {
+            controller.clientState.latestPrompt?.supportsTargetResponse == true
+        }
+        XCTAssertTrue(ready)
+        let prompt = try XCTUnwrap(controller.clientState.latestPrompt)
+        XCTAssertTrue(prompt.targetCanFinishSelection)
+        try await controller.finishTargetSelectionPrompt(prompt)
+
+        XCTAssertEqual(driver.booleanResponseCount, 1)
+        XCTAssertEqual(driver.lastBooleanResponseGameID, gameID)
+        XCTAssertEqual(driver.lastBooleanResponseValue, false)
+        XCTAssertNil(controller.clientState.latestPrompt)
+
+        await controller.disconnect()
+    }
+
     func testChoicePromptSubmitsSelectedValueAndSpecialPrefix() async throws {
         let gameID = "12345678-1234-5678-9abc-def012345678"
         let callback = XMageNativeEvent(
