@@ -2383,6 +2383,7 @@ struct PackPull: Identifiable {
     let isFoil: Bool
     let pullProbability: Double?
     let probabilityIsApproximate: Bool
+    let probabilityContext: String
 
     init(
         card: Card,
@@ -2393,7 +2394,8 @@ struct PackPull: Identifiable {
         productName: String = "Booster",
         isFoil: Bool = false,
         pullProbability: Double? = nil,
-        probabilityIsApproximate: Bool = false
+        probabilityIsApproximate: Bool = false,
+        probabilityContext: String = "chance in this pack"
     ) {
         self.id = UUID()
         self.card = card
@@ -2405,30 +2407,18 @@ struct PackPull: Identifiable {
         self.isFoil = isFoil
         self.pullProbability = pullProbability
         self.probabilityIsApproximate = probabilityIsApproximate
+        self.probabilityContext = probabilityContext
     }
 
     var rarity: String { printing.rarity }
+}
 
-    var estimatedUSD: String? {
-        isFoil ? printing.usdFoilPrice : printing.usdPrice
-    }
-
-    var estimatedUSDValue: Double? {
-        guard let estimatedUSD,
-              let amount = Double(estimatedUSD),
-              amount.isFinite,
-              amount >= 0 else {
-            return nil
-        }
-        return amount
-    }
-
-    var estimatedPriceLabel: String {
-        guard let estimatedUSD, let amount = Double(estimatedUSD) else {
-            return "Price unavailable"
-        }
-        return String(format: "$%.2f USD", amount)
-    }
+private struct MTGJSONProductCardPull {
+    let uuid: String
+    let isFoil: Bool
+    let pullProbability: Double?
+    let probabilityIsApproximate: Bool
+    let probabilityContext: String
 }
 
 @MainActor
