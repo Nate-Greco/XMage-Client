@@ -71,7 +71,7 @@ private enum LivePlayableCardAction {
     case creature(String, String)
 }
 
-private enum LiveCombatSelectionKind: String, Hashable {
+private enum LiveCombatSelectionKind: String, Hashable, Sendable {
     case attackers = "possibleAttackers"
     case blockers = "possibleBlockers"
 }
@@ -451,7 +451,7 @@ struct XMageLiveAcceptance {
                                             playerSessionID: options.playerSessionID
                                         )
                                         await gameJoinResponses.record(options.username)
-                                        if checkPlayableCardCast {
+                                        if verifyPlayableCardCasts {
                                             try await session.sendPlayerAction(
                                                 .manaAutoPayment(enabled: true),
                                                 gameID: gameID,
@@ -1100,6 +1100,7 @@ struct XMageLiveAcceptance {
                 let peerPlayerSessionID = peerOptions.playerSessionID
                 let peerSession = try XMageNativeSession(options: peerOptions)
                 let peerEventPump = Task.detached(priority: .userInitiated) { () -> String? in
+                    var selectedCombatKinds = Set<LiveCombatSelectionKind>()
                     var joinedGameIDs = Set<String>()
                     var answeredPromptIDs = Set<Int32>()
                     while !Task.isCancelled {
