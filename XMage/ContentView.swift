@@ -3568,7 +3568,7 @@ private struct PackPullCard: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
 
                 HStack(spacing: 6) {
-                    Text(CardRarity.displayName(for: pull.rarity))
+                    Text(CardSearchFilter.normalizedRarity(pull.rarity))
                         .font(.system(size: 9, weight: .semibold))
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
