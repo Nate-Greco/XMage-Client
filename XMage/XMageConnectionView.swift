@@ -820,6 +820,57 @@ struct XMageGamePromptResponseView: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
+                    } else if prompt.kind == "prompt.select" {
+                        if prompt.supportsSelectionResponse {
+                            VStack(alignment: .leading, spacing: 6) {
+                                if prompt.selectionOptionsComplete {
+                                    ForEach(prompt.selectionOptions) { option in
+                                        Button {
+                                            Task { await chooseSelection(prompt, optionID: option.id) }
+                                        } label: {
+                                            HStack {
+                                                Text(option.label)
+                                                Spacer()
+                                                if option.isSelected {
+                                                    Label("Selected", systemImage: "checkmark.circle.fill")
+                                                        .font(.caption)
+                                                        .foregroundStyle(.secondary)
+                                                }
+                                            }
+                                        }
+                                        .buttonStyle(.bordered)
+                                        .disabled(isSubmitting)
+                                    }
+                                    if prompt.selectionOptions.isEmpty {
+                                        Text("No selectable permanents were advertised.")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                } else {
+                                    Text("The server's selectable permanents could not all be identified safely.")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                HStack {
+                                    Button("Done") {
+                                        Task { await finishSelection(prompt) }
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                    .disabled(isSubmitting)
+                                    if prompt.selectionSpecialLabel == "All attack" {
+                                        Button(prompt.selectionSpecialLabel!) {
+                                            Task { await useSpecialSelection(prompt) }
+                                        }
+                                        .buttonStyle(.bordered)
+                                        .disabled(isSubmitting)
+                                    }
+                                }
+                            }
+                        } else {
+                            Text("This selection prompt is missing a valid game ID or a recognized attacker/blocker option list.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     } else {
                         Text("This prompt type is visible, but its legal response choices are not yet modeled.")
                             .font(.caption)
@@ -1045,6 +1096,50 @@ struct XMageGamePromptResponseView: View {
         defer { isSubmitting = false }
         do {
             try await controller.chooseAbilityPrompt(prompt, choiceID: choiceID)
+            responseMessage = nil
+        } catch {
+            responseMessage = error.localizedDescription
+        }
+    }
+
+    @MainActor
+    private func chooseSelection(_ prompt: XMageGamePromptSnapshot, optionID: String) async {
+        guard prompt.supportsSelectionResponse,
+              prompt.selectionOptionsComplete,
+              !isSubmitting else { return }
+        isSubmitting = true
+        defer { isSubmitting = false }
+        do {
+            try await controller.chooseSelectionPrompt(prompt, optionID: optionID)
+            responseMessage = nil
+        } catch {
+            responseMessage = error.localizedDescription
+        }
+    }
+
+    @MainActor
+    private func finishSelection(_ prompt: XMageGamePromptSnapshot) async {
+        guard prompt.supportsSelectionResponse, !isSubmitting else { return }
+        isSubmitting = true
+        defer { isSubmitting = false }
+        do {
+            try await controller.finishSelectionPrompt(prompt)
+            responseMessage = nil
+        } catch {
+            responseMessage = error.localizedDescription
+        }
+    }
+
+    @MainActor
+    private func useSpecialSelection(_ prompt: XMageGamePromptSnapshot) async {
+        guard prompt.supportsSelectionResponse,
+              prompt.selectionKind == .attackers,
+              prompt.selectionSpecialLabel == "All attack",
+              !isSubmitting else { return }
+        isSubmitting = true
+        defer { isSubmitting = false }
+        do {
+            try await controller.useSpecialSelectionPrompt(prompt)
             responseMessage = nil
         } catch {
             responseMessage = error.localizedDescription
