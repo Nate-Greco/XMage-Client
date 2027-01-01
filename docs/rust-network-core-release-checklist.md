@@ -249,9 +249,16 @@ Do not mark the client release-ready until every required item is checked.
   with both seated player views. It logged out and the owner removed the
   temporary table. The app controller now performs the second RPC once per
   watched game and has duplicate-callback coverage.
-- [ ] Verify live spectator chat and other table/game transitions against
-  XMage 1.4.64-V1; spectator chat and ongoing game-update delivery have not
-  been exercised.
+- [x] Verify live spectator chat against XMage 1.4.64-V1. Run #65 passed
+  on January 1, 2027:
+  [GitHub Actions run #65](https://github.com/Nate-Greco/XMage-Client/actions/runs/53173604634).
+  The spectator and seated peer resolved the same game-chat UUID; the
+  spectator joined with `chatJoin`, received the peer's exact marker as a
+  typed `CHATMESSAGE`, left with `chatLeave`, and logged out. The peer and
+  owner quit and the temporary table was removed.
+- [ ] Verify ongoing spectator game-update delivery and remaining live table
+  transitions. Initial `GAME_INIT` delivery and chat have passed; later game
+  state mutations have not yet been tested from a spectator session.
 - [ ] Play a game vs AI and exercise each prompt family, including cancel,
   timeout, multi-choice and variable-amount prompts.
 - [ ] Verify live `GAME_TARGET` target toggles/completion and `GAME_SELECT` attacker/blocker toggles, completion and `All attack` against the pinned

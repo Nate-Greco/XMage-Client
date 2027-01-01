@@ -152,6 +152,52 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertEqual(try response.decodeBooleanResult(), true)
     }
 
+    func testDecodesJavaUUIDResultPreservingSignedLongBitPatterns() throws {
+        let response = XMageRPCResult(json: """
+        {
+          "sessionId": "server-session",
+          "result": {
+            "$id": 1,
+            "kind": "object",
+            "classes": [
+              {
+                "class": "java.util.UUID",
+                "fields": [
+                  {
+                    "name": "leastSigBits",
+                    "type": "J",
+                    "value": {"type": "long", "value": "-8603657889541918977"}
+                  },
+                  {
+                    "name": "mostSigBits",
+                    "type": "J",
+                    "value": {"type": "long", "value": "4822678189205111"}
+                  }
+                ],
+                "customData": []
+              }
+            ]
+          },
+          "payload": null
+        }
+        """)
+        XCTAssertEqual(
+            try response.decodeUUIDResult(),
+            "00112233-4455-6677-8899-aabbccddeeff"
+        )
+    }
+
+    func testDecodesNullUUIDResult() throws {
+        let response = XMageRPCResult(json: """
+        {
+          "sessionId": "server-session",
+          "result": null,
+          "payload": null
+        }
+        """)
+        XCTAssertNil(try response.decodeUUIDResult())
+    }
+
     func testDecodesTypedFinishedMatchListWithUUIDsAndNodeReferences() throws {
         let response = XMageRPCResult(json: """
         {

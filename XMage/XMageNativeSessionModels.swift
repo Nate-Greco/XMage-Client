@@ -147,6 +147,68 @@ public struct XMageRPCResult: Sendable {
         ))
     }
 
+    /// Decode a serialized java.util.UUID from the bounded object-graph projection.
+    /// UUID fields are signed Java longs; preserve their raw 64-bit patterns.
+    public func decodeUUIDResult() throws -> String? {
+        let data = Data(json.utf8)
+        guard let envelope = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw DecodingError.dataCorrupted(.init(
+                codingPath: [],
+                debugDescription: "RPC result envelope is not a JSON object"
+            ))
+        }
+        guard let result = envelope["result"], !(result is NSNull) else {
+            return nil
+        }
+        guard let object = result as? [String: Any],
+              object["kind"] as? String == "object",
+              let classes = object["classes"] as? [[String: Any]] else {
+            throw DecodingError.dataCorrupted(.init(
+                codingPath: [],
+                debugDescription: "RPC UUID result is not a projected Java object"
+            ))
+        }
+
+        func longField(_ name: String, in fields: [[String: Any]]) throws -> UInt64 {
+            guard let field = fields.first(where: { $0["name"] as? String == name }),
+                  let primitive = field["value"] as? [String: Any],
+                  primitive["type"] as? String == "long" else {
+                throw DecodingError.dataCorrupted(.init(
+                    codingPath: [],
+                    debugDescription: "RPC UUID is missing java.util.UUID.\(name)"
+                ))
+            }
+            let value: Int64?
+            if let string = primitive["value"] as? String {
+                value = Int64(string)
+            } else if let number = primitive["value"] as? NSNumber {
+                value = number.int64Value
+            } else {
+                value = nil
+            }
+            guard let value else {
+                throw DecodingError.dataCorrupted(.init(
+                    codingPath: [],
+                    debugDescription: "RPC UUID field \(name) is not a signed 64-bit integer"
+                ))
+            }
+            return UInt64(bitPattern: value)
+        }
+
+        guard let uuidClass = classes.first(where: { $0["class"] as? String == "java.util.UUID" }),
+              let fields = uuidClass["fields"] as? [[String: Any]] else {
+            throw DecodingError.dataCorrupted(.init(
+                codingPath: [],
+                debugDescription: "RPC result did not contain java.util.UUID"
+            ))
+        }
+        let most = try longField("mostSigBits", in: fields)
+        let least = try longField("leastSigBits", in: fields)
+        let hex = String(most, radix: 16).leftPadded(to: 16)
+            + String(least, radix: 16).leftPadded(to: 16)
+        return "\(hex.prefix(8))-\(hex.dropFirst(8).prefix(4))-\(hex.dropFirst(12).prefix(4))-\(hex.dropFirst(16).prefix(4))-\(hex.dropFirst(20))"
+    }
+
     /// Decode only the server's payload value, preserving null as nil.
     public func decodePayload<T: Decodable>(_ type: T.Type) throws -> T? {
         try JSONDecoder()
@@ -161,6 +223,13 @@ public struct XMageRPCResult: Sendable {
         return try decoder
             .decode(XMageTypedRPCResultEnvelope<T>.self, from: Data(json.utf8))
             .typedResult
+    }
+}
+
+private extension String {
+    func leftPadded(to width: Int) -> String {
+        guard count < width else { return self }
+        return String(repeating: "0", count: width - count) + self
     }
 }
 
@@ -970,6 +1039,10 @@ public protocol XMageSessionDriving: Sendable {
     func listTables() async throws -> [XMageLobbyTable]
     func watchTable(tableID: String, playerSessionID: String) async throws
     func watchGame(gameID: String, playerSessionID: String) async throws
+    func gameChatID(gameID: String) async throws -> String
+    func joinChat(chatID: String) async throws
+    func leaveChat(chatID: String) async throws
+    func sendChatMessage(chatID: String, message: String) async throws
     func startMatch(tableID: String, playerSessionID: String) async throws
     func quitMatch(gameID: String, playerSessionID: String) async throws
     func createTable(
@@ -1046,6 +1119,22 @@ public extension XMageSessionDriving {
 
     func watchGame(gameID: String, playerSessionID: String) async throws {
         throw XMageNativeSessionError.rpc("game spectating is unavailable on this session driver")
+    }
+
+    func gameChatID(gameID: String) async throws -> String {
+        throw XMageNativeSessionError.rpc("game chat lookup is unavailable on this session driver")
+    }
+
+    func joinChat(chatID: String) async throws {
+        throw XMageNativeSessionError.rpc("chat joining is unavailable on this session driver")
+    }
+
+    func leaveChat(chatID: String) async throws {
+        throw XMageNativeSessionError.rpc("chat leaving is unavailable on this session driver")
+    }
+
+    func sendChatMessage(chatID: String, message: String) async throws {
+        throw XMageNativeSessionError.rpc("chat messaging is unavailable on this session driver")
     }
 
     func startMatch(tableID: String, playerSessionID: String) async throws {

@@ -131,17 +131,37 @@ The log confirms `roomWatchTable` acceptance, receipt of `WATCH_GAME`,
 successful `gameWatchStart`, `GAME_INIT` for the same game UUID with both
 player views, spectator logout, and temporary-table cleanup.
 
+## Optional live spectator-chat acceptance
+
+The `check_spectator_chat` dispatch input also enables the two-player game and
+third-client spectator setup described above. After the spectator receives
+`GAME_INIT`, it resolves the game's dedicated chat with `chatFindByGame`,
+checks the seated sender resolves the same chat UUID, joins with
+`chatJoin(chatId, playerSessionId, username)`, and requires a unique marker
+sent by the seated player through `chatSendMessage` to arrive as a typed
+`CHATMESSAGE` / `message.chat` callback. It verifies the callback's sender
+and exact message, then leaves via `chatLeave` before logging out. This
+exercises the stock game's spectator chat path; it does not yet verify
+spectator-originated sends, long-term chat updates, or game-state updates.
+
+The spectator-chat check passed on January 1, 2027 against
+`beta.xmage.today:17171` (XMage `1.4.64-V1`):
+[GitHub Actions run #65](https://github.com/Nate-Greco/XMage-Client/actions/runs/53173604634).
+The seated peer and spectator resolved the same game-chat UUID; the spectator
+joined, received the exact marker from the peer as `CHATMESSAGE`, left, and
+logged out. Both players then quit and the temporary table was removed.
+
 ## Scope and limitations
 
 The default live run remains a transport/session acceptance test. It does not
-create a table unless `check_table_join` is explicitly enabled, send chat,
-start an AI game, exercise gameplay prompts, or force Bisocket/primary-connection
-failure. The opt-in create/join and spectator-watch checks have passed on the
-pinned beta. Spectator chat, other table/game transitions, gameplay prompts,
-and forced-failure recovery remain unverified. Do not mark full live
-compatibility complete until those remaining scenarios have run successfully
-against the pinned server and the server/JDK build details and run URLs are
-recorded in the release checklist.
+create a table unless `check_table_join` is explicitly enabled, send chat
+unless `check_spectator_chat` is enabled, start an AI game, exercise gameplay
+prompts, or force Bisocket/primary-connection failure. The opt-in create/join,
+spectator-watch, and spectator-chat checks have passed on the pinned beta.
+Other table/game transitions, gameplay prompts, and forced-failure recovery
+remain unverified. Do not mark full live compatibility complete until those
+remaining scenarios have run successfully against the pinned server and the
+server/JDK build details and run URLs are recorded in the release checklist.
 
 ## Live beta locator compatibility
 
