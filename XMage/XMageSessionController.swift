@@ -703,6 +703,70 @@ public final class XMageSessionController: ObservableObject {
         clientState.dismissPrompt(prompt)
     }
 
+    /// Submit the values for a GAME_GET_MULTI_AMOUNT prompt.
+    ///
+    /// XMage's stock client sends one space-separated integer per prompt entry
+    /// through sendPlayerString; the bounds on each entry and the total are
+    /// validated before any request is sent.
+    public func submitMultiAmountPrompt(
+        _ prompt: XMageGamePromptSnapshot,
+        values: [Int]
+    ) async throws {
+        guard prompt.sessionGeneration == connectionGeneration,
+              clientState.latestPrompt == prompt,
+              prompt.supportsMultiAmountResponse,
+              values.count == prompt.multiAmountMessages.count,
+              let gameID = prompt.gameID,
+              let minimum = prompt.minimum,
+              let maximum = prompt.maximum,
+              let playerSessionID else {
+            throw XMageNativeSessionError.rpc("multi-amount response is invalid or the prompt is no longer active")
+        }
+
+        var total: Int64 = 0
+        for (value, item) in zip(values, prompt.multiAmountMessages) {
+            guard value >= item.minimum,
+                  value <= item.maximum,
+                  Int32(exactly: value) != nil else {
+                throw XMageNativeSessionError.rpc("one or more multi-amount values are outside the server-provided bounds")
+            }
+            let (nextTotal, overflow) = total.addingReportingOverflow(Int64(value))
+            guard !overflow else {
+                throw XMageNativeSessionError.rpc("multi-amount total exceeds the supported range")
+            }
+            total = nextTotal
+        }
+        guard total >= Int64(minimum), total <= Int64(maximum) else {
+            throw XMageNativeSessionError.rpc("multi-amount total is outside the server-provided bounds")
+        }
+
+        let response = values.map(String.init).joined(separator: " ")
+        try await sendPlayerString(
+            gameID: gameID,
+            playerSessionID: playerSessionID,
+            value: response
+        )
+        clientState.dismissPrompt(prompt)
+    }
+
+    /// Cancel GAME_GET_MULTI_AMOUNT only when the stock options map allows it.
+    public func cancelMultiAmountPrompt(_ prompt: XMageGamePromptSnapshot) async throws {
+        guard prompt.sessionGeneration == connectionGeneration,
+              clientState.latestPrompt == prompt,
+              prompt.supportsMultiAmountResponse,
+              prompt.canCancel == true,
+              let gameID = prompt.gameID,
+              let playerSessionID else {
+            throw XMageNativeSessionError.rpc("multi-amount prompt does not allow cancellation or is no longer active")
+        }
+        try await sendPlayerBoolean(
+            gameID: gameID,
+            playerSessionID: playerSessionID,
+            value: false
+        )
+        clientState.dismissPrompt(prompt)
+    }
+
     /// Answer the stock Yes/No GAME_ASK prompt with the corresponding Boolean.
     public func answerBooleanPrompt(
         _ prompt: XMageGamePromptSnapshot,

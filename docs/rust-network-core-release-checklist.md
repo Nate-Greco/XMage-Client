@@ -128,8 +128,13 @@ Do not mark the client release-ready until every required item is checked.
 - [x] Model the pinned `GAME_CHOOSE_ABILITY` UUID-to-label choices and stock
   UUID/Boolean-false response semantics without accepting unadvertised values.
   Implemented in [PR #108](https://github.com/Nate-Greco/XMage-Client/pull/108).
-- [ ] Model remaining multi-amount, target, selection, pile and general choice
-  prompt responses only after their legal option/value DTOs are fully represented.
+- [x] Model `GAME_GET_MULTI_AMOUNT` entries with per-entry min/max/default
+  values, overall total validation, stock space-separated `sendPlayerString`
+  response semantics, and Boolean-false cancellation only when `canCancel`
+  is true. No option values are guessed.
+  Implemented in [PR #110](https://github.com/Nate-Greco/XMage-Client/pull/110).
+- [ ] Model remaining target, selection, pile and general choice prompt
+  responses only after their legal option/value DTOs are fully represented.
 - [ ] Add server-captured golden fixtures for every callback family and complex
   prompt payload, including compressed and uncompressed variants.
 

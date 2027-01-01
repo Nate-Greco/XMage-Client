@@ -416,6 +416,7 @@ struct XMageGamePromptResponseView: View {
     @ObservedObject var controller: XMageSessionController
 
     @State private var amountText = ""
+    @State private var multiAmountTextValues: [String: String] = [:]
     @State private var isSubmitting = false
     @State private var responseMessage: String?
 
@@ -425,6 +426,77 @@ struct XMageGamePromptResponseView: View {
 
     private var amountValue: Int? {
         Int(amountText.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    private func multiAmountKey(_ prompt: XMageGamePromptSnapshot, index: Int) -> String {
+        "\(prompt.sessionGeneration):\(prompt.messageID):\(index)"
+    }
+
+    private func multiAmountBinding(
+        _ prompt: XMageGamePromptSnapshot,
+        index: Int
+    ) -> Binding<String> {
+        let item = prompt.multiAmountMessages[index]
+        let key = multiAmountKey(prompt, index: index)
+        let defaultValue = item.defaultValue ?? item.minimum
+        return Binding(
+            get: { multiAmountTextValues[key] ?? String(defaultValue) },
+            set: { multiAmountTextValues[key] = $0 }
+        )
+    }
+
+    private func multiAmountValues(_ prompt: XMageGamePromptSnapshot) -> [Int]? {
+        guard prompt.supportsMultiAmountResponse else { return nil }
+        let parsed = prompt.multiAmountMessages.indices.map { index in
+            let item = prompt.multiAmountMessages[index]
+            let key = multiAmountKey(prompt, index: index)
+            let text = multiAmountTextValues[key] ?? String(item.defaultValue ?? item.minimum)
+            return Int(text.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        guard parsed.allSatisfy({ $0 != nil }) else { return nil }
+        return parsed.compactMap { $0 }
+    }
+
+    private func multiAmountValidationMessage(for prompt: XMageGamePromptSnapshot) -> String? {
+        guard prompt.supportsMultiAmountResponse,
+              let minimum = prompt.minimum,
+              let maximum = prompt.maximum else {
+            return "This prompt is missing a valid game ID, entry list, or total range."
+        }
+        guard let values = multiAmountValues(prompt),
+              values.count == prompt.multiAmountMessages.count else {
+            return "Enter a whole number for every entry."
+        }
+
+        var total: Int64 = 0
+        for (value, item) in zip(values, prompt.multiAmountMessages) {
+            guard value >= item.minimum, value <= item.maximum else {
+                return "Each value must stay within its displayed range."
+            }
+            guard Int32(exactly: value) != nil else {
+                return "Each value must fit the supported integer range."
+            }
+            let (nextTotal, overflow) = total.addingReportingOverflow(Int64(value))
+            guard !overflow else {
+                return "The total exceeds the supported integer range."
+            }
+            total = nextTotal
+        }
+        guard total >= Int64(minimum), total <= Int64(maximum) else {
+            return "The total must be from \(minimum) to \(maximum)."
+        }
+        return nil
+    }
+
+    private func multiAmountTotal(_ prompt: XMageGamePromptSnapshot) -> Int64? {
+        guard let values = multiAmountValues(prompt) else { return nil }
+        var total: Int64 = 0
+        for value in values {
+            let (nextTotal, overflow) = total.addingReportingOverflow(Int64(value))
+            guard !overflow else { return nil }
+            total = nextTotal
+        }
+        return total
     }
 
     private func validationMessage(for prompt: XMageGamePromptSnapshot) -> String? {
@@ -450,7 +522,7 @@ struct XMageGamePromptResponseView: View {
             if let prompt {
                 VStack(alignment: .leading, spacing: 9) {
                     HStack {
-                        Label("Game prompt", systemImage: "questionmark.circle")
+                        Label(prompt.title ?? "Game prompt", systemImage: "questionmark.circle")
                             .font(.headline)
                         Spacer()
                         Text(prompt.kind.replacingOccurrences(of: "prompt.", with: "").replacingOccurrences(of: "_", with: " "))
@@ -498,6 +570,80 @@ struct XMageGamePromptResponseView: View {
                         if let error = validationMessage(for: prompt) {
                             Text(error)
                                 .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    } else if prompt.kind == "prompt.get_multi_amount" {
+                        if prompt.supportsMultiAmountResponse {
+                            VStack(alignment: .leading, spacing: 8) {
+                                if let header = prompt.header, !header.isEmpty {
+                                    Text(header)
+                                        .font(.subheadline.weight(.semibold))
+                                }
+                                ForEach(prompt.multiAmountMessages.indices, id: \.self) { index in
+                                    let item = prompt.multiAmountMessages[index]
+                                    HStack(spacing: 8) {
+                                        Text(item.message ?? "Entry \(index + 1)")
+                                            .lineLimit(2)
+                                        Spacer(minLength: 8)
+                                        TextField(
+                                            "Amount",
+                                            text: multiAmountBinding(prompt, index: index)
+                                        )
+                                        .textFieldStyle(.roundedBorder)
+                                        .frame(width: 86)
+                                        Text("\(item.minimum)–\(item.maximum)")
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                            .monospacedDigit()
+                                    }
+                                }
+                                if let minimum = prompt.minimum,
+                                   let maximum = prompt.maximum {
+                                    HStack {
+                                        if let total = multiAmountTotal(prompt) {
+                                            Text("Total: \(total)")
+                                                .monospacedDigit()
+                                        } else {
+                                            Text("Total: —")
+                                        }
+                                        Text("Range: \(minimum)–\(maximum)")
+                                            .foregroundStyle(.secondary)
+                                            .monospacedDigit()
+                                        Spacer()
+                                    }
+                                    .font(.caption)
+                                }
+                                HStack {
+                                    if prompt.canCancel == true {
+                                        Button("Cancel") {
+                                            Task { await cancelMultiAmount(prompt) }
+                                        }
+                                        .buttonStyle(.bordered)
+                                        .disabled(isSubmitting)
+                                    }
+                                    Spacer()
+                                    Button {
+                                        Task { await submitMultiAmount(prompt) }
+                                    } label: {
+                                        if isSubmitting {
+                                            ProgressView()
+                                                .controlSize(.small)
+                                        } else {
+                                            Text("Submit")
+                                        }
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                    .disabled(isSubmitting || multiAmountValidationMessage(for: prompt) != nil)
+                                }
+                                if let error = multiAmountValidationMessage(for: prompt) {
+                                    Text(error)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        } else {
+                            Text("This multi-amount prompt has invalid or incomplete server bounds.")
+                                .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
                     } else if prompt.kind == "prompt.ask" {
@@ -568,6 +714,7 @@ struct XMageGamePromptResponseView: View {
 
     private func reset(for prompt: XMageGamePromptSnapshot) {
         amountText = prompt.minimum.map { String($0) } ?? ""
+        multiAmountTextValues = [:]
         responseMessage = nil
         isSubmitting = false
     }
@@ -581,6 +728,40 @@ struct XMageGamePromptResponseView: View {
         defer { isSubmitting = false }
         do {
             try await controller.submitAmountPrompt(prompt, value: amountValue)
+            responseMessage = nil
+        } catch {
+            responseMessage = error.localizedDescription
+        }
+    }
+
+    @MainActor
+    private func submitMultiAmount(_ prompt: XMageGamePromptSnapshot) async {
+        guard let values = multiAmountValues(prompt),
+              multiAmountValidationMessage(for: prompt) == nil,
+              !isSubmitting else {
+            return
+        }
+        isSubmitting = true
+        defer { isSubmitting = false }
+        do {
+            try await controller.submitMultiAmountPrompt(prompt, values: values)
+            responseMessage = nil
+        } catch {
+            responseMessage = error.localizedDescription
+        }
+    }
+
+    @MainActor
+    private func cancelMultiAmount(_ prompt: XMageGamePromptSnapshot) async {
+        guard prompt.supportsMultiAmountResponse,
+              prompt.canCancel == true,
+              !isSubmitting else {
+            return
+        }
+        isSubmitting = true
+        defer { isSubmitting = false }
+        do {
+            try await controller.cancelMultiAmountPrompt(prompt)
             responseMessage = nil
         } catch {
             responseMessage = error.localizedDescription

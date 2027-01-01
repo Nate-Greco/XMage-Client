@@ -757,6 +757,11 @@ pub struct OpaqueMapEntryView {
     pub key_text: Option<String>,
     pub value_node: Option<NodeId>,
     pub value_class_name: Option<String>,
+    /// Safe scalar views for common prompt-option values. The original node
+    /// and runtime class remain available for everything else.
+    pub value_string: Option<String>,
+    pub value_boolean: Option<bool>,
+    pub value_integer: Option<i32>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -2091,6 +2096,19 @@ fn project_opaque_map_entries(
         key_text: key_node.and_then(|key| string_node(graph, key)),
         key_node,
         value_class_name: value_node.and_then(|value| class_name(graph, value)),
+        value_string: value_node.and_then(|value| string_node(graph, value)),
+        value_boolean: value_node.and_then(|value| bool_field(
+            graph,
+            value,
+            "java.lang.Boolean",
+            "value",
+        )),
+        value_integer: value_node.and_then(|value| int_field(
+            graph,
+            value,
+            "java.lang.Integer",
+            "value",
+        )),
         value_node,
     })
 }
@@ -6129,22 +6147,75 @@ mod tests {
     fn game_prompt_projection_preserves_choice_and_arbitrary_option_nodes() {
         let mut builder = GraphBuilder::new();
         let key = add_string(&mut builder, "mode");
-        let value_class = builder
+        let opaque_class = builder
             .add_class(descriptor("mage.choices.ServerChoice", &[]))
             .unwrap();
-        let value = builder.reserve_node().unwrap();
+        let opaque = builder.reserve_node().unwrap();
         builder
             .define_node(
-                value,
+                opaque,
                 ValueNode::Object {
                     class_data: vec![ClassData {
-                        class: value_class,
+                        class: opaque_class,
                         fields: vec![],
                         custom_data: vec![],
                     }],
                 },
             )
             .unwrap();
+
+        let header_key = add_string(&mut builder, "header");
+        let header_value = add_string(&mut builder, "Distribute mana");
+        let cancel_key = add_string(&mut builder, "canCancel");
+        let boolean_class = builder
+            .add_class(descriptor(
+                "java.lang.Boolean",
+                &[ClassField {
+                    name: "value".into(),
+                    type_code: b'Z',
+                    signature: None,
+                }],
+            ))
+            .unwrap();
+        let can_cancel = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                can_cancel,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: boolean_class,
+                        fields: vec![FieldValue::Primitive(PrimitiveValue::Boolean(true))],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let integer_key = add_string(&mut builder, "amount");
+        let integer_class = builder
+            .add_class(descriptor(
+                "java.lang.Integer",
+                &[ClassField {
+                    name: "value".into(),
+                    type_code: b'I',
+                    signature: None,
+                }],
+            ))
+            .unwrap();
+        let integer_value = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                integer_value,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: integer_class,
+                        fields: vec![FieldValue::Primitive(PrimitiveValue::Int(7))],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
         let map_class = builder
             .add_class(descriptor("java.util.HashMap", &[]))
             .unwrap();
@@ -6157,9 +6228,15 @@ mod tests {
                         class: map_class,
                         fields: vec![],
                         custom_data: vec![
-                            CustomData::Block(vec![0, 0, 0, 1]),
+                            CustomData::Block(vec![0, 0, 0, 4]),
                             CustomData::Value(key),
-                            CustomData::Value(value),
+                            CustomData::Value(opaque),
+                            CustomData::Value(header_key),
+                            CustomData::Value(header_value),
+                            CustomData::Value(cancel_key),
+                            CustomData::Value(can_cancel),
+                            CustomData::Value(integer_key),
+                            CustomData::Value(integer_value),
                         ],
                     }],
                 },
@@ -6223,13 +6300,22 @@ mod tests {
             Some("mage.choices.PileChoice")
         );
         let entries = view.options_entries.unwrap();
-        assert_eq!(entries.len(), 1);
+        assert_eq!(entries.len(), 4);
         assert_eq!(entries[0].key_text.as_deref(), Some("mode"));
-        assert_eq!(entries[0].value_node, Some(value));
+        assert_eq!(entries[0].value_node, Some(opaque));
         assert_eq!(
             entries[0].value_class_name.as_deref(),
             Some("mage.choices.ServerChoice")
         );
+        assert_eq!(entries[0].value_string, None);
+        assert_eq!(entries[0].value_boolean, None);
+        assert_eq!(entries[0].value_integer, None);
+        assert_eq!(entries[1].key_text.as_deref(), Some("header"));
+        assert_eq!(entries[1].value_string.as_deref(), Some("Distribute mana"));
+        assert_eq!(entries[2].key_text.as_deref(), Some("canCancel"));
+        assert_eq!(entries[2].value_boolean, Some(true));
+        assert_eq!(entries[3].key_text.as_deref(), Some("amount"));
+        assert_eq!(entries[3].value_integer, Some(7));
     }
 
     #[test]

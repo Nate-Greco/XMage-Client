@@ -534,6 +534,118 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertTrue(state.latestPrompt?.supportsAmountResponse == true)
     }
 
+    func testMultiAmountPromptDecodesEntryBoundsDefaultsAndCancelOptions() {
+        var state = XMageSessionClientState()
+        state.consume(event(
+            id: 64,
+            method: "GAME_GET_MULTI_AMOUNT",
+            kind: "prompt.get_multi_amount",
+            objectID: "12345678-1234-5678-9abc-def012345678",
+            payload: """
+            {
+              "type": "game_message",
+              "min": 3,
+              "max": 9,
+              "multi_amount_messages": [
+                {
+                  "default_value": 2,
+                  "min": 0,
+                  "max": 4,
+                  "message": "Red mana"
+                },
+                {
+                  "default_value": 3,
+                  "min": 1,
+                  "max": 5,
+                  "message": "Green mana"
+                }
+              ],
+              "options_entries": [
+                {"key_text": "title", "value_string": "Choose mana"},
+                {"key_text": "header", "value_string": "Distribute the mana"},
+                {"key_text": "canCancel", "value_boolean": true}
+              ]
+            }
+            """
+        ))
+
+        let prompt = state.latestPrompt
+        XCTAssertEqual(prompt?.kind, "prompt.get_multi_amount")
+        XCTAssertEqual(prompt?.minimum, 3)
+        XCTAssertEqual(prompt?.maximum, 9)
+        XCTAssertEqual(prompt?.title, "Choose mana")
+        XCTAssertEqual(prompt?.header, "Distribute the mana")
+        XCTAssertEqual(prompt?.canCancel, true)
+        XCTAssertTrue(prompt?.supportsMultiAmountResponse == true)
+        XCTAssertEqual(prompt?.multiAmountMessages.count, 2)
+        XCTAssertEqual(prompt?.multiAmountMessages[0].index, 0)
+        XCTAssertEqual(prompt?.multiAmountMessages[0].message, "Red mana")
+        XCTAssertEqual(prompt?.multiAmountMessages[0].minimum, 0)
+        XCTAssertEqual(prompt?.multiAmountMessages[0].maximum, 4)
+        XCTAssertEqual(prompt?.multiAmountMessages[0].defaultValue, 2)
+        XCTAssertEqual(prompt?.multiAmountMessages[1].message, "Green mana")
+        XCTAssertEqual(prompt?.multiAmountMessages[1].minimum, 1)
+        XCTAssertEqual(prompt?.multiAmountMessages[1].maximum, 5)
+        XCTAssertEqual(prompt?.multiAmountMessages[1].defaultValue, 3)
+    }
+
+    func testMultiAmountPromptRejectsInvalidEntriesTotalsAndMissingGameID() {
+        var state = XMageSessionClientState()
+        state.consume(event(
+            id: 69,
+            method: "GAME_GET_MULTI_AMOUNT",
+            kind: "prompt.get_multi_amount",
+            objectID: "12345678-1234-5678-9abc-def012345678",
+            payload: """
+            {
+              "type": "game_message",
+              "min": 0,
+              "max": 9,
+              "multi_amount_messages": [
+                {"default_value": 8, "min": 0, "max": 4, "message": "Invalid default"}
+              ]
+            }
+            """
+        ))
+        XCTAssertFalse(state.latestPrompt?.supportsMultiAmountResponse ?? true)
+
+        state.consume(event(
+            id: 70,
+            method: "GAME_GET_MULTI_AMOUNT",
+            kind: "prompt.get_multi_amount",
+            objectID: "12345678-1234-5678-9abc-def012345678",
+            payload: """
+            {
+              "type": "game_message",
+              "min": 9,
+              "max": 2,
+              "multi_amount_messages": [
+                {"default_value": 2, "min": 0, "max": 4, "message": "Red"}
+              ]
+            }
+            """
+        ))
+        XCTAssertFalse(state.latestPrompt?.supportsMultiAmountResponse ?? true)
+
+        state.consume(event(
+            id: 71,
+            method: "GAME_GET_MULTI_AMOUNT",
+            kind: "prompt.get_multi_amount",
+            payload: """
+            {
+              "type": "game_message",
+              "min": 0,
+              "max": 9,
+              "multi_amount_messages": [
+                {"default_value": 2, "min": 0, "max": 4, "message": "Red"}
+              ]
+            }
+            """
+        ))
+        XCTAssertNil(state.latestPrompt?.gameID)
+        XCTAssertFalse(state.latestPrompt?.supportsMultiAmountResponse ?? true)
+    }
+
     func testAbilityPickerPromptDecodesAdvertisedUUIDChoices() {
         var state = XMageSessionClientState()
         state.consume(event(
