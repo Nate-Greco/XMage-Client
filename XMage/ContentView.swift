@@ -2699,7 +2699,7 @@ final class DeckAppModel: ObservableObject {
         case .play:
             productName = set.playProductName
             if is2027Product {
-                canMakePack = BoosterPackCollator.canMake2027BoosterPack(from: candidates)
+                canMakePack = BoosterPackCollator.canMake2027BoosterPack(from: candidates, mainSetCode: set.code)
                 guard canMakePack else {
                     throw NSError(
                         domain: "XMagePackOpener",
@@ -2708,7 +2708,7 @@ final class DeckAppModel: ObservableObject {
                     )
                 }
                 var generator = SystemRandomNumberGenerator()
-                collated = BoosterPackCollator.make2027BoosterPack(from: candidates, using: &generator)
+                collated = BoosterPackCollator.make2027BoosterPack(from: candidates, mainSetCode: set.code, using: &generator)
             } else if set.isPlayBoosterEra {
                 canMakePack = BoosterPackCollator.canMakePlayBooster(from: candidates)
                 guard canMakePack else {
