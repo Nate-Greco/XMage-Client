@@ -1583,33 +1583,45 @@ enum BoosterPackCollator {
     }
 
     static func canMakePlayBooster(from candidates: [BoosterPackCandidate]) -> Bool {
-        let pool = uniqueCandidates(candidates)
-        return pool.contains { foilCandidate in
-            guard !foilCandidate.isBasicLand,
-                  foilCandidate.availableFinishes.contains("foil") else { return false }
-            let remaining = pool.filter { $0.id != foilCandidate.id }
-            let commons = remaining.filter {
-                $0.normalizedRarity == "common" && !$0.isBasicLand && $0.availableFinishes.contains("nonfoil")
-            }.count
-            let uncommons = remaining.filter {
-                $0.normalizedRarity == "uncommon" && $0.availableFinishes.contains("nonfoil")
-            }.count
-            let rares = remaining.filter {
-                $0.isRareOrMythic && $0.availableFinishes.contains("nonfoil")
-            }.count
-            let otherNonlands = remaining.filter {
-                !$0.isBasicLand && $0.availableFinishes.contains("nonfoil")
-            }.count
-            let basicLands = remaining.filter {
-                $0.isBasicLand && $0.availableFinishes.contains("nonfoil")
-            }.count
-            return commons >= 7 && uncommons >= 3 && rares >= 1
-                && otherNonlands >= 12 && basicLands >= 1
+        !viablePlayBoosterFoilCandidates(from: uniqueCandidates(candidates)).isEmpty
+    }
+
+    private static func viablePlayBoosterFoilCandidates(from pool: [BoosterPackCandidate]) -> [BoosterPackCandidate] {
+        let commons = pool.filter {
+            $0.normalizedRarity == "common" && !$0.isBasicLand && $0.availableFinishes.contains("nonfoil")
+        }.count
+        let uncommons = pool.filter {
+            $0.normalizedRarity == "uncommon" && $0.availableFinishes.contains("nonfoil")
+        }.count
+        let rares = pool.filter {
+            $0.isRareOrMythic && $0.availableFinishes.contains("nonfoil")
+        }.count
+        let otherNonlands = pool.filter {
+            !$0.isBasicLand && $0.availableFinishes.contains("nonfoil")
+        }.count
+        let basicLands = pool.filter {
+            $0.isBasicLand && $0.availableFinishes.contains("nonfoil")
+        }.count
+
+        return pool.filter { candidate in
+            guard !candidate.isBasicLand, candidate.availableFinishes.contains("foil") else { return false }
+            var remainingCommons = commons
+            var remainingUncommons = uncommons
+            var remainingRares = rares
+            var remainingOtherNonlands = otherNonlands
+            if candidate.availableFinishes.contains("nonfoil") {
+                if candidate.normalizedRarity == "common" && !candidate.isBasicLand { remainingCommons -= 1 }
+                if candidate.normalizedRarity == "uncommon" { remainingUncommons -= 1 }
+                if candidate.isRareOrMythic { remainingRares -= 1 }
+                if !candidate.isBasicLand { remainingOtherNonlands -= 1 }
+            }
+            return remainingCommons >= 7 && remainingUncommons >= 3 && remainingRares >= 1
+                && remainingOtherNonlands >= 12 && basicLands >= 1
         }
     }
 
     static func canMake2027BoosterPack(from candidates: [BoosterPackCandidate]) -> Bool {
-        let pool = uniqueCandidates(candidates)
+        let pool = uniqueCandidates(candidates).filter { $0.setCode == "NAU" }
         return pool.filter { $0.normalizedRarity == "common" && !$0.isBasicLand && $0.availableFinishes.contains("nonfoil") }.count >= 8
             && pool.filter { $0.normalizedRarity == "uncommon" && $0.availableFinishes.contains("nonfoil") }.count >= 3
             && pool.filter { $0.isRareOrMythic && $0.availableFinishes.contains("nonfoil") }.count >= 3
@@ -1663,28 +1675,8 @@ enum BoosterPackCollator {
         from candidates: [BoosterPackCandidate],
         using generator: inout Generator
     ) -> [BoosterPackCandidate] {
-        guard canMakePlayBooster(from: candidates) else { return [] }
         let pool = uniqueCandidates(candidates)
-        let viableFoilCandidates = pool.filter { foilCandidate in
-            guard !foilCandidate.isBasicLand,
-                  foilCandidate.availableFinishes.contains("foil") else { return false }
-            let remaining = pool.filter { $0.id != foilCandidate.id }
-            return remaining.filter {
-                $0.normalizedRarity == "common" && !$0.isBasicLand && $0.availableFinishes.contains("nonfoil")
-            }.count >= 7
-                && remaining.filter {
-                    $0.normalizedRarity == "uncommon" && $0.availableFinishes.contains("nonfoil")
-                }.count >= 3
-                && remaining.contains {
-                    $0.isRareOrMythic && $0.availableFinishes.contains("nonfoil")
-                }
-                && remaining.filter {
-                    !$0.isBasicLand && $0.availableFinishes.contains("nonfoil")
-                }.count >= 12
-                && remaining.contains {
-                    $0.isBasicLand && $0.availableFinishes.contains("nonfoil")
-                }
-        }
+        let viableFoilCandidates = viablePlayBoosterFoilCandidates(from: pool)
         guard !viableFoilCandidates.isEmpty else { return [] }
         let viableFoilIDs = Set(viableFoilCandidates.map { $0.id })
         var remaining = pool
