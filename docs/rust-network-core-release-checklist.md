@@ -85,6 +85,10 @@ Do not mark the client release-ready until every required item is checked.
   expands schema-pinned CardView/PermanentView metadata, counters, UUID
   collections and opaque nested-node references; this does not complete the
   remaining player, lobby, choice or pile DTOs.
+- [x] Project `PlayerView.commandList` as a polymorphic
+  `CommandObjectView` list (Emblem, Plane, Dungeon and Commander) while
+  retaining unknown future implementations and their original graph nodes.
+  Implemented in [PR #116](https://github.com/Nate-Greco/XMage-Client/pull/116).
 - [x] Add queued typed prompt-response RPC APIs for Boolean, Integer, String,
   UUID and the schema-pinned ManaType enum, with asynchronous C/Swift call IDs.
 - [x] Add typed `sendPlayerAction` builders for the stock `PlayerAction` cases
