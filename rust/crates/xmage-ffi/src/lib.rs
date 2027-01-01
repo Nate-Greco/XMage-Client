@@ -4878,6 +4878,35 @@ mod tests {
     }
 
     #[test]
+    fn ability_picker_json_includes_typed_game_context_and_node_id() {
+        let view = AbilityPickerView {
+            choices: Some(xmage_client_core::java_serialization::NodeId(3)),
+            choices_typed: None,
+            game_view: Some(xmage_client_core::java_serialization::NodeId(12)),
+            game_view_typed: Some(GameSnapshotView {
+                turn: Some(17),
+                phase: Some("COMBAT".into()),
+                step: Some("DECLARE_ATTACKERS".into()),
+                active_player_name: Some("Alice".into()),
+                priority_player_name: Some("Bob".into()),
+                ..GameSnapshotView::default()
+            }),
+            message: Some("Choose a mode".into()),
+        };
+
+        let payload = ability_picker_json(&view);
+        assert_eq!(payload["type"], "ability_picker");
+        assert_eq!(payload["choices_node"], "NodeId(3)");
+        assert_eq!(payload["game_view_node"], "NodeId(12)");
+        assert_eq!(payload["game_view"]["type"], "game_snapshot");
+        assert_eq!(payload["game_view"]["turn"], 17);
+        assert_eq!(payload["game_view"]["phase"], "COMBAT");
+        assert_eq!(payload["game_view"]["step"], "DECLARE_ATTACKERS");
+        assert_eq!(payload["game_view"]["active_player_name"], "Alice");
+        assert_eq!(payload["game_view"]["priority_player_name"], "Bob");
+    }
+
+    #[test]
     fn game_end_json_includes_nested_match_and_player_summaries() {
         let player = PlayerView {
             name: Some("Alice".into()),
