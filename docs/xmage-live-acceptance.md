@@ -111,6 +111,18 @@ This verifies table creation, Java `MatchOptions` construction, `roomJoinTable`,
 the `DeckCardLists` graph, seat projection and owner cleanup against the
 configured server. It does not play a game or test gameplay prompts.
 
+## Optional live spectator-watch acceptance
+
+The `check_spectator_watch` dispatch input creates a temporary two-player
+match, then authenticates a third independent client and calls
+`roomWatchTable` for that active table. The check requires the server to accept
+the watch request and deliver a `GAME_INIT` callback for the exact original
+game UUID. It validates the typed game snapshot contains both original player
+views, then logs out the spectator before the two players quit and the owner
+removes the temporary table. This is live verification of spectator entry and
+initial game-state delivery; it does not yet verify spectator chat or ongoing
+game-update delivery.
+
 ## Scope and limitations
 
 The default live run remains a transport/session acceptance test. It does not
@@ -198,6 +210,11 @@ included in the normal macOS application library.
   `START_GAME` on the replacement listener, so the restored snapshot—not a
   duplicate start notification—is the recovery proof. The check then quits
   the match and removes the temporary table.
+- `check_spectator_watch` creates a temporary two-player game and authenticates
+  a third client. It calls `roomWatchTable` from the spectator session and
+  requires a typed `GAME_INIT` for the active game's exact UUID containing
+  both seated players. The spectator logs out before the players quit and the
+  owner removes the table.
 
 These checks are opt-in because they deliberately disrupt a live session. The
 primary-loss checks may be selected independently; active-game reconnect also
