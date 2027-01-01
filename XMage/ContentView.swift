@@ -2372,13 +2372,6 @@ private extension ISO8601DateFormatter {
     }()
 }
 
-enum PackProductType: String, CaseIterable, Identifiable, Sendable {
-    case play
-    case collector
-
-    var id: String { rawValue }
-}
-
 struct PackPull: Identifiable {
     let id: UUID
     let card: Card
@@ -2842,7 +2835,17 @@ final class DeckAppModel: ObservableObject {
                 )
             }
 
-            mtgjsonSetDataByCode = setData
+            let requiredSourceCodes = Set(
+                availableSets.flatMap { set in
+                    let code = set.code.uppercased()
+                    return (configurationsBySet[code] ?? [:]).values.flatMap { configuration in
+                        configuration.referencedSetCodes.isEmpty ? [code] : configuration.referencedSetCodes
+                    }
+                }
+            )
+            let retainedSetData = setData.filter { requiredSourceCodes.contains($0.key) }
+
+            mtgjsonSetDataByCode = retainedSetData
             packProductOptionsBySet = optionsBySet
             packBoosterConfigurationsBySet = configurationsBySet
             packSets = availableSets
