@@ -1527,7 +1527,7 @@ enum CardRarity {
         case "timeshifted": return "Timeshifted"
         default:
             return value.split(whereSeparator: { $0.isWhitespace })
-                .map { $0.prefix(1).uppercased() + $0.dropFirst() }
+                .map { $0.prefix(1).uppercased() + String($0.dropFirst()) }
                 .joined(separator: " ")
         }
     }
