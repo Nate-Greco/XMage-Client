@@ -25,6 +25,22 @@ private actor MulliganPromptResponses {
     private var spectatorReady = false
     private var startingPlayerSelectionClaimed = false
     private var startingPlayerSelected = false
+    private var callbacksByPlayer: [String: [String]] = [:]
+
+    func recordCallback(_ username: String, summary: String) {
+        let key = username.lowercased()
+        var callbacks = callbacksByPlayer[key] ?? []
+        if callbacks.count < 30 {
+            callbacks.append(summary)
+            callbacksByPlayer[key] = callbacks
+        }
+    }
+
+    func callbackDiagnostics() -> String {
+        callbacksByPlayer.keys.sorted().map { key in
+            "\(key)=[\((callbacksByPlayer[key] ?? []).joined(separator: " | "))]"
+        }.joined(separator: "; ")
+    }
 
     func markSpectatorReady() {
         spectatorReady = true
@@ -312,6 +328,12 @@ struct XMageLiveAcceptance {
                             }
                             previous = event.messageID
                             count += 1
+                            if autoKeepInitialHand {
+                                await mulliganResponses.recordCallback(
+                                    options.username,
+                                    summary: Self.promptDebugSummary(event)
+                                )
+                            }
                             if event.methodName == "START_GAME" {
                                 startGameCount += 1
                                 if let gameID = event.objectID, !gameID.isEmpty {
@@ -821,6 +843,12 @@ struct XMageLiveAcceptance {
                     while !Task.isCancelled {
                         do {
                             if let event = try peerSession.nextEvent() {
+                                if autoKeepInitialHand {
+                                    await mulliganResponses.recordCallback(
+                                        peerUsername,
+                                        summary: Self.promptDebugSummary(event)
+                                    )
+                                }
                                 if autoKeepInitialHand,
                                    Self.isStartingPlayerPrompt(event),
                                    answeredPromptIDs.insert(event.messageID).inserted {
@@ -1356,8 +1384,10 @@ struct XMageLiveAcceptance {
             try await Task.sleep(nanoseconds: 10_000_000)
         }
         guard ownerAnswered && peerAnswered else {
+            let startingPlayerSelected = await mulliganResponses.didSelectStartingPlayer()
+            let diagnostics = await mulliganResponses.callbackDiagnostics()
             throw AcceptanceFailure(
-                message: "Did not receive and answer the initial Mulligan GAME_ASK from both seated players (owner=\(ownerAnswered), peer=\(peerAnswered))."
+                message: "Did not receive and answer the initial Mulligan GAME_ASK from both seated players (owner=\(ownerAnswered), peer=\(peerAnswered), starting_player_selected=\(startingPlayerSelected)). Player callbacks: \(diagnostics)"
             )
         }
         let startingPlayerSelected = await mulliganResponses.didSelectStartingPlayer()
@@ -1411,6 +1441,20 @@ struct XMageLiveAcceptance {
         throw AcceptanceFailure(
             message: "Both seated players kept their initial hands, but the spectator did not receive a changed GAME_UPDATE snapshot for game \(gameID) within 30 seconds."
         )
+    }
+
+    private static func promptDebugSummary(_ event: XMageNativeEvent) -> String {
+        let payload = event.payloadJSON.data(using: .utf8)
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        let message = (payload?["message"] as? String)
+            ?? (payload?["title"] as? String)
+            ?? ""
+        let targets = (payload?["target_ids"] as? [Any])?
+            .prefix(4)
+            .map { String(describing: $0) }
+            .joined(separator: ",") ?? ""
+        let compactMessage = String(message.prefix(100))
+        return "id=\(event.messageID) \(event.methodName)/\(event.eventKind) object=\(event.objectID ?? "nil") type=\(payload?["type"] as? String ?? "nil") message=\(compactMessage) targets=[\(targets)]"
     }
 
     private static func isStartingPlayerPrompt(_ event: XMageNativeEvent) -> Bool {
