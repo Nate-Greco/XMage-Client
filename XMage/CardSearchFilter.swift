@@ -2151,6 +2151,7 @@ enum MTGJSONBoosterCollator {
                 candidate.isFoil = sheet.foil
                 let probability = pullProbability(
                     for: selectedCard.uuid,
+                    finish: sheet.foil ? "foil" : "nonfoil",
                     in: configuration,
                     cardsByUUID: cardsByUUID
                 )
@@ -2174,6 +2175,7 @@ enum MTGJSONBoosterCollator {
 
     static func pullProbability(
         for cardUUID: String,
+        finish: String,
         in configuration: MTGJSONBoosterConfiguration,
         cardsByUUID: [String: MTGJSONBoosterCard]
     ) -> (value: Double, isApproximate: Bool)? {
@@ -2190,6 +2192,7 @@ enum MTGJSONBoosterCollator {
 
             for (sheetName, drawCount) in pack.contents where drawCount > 0 {
                 guard let sheet = configuration.sheets[sheetName],
+                      (sheet.foil ? "foil" : "nonfoil") == finish,
                       let targetWeight = sheet.cards[cardUUID],
                       targetWeight > 0 else {
                     continue
