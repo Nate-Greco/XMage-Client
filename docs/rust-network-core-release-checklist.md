@@ -223,6 +223,9 @@ Do not mark the client release-ready until every required item is checked.
   timeout, multi-choice and variable-amount prompts.
 - [ ] Verify live `GAME_TARGET` target toggles/completion and `GAME_SELECT` attacker/blocker toggles, completion and `All attack` against the pinned
   beta. Reducer/controller fixtures and CI do not substitute for live combat.
+- [ ] Verify representative typed `sendPlayerAction` payloads (null,
+  Integer, UUID and String) against a disposable game and confirm their server
+  behavior. Mocked RPC encoding and CI do not substitute for live acceptance.
 - [x] Verify callback lease renewal during a 30-second live polling session;
   run #30 completed the window without callback/lease maintenance errors.
 - [x] Add opt-in manual-only fault-injection inputs to the live acceptance
