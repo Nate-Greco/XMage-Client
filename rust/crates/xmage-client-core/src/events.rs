@@ -3055,15 +3055,16 @@ mod tests {
                 &[ClassField { name: "id".into(), type_code: b'L', signature: Some("Ljava/util/UUID;".into()) }],
             ))
             .unwrap();
-        let card = builder
-            .add_class(descriptor(
-                "mage.view.CardView",
-                &[ClassField { name: "name".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) }],
-            ))
-            .unwrap();
-        let commander_class = builder
-            .add_class(descriptor("mage.view.CommanderView", &[]))
-            .unwrap();
+        let mut card_descriptor = descriptor(
+            "mage.view.CardView",
+            &[ClassField { name: "name".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) }],
+        );
+        card_descriptor.superclass = Some(simple_card);
+        let card = builder.add_class(card_descriptor).unwrap();
+
+        let mut commander_descriptor = descriptor("mage.view.CommanderView", &[]);
+        commander_descriptor.superclass = Some(card);
+        let commander_class = builder.add_class(commander_descriptor).unwrap();
         let commander = builder.reserve_node().unwrap();
         builder
             .define_node(
