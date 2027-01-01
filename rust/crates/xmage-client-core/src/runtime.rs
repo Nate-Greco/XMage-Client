@@ -1292,8 +1292,9 @@ impl SessionRuntime {
 
     /// Retry callback-channel recovery when its bounded backoff deadline is due.
     /// The dispatcher and its queued callbacks/message cursor are retained.
-    /// This operation performs synchronous RPCs and socket handshakes, so call
-    /// it from the session-management/polling task rather than a UI thread.
+    /// The action-2 reconnect handshake is synchronous; the action-4 stream-open
+    /// RPC is queued and completed asynchronously through subsequent polls.
+    /// Call from a session-management task rather than a UI thread.
     pub fn recover_callback_transport_at(
         &mut self,
         now: Instant,
@@ -1416,23 +1417,24 @@ impl SessionRuntime {
     fn complete_callback_stream_open(
         &mut self,
     ) -> Result<Option<()>, SessionRuntimeError> {
-        let completion = {
-            let Some(receiver) = self.callback_stream_open_in_flight.as_ref() else {
-                return Ok(Some(()));
-            };
-            match receiver.try_recv() {
-                Ok(result) => Some(result),
-                Err(TryRecvError::Empty) => None,
-                Err(TryRecvError::Disconnected) => {
-                    self.callback_stream_open_in_flight = None;
-                    self.mark_rpc_worker_stopped();
-                    return Err(SessionRuntimeError::RpcWorkerStopped);
-                }
-            }
-        };
+        let completion = self
+            .callback_stream_open_in_flight
+            .as_ref()
+            .ok_or_else(|| {
+                SessionRuntimeError::CallbackRecoveryStopped(
+                    "callback stream-open reply is not pending".to_owned(),
+                )
+            })?
+            .try_recv();
 
-        let Some(completion) = completion else {
-            return Ok(None);
+        let completion = match completion {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => return Ok(None),
+            Err(TryRecvError::Disconnected) => {
+                self.callback_stream_open_in_flight = None;
+                self.mark_rpc_worker_stopped();
+                return Err(SessionRuntimeError::RpcWorkerStopped);
+            }
         };
         self.callback_stream_open_in_flight = None;
 
