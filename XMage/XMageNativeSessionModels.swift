@@ -546,6 +546,47 @@ public struct XMageRPCTournamentOptions: Encodable, Sendable, Equatable {
     }
 }
 
+public enum XMagePassPriorityAction: Sendable {
+    case untilMyNextTurn
+    case untilTurnEndStep
+    case untilNextMainPhase
+    case untilNextTurn
+    case untilNextTurnSkipStack
+    case untilStackResolved
+    case untilEndStepBeforeMyNextTurn
+    case cancelAllActions
+}
+
+public enum XMagePlayerAction: Sendable {
+    case passPriority(XMagePassPriorityAction)
+    case undo
+    case rollbackTurns(Int32)
+    case approveRollback
+    case denyRollback
+    case concede
+
+    case manaAutoPayment(enabled: Bool)
+    case restrictedManaAutoPayment(enabled: Bool)
+    case useFirstManaAbility(enabled: Bool)
+    case holdPriority(enabled: Bool)
+    case permissionRequestsAllowed(enabled: Bool)
+
+    case grantHandVisibility(toPlayerID: String)
+    case revokeHandVisibility
+    case requestHandVisibility(ofPlayerID: String)
+    case viewLimitedDeck(ofPlayerID: String)
+    case viewSideboard(ofPlayerID: String)
+
+    case resetAutoSelectReplacementEffects
+    case resetTriggerOrder
+    case triggerOrderByAbility(abilityID: String, first: Bool)
+    case triggerOrderByName(name: String, first: Bool)
+
+    case resetAutoAnswers
+    case autoAnswerByAbility(abilityID: String, message: String, yes: Bool)
+    case autoAnswerByText(message: String, yes: Bool)
+}
+
 public enum XMageRPCArgument: Encodable, Sendable {
     case null
     case string(String)
