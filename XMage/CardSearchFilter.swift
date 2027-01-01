@@ -2019,13 +2019,13 @@ struct MTGJSONBoosterCatalog: Decodable, Sendable {
     }
 
     private func productDisplayName(for key: String, defaultProductName: String) -> String {
-        if key.caseInsensitiveCompare("default") == .orderedSame {
-            return defaultProductName
-        }
         if let configuredName = configurations[key]?.name?
             .trimmingCharacters(in: .whitespacesAndNewlines),
            !configuredName.isEmpty {
             return configuredName
+        }
+        if key.caseInsensitiveCompare("default") == .orderedSame {
+            return defaultProductName
         }
         let readable = key
             .replacingOccurrences(of: "_", with: " ")
