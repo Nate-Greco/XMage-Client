@@ -63,7 +63,7 @@ struct XMageLiveAcceptance {
             try await run()
         } catch {
             await deferredSessionShutdowns.waitForAll()
-            fputs("XMAGE_LIVE_ACCEPTANCE_FAILED: \(error.localizedDescription)\\n", stderr)
+            fputs("XMAGE_LIVE_ACCEPTANCE_FAILED: \(error.localizedDescription)\n", stderr)
             exit(EXIT_FAILURE)
         }
         await deferredSessionShutdowns.waitForAll()
@@ -1019,7 +1019,7 @@ struct XMageLiveAcceptance {
         options.password += ".xmage-invalid-acceptance-password"
         do {
             let unexpectedSession = try XMageNativeSession(options: options)
-            try? unexpectedSession.shutdown()
+            try? await unexpectedSession.shutdownAsync()
             throw AcceptanceFailure(message: "XMage accepted the deliberately invalid password; the server may have authentication disabled.")
         } catch let failure as AcceptanceFailure {
             throw failure
