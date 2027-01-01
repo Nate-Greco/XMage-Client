@@ -2058,7 +2058,7 @@ struct MTGJSONBoosterProductOption: Hashable, Identifiable, Sendable {
 // MARK: - MTGJSON sealed product contents
 
 struct MTGJSONSealedProductCard: Decodable, Sendable {
-    let uuid: String
+    let uuid: String?
     let name: String
     let number: String
     let set: String
@@ -2080,7 +2080,7 @@ struct MTGJSONSealedProductSealed: Decodable, Sendable {
     let count: Int
     let name: String
     let set: String
-    let uuid: String
+    let uuid: String?
 }
 
 struct MTGJSONVariableConfig: Decodable, Sendable {
@@ -2148,7 +2148,7 @@ struct MTGJSONSealedProduct: Decodable, Sendable, Identifiable {
 
 struct MTGJSONDeckCard: Decodable, Sendable {
     let count: Int
-    let uuid: String
+    let uuid: String?
     let isFoil: Bool?
     let isEtched: Bool?
 }
