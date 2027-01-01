@@ -115,13 +115,14 @@ configured server. It does not play a game or test gameplay prompts.
 
 The `check_spectator_watch` dispatch input creates a temporary two-player
 match, then authenticates a third independent client and calls
-`roomWatchTable` for that active table. The check requires the server to accept
-the watch request and deliver a `GAME_INIT` callback for the exact original
-game UUID. It validates the typed game snapshot contains both original player
-views, then logs out the spectator before the two players quit and the owner
-removes the temporary table. This is live verification of spectator entry and
-initial game-state delivery; it does not yet verify spectator chat or ongoing
-game-update delivery.
+`roomWatchTable` for that active table. It requires the spectator's
+`WATCH_GAME` callback, then invokes the separate `gameWatchStart` RPC using
+the callback's game UUID. The check requires a `GAME_INIT` callback for that
+exact game UUID and validates the typed snapshot contains both original player
+views. It logs out the spectator before the two players quit and the owner
+removes the temporary table. This verifies the two-stage spectator-entry
+protocol and initial game-state delivery; spectator chat and ongoing
+game-update delivery remain separate acceptance gaps.
 
 ## Scope and limitations
 
