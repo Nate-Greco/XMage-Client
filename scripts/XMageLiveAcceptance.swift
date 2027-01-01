@@ -959,11 +959,11 @@ struct XMageLiveAcceptance {
         )
         print("XMAGE_LIVE_SPECTATOR_WATCH_RPC_ACCEPTED=true")
 
-        let deadline = ProcessInfo.processInfo.systemUptime + 30
         var previousMessageID: Int32?
-        var sawWatchGame = false
-        var restoredGame = false
-        while !restoredGame, ProcessInfo.processInfo.systemUptime < deadline {
+        var observedCallbacks: [String] = []
+        var watchGameID: String?
+        let watchDeadline = ProcessInfo.processInfo.systemUptime + 15
+        while watchGameID == nil, ProcessInfo.processInfo.systemUptime < watchDeadline {
             if let event = try watcherSession.nextEvent() {
                 guard !event.methodName.isEmpty,
                       !event.eventKind.isEmpty,
@@ -974,9 +974,49 @@ struct XMageLiveAcceptance {
                     throw AcceptanceFailure(message: "Spectator callback message IDs were not strictly increasing.")
                 }
                 previousMessageID = event.messageID
+                if observedCallbacks.count < 12 {
+                    observedCallbacks.append("\(event.methodName)#\(event.messageID) object=\(event.objectID ?? "nil")")
+                }
+                if event.eventKind == "table.watch_game" || event.methodName == "WATCH_GAME" {
+                    watchGameID = event.objectID
+                }
+            } else {
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+        }
 
-                if event.methodName == "WATCH_GAME" {
-                    sawWatchGame = true
+        guard let watchGameID else {
+            throw AcceptanceFailure(
+                message: "roomWatchTable was accepted, but no WATCH_GAME callback arrived within 15 seconds. Callbacks: \(observedCallbacks)."
+            )
+        }
+        guard watchGameID == gameID else {
+            throw AcceptanceFailure(
+                message: "The spectator was directed to game \(watchGameID), not the active table's game \(gameID)."
+            )
+        }
+        print("XMAGE_LIVE_SPECTATOR_WATCH_GAME_CALLBACK_RECEIVED=true")
+        try await watcherSession.watchGame(
+            gameID: watchGameID,
+            playerSessionID: watcherOptions.playerSessionID
+        )
+        print("XMAGE_LIVE_SPECTATOR_GAME_WATCH_START_ACCEPTED=true")
+
+        let snapshotDeadline = ProcessInfo.processInfo.systemUptime + 30
+        var restoredGame = false
+        while !restoredGame, ProcessInfo.processInfo.systemUptime < snapshotDeadline {
+            if let event = try watcherSession.nextEvent() {
+                guard !event.methodName.isEmpty,
+                      !event.eventKind.isEmpty,
+                      !event.rawWireBytes.isEmpty else {
+                    throw AcceptanceFailure(message: "Spectator game watch delivered an incomplete callback.")
+                }
+                if let previousMessageID, event.messageID <= previousMessageID {
+                    throw AcceptanceFailure(message: "Spectator callback message IDs were not strictly increasing.")
+                }
+                previousMessageID = event.messageID
+                if observedCallbacks.count < 12 {
+                    observedCallbacks.append("\(event.methodName)#\(event.messageID) object=\(event.objectID ?? "nil")")
                 }
                 guard event.methodName == "GAME_INIT", event.objectID == gameID else {
                     continue
@@ -1009,10 +1049,9 @@ struct XMageLiveAcceptance {
 
         guard restoredGame else {
             throw AcceptanceFailure(
-                message: "roomWatchTable was accepted, but the spectator did not receive GAME_INIT for active game \(gameID) within 30 seconds."
+                message: "gameWatchStart was accepted, but the spectator did not receive GAME_INIT for active game \(gameID) within 30 seconds. Callbacks: \(observedCallbacks)."
             )
         }
-        print("XMAGE_LIVE_SPECTATOR_WATCH_GAME_CALLBACK_RECEIVED=\(sawWatchGame)")
         print("XMAGE_LIVE_SPECTATOR_WATCH_ACCEPTANCE_PASSED=true")
         try await watcherSession.shutdownAsync()
         watcherShutdown = true
