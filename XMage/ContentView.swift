@@ -2461,12 +2461,14 @@ final class DeckAppModel: ObservableObject {
     @Published private(set) var packProductOptionsBySet: [String: [MTGJSONBoosterProductOption]] = [:]
     @Published var isLoadingPackSets = false
     @Published var packSetLoadError: String?
+    @Published private(set) var packSetLoadProgress = ""
     @Published private(set) var packPoolNotices: [String: String] = [:]
 
     private var mtgjsonSetDataByCode: [String: MTGJSONSetData] = [:]
     private var packBoosterConfigurationsBySet: [String: [String: MTGJSONBoosterConfiguration]] = [:]
     private var resolvedBoosterCardsByProduct: [String: [String: (Card, CardPrinting)]] = [:]
     private var packSetCatalogLoaded = false
+    private var packSetCatalogTask: Task<Void, Never>?
     private var collectionSaveNotificationID = UUID()
 
     var selectedCollectionFilter: CardCollection? {
@@ -2706,10 +2708,31 @@ final class DeckAppModel: ObservableObject {
     }
 
     func loadPackSets() async {
-        guard !isLoadingPackSets, !packSetCatalogLoaded else { return }
+        guard !packSetCatalogLoaded else { return }
+
+        // Keep the catalog request alive independently of the opener window's
+        // view task. Closing and reopening the window joins the same load.
+        if let packSetCatalogTask {
+            await packSetCatalogTask.value
+            return
+        }
+
+        let task = Task { [self] in
+            await performPackSetCatalogLoad()
+        }
+        packSetCatalogTask = task
+        await task.value
+    }
+
+    private func performPackSetCatalogLoad() async {
         isLoadingPackSets = true
         packSetLoadError = nil
-        defer { isLoadingPackSets = false }
+        packSetLoadProgress = "Fetching Scryfall set catalog…"
+        defer {
+            isLoadingPackSets = false
+            packSetLoadProgress = ""
+            packSetCatalogTask = nil
+        }
 
         do {
             let catalogSets = try await ScryfallPackSetAPI.fetchSets()
@@ -2724,9 +2747,12 @@ final class DeckAppModel: ObservableObject {
                     return ($0.releasedAt ?? "") > ($1.releasedAt ?? "")
                 }
 
+            let batchSize = 16
             var setData: [String: MTGJSONSetData] = [:]
-            for start in stride(from: 0, to: catalogSets.count, by: 8) {
-                let batch = Array(catalogSets[start..<min(start + 8, catalogSets.count)])
+            var completedSetFiles = 0
+            packSetLoadProgress = "Checking MTGJSON booster recipes (0/\(catalogSets.count))…"
+            for start in stride(from: 0, to: catalogSets.count, by: batchSize) {
+                let batch = Array(catalogSets[start..<min(start + batchSize, catalogSets.count)])
                 let results = await withTaskGroup(of: (String, MTGJSONSetData?).self) { group in
                     for set in batch {
                         group.addTask {
@@ -2745,6 +2771,8 @@ final class DeckAppModel: ObservableObject {
                 for (code, data) in results {
                     if let data { setData[code] = data }
                 }
+                completedSetFiles += batch.count
+                packSetLoadProgress = "Checking MTGJSON booster recipes (\(completedSetFiles)/\(catalogSets.count))…"
             }
 
             var sourceCodes = Set<String>()
@@ -2759,8 +2787,10 @@ final class DeckAppModel: ObservableObject {
             }
 
             let missingSourceCodes = sourceCodes.subtracting(setData.keys).sorted()
-            for start in stride(from: 0, to: missingSourceCodes.count, by: 8) {
-                let batch = Array(missingSourceCodes[start..<min(start + 8, missingSourceCodes.count)])
+            var completedSourceFiles = 0
+            packSetLoadProgress = "Checking referenced card data (0/\(missingSourceCodes.count))…"
+            for start in stride(from: 0, to: missingSourceCodes.count, by: batchSize) {
+                let batch = Array(missingSourceCodes[start..<min(start + batchSize, missingSourceCodes.count)])
                 let results = await withTaskGroup(of: (String, MTGJSONSetData?).self) { group in
                     for code in batch {
                         group.addTask {
@@ -2779,6 +2809,8 @@ final class DeckAppModel: ObservableObject {
                 for (code, data) in results {
                     if let data { setData[code] = data }
                 }
+                completedSourceFiles += batch.count
+                packSetLoadProgress = "Checking referenced card data (\(completedSourceFiles)/\(missingSourceCodes.count))…"
             }
 
             var cardRecords: [String: MTGJSONCardRecord] = [:]
@@ -3389,6 +3421,11 @@ struct CardPackOpenerWindow: View {
         .onChange(of: selectedSetCode) { _, newValue in
             selectedProductKey = model.packProductOptions(for: newValue).first?.key ?? ""
         }
+        .onChange(of: model.packSets) { _, sets in
+            guard selectedSetCode.isEmpty, let firstSet = sets.first else { return }
+            selectedSetCode = firstSet.code
+            selectedProductKey = model.packProductOptions(for: firstSet.code).first?.key ?? ""
+        }
         .overlay(alignment: .top) {
             if model.collectionSaveNotification != nil {
                 CollectionSaveToast(message: model.collectionSaveNotification ?? "Saved")
@@ -3399,10 +3436,10 @@ struct CardPackOpenerWindow: View {
         }
         .task {
             await model.loadPackSets()
-            if selectedSetCode.isEmpty {
-                selectedSetCode = model.packSets.first?.code ?? ""
-            }
-            if selectedProductKey.isEmpty {
+            if selectedSetCode.isEmpty, let firstSet = model.packSets.first {
+                selectedSetCode = firstSet.code
+                selectedProductKey = model.packProductOptions(for: firstSet.code).first?.key ?? ""
+            } else if selectedProductKey.isEmpty {
                 selectedProductKey = model.packProductOptions(for: selectedSetCode).first?.key ?? ""
             }
         }
@@ -3443,8 +3480,12 @@ struct CardPackOpenerWindow: View {
                     .textFieldStyle(.roundedBorder)
 
                 if model.isLoadingPackSets {
-                    ProgressView("Checking MTGJSON booster recipes and card sheets…")
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    ProgressView(
+                        model.packSetLoadProgress.isEmpty
+                            ? "Checking MTGJSON booster recipes and card sheets…"
+                            : model.packSetLoadProgress
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 } else if let error = model.packSetLoadError {
                     Label(error, systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.orange)
