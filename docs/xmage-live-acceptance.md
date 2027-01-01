@@ -181,35 +181,33 @@ player. Both players quit and the temporary table was absent at cleanup.
 
 ## Optional live GAME_SELECT progression acceptance
 
-The `check_game_select_progression` dispatch input reuses the two-player
-match and third-client spectator setup, including both seated `gameJoin`
-calls, the starting-player selection and the initial Mulligan responses. After
-the first changed spectator `GAME_UPDATE`, it responds to each stock
-`GAME_SELECT` / `prompt.select` callback with Boolean `false`, matching
-XMage's own load-test client's "end priority step" behavior. It requires a
-seated player to have answered at least one such prompt and then requires the
-spectator to receive a further `GAME_UPDATE` for the same game UUID with a
-changed typed state field. This verifies the pass/end-priority response path;
-it does not verify attacker/blocker target toggles, `All attack`, or a full
-turn/combat sequence.
-
-## Optional live GAME_SELECT priority progression acceptance
-
 The `check_game_select_progression` dispatch input reuses the verified
-two-player game and spectator baseline, then watches for stock
-`GAME_SELECT` / `prompt.select` callbacks on either seated session. Each
-distinct prompt is answered once with Boolean `false`, matching the pinned
-XMage load-test client's end-priority behavior. The spectator must then
-receive a subsequent `GAME_UPDATE` for the same game UUID with a changed
-typed state field. This confirms the pass-priority response path, but does
-not verify attacker/blocker target toggles, `All attack`, or full combat.
+two-player match and third-client spectator setup. Both seated clients follow
+the stock `START_GAME` lifecycle with `gameJoin(gameId, playerSessionId)`.
+The spectator captures the initial `GAME_INIT` before the test releases the
+starting-player and Mulligan prompts. One seated client selects the starting
+player from the UUIDs advertised by `GAME_TARGET`; both clients keep their
+initial hands with the stock Mulligan Boolean-false response. After the first
+changed spectator `GAME_UPDATE`, the runner answers each distinct stock
+`GAME_SELECT` / `prompt.select` callback once with Boolean `false`, matching
+XMage's load-test client's end-priority behavior. It requires at least one
+successful seated-player response and a further changed `GAME_UPDATE` for
+the same game UUID to reach the spectator.
 
-The check passed on January 1, 2027 against `beta.xmage.today:17171`
-(XMage `1.4.64-V1`):
-[GitHub Actions run #85](https://github.com/Nate-Greco/XMage-Client/actions/runs/53184774598).
-One seated player's `GAME_SELECT` response was accepted; the spectator then
-received a same-game update with changed game cycle, phase, step and priority
-player. Both players quit and the temporary table was absent at cleanup.
+The initial spectator game-update gate passed on January 1, 2027 against
+`beta.xmage.today:17171` (XMage `1.4.64-V1`):
+[run #83](https://github.com/Nate-Greco/XMage-Client/actions/runs/53181174742).
+The spectator received a same-game update with changed game cycle, phase,
+step and active player after both players kept their hands.
+
+The `GAME_SELECT` priority progression gate passed on January 1, 2027:
+[run #85](https://github.com/Nate-Greco/XMage-Client/actions/runs/53184774598).
+A seated player answered a real `GAME_SELECT` with Boolean `false`; the
+spectator then received a same-game update with changed game cycle, phase,
+step and priority player. Both players quit and the temporary table was absent
+at cleanup. This verifies pass/end-priority progression only; it does not
+verify attacker/blocker target toggles, `All attack`, or a full turn/combat
+sequence.
 
 ## Scope and limitations
 
@@ -218,13 +216,14 @@ create a table unless `check_table_join` is explicitly enabled, send chat
 unless `check_spectator_chat` is enabled, or advance a game beyond the initial
 Mulligan prompts unless `check_spectator_game_updates` or
 `check_game_select_progression` is enabled. The opt-in create/join,
-spectator-watch, spectator-chat, initial spectator game-update and stock
-`GAME_SELECT` pass-priority checks have passed on the pinned beta. AI gameplay,
-remaining prompt families, attacker/blocker target selection, full turn/combat
-transitions, and forced-failure recovery remain unverified. Do not mark full
-live compatibility complete until those remaining scenarios have run
-successfully against the pinned server and the server/JDK build details and
-run URLs are recorded in the release checklist.
+spectator-watch, spectator-chat, initial spectator game-update, starting-player
+`GAME_TARGET` response and stock `GAME_SELECT` pass-priority checks have
+passed on the pinned beta. AI gameplay, remaining prompt families,
+attacker/blocker target selection, full turn/combat transitions, and
+forced-failure recovery remain unverified. Do not mark full live compatibility
+complete until those remaining scenarios have run successfully against the
+pinned server and the server/JDK build details and run URLs are recorded in
+the release checklist.
 
 ## Live beta locator compatibility
 
