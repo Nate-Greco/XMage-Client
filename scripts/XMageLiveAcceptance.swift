@@ -32,6 +32,11 @@ private actor MulliganPromptResponses {
     }
 }
 
+private struct SpectatorGameUpdateResult {
+    let previousMessageID: Int32?
+    let observedCallbacks: [String]
+}
+
 private struct GameUpdateFingerprint: Equatable {
     let gameCycle: Int?
     let turn: Int?
@@ -1134,7 +1139,7 @@ struct XMageLiveAcceptance {
                 print("XMAGE_LIVE_SPECTATOR_GAME_INIT_RECEIVED=true")
                 print("XMAGE_LIVE_SPECTATOR_PLAYER_COUNT=\(players.count)")
                 if verifyGameUpdates {
-                    try await verifySpectatorGameUpdate(
+                    let updateResult = try await verifySpectatorGameUpdate(
                         watcherSession: watcherSession,
                         gameID: gameID,
                         ownerName: ownerOptions.username,
@@ -1142,9 +1147,10 @@ struct XMageLiveAcceptance {
                         initialFingerprint: initialFingerprint,
                         initialMessageID: event.messageID,
                         mulliganResponses: mulliganResponses,
-                        observedCallbacks: &observedCallbacks,
-                        previousMessageID: &previousMessageID
+                        observedCallbacks: observedCallbacks
                     )
+                    observedCallbacks = updateResult.observedCallbacks
+                    previousMessageID = updateResult.previousMessageID
                 }
             } else {
                 try await Task.sleep(nanoseconds: 10_000_000)
@@ -1243,9 +1249,10 @@ struct XMageLiveAcceptance {
         initialFingerprint: GameUpdateFingerprint,
         initialMessageID: Int32,
         mulliganResponses: MulliganPromptResponses,
-        observedCallbacks: inout [String],
-        previousMessageID: inout Int32?
-    ) async throws {
+        observedCallbacks initialCallbacks: [String]
+    ) async throws -> SpectatorGameUpdateResult {
+        var observedCallbacks = initialCallbacks
+        var previousMessageID: Int32? = initialMessageID
         let promptDeadline = ProcessInfo.processInfo.systemUptime + 25
         var ownerAnswered = false
         var peerAnswered = false
@@ -1299,7 +1306,10 @@ struct XMageLiveAcceptance {
                 print("XMAGE_LIVE_SPECTATOR_GAME_UPDATE_RECEIVED=true")
                 print("XMAGE_LIVE_SPECTATOR_GAME_UPDATE_FIELDS_CHANGED=\(changedFields.joined(separator: ","))")
                 print("XMAGE_LIVE_SPECTATOR_GAME_UPDATE_ACCEPTANCE_PASSED=true")
-                return
+                return SpectatorGameUpdateResult(
+                    previousMessageID: previousMessageID,
+                    observedCallbacks: observedCallbacks
+                )
             }
             try await Task.sleep(nanoseconds: 10_000_000)
         }
