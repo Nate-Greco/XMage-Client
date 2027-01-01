@@ -415,6 +415,18 @@ public final class XMageNativeSession: XMageSessionDriving, @unchecked Sendable 
         }
     }
 
+    /// Start receiving game callbacks after roomWatchTable has selected the table.
+    /// XMage uses a separate MageServer.gameWatchStart RPC for this second step.
+    public func watchGame(gameID: String, playerSessionID: String) async throws {
+        let result = try await invokeResult(
+            method: "gameWatchStart",
+            arguments: [.uuid(gameID), .string(playerSessionID)]
+        )
+        guard try result.decodeBooleanResult() == true else {
+            throw XMageNativeSessionError.rpcRejected("XMage did not accept gameWatchStart")
+        }
+    }
+
     /// Create a main-room table and return the table UUID from the server's
     /// TableView response so the owner can immediately take the human seat.
     /// Once queued, creation cannot be retracted over JBoss Remoting. Always

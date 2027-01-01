@@ -241,8 +241,17 @@ Do not mark the client release-ready until every required item is checked.
   refreshed room list, left with `roomLeaveTableOrTournament`, and cleaned up
   the empty table. The run identified the server as XMage `1.4.64-V1`; its
   output did not report a server build or JVM/JDK version.
-- [ ] Verify live spectator watch, chat and other table transitions against
-  XMage 1.4.64-V1. Code and CI coverage do not substitute for live acceptance.
+- [x] Verify live spectator watch against XMage 1.4.64-V1. Run #63 passed
+  on January 1, 2027:
+  [GitHub Actions run #63](https://github.com/Nate-Greco/XMage-Client/actions/runs/53171946526).
+  The third client called `roomWatchTable`, received `WATCH_GAME`, called
+  `gameWatchStart`, and received a typed `GAME_INIT` for the exact game UUID
+  with both seated player views. It logged out and the owner removed the
+  temporary table. The app controller now performs the second RPC once per
+  watched game and has duplicate-callback coverage.
+- [ ] Verify live spectator chat and other table/game transitions against
+  XMage 1.4.64-V1; spectator chat and ongoing game-update delivery have not
+  been exercised.
 - [ ] Play a game vs AI and exercise each prompt family, including cancel,
   timeout, multi-choice and variable-amount prompts.
 - [ ] Verify live `GAME_TARGET` target toggles/completion and `GAME_SELECT` attacker/blocker toggles, completion and `All attack` against the pinned

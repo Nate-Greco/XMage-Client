@@ -97,6 +97,56 @@ public struct XMageRPCResult: Sendable {
             .result
     }
 
+    /// Decode Java's boxed Boolean result from the bounded object-graph projection.
+    /// Primitive fields are projected as {type: "boolean", value: ...}.
+    public func decodeBooleanResult() throws -> Bool? {
+        let data = Data(json.utf8)
+        guard let envelope = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw DecodingError.dataCorrupted(.init(
+                codingPath: [],
+                debugDescription: "RPC result envelope is not a JSON object"
+            ))
+        }
+        guard let result = envelope["result"], !(result is NSNull) else {
+            return nil
+        }
+        if let boolean = result as? Bool {
+            return boolean
+        }
+        guard let object = result as? [String: Any] else {
+            throw DecodingError.dataCorrupted(.init(
+                codingPath: [],
+                debugDescription: "RPC Boolean result is not a projected object"
+            ))
+        }
+        if let primitive = object["type"] as? String,
+           primitive == "boolean",
+           let value = object["value"] as? Bool {
+            return value
+        }
+        guard object["kind"] as? String == "object",
+              let classes = object["classes"] as? [[String: Any]] else {
+            throw DecodingError.dataCorrupted(.init(
+                codingPath: [],
+                debugDescription: "RPC Boolean result is not a Java object projection"
+            ))
+        }
+        for javaClass in classes where javaClass["class"] as? String == "java.lang.Boolean" {
+            let fields = javaClass["fields"] as? [[String: Any]] ?? []
+            guard let valueField = fields.first(where: { $0["name"] as? String == "value" }),
+                  let primitive = valueField["value"] as? [String: Any],
+                  primitive["type"] as? String == "boolean",
+                  let value = primitive["value"] as? Bool else {
+                continue
+            }
+            return value
+        }
+        throw DecodingError.dataCorrupted(.init(
+            codingPath: [],
+            debugDescription: "RPC result did not contain java.lang.Boolean.value"
+        ))
+    }
+
     /// Decode only the server's payload value, preserving null as nil.
     public func decodePayload<T: Decodable>(_ type: T.Type) throws -> T? {
         try JSONDecoder()
@@ -919,6 +969,7 @@ public protocol XMageSessionDriving: Sendable {
     func shutdown() throws
     func listTables() async throws -> [XMageLobbyTable]
     func watchTable(tableID: String, playerSessionID: String) async throws
+    func watchGame(gameID: String, playerSessionID: String) async throws
     func startMatch(tableID: String, playerSessionID: String) async throws
     func quitMatch(gameID: String, playerSessionID: String) async throws
     func createTable(
@@ -991,6 +1042,10 @@ public extension XMageSessionDriving {
 
     func watchTable(tableID: String, playerSessionID: String) async throws {
         throw XMageNativeSessionError.rpc("table watching is unavailable on this session driver")
+    }
+
+    func watchGame(gameID: String, playerSessionID: String) async throws {
+        throw XMageNativeSessionError.rpc("game spectating is unavailable on this session driver")
     }
 
     func startMatch(tableID: String, playerSessionID: String) async throws {

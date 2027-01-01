@@ -111,16 +111,37 @@ This verifies table creation, Java `MatchOptions` construction, `roomJoinTable`,
 the `DeckCardLists` graph, seat projection and owner cleanup against the
 configured server. It does not play a game or test gameplay prompts.
 
+## Optional live spectator-watch acceptance
+
+The `check_spectator_watch` dispatch input creates a temporary two-player
+match, then authenticates a third independent client and calls
+`roomWatchTable` for that active table. It requires the spectator's
+`WATCH_GAME` callback, then invokes the separate `gameWatchStart` RPC using
+the callback's game UUID. The check requires a `GAME_INIT` callback for that
+exact game UUID and validates the typed snapshot contains both original player
+views. It logs out the spectator before the two players quit and the owner
+removes the temporary table. This verifies the two-stage spectator-entry
+protocol and initial game-state delivery; spectator chat and ongoing
+game-update delivery remain separate acceptance gaps.
+
+The check passed on January 1, 2027 against
+`beta.xmage.today:17171` (XMage `1.4.64-V1`):
+[GitHub Actions run #63](https://github.com/Nate-Greco/XMage-Client/actions/runs/53171946526).
+The log confirms `roomWatchTable` acceptance, receipt of `WATCH_GAME`,
+successful `gameWatchStart`, `GAME_INIT` for the same game UUID with both
+player views, spectator logout, and temporary-table cleanup.
+
 ## Scope and limitations
 
 The default live run remains a transport/session acceptance test. It does not
 create a table unless `check_table_join` is explicitly enabled, send chat,
 start an AI game, exercise gameplay prompts, or force Bisocket/primary-connection
-failure. The opt-in create/join path has passed on the pinned beta, but live
-spectator watch, chat/table transitions, gameplay prompts, and forced-failure
-recovery remain unverified. Do not mark full live compatibility complete until
-those remaining scenarios have run successfully against the pinned server and
-the server/JDK build details and run URLs are recorded in the release checklist.
+failure. The opt-in create/join and spectator-watch checks have passed on the
+pinned beta. Spectator chat, other table/game transitions, gameplay prompts,
+and forced-failure recovery remain unverified. Do not mark full live
+compatibility complete until those remaining scenarios have run successfully
+against the pinned server and the server/JDK build details and run URLs are
+recorded in the release checklist.
 
 ## Live beta locator compatibility
 
@@ -198,6 +219,11 @@ included in the normal macOS application library.
   `START_GAME` on the replacement listener, so the restored snapshot—not a
   duplicate start notification—is the recovery proof. The check then quits
   the match and removes the temporary table.
+- `check_spectator_watch` creates a temporary two-player game and authenticates
+  a third client. It calls `roomWatchTable` from the spectator session and
+  requires a typed `GAME_INIT` for the active game's exact UUID containing
+  both seated players. The spectator logs out before the players quit and the
+  owner removes the table.
 
 These checks are opt-in because they deliberately disrupt a live session. The
 primary-loss checks may be selected independently; active-game reconnect also

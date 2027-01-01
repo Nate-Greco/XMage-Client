@@ -79,6 +79,7 @@ public final class XMageSessionController: ObservableObject {
 
     private var nativeSession: (any XMageSessionDriving)?
     private var playerSessionID: String?
+    private var requestedGameWatches = Set<String>()
     private var pendingRestoreSessionID: String?
     private var playerName: String?
     private var pollTask: Task<Void, Never>?
@@ -213,6 +214,25 @@ public final class XMageSessionController: ObservableObject {
                             ),
                             sessionGeneration: generation
                         )
+                        if callback.eventKind == "table.watch_game",
+                           let gameID = callback.objectID,
+                           self.requestedGameWatches.insert(gameID).inserted,
+                           let nativeSession = self.nativeSession,
+                           let playerSessionID = self.playerSessionID {
+                            do {
+                                try await self.performSessionOperation(generation: generation) {
+                                    try await nativeSession.watchGame(
+                                        gameID: gameID,
+                                        playerSessionID: playerSessionID
+                                    )
+                                }
+                            } catch {
+                                self.requestedGameWatches.remove(gameID)
+                                if generation == self.connectionGeneration, self.status.isConnected {
+                                    self.status.lastError = "Could not start watching game: \(error.localizedDescription)"
+                                }
+                            }
+                        }
                         self.events.append(callback)
                         self.retainedEventBytes += Self.retainedCost(of: callback)
                         while self.events.count > self.maximumRetainedEventCount
@@ -506,6 +526,7 @@ public final class XMageSessionController: ObservableObject {
         streamContinuation = nil
         nativeSession = nil
         playerSessionID = nil
+        requestedGameWatches.removeAll(keepingCapacity: true)
         playerName = nil
         status.lobbyOptions = nil
         status.isConnecting = false
