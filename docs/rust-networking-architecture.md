@@ -360,8 +360,15 @@ ordering cursor are retained.
 
 The C ABI event poller calls the recovery state machine automatically from its normal
 poll path and from backpressure-only maintenance polling. It does not spawn another
-reader. Direct Rust integrations can schedule using `callback_recovery_deadline`
-and call `recover_callback_transport_at`.
+reader. The action-2 reconnect handshake is bounded and synchronous; while the action-4
+stream-open RPC is pending on the serialized primary worker, each recovery poll
+continues consuming action-2 PING/CREATE_CALLBACK_SOCKET commands so the replacement
+action-4 socket can be established before the RPC reply arrives. The reply is
+completed through nonblocking polling on later iterations. The callback poller never
+waits on the lower-QoS RPC worker. The live-acceptance player-session ping also queues
+under the runtime mutex and waits only after both Swift and FFI state locks are
+released, on a utility-QoS task. Direct Rust integrations can schedule using
+`callback_recovery_deadline` and call `recover_callback_transport_at`.
 
 Recovery classifies failures rather than replaying arbitrary requests. Transient
 callback-socket failures stay on the current session; ambiguous primary-RPC failures
