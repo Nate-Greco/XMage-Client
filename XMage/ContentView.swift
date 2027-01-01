@@ -2258,7 +2258,7 @@ private enum ScryfallCardSearchAPI {
 }
 
 private enum MTGJSONBoosterAPI {
-    static func fetchSetList() async throws -> [MTGJSONPackSet] {
+    static func fetchSetList() async throws -> [MTGJSONSetListEntry] {
         guard let url = URL(string: "https://mtgjson.com/api/v5/SetList.json") else {
             throw packDataError("Could not construct the MTGJSON set catalog URL.")
         }
@@ -2311,40 +2311,6 @@ private enum MTGJSONBoosterAPI {
     }
 }
 
-struct MTGJSONPackSet: Decodable, Hashable, Identifiable, Sendable {
-    let code: String
-    let name: String
-    let type: String
-    let releaseDate: String
-    let totalSetSize: Int
-
-    var id: String { code }
-    var setType: String { type }
-    var releasedAt: String? { releaseDate }
-    var cardCount: Int { totalSetSize }
-
-    var releaseYear: Int? {
-        guard releaseDate.count >= 4 else { return nil }
-        return Int(releaseDate.prefix(4))
-    }
-
-    private var is2027BoosterProduct: Bool {
-        releaseDate >= "2027-02-05"
-    }
-
-    private var isPlayBoosterEra: Bool {
-        releaseDate >= "2024-02-09"
-    }
-
-    var playProductName: String {
-        if is2027BoosterProduct { return "Booster Pack" }
-        return isPlayBoosterEra ? "Play Booster" : "Draft Booster"
-    }
-}
-
-private struct MTGJSONSetListFile: Decodable {
-    let data: [MTGJSONPackSet]
-}
 
 struct PackPull: Identifiable {
     let id: UUID
@@ -2421,7 +2387,7 @@ final class DeckAppModel: ObservableObject {
     @Published var collectionPersistenceError: String?
     @Published var collectionSaveNotification: String?
     @Published var collectionSearchError: String?
-    @Published private(set) var packSets: [MTGJSONPackSet] = []
+    @Published private(set) var packSets: [MTGJSONSetListEntry] = []
     @Published private(set) var packProductOptionsBySet: [String: [MTGJSONBoosterProductOption]] = [:]
     @Published var isLoadingPackSets = false
     @Published var packSetLoadError: String?
@@ -2815,7 +2781,7 @@ final class DeckAppModel: ObservableObject {
                     uniquingKeysWith: { first, _ in first }
                 )
 
-            var availableSets: [MTGJSONPackSet] = []
+            var availableSets: [MTGJSONSetListEntry] = []
             var optionsBySet: [String: [MTGJSONBoosterProductOption]] = [:]
             var configurationsBySet: [String: [String: MTGJSONBoosterConfiguration]] = [:]
             var sealedProductsBySet: [String: [String: MTGJSONSealedProduct]] = [:]
@@ -3945,7 +3911,7 @@ struct CardPackOpenerWindow: View {
     @State private var openingError: String?
     @State private var expandedOlderPacks: Set<Int> = []
 
-    private var visibleSets: [MTGJSONPackSet] {
+    private var visibleSets: [MTGJSONSetListEntry] {
         let query = setSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return model.packSets }
         return model.packSets.filter {
@@ -3956,7 +3922,7 @@ struct CardPackOpenerWindow: View {
         }
     }
 
-    private var selectedSet: MTGJSONPackSet? {
+    private var selectedSet: MTGJSONSetListEntry? {
         model.packSets.first { $0.code.caseInsensitiveCompare(selectedSetCode) == .orderedSame }
     }
 
