@@ -251,9 +251,9 @@ final class XMageSessionControllerIntegrationTests: XCTestCase {
         let prompt = try XCTUnwrap(controller.clientState.latestPrompt)
         try await controller.cancelChoicePrompt(prompt)
 
-        XCTAssertEqual(driver.lastCatalogInvoke?.method, "sendPlayerString")
+        XCTAssertEqual(driver.lastCatalogInvokeMethod, "sendPlayerString")
         XCTAssertEqual(driver.stringResponseCount, 0)
-        guard let arguments = driver.lastCatalogInvoke?.arguments else {
+        guard let arguments = driver.lastCatalogInvokeArguments else {
             return XCTFail("expected a catalog sendPlayerString invocation")
         }
         XCTAssertEqual(arguments.count, 3)
@@ -301,9 +301,9 @@ final class XMageSessionControllerIntegrationTests: XCTestCase {
         let prompt = try XCTUnwrap(controller.clientState.latestPrompt)
         try await controller.submitEmptySpecialChoicePrompt(prompt)
 
-        XCTAssertEqual(driver.lastCatalogInvoke?.method, "sendPlayerString")
+        XCTAssertEqual(driver.lastCatalogInvokeMethod, "sendPlayerString")
         XCTAssertEqual(driver.stringResponseCount, 0)
-        guard let arguments = driver.lastCatalogInvoke?.arguments else {
+        guard let arguments = driver.lastCatalogInvokeArguments else {
             return XCTFail("expected Java null for empty special selection")
         }
         XCTAssertEqual(arguments.count, 3)
