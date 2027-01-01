@@ -404,7 +404,7 @@ struct XMageLiveAcceptance {
                 throw AcceptanceFailure(message: "Action-2 callback recovery completed, but MageServer.ping no longer recognizes the authenticated player session.")
             }
         }
-        if checkTableJoin || checkCallbackRecovery || checkActiveGameReconnect || checkSpectatorWatch || checkSpectatorChat || checkSpectatorGameUpdates || checkGameSelectProgression || checkPlayableCardCast {
+        if checkTableJoin || checkCallbackRecovery || checkActiveGameReconnect || checkSpectatorWatch || checkSpectatorChat || checkSpectatorGameUpdates || checkGameSelectProgression || verifyPlayableCardCasts {
             // Keep the runtime's callback/control polling alive while the
             // asynchronous table-create and join RPCs are waiting for replies.
             let lastRecoveryMessageID = previousMessageID
@@ -548,7 +548,11 @@ struct XMageLiveAcceptance {
                                     return (count, startGameCount, previous, nil)
                                 }
                                 let hasCreature = await playableCardCastResponses.cardID(for: options.username) != nil
-                                if let action = Self.nextPlayableCardAction(event, hasAlreadyCastCreature: hasCreature) {
+                                if let action = Self.nextPlayableCardAction(
+                                    event,
+                                    hasAlreadyCastCreature: hasCreature,
+                                    avoidFlyingCreature: checkCombatSelection
+                                ) {
                                     switch action {
                                     case .land(let cardID):
                                         try await session.sendPlayerUUID(
@@ -633,7 +637,7 @@ struct XMageLiveAcceptance {
                     verifyPeerCallback: checkCallbackRecovery || checkActiveGameReconnect || checkSpectatorWatch || checkSpectatorChat || checkSpectatorGameUpdates || checkGameSelectProgression || verifyPlayableCardCasts,
                     verifySpectatorWatch: checkSpectatorWatch || checkSpectatorChat || checkSpectatorGameUpdates || checkGameSelectProgression || verifyPlayableCardCasts,
                     verifySpectatorChat: checkSpectatorChat,
-                    verifySpectatorGameUpdates: checkSpectatorGameUpdates || checkGameSelectProgression || checkPlayableCardCast,
+                    verifySpectatorGameUpdates: checkSpectatorGameUpdates || checkGameSelectProgression || verifyPlayableCardCasts,
                     verifyGameSelectProgression: checkGameSelectProgression,
                     verifyPlayableCardCasts: verifyPlayableCardCasts,
                     verifyCombatSelection: checkCombatSelection,
@@ -1204,7 +1208,11 @@ struct XMageLiveAcceptance {
                                     }
                                     guard !Task.isCancelled else { return nil }
                                     let hasCreature = await playableCardCastResponses.cardID(for: peerUsername) != nil
-                                    if let action = Self.nextPlayableCardAction(event, hasAlreadyCastCreature: hasCreature) {
+                                    if let action = Self.nextPlayableCardAction(
+                                        event,
+                                        hasAlreadyCastCreature: hasCreature,
+                                        avoidFlyingCreature: verifyCombatSelection
+                                    ) {
                                         switch action {
                                         case .land(let cardID):
                                             try await peerSession.sendPlayerUUID(
@@ -2026,7 +2034,8 @@ struct XMageLiveAcceptance {
 
     private static func nextPlayableCardAction(
         _ event: XMageNativeEvent,
-        hasAlreadyCastCreature: Bool
+        hasAlreadyCastCreature: Bool,
+        avoidFlyingCreature: Bool = false
     ) -> LivePlayableCardAction? {
         guard event.methodName == "GAME_SELECT",
               event.eventKind == "prompt.select",
@@ -2074,7 +2083,8 @@ struct XMageLiveAcceptance {
             }
             let castAbilities = stats["basic_cast_abilities"] as? [Any] ?? []
             if !hasAlreadyCastCreature, creature == nil, !castAbilities.isEmpty,
-               let name = handNames[id.lowercased()] {
+               let name = handNames[id.lowercased()],
+               !(avoidFlyingCreature && name == "Birds of Paradise") {
                 creature = (id, name)
             }
         }
