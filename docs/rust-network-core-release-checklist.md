@@ -267,8 +267,11 @@ Do not mark the client release-ready until every required item is checked.
   table was absent at cleanup.
 - [ ] Verify full turn/combat progression, remaining live `GAME_TARGET` /
   `GAME_SELECT` transitions, and the remaining prompt families during a real
-  game. Initial spectator snapshots, game updates after the first Mulligan,
-  and spectator chat are verified; full playable-game acceptance remains open.
+  game. The manual `check_game_select_progression` gate now answers stock
+  `GAME_SELECT` priority prompts with Boolean `false` and requires a further
+  changed spectator `GAME_UPDATE` for the same game; leave open until its beta
+  run passes. Initial spectator snapshots, post-Mulligan game updates and chat
+  are verified; full playable-game acceptance remains open.
 - [ ] Play a game vs AI and exercise each prompt family, including cancel,
   timeout, multi-choice and variable-amount prompts.
 - [ ] Verify live `GAME_TARGET` target toggles/completion and `GAME_SELECT` attacker/blocker toggles, completion and `All attack` against the pinned
