@@ -858,7 +858,7 @@ struct XMageGamePromptResponseView: View {
                                     .buttonStyle(.borderedProminent)
                                     .disabled(isSubmitting)
                                     if prompt.selectionSpecialLabel == "All attack" {
-                                        Button(prompt.selectionSpecialLabel!) {
+                                        Button("All attack") {
                                             Task { await useSpecialSelection(prompt) }
                                         }
                                         .buttonStyle(.bordered)
