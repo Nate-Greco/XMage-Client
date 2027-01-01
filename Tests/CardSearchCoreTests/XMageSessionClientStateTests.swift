@@ -1247,6 +1247,19 @@ final class XMageSessionClientStateTests: XCTestCase {
             {
               "type": "ability_picker",
               "message": "Choose a mode",
+              "game_view_node": "NodeId(20)",
+              "game_view": {
+                "type": "game_snapshot",
+                "turn": 17,
+                "phase": "COMBAT",
+                "step": "DECLARE_ATTACKERS",
+                "active_player_name": "Alice",
+                "priority_player_name": "Bob",
+                "player_views": [
+                  {"name": "Alice", "life": 20, "is_active": true},
+                  {"name": "Bob", "life": 18, "has_priority": true}
+                ]
+              },
               "choices_node": "NodeId(1)",
               "choices": [
                 {
@@ -1276,6 +1289,12 @@ final class XMageSessionClientStateTests: XCTestCase {
         ])
         XCTAssertEqual(prompt?.abilityChoices.map(\.label), ["Draw a card", "Create a token"])
         XCTAssertEqual(prompt?.abilityChoices.first?.idNode, "NodeId(2)")
+        XCTAssertEqual(prompt?.gameView?.turn, 17)
+        XCTAssertEqual(prompt?.gameView?.phase, "COMBAT")
+        XCTAssertEqual(prompt?.gameView?.step, "DECLARE_ATTACKERS")
+        XCTAssertEqual(prompt?.gameView?.activePlayerName, "Alice")
+        XCTAssertEqual(prompt?.gameView?.priorityPlayerName, "Bob")
+        XCTAssertEqual(prompt?.gameView?.playerViews?.compactMap { $0?.name }, ["Alice", "Bob"])
     }
 
     func testAbilityPickerRejectsMalformedOrDuplicateChoicesAndMissingGameID() {

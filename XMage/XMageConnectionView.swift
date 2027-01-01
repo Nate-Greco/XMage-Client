@@ -779,6 +779,22 @@ struct XMageGamePromptResponseView: View {
                     } else if prompt.kind == "prompt.choose_ability" {
                         if prompt.supportsAbilityResponse {
                             VStack(alignment: .leading, spacing: 6) {
+                                if let gameView = prompt.gameView {
+                                    HStack(spacing: 8) {
+                                        if let turn = gameView.turn {
+                                            Text("Turn \(turn)")
+                                                .monospacedDigit()
+                                        }
+                                        if let phase = gameView.phase {
+                                            Text(phase.replacingOccurrences(of: "_", with: " "))
+                                        }
+                                        if let activePlayer = gameView.activePlayerName {
+                                            Text("Active: \(activePlayer)")
+                                        }
+                                    }
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                }
                                 ForEach(prompt.abilityChoices) { choice in
                                     Button(choice.label) {
                                         Task { await chooseAbility(prompt, choiceID: choice.id) }

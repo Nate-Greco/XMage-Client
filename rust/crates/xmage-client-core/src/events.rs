@@ -880,6 +880,7 @@ pub struct AbilityPickerView {
     pub choices: Option<NodeId>,
     pub choices_typed: Option<Vec<AbilityChoiceView>>,
     pub game_view: Option<NodeId>,
+    pub game_view_typed: Option<GameSnapshotView>,
     pub message: Option<String>,
 }
 
@@ -2171,10 +2172,12 @@ fn project_ability_picker(graph: &ObjectGraph, node: NodeId) -> Option<AbilityPi
         return None;
     }
     let choices = reference_field(graph, node, CLASS, "choices");
+    let game_view = reference_field(graph, node, CLASS, "gameView");
     Some(AbilityPickerView {
         choices,
         choices_typed: choices.and_then(|choices| project_uuid_string_map(graph, choices)),
-        game_view: reference_field(graph, node, CLASS, "gameView"),
+        game_view,
+        game_view_typed: game_view.and_then(|view| project_game_snapshot(graph, view)),
         message: string_field(graph, node, CLASS, "message"),
     })
 }
@@ -4660,6 +4663,62 @@ mod tests {
             )
             .unwrap();
 
+        let game_phase = add_string(&mut builder, "COMBAT");
+        let game_step = add_string(&mut builder, "DECLARE_ATTACKERS");
+        let active_player = add_string(&mut builder, "Alice");
+        let priority_player = add_string(&mut builder, "Bob");
+        let game_class = builder
+            .add_class(descriptor(
+                "mage.view.GameView",
+                &[
+                    ClassField {
+                        name: "turn".into(),
+                        type_code: b'I',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "phase".into(),
+                        type_code: b'L',
+                        signature: Some("Lmage/constants/TurnPhase;".into()),
+                    },
+                    ClassField {
+                        name: "step".into(),
+                        type_code: b'L',
+                        signature: Some("Lmage/constants/PhaseStep;".into()),
+                    },
+                    ClassField {
+                        name: "activePlayerName".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
+                    ClassField {
+                        name: "priorityPlayerName".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
+                ],
+            ))
+            .unwrap();
+        let game_view = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                game_view,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: game_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Int(17)),
+                            FieldValue::Reference(Some(game_phase)),
+                            FieldValue::Reference(Some(game_step)),
+                            FieldValue::Reference(Some(active_player)),
+                            FieldValue::Reference(Some(priority_player)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
         let message_text = add_string(&mut builder, "Choose an ability");
         let ability_class = builder
             .add_class(descriptor(
@@ -4692,7 +4751,7 @@ mod tests {
                         class: ability_class,
                         fields: vec![
                             FieldValue::Reference(Some(choices)),
-                            FieldValue::Reference(None),
+                            FieldValue::Reference(Some(game_view)),
                             FieldValue::Reference(Some(message_text)),
                         ],
                         custom_data: vec![],
@@ -4710,6 +4769,13 @@ mod tests {
             Some("12345678-9abc-def0-0fed-cba987654321")
         );
         assert_eq!(choice.label.as_deref(), Some("Flying"));
+        assert_eq!(view.game_view, Some(game_view));
+        let game = view.game_view_typed.as_ref().unwrap();
+        assert_eq!(game.turn, Some(17));
+        assert_eq!(game.phase.as_deref(), Some("COMBAT"));
+        assert_eq!(game.step.as_deref(), Some("DECLARE_ATTACKERS"));
+        assert_eq!(game.active_player_name.as_deref(), Some("Alice"));
+        assert_eq!(game.priority_player_name.as_deref(), Some("Bob"));
     }
 
     #[test]
