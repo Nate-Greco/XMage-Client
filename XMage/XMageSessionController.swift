@@ -79,6 +79,7 @@ public final class XMageSessionController: ObservableObject {
 
     private var nativeSession: (any XMageSessionDriving)?
     private var playerSessionID: String?
+    private var requestedGameJoins = Set<String>()
     private var requestedGameWatches = Set<String>()
     private var pendingRestoreSessionID: String?
     private var playerName: String?
@@ -214,6 +215,25 @@ public final class XMageSessionController: ObservableObject {
                             ),
                             sessionGeneration: generation
                         )
+                        if callback.eventKind == "table.start_game",
+                           let gameID = callback.objectID,
+                           self.requestedGameJoins.insert(gameID).inserted,
+                           let nativeSession = self.nativeSession,
+                           let playerSessionID = self.playerSessionID {
+                            do {
+                                try await self.performSessionOperation(generation: generation) {
+                                    try await nativeSession.joinGame(
+                                        gameID: gameID,
+                                        playerSessionID: playerSessionID
+                                    )
+                                }
+                            } catch {
+                                self.requestedGameJoins.remove(gameID)
+                                if generation == self.connectionGeneration, self.status.isConnected {
+                                    self.status.lastError = "Could not join started game: \(error.localizedDescription)"
+                                }
+                            }
+                        }
                         if callback.eventKind == "table.watch_game",
                            let gameID = callback.objectID,
                            self.requestedGameWatches.insert(gameID).inserted,
@@ -526,6 +546,7 @@ public final class XMageSessionController: ObservableObject {
         streamContinuation = nil
         nativeSession = nil
         playerSessionID = nil
+        requestedGameJoins.removeAll(keepingCapacity: true)
         requestedGameWatches.removeAll(keepingCapacity: true)
         playerName = nil
         status.lobbyOptions = nil
