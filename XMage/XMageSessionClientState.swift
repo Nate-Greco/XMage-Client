@@ -685,7 +685,7 @@ public struct XMageGamePromptSnapshot: Equatable, Sendable {
             labels[id.lowercased()] = "Player: \(name)"
         }
 
-        let selected = Set(chosen.compactMap { ($0 as? String)?.lowercased() })
+        let selected = Set(chosen.ids.map { $0.lowercased() })
         let options = ids.compactMap { id -> XMageTargetOptionSnapshot? in
             guard let label = labels[id.lowercased()] else { return nil }
             return XMageTargetOptionSnapshot(
