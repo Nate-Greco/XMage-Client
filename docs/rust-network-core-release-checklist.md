@@ -256,16 +256,19 @@ Do not mark the client release-ready until every required item is checked.
   spectator joined with `chatJoin`, received the peer's exact marker as a
   typed `CHATMESSAGE`, left with `chatLeave`, and logged out. The peer and
   owner quit and the temporary table was removed.
-- [ ] Verify ongoing spectator game-update delivery and remaining live table
-  transitions. The manual `check_spectator_game_updates` runner now captures
-  the spectator's initial `GAME_INIT`, holds both seated clients' initial
-  prompts until that baseline is recorded, selects the starting player from
-  the server-advertised `GAME_TARGET` UUIDs, answers both stock Mulligan asks
-  with Boolean `false`, and requires a later same-game `GAME_UPDATE`
-  snapshot with changed turn/phase/step/game-cycle/player state. Leave
-  unchecked until its public-beta workflow run passes. Chat and initial
-  `GAME_INIT` are already verified; full gameplay and remaining table
-  transitions remain open.
+- [x] Verify live spectator game-update delivery against XMage 1.4.64-V1.
+  Run #83 passed on January 1, 2027:
+  [GitHub Actions run #83](https://github.com/Nate-Greco/XMage-Client/actions/runs/53181174742).
+  Both seated clients called `gameJoin` after `START_GAME`; the spectator
+  captured `GAME_INIT`; a seated client selected the starting player from
+  the advertised `GAME_TARGET` UUIDs; both kept their initial Mulligan hands;
+  and the spectator received a later same-game `GAME_UPDATE` with changed
+  game cycle, phase, step and active player. Both players quit and the temporary
+  table was absent at cleanup.
+- [ ] Verify full turn/combat progression, remaining live `GAME_TARGET` /
+  `GAME_SELECT` transitions, and the remaining prompt families during a real
+  game. Initial spectator snapshots, game updates after the first Mulligan,
+  and spectator chat are verified; full playable-game acceptance remains open.
 - [ ] Play a game vs AI and exercise each prompt family, including cancel,
   timeout, multi-choice and variable-amount prompts.
 - [ ] Verify live `GAME_TARGET` target toggles/completion and `GAME_SELECT` attacker/blocker toggles, completion and `All attack` against the pinned
