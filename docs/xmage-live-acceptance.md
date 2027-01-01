@@ -124,16 +124,24 @@ removes the temporary table. This verifies the two-stage spectator-entry
 protocol and initial game-state delivery; spectator chat and ongoing
 game-update delivery remain separate acceptance gaps.
 
+The check passed on January 1, 2027 against
+`beta.xmage.today:17171` (XMage `1.4.64-V1`):
+[GitHub Actions run #63](https://github.com/Nate-Greco/XMage-Client/actions/runs/53171946526).
+The log confirms `roomWatchTable` acceptance, receipt of `WATCH_GAME`,
+successful `gameWatchStart`, `GAME_INIT` for the same game UUID with both
+player views, spectator logout, and temporary-table cleanup.
+
 ## Scope and limitations
 
 The default live run remains a transport/session acceptance test. It does not
 create a table unless `check_table_join` is explicitly enabled, send chat,
 start an AI game, exercise gameplay prompts, or force Bisocket/primary-connection
-failure. The opt-in create/join path has passed on the pinned beta, but live
-spectator watch, chat/table transitions, gameplay prompts, and forced-failure
-recovery remain unverified. Do not mark full live compatibility complete until
-those remaining scenarios have run successfully against the pinned server and
-the server/JDK build details and run URLs are recorded in the release checklist.
+failure. The opt-in create/join and spectator-watch checks have passed on the
+pinned beta. Spectator chat, other table/game transitions, gameplay prompts,
+and forced-failure recovery remain unverified. Do not mark full live
+compatibility complete until those remaining scenarios have run successfully
+against the pinned server and the server/JDK build details and run URLs are
+recorded in the release checklist.
 
 ## Live beta locator compatibility
 
