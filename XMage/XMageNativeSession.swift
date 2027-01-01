@@ -60,6 +60,8 @@ private struct XMageDeckSubmissionPayload: Encodable {
 public final class XMageNativeSession: XMageSessionDriving, @unchecked Sendable {
     private let lock = NSLock()
     private let operationGate = XMageSessionOperationGate()
+    private let username: String
+    private let playerSessionID: String
     private var handle: OpaquePointer?
 
     public static var apiVersion: UInt32 {
@@ -67,6 +69,8 @@ public final class XMageNativeSession: XMageSessionDriving, @unchecked Sendable 
     }
 
     public init(options: XMageNativeConnectionOptions) throws {
+        username = options.username
+        playerSessionID = options.playerSessionID
         var startError: UnsafeMutablePointer<CChar>?
         var startErrorCode: Int32 = 0
         let strings: [String?] = [
@@ -445,8 +449,8 @@ public final class XMageNativeSession: XMageSessionDriving, @unchecked Sendable 
             method: "chatJoin",
             arguments: [
                 .uuid(chatID),
-                .string(options.playerSessionID),
-                .string(options.username)
+                .string(playerSessionID),
+                .string(username)
             ]
         )
     }
@@ -457,7 +461,7 @@ public final class XMageNativeSession: XMageSessionDriving, @unchecked Sendable 
             method: "chatLeave",
             arguments: [
                 .uuid(chatID),
-                .string(options.playerSessionID)
+                .string(playerSessionID)
             ]
         )
     }
@@ -468,7 +472,7 @@ public final class XMageNativeSession: XMageSessionDriving, @unchecked Sendable 
             method: "chatSendMessage",
             arguments: [
                 .uuid(chatID),
-                .string(options.username),
+                .string(username),
                 .string(message)
             ]
         )
