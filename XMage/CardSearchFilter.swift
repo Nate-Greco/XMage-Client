@@ -1992,9 +1992,16 @@ struct MTGJSONBoosterCatalog: Decodable, Sendable {
             guard let configuration = configurations[key],
                   configuration.totalBoosterWeight > 0,
                   !configuration.boosters.isEmpty else { return nil }
+            let cardCounts = Set(configuration.boosters.map {
+                $0.contents.values.reduce(0, +)
+            })
+            let cardCountLabel = cardCounts.count == 1
+                ? "\(cardCounts.first ?? 0) cards"
+                : "Variable card count"
             return MTGJSONBoosterProductOption(
                 key: key,
-                displayName: productDisplayName(for: key, defaultProductName: defaultProductName)
+                displayName: productDisplayName(for: key, defaultProductName: defaultProductName),
+                cardCountLabel: cardCountLabel
             )
         }
     }
@@ -2018,6 +2025,7 @@ struct MTGJSONBoosterCatalog: Decodable, Sendable {
 struct MTGJSONBoosterProductOption: Hashable, Identifiable, Sendable {
     let key: String
     let displayName: String
+    let cardCountLabel: String
 
     var id: String { key }
 }
