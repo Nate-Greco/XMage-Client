@@ -32,6 +32,31 @@ private actor GameJoinResponses {
     }
 }
 
+private actor PlayableCardCastResponses {
+    private var cardsByPlayer: [String: String] = [:]
+
+    func record(_ username: String, cardID: String) {
+        let key = username.lowercased()
+        guard cardsByPlayer[key] == nil else { return }
+        cardsByPlayer[key] = cardID
+    }
+
+    func cardID(for username: String) -> String? {
+        cardsByPlayer[username.lowercased()]
+    }
+
+    func diagnostics() -> String {
+        cardsByPlayer.keys.sorted().map { key in
+            "\(key)=\(cardsByPlayer[key] ?? "missing")"
+        }.joined(separator: ", ")
+    }
+}
+
+private enum LivePlayableCardAction {
+    case land(String)
+    case creature(String)
+}
+
 private actor GameSelectPromptResponses {
     private var responsesByPlayer: [String: Int] = [:]
 
@@ -230,6 +255,7 @@ struct XMageLiveAcceptance {
         let checkSpectatorChat = flag("XMAGE_LIVE_CHECK_SPECTATOR_CHAT", in: environment)
         let checkSpectatorGameUpdates = flag("XMAGE_LIVE_CHECK_SPECTATOR_GAME_UPDATES", in: environment)
         let checkGameSelectProgression = flag("XMAGE_LIVE_CHECK_GAME_SELECT_PROGRESSION", in: environment)
+        let checkPlayableCardCast = flag("XMAGE_LIVE_CHECK_PLAYABLE_CARD_CAST", in: environment)
 
         guard idleSeconds >= 6 else {
             throw AcceptanceFailure(message: "XMAGE_LIVE_IDLE_SECONDS must be at least 6 to cross a lease-renewal deadline.")
@@ -334,7 +360,7 @@ struct XMageLiveAcceptance {
                 throw AcceptanceFailure(message: "Action-2 callback recovery completed, but MageServer.ping no longer recognizes the authenticated player session.")
             }
         }
-        if checkTableJoin || checkCallbackRecovery || checkActiveGameReconnect || checkSpectatorWatch || checkSpectatorChat || checkSpectatorGameUpdates || checkGameSelectProgression {
+        if checkTableJoin || checkCallbackRecovery || checkActiveGameReconnect || checkSpectatorWatch || checkSpectatorChat || checkSpectatorGameUpdates || checkGameSelectProgression || checkPlayableCardCast {
             // Keep the runtime's callback/control polling alive while the
             // asynchronous table-create and join RPCs are waiting for replies.
             let lastRecoveryMessageID = previousMessageID
@@ -342,7 +368,8 @@ struct XMageLiveAcceptance {
             let gameJoinResponses = GameJoinResponses()
             let mulliganResponses = MulliganPromptResponses()
             let gameSelectResponses = GameSelectPromptResponses()
-            let autoKeepInitialHand = checkSpectatorGameUpdates || checkGameSelectProgression
+            let playableCardCastResponses = PlayableCardCastResponses()
+            let autoKeepInitialHand = checkSpectatorGameUpdates || checkGameSelectProgression || checkPlayableCardCast
             let eventPump = Task.detached(priority: .userInitiated) {
                 () -> (count: Int, startGameCount: Int, lastMessageID: Int32?, failure: String?) in
                 var count = 0
@@ -464,15 +491,17 @@ struct XMageLiveAcceptance {
                     using: session,
                     options: options,
                     runID: environment["GITHUB_RUN_ID"] ?? "local",
-                    verifyPeerCallback: checkCallbackRecovery || checkActiveGameReconnect || checkSpectatorWatch || checkSpectatorChat || checkSpectatorGameUpdates || checkGameSelectProgression,
-                    verifySpectatorWatch: checkSpectatorWatch || checkSpectatorChat || checkSpectatorGameUpdates || checkGameSelectProgression,
+                    verifyPeerCallback: checkCallbackRecovery || checkActiveGameReconnect || checkSpectatorWatch || checkSpectatorChat || checkSpectatorGameUpdates || checkGameSelectProgression || checkPlayableCardCast,
+                    verifySpectatorWatch: checkSpectatorWatch || checkSpectatorChat || checkSpectatorGameUpdates || checkGameSelectProgression || checkPlayableCardCast,
                     verifySpectatorChat: checkSpectatorChat,
-                    verifySpectatorGameUpdates: checkSpectatorGameUpdates || checkGameSelectProgression,
+                    verifySpectatorGameUpdates: checkSpectatorGameUpdates || checkGameSelectProgression || checkPlayableCardCast,
                     verifyGameSelectProgression: checkGameSelectProgression,
+                    verifyPlayableCardCasts: checkPlayableCardCast,
                     autoKeepInitialHand: autoKeepInitialHand,
                     gameJoinResponses: gameJoinResponses,
                     mulliganResponses: mulliganResponses,
                     gameSelectResponses: gameSelectResponses,
+                    playableCardCastResponses: playableCardCastResponses,
                     keepGameActiveForReconnect: checkActiveGameReconnect,
                     startGameCapture: startGameCapture
                 )
