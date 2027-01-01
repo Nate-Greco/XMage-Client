@@ -103,6 +103,7 @@ struct XMageLiveAcceptance {
         let checkCallbackRecovery = flag("XMAGE_LIVE_CHECK_CALLBACK_RECOVERY", in: environment)
         let checkPrimaryReconnect = flag("XMAGE_LIVE_CHECK_PRIMARY_RECONNECT", in: environment)
         let checkActiveGameReconnect = flag("XMAGE_LIVE_CHECK_ACTIVE_GAME_RECONNECT", in: environment)
+        let checkSpectatorWatch = flag("XMAGE_LIVE_CHECK_SPECTATOR_WATCH", in: environment)
 
         guard idleSeconds >= 6 else {
             throw AcceptanceFailure(message: "XMAGE_LIVE_IDLE_SECONDS must be at least 6 to cross a lease-renewal deadline.")
@@ -207,7 +208,7 @@ struct XMageLiveAcceptance {
                 throw AcceptanceFailure(message: "Action-2 callback recovery completed, but MageServer.ping no longer recognizes the authenticated player session.")
             }
         }
-        if checkTableJoin || checkCallbackRecovery || checkActiveGameReconnect {
+        if checkTableJoin || checkCallbackRecovery || checkActiveGameReconnect || checkSpectatorWatch {
             // Keep the runtime's callback/control polling alive while the
             // asynchronous table-create and join RPCs are waiting for replies.
             let lastRecoveryMessageID = previousMessageID
@@ -253,7 +254,8 @@ struct XMageLiveAcceptance {
                     using: session,
                     options: options,
                     runID: environment["GITHUB_RUN_ID"] ?? "local",
-                    verifyPeerCallback: checkCallbackRecovery || checkActiveGameReconnect,
+                    verifyPeerCallback: checkCallbackRecovery || checkActiveGameReconnect || checkSpectatorWatch,
+                    verifySpectatorWatch: checkSpectatorWatch,
                     keepGameActiveForReconnect: checkActiveGameReconnect,
                     startGameCapture: startGameCapture
                 )
@@ -543,6 +545,7 @@ struct XMageLiveAcceptance {
         options: XMageNativeConnectionOptions,
         runID: String,
         verifyPeerCallback: Bool,
+        verifySpectatorWatch: Bool,
         keepGameActiveForReconnect: Bool,
         startGameCapture: StartGameCapture
     ) async throws -> LiveActiveGame? {
@@ -786,6 +789,16 @@ struct XMageLiveAcceptance {
                     }
                     print("XMAGE_LIVE_START_GAME_ID=\(startedGameID)")
 
+                    if verifySpectatorWatch {
+                        try await verifyLiveSpectatorWatch(
+                            tableID: tableID,
+                            gameID: startedGameID,
+                            ownerOptions: options,
+                            peerName: peerOptions.username,
+                            runID: runID
+                        )
+                    }
+
                     if keepGameActiveForReconnect {
                         keepPeerSessionAlive = true
                         print("XMAGE_LIVE_ACTIVE_GAME_READY_FOR_RECONNECT=true")
@@ -909,6 +922,101 @@ struct XMageLiveAcceptance {
         )
         print("XMAGE_LIVE_TABLE_ACCEPTANCE_PASSED=true")
         return nil
+    }
+
+    private static func verifyLiveSpectatorWatch(
+        tableID: String,
+        gameID: String,
+        ownerOptions: XMageNativeConnectionOptions,
+        peerName: String,
+        runID: String
+    ) async throws {
+        var watcherOptions = ownerOptions
+        let suffix = String(runID.filter { $0.isNumber || $0.isLetter }.suffix(8))
+        let identifier = suffix.isEmpty ? String(UUID().uuidString.prefix(8)) : suffix
+        watcherOptions.username = "watch" + identifier
+        watcherOptions.transportSessionID = UUID().uuidString
+        watcherOptions.playerSessionID = UUID().uuidString
+        watcherOptions.restoreSessionID = nil
+        watcherOptions.leaseSessionID = UUID().uuidString
+        watcherOptions.leasePingerID = UUID().uuidString
+        watcherOptions.listenerID = UUID().uuidString
+        watcherOptions.userID = nil
+
+        let watcherSession = try XMageNativeSession(options: watcherOptions)
+        var watcherShutdown = false
+        defer {
+            if !watcherShutdown {
+                deferredSessionShutdowns.schedule(watcherSession)
+            }
+        }
+
+        // Resolve the spectator's own room UUID before issuing roomWatchTable.
+        _ = try await watcherSession.listTables()
+        try await watcherSession.watchTable(
+            tableID: tableID,
+            playerSessionID: watcherOptions.playerSessionID
+        )
+        print("XMAGE_LIVE_SPECTATOR_WATCH_RPC_ACCEPTED=true")
+
+        let deadline = ProcessInfo.processInfo.systemUptime + 30
+        var previousMessageID: Int32?
+        var sawWatchGame = false
+        var restoredGame = false
+        while !restoredGame, ProcessInfo.processInfo.systemUptime < deadline {
+            if let event = try watcherSession.nextEvent() {
+                guard !event.methodName.isEmpty,
+                      !event.eventKind.isEmpty,
+                      !event.rawWireBytes.isEmpty else {
+                    throw AcceptanceFailure(message: "Spectator watch delivered an incomplete callback.")
+                }
+                if let previousMessageID, event.messageID <= previousMessageID {
+                    throw AcceptanceFailure(message: "Spectator callback message IDs were not strictly increasing.")
+                }
+                previousMessageID = event.messageID
+
+                if event.methodName == "WATCH_GAME" {
+                    sawWatchGame = true
+                }
+                guard event.methodName == "GAME_INIT", event.objectID == gameID else {
+                    continue
+                }
+                guard let payload = try JSONSerialization.jsonObject(
+                    with: Data(event.payloadJSON.utf8)
+                ) as? [String: Any],
+                      payload["type"] as? String == "game_snapshot",
+                      let players = payload["player_views"] as? [[String: Any]],
+                      players.count >= 2 else {
+                    throw AcceptanceFailure(message: "Spectator GAME_INIT did not contain a typed game snapshot with both player views.")
+                }
+                let playerNames = Set(
+                    players.compactMap { $0["name"] as? String }
+                        .map { $0.lowercased() }
+                )
+                guard playerNames.isSuperset(of: [
+                    ownerOptions.username.lowercased(),
+                    peerName.lowercased()
+                ]) else {
+                    throw AcceptanceFailure(message: "Spectator GAME_INIT did not restore both match participants: \(playerNames.sorted()).")
+                }
+                restoredGame = true
+                print("XMAGE_LIVE_SPECTATOR_GAME_INIT_RECEIVED=true")
+                print("XMAGE_LIVE_SPECTATOR_PLAYER_COUNT=\(players.count)")
+            } else {
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+        }
+
+        guard restoredGame else {
+            throw AcceptanceFailure(
+                message: "roomWatchTable was accepted, but the spectator did not receive GAME_INIT for active game \(gameID) within 30 seconds."
+            )
+        }
+        print("XMAGE_LIVE_SPECTATOR_WATCH_GAME_CALLBACK_RECEIVED=\(sawWatchGame)")
+        print("XMAGE_LIVE_SPECTATOR_WATCH_ACCEPTANCE_PASSED=true")
+        try await watcherSession.shutdownAsync()
+        watcherShutdown = true
+        print("XMAGE_LIVE_SPECTATOR_LOGOUT_OK=true")
     }
 
     private static func inspectAndCleanupUnreportedTable(
