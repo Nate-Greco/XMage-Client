@@ -3499,6 +3499,62 @@ struct CardPackOpenerWindow: View {
     }
 }
 
+private struct FoilShineOverlay: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isShining = false
+
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack {
+                LinearGradient(
+                    colors: [
+                        Color.cyan.opacity(0.05),
+                        Color.purple.opacity(0.08),
+                        Color.pink.opacity(0.07),
+                        Color.yellow.opacity(0.05)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+
+                LinearGradient(
+                    stops: [
+                        .init(color: .clear, location: 0),
+                        .init(color: .white.opacity(0.12), location: 0.36),
+                        .init(color: .white.opacity(0.78), location: 0.5),
+                        .init(color: Color.cyan.opacity(0.34), location: 0.58),
+                        .init(color: .clear, location: 1)
+                    ],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+                .frame(
+                    width: max(geometry.size.width * 0.7, 1),
+                    height: geometry.size.height * 1.45
+                )
+                .rotationEffect(.degrees(-24))
+                .offset(
+                    x: isShining
+                        ? geometry.size.width * 1.15
+                        : -geometry.size.width * 1.15
+                )
+                .opacity(reduceMotion ? 0.45 : 0.9)
+                .blendMode(.screen)
+            }
+            .frame(width: geometry.size.width, height: geometry.size.height)
+            .clipped()
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.linear(duration: 2.6).repeatForever(autoreverses: false)) {
+                isShining = true
+            }
+        }
+    }
+}
+
 private struct PackPullCard: View {
     let pull: PackPull
     @Binding var isRevealed: Bool
@@ -3527,6 +3583,11 @@ private struct PackPullCard: View {
                     .fill(Color.secondary.opacity(0.12))
                     .overlay(Text("Artwork unavailable").font(.caption2))
                     .frame(width: 155, height: 217)
+            }
+        }
+        .overlay {
+            if pull.isFoil {
+                FoilShineOverlay()
             }
         }
         .rotation3DEffect(.degrees(180), axis: (x: 0, y: 1, z: 0))
@@ -3567,18 +3628,25 @@ private struct PackPullCard: View {
                     .lineLimit(2)
                     .frame(maxWidth: .infinity, alignment: .leading)
 
-                HStack(spacing: 6) {
-                    Text(CardSearchFilter.normalizedRarity(pull.rarity))
-                        .font(.system(size: 9, weight: .semibold))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(Color.secondary.opacity(0.13), in: Capsule())
-                    Spacer(minLength: 4)
-                    if pull.isFoil {
-                        Text("FOIL")
-                            .font(.system(size: 8, weight: .bold))
-                            .foregroundStyle(.secondary)
-                    }
+                if pull.isFoil {
+                    Label("FOIL", systemImage: "sparkles")
+                        .font(.system(size: 8, weight: .bold))
+                        .tracking(0.6)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(
+                            LinearGradient(
+                                colors: [
+                                    Color.cyan.opacity(0.9),
+                                    Color.purple.opacity(0.9),
+                                    Color.pink.opacity(0.9)
+                                ],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            ),
+                            in: Capsule()
+                        )
                 }
 
                 HStack(spacing: 5) {
