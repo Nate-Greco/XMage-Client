@@ -5398,6 +5398,57 @@ mod tests {
     }
 
     #[test]
+    fn game_message_json_includes_general_choice_values_and_null_rules() {
+        let choice = ChoiceViewProjection {
+            class_name: Some("mage.choices.ChoiceImpl".into()),
+            message: Some("Choose a mode".into()),
+            sub_message: Some("Optional action".into()),
+            required: Some(false),
+            choices_node: Some(xmage_client_core::java_serialization::NodeId(10)),
+            choices: Some(vec![Some("Draw".into()), Some("Discard".into())]),
+            key_choices_node: Some(xmage_client_core::java_serialization::NodeId(11)),
+            key_choices: Some(vec![OpaqueMapEntryView {
+                key_text: Some("left".into()),
+                value_string: Some("Left option".into()),
+                ..OpaqueMapEntryView::default()
+            }]),
+            search_enabled: Some(true),
+            search_text: Some("Search".into()),
+            hint_type: Some("TEXT".into()),
+            special_enabled: Some(true),
+            special_can_be_empty: Some(true),
+            special_text: Some("Special".into()),
+            special_hint: Some("Choose a special action".into()),
+            mana_color_choice: Some(false),
+            selected_choice: None,
+            selected_choice_key: None,
+            sort_data_node: Some(xmage_client_core::java_serialization::NodeId(12)),
+            hint_data_node: Some(xmage_client_core::java_serialization::NodeId(13)),
+        };
+        let message = GameClientMessageView {
+            choice: Some(xmage_client_core::java_serialization::NodeId(9)),
+            choice_class_name: Some("mage.choices.ChoiceImpl".into()),
+            choice_typed: Some(choice),
+            ..GameClientMessageView::default()
+        };
+
+        let payload = game_message_json(&message);
+        assert_eq!(payload["choice_class_name"], "mage.choices.ChoiceImpl");
+        assert_eq!(payload["choice"]["class_name"], "mage.choices.ChoiceImpl");
+        assert_eq!(payload["choice"]["message"], "Choose a mode");
+        assert_eq!(payload["choice"]["required"], false);
+        assert_eq!(payload["choice"]["choices"][0], "Draw");
+        assert_eq!(payload["choice"]["choices"][1], "Discard");
+        assert_eq!(payload["choice"]["key_choices"][0]["key_text"], "left");
+        assert_eq!(payload["choice"]["key_choices"][0]["value_string"], "Left option");
+        assert_eq!(payload["choice"]["special_enabled"], true);
+        assert_eq!(payload["choice"]["special_can_be_empty"], true);
+        assert_eq!(payload["choice"]["search_enabled"], true);
+        assert_eq!(payload["choice"]["sort_data_node"], "NodeId(12)");
+        assert_eq!(payload["choice"]["hint_data_node"], "NodeId(13)");
+    }
+
+    #[test]
     fn game_message_json_includes_typed_card_views_and_prompt_options() {
         let node = |value| Some(xmage_client_core::java_serialization::NodeId(value));
         let view = GameClientMessageView {
