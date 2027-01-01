@@ -1858,7 +1858,7 @@ struct XMageLiveAcceptance {
               let data = event.payloadJSON.data(using: .utf8),
               let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               payload["type"] as? String == "game_message",
-              let gameView = payload["game_view_typed"] as? [String: Any],
+              let gameView = payload["game_view"] as? [String: Any],
               gameView["phase"] as? String == "PRECOMBAT_MAIN" else {
             return false
         }
@@ -1894,7 +1894,7 @@ struct XMageLiveAcceptance {
               let data = event.payloadJSON.data(using: .utf8),
               let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               payload["type"] as? String == "game_message",
-              let gameView = payload["game_view_typed"] as? [String: Any],
+              let gameView = payload["game_view"] as? [String: Any],
               gameView["phase"] as? String == "PRECOMBAT_MAIN",
               let hand = gameView["my_hand"] as? [String: Any],
               let handEntries = hand["entries"] as? [[String: Any]],
@@ -2032,7 +2032,7 @@ struct XMageLiveAcceptance {
     private static func promptDebugSummary(_ event: XMageNativeEvent) -> String {
         let payload = event.payloadJSON.data(using: .utf8)
             .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-        let gameView = payload?["game_view_typed"] as? [String: Any]
+        let gameView = payload?["game_view"] as? [String: Any]
         let handEntries = (gameView?["my_hand"] as? [String: Any])?["entries"] as? [[String: Any]]
         let playableEntries = (gameView?["can_play_objects"] as? [String: Any])?["entries"] as? [[String: Any]]
         let optionKeys = (payload?["options_entries"] as? [[String: Any]])?
