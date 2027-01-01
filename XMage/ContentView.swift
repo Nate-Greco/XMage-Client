@@ -2784,6 +2784,10 @@ final class DeckAppModel: ObservableObject {
                     for (code, data, failure) in results {
                         if let data {
                             setData[code] = data
+                            // Follow the source-set references of newly loaded
+                            // deck/booster/product files until the reference
+                            // graph is complete, including nested product packs.
+                            sourceCodes.formUnion(data.referencedSetCodes)
                         } else if let failure {
                             packSetCatalogFailures[code] = failure
                         }
@@ -3383,13 +3387,23 @@ final class DeckAppModel: ObservableObject {
                 throw packError("The included \(pack.code) booster from \(packSetCode) could not be collated.")
             }
             for candidate in candidates {
+                let productInclusionChance = probabilityOverrides[candidate.id]
+                let combinedProbability: Double?
+                if let productInclusionChance, let boosterChance = candidate.pullProbability {
+                    combinedProbability = min(1, max(0, productInclusionChance * boosterChance))
+                } else {
+                    combinedProbability = candidate.pullProbability
+                }
+
                 result.append(
                     MTGJSONProductCardPull(
                         uuid: candidate.id,
                         isFoil: candidate.isFoil,
-                        pullProbability: candidate.pullProbability,
+                        pullProbability: combinedProbability,
                         probabilityIsApproximate: candidate.probabilityIsApproximate,
-                        probabilityContext: "chance in its booster"
+                        probabilityContext: productInclusionChance == nil
+                            ? "chance in its booster"
+                            : "chance in this product"
                     )
                 )
             }
@@ -3492,6 +3506,14 @@ final class DeckAppModel: ObservableObject {
                 $0.name.localizedCaseInsensitiveCompare(deckReference.name) == .orderedSame
             }) {
                 ids.formUnion(deck.allCards.compactMap(\.uuid))
+            }
+        }
+        for pack in contents.pack ?? [] {
+            let code = pack.set.uppercased()
+            if let configuration = setData[code]?.booster?.configurations[pack.code] {
+                for sheet in configuration.sheets.values {
+                    ids.formUnion(sheet.cards.keys)
+                }
             }
         }
         for sealed in contents.sealed ?? [] {
