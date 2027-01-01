@@ -2083,6 +2083,11 @@ struct MTGJSONSealedProductSealed: Decodable, Sendable {
     let uuid: String
 }
 
+struct MTGJSONVariableConfig: Decodable, Sendable {
+    let chance: Double?
+    let weight: Double?
+}
+
 struct MTGJSONSealedProductVariable: Decodable, Sendable {
     let configs: [MTGJSONSealedProductContents]
 }
@@ -2093,6 +2098,19 @@ struct MTGJSONSealedProductContents: Decodable, Sendable {
     let pack: [MTGJSONSealedProductPack]?
     let sealed: [MTGJSONSealedProductSealed]?
     let variable: [MTGJSONSealedProductVariable]?
+    let variableConfig: [MTGJSONVariableConfig]?
+
+    enum CodingKeys: String, CodingKey {
+        case card, deck, pack, sealed, variable
+        case variableConfig = "variable_config"
+    }
+
+    var variableSelectionWeight: Double {
+        guard let metadata = variableConfig?.first else { return 1 }
+        let chance = max(0, metadata.chance ?? 1)
+        let weight = metadata.weight ?? 0
+        return weight > 0 ? chance / weight : chance
+    }
 
     var hasOpenableEntries: Bool {
         !(card ?? []).isEmpty
