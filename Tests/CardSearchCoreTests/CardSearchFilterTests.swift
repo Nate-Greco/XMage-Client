@@ -2137,6 +2137,18 @@ final class TinyLeadersDeckValidatorTests: XCTestCase {
                 "finishes": ["foil", "nonfoil"]
               }
             ],
+            "tokens": [
+              {
+                "uuid": "TST-TOKEN-1",
+                "name": "Zombie Token",
+                "number": "T1",
+                "setCode": "TST",
+                "type": "Token Creature — Zombie",
+                "types": ["Creature"],
+                "colors": ["B"],
+                "finishes": ["nonfoil"]
+              }
+            ],
             "decks": [
               {
                 "code": "TST",
@@ -2155,6 +2167,15 @@ final class TinyLeadersDeckValidatorTests: XCTestCase {
                 ],
                 "sideBoard": [],
                 "sourceSetCodes": ["TST"]
+              },
+              {
+                "code": "TST",
+                "name": "Second Variable Deck",
+                "mainBoard": [
+                  { "count": 1, "uuid": "TST-CARD-1" }
+                ],
+                "sideBoard": [],
+                "sourceSetCodes": ["TST"]
               }
             ],
             "sealedProduct": [
@@ -2168,12 +2189,21 @@ final class TinyLeadersDeckValidatorTests: XCTestCase {
                   "deck": [
                     { "name": "Fixed Content", "set": "tst" }
                   ],
+                  "sealed": [
+                    {
+                      "count": 2,
+                      "name": "Test Booster Pack",
+                      "set": "tst",
+                      "uuid": "TST-BOOSTER"
+                    }
+                  ],
                   "variable": [
                     {
                       "configs": [
                         {
                           "deck": [
-                            { "name": "Variable Deck", "set": "tst" }
+                            { "name": "Variable Deck", "set": "tst" },
+                            { "name": "Second Variable Deck", "set": "tst" }
                           ],
                           "variable_config": [
                             { "chance": 3, "weight": 4 }
@@ -2197,6 +2227,17 @@ final class TinyLeadersDeckValidatorTests: XCTestCase {
                     }
                   ]
                 }
+              },
+              {
+                "uuid": "TST-BOOSTER",
+                "name": "Test Booster Pack",
+                "category": "BOOSTER_PACK",
+                "subtype": "DRAFT",
+                "contents": {
+                  "pack": [
+                    { "code": "draft", "set": "tst" }
+                  ]
+                }
               }
             ]
           }
@@ -2207,6 +2248,8 @@ final class TinyLeadersDeckValidatorTests: XCTestCase {
         let product = try XCTUnwrap(file.data.sealedProduct?.first)
         let fixedDeck = try XCTUnwrap(file.data.decks?.first)
         let variableGroup = try XCTUnwrap(product.contents?.variable?.first)
+        let nestedBooster = try XCTUnwrap(file.data.sealedProduct?.first(where: { $0.uuid == "TST-BOOSTER" }))
+        let token = try XCTUnwrap(file.data.tokens?.first)
 
         XCTAssertEqual(product.name, "Test Set Deck Builder's Toolkit")
         XCTAssertEqual(product.category, "KIT")
@@ -2214,9 +2257,14 @@ final class TinyLeadersDeckValidatorTests: XCTestCase {
         XCTAssertEqual(product.cardCount, 3)
         XCTAssertEqual(fixedDeck.allCards.first?.count, 2)
         XCTAssertEqual(file.data.cards.first(where: { $0.uuid == "TST-CARD-1" })?.rarity, "rare")
+        XCTAssertEqual(token.uuid, "TST-TOKEN-1")
+        XCTAssertEqual(token.rarity, "token")
         XCTAssertEqual(variableGroup.configs.count, 2)
+        XCTAssertEqual(variableGroup.configs[0].deck?.count, 2)
         XCTAssertEqual(variableGroup.configs[0].variableSelectionWeight, 0.75, accuracy: 0.0001)
         XCTAssertEqual(variableGroup.configs[1].variableSelectionWeight, 0.25, accuracy: 0.0001)
+        XCTAssertEqual(product.contents?.sealed?.first?.uuid, nestedBooster.uuid)
+        XCTAssertEqual(nestedBooster.contents?.pack?.first?.code, "draft")
         XCTAssertTrue(file.data.referencedSetCodes.contains("TST"))
     }
 
