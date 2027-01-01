@@ -275,6 +275,16 @@ Do not mark the client release-ready until every required item is checked.
   received a later same-game `GAME_UPDATE` with changed game cycle, phase,
   step and priority player. Both players quit and the temporary table was
   absent at cleanup.
+- [x] Verify live playable-card casting and mana-source selection against
+  XMage 1.4.64-V1. Run #93 passed on January 1, 2027:
+  [GitHub Actions run #93](https://github.com/Nate-Greco/XMage-Client/actions/runs/53195666840).
+  The two seated clients each played a land and cast a creature using only
+  server-advertised hand/playable-object UUIDs; the required mana-source UUID
+  was selected from each `GAME_PLAY_MANA` projection. The spectator observed
+  each exact creature UUID on the corresponding player's battlefield. Both
+  players quit and the temporary table was absent at cleanup. This verifies
+  basic land/cast/mana/spectator flow, not full combat or target selection.
+
 - [ ] Verify full turn/combat progression, live `GAME_TARGET` target
   toggles/completion, `GAME_SELECT` attacker/blocker toggles, completion and
   `All attack`, and the remaining prompt families during a real game. Full

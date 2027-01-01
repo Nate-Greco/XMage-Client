@@ -32,6 +32,45 @@ private actor GameJoinResponses {
     }
 }
 
+private actor PlayableCardCastResponses {
+    private var cardsByPlayer: [String: String] = [:]
+    private var namesByPlayer: [String: String] = [:]
+    private var manaSourcesByPlayer: [String: String] = [:]
+
+    func record(_ username: String, cardID: String, cardName: String) {
+        let key = username.lowercased()
+        guard cardsByPlayer[key] == nil else { return }
+        cardsByPlayer[key] = cardID
+        namesByPlayer[key] = cardName
+    }
+
+    func recordManaSource(_ username: String, sourceID: String) {
+        manaSourcesByPlayer[username.lowercased()] = sourceID
+    }
+
+    func cardID(for username: String) -> String? {
+        cardsByPlayer[username.lowercased()]
+    }
+
+    func cardName(for username: String) -> String? {
+        namesByPlayer[username.lowercased()]
+    }
+
+    func diagnostics() -> String {
+        let players = Set(cardsByPlayer.keys).union(manaSourcesByPlayer.keys).sorted()
+        return players.map { key in
+            let cast = cardsByPlayer[key].map { "\(namesByPlayer[key] ?? "unknown") [\($0)]" } ?? "no cast"
+            let mana = manaSourcesByPlayer[key] ?? "no mana source"
+            return "\(key)=\(cast), mana source [\(mana)]"
+        }.joined(separator: ", ")
+    }
+}
+
+private enum LivePlayableCardAction {
+    case land(String)
+    case creature(String, String)
+}
+
 private actor GameSelectPromptResponses {
     private var responsesByPlayer: [String: Int] = [:]
 
@@ -230,6 +269,7 @@ struct XMageLiveAcceptance {
         let checkSpectatorChat = flag("XMAGE_LIVE_CHECK_SPECTATOR_CHAT", in: environment)
         let checkSpectatorGameUpdates = flag("XMAGE_LIVE_CHECK_SPECTATOR_GAME_UPDATES", in: environment)
         let checkGameSelectProgression = flag("XMAGE_LIVE_CHECK_GAME_SELECT_PROGRESSION", in: environment)
+        let checkPlayableCardCast = flag("XMAGE_LIVE_CHECK_PLAYABLE_CARD_CAST", in: environment)
 
         guard idleSeconds >= 6 else {
             throw AcceptanceFailure(message: "XMAGE_LIVE_IDLE_SECONDS must be at least 6 to cross a lease-renewal deadline.")
@@ -239,6 +279,9 @@ struct XMageLiveAcceptance {
         }
         guard !checkCallbackRecovery || callbackTimeout >= 12 else {
             throw AcceptanceFailure(message: "XMAGE_LIVE_CALLBACK_TIMEOUT_SECONDS must be at least 12 for two Bisocket keepalive intervals.")
+        }
+        guard !(checkGameSelectProgression && checkPlayableCardCast) else {
+            throw AcceptanceFailure(message: "Choose either GAME_SELECT pass-priority progression or playable-card casting; both modes consume the same prompt and cannot run together.")
         }
 
         let options = XMageNativeConnectionOptions(
@@ -334,7 +377,7 @@ struct XMageLiveAcceptance {
                 throw AcceptanceFailure(message: "Action-2 callback recovery completed, but MageServer.ping no longer recognizes the authenticated player session.")
             }
         }
-        if checkTableJoin || checkCallbackRecovery || checkActiveGameReconnect || checkSpectatorWatch || checkSpectatorChat || checkSpectatorGameUpdates || checkGameSelectProgression {
+        if checkTableJoin || checkCallbackRecovery || checkActiveGameReconnect || checkSpectatorWatch || checkSpectatorChat || checkSpectatorGameUpdates || checkGameSelectProgression || checkPlayableCardCast {
             // Keep the runtime's callback/control polling alive while the
             // asynchronous table-create and join RPCs are waiting for replies.
             let lastRecoveryMessageID = previousMessageID
@@ -342,7 +385,8 @@ struct XMageLiveAcceptance {
             let gameJoinResponses = GameJoinResponses()
             let mulliganResponses = MulliganPromptResponses()
             let gameSelectResponses = GameSelectPromptResponses()
-            let autoKeepInitialHand = checkSpectatorGameUpdates || checkGameSelectProgression
+            let playableCardCastResponses = PlayableCardCastResponses()
+            let autoKeepInitialHand = checkSpectatorGameUpdates || checkGameSelectProgression || checkPlayableCardCast
             let eventPump = Task.detached(priority: .userInitiated) {
                 () -> (count: Int, startGameCount: Int, lastMessageID: Int32?, failure: String?) in
                 var count = 0
@@ -378,6 +422,13 @@ struct XMageLiveAcceptance {
                                             playerSessionID: options.playerSessionID
                                         )
                                         await gameJoinResponses.record(options.username)
+                                        if checkPlayableCardCast {
+                                            try await session.sendPlayerAction(
+                                                .manaAutoPayment(enabled: true),
+                                                gameID: gameID,
+                                                playerSessionID: options.playerSessionID
+                                            )
+                                        }
                                     }
                                     await startGameCapture.record(gameID)
                                 }
@@ -427,6 +478,77 @@ struct XMageLiveAcceptance {
                                 )
                                 await mulliganResponses.record(options.username)
                             }
+                            if checkPlayableCardCast,
+                               Self.isCombatSelectionPrompt(event),
+                               answeredPromptIDs.insert(event.messageID).inserted {
+                                guard let gameID = event.objectID, !gameID.isEmpty else {
+                                    return (count, startGameCount, previous, "Empty combat selection omitted its game UUID.")
+                                }
+                                try await session.sendPlayerBoolean(
+                                    gameID: gameID,
+                                    playerSessionID: options.playerSessionID,
+                                    value: true
+                                )
+                            }
+                            if checkPlayableCardCast,
+                               Self.isPlayableCardPriorityPrompt(event),
+                               answeredPromptIDs.insert(event.messageID).inserted {
+                                guard let gameID = event.objectID, !gameID.isEmpty else {
+                                    return (count, startGameCount, previous, "Playable-card GAME_SELECT omitted its game UUID.")
+                                }
+                                while !Task.isCancelled {
+                                    if await mulliganResponses.isSpectatorReady() { break }
+                                    try? await Task.sleep(nanoseconds: 10_000_000)
+                                }
+                                guard !Task.isCancelled else {
+                                    return (count, startGameCount, previous, nil)
+                                }
+                                let hasCreature = await playableCardCastResponses.cardID(for: options.username) != nil
+                                if let action = Self.nextPlayableCardAction(event, hasAlreadyCastCreature: hasCreature) {
+                                    switch action {
+                                    case .land(let cardID):
+                                        try await session.sendPlayerUUID(
+                                            gameID: gameID,
+                                            playerSessionID: options.playerSessionID,
+                                            valueUUID: cardID
+                                        )
+                                    case .creature(let cardID, let cardName):
+                                        try await session.sendPlayerUUID(
+                                            gameID: gameID,
+                                            playerSessionID: options.playerSessionID,
+                                            valueUUID: cardID
+                                        )
+                                        await playableCardCastResponses.record(
+                                            options.username,
+                                            cardID: cardID,
+                                            cardName: cardName
+                                        )
+                                    }
+                                } else {
+                                    try await session.sendPlayerBoolean(
+                                        gameID: gameID,
+                                        playerSessionID: options.playerSessionID,
+                                        value: false
+                                    )
+                                }
+                            }
+                            if checkPlayableCardCast,
+                               event.methodName == "GAME_PLAY_MANA",
+                               event.eventKind == "prompt.play_mana",
+                               answeredPromptIDs.insert(event.messageID).inserted {
+                                guard let gameID = event.objectID, !gameID.isEmpty else {
+                                    return (count, startGameCount, previous, "Playable-card GAME_PLAY_MANA omitted its game UUID.")
+                                }
+                                guard let sourceID = Self.nextPlayableManaSource(event) else {
+                                    return (count, startGameCount, previous, "GAME_PLAY_MANA did not expose exactly one valid mana-source UUID in game_view.can_play_objects.")
+                                }
+                                try await session.sendPlayerUUID(
+                                    gameID: gameID,
+                                    playerSessionID: options.playerSessionID,
+                                    valueUUID: sourceID
+                                )
+                                await playableCardCastResponses.recordManaSource(options.username, sourceID: sourceID)
+                            }
                             if checkGameSelectProgression,
                                Self.isStockGameSelectPrompt(event),
                                answeredPromptIDs.insert(event.messageID).inserted {
@@ -464,15 +586,17 @@ struct XMageLiveAcceptance {
                     using: session,
                     options: options,
                     runID: environment["GITHUB_RUN_ID"] ?? "local",
-                    verifyPeerCallback: checkCallbackRecovery || checkActiveGameReconnect || checkSpectatorWatch || checkSpectatorChat || checkSpectatorGameUpdates || checkGameSelectProgression,
-                    verifySpectatorWatch: checkSpectatorWatch || checkSpectatorChat || checkSpectatorGameUpdates || checkGameSelectProgression,
+                    verifyPeerCallback: checkCallbackRecovery || checkActiveGameReconnect || checkSpectatorWatch || checkSpectatorChat || checkSpectatorGameUpdates || checkGameSelectProgression || checkPlayableCardCast,
+                    verifySpectatorWatch: checkSpectatorWatch || checkSpectatorChat || checkSpectatorGameUpdates || checkGameSelectProgression || checkPlayableCardCast,
                     verifySpectatorChat: checkSpectatorChat,
-                    verifySpectatorGameUpdates: checkSpectatorGameUpdates || checkGameSelectProgression,
+                    verifySpectatorGameUpdates: checkSpectatorGameUpdates || checkGameSelectProgression || checkPlayableCardCast,
                     verifyGameSelectProgression: checkGameSelectProgression,
+                    verifyPlayableCardCasts: checkPlayableCardCast,
                     autoKeepInitialHand: autoKeepInitialHand,
                     gameJoinResponses: gameJoinResponses,
                     mulliganResponses: mulliganResponses,
                     gameSelectResponses: gameSelectResponses,
+                    playableCardCastResponses: playableCardCastResponses,
                     keepGameActiveForReconnect: checkActiveGameReconnect,
                     startGameCapture: startGameCapture
                 )
@@ -766,10 +890,12 @@ struct XMageLiveAcceptance {
         verifySpectatorChat: Bool,
         verifySpectatorGameUpdates: Bool,
         verifyGameSelectProgression: Bool,
+        verifyPlayableCardCasts: Bool,
         autoKeepInitialHand: Bool,
         gameJoinResponses: GameJoinResponses,
         mulliganResponses: MulliganPromptResponses,
         gameSelectResponses: GameSelectPromptResponses,
+        playableCardCastResponses: PlayableCardCastResponses,
         keepGameActiveForReconnect: Bool,
         startGameCapture: StartGameCapture
     ) async throws -> LiveActiveGame? {
@@ -813,14 +939,29 @@ struct XMageLiveAcceptance {
         let suffix = String(runID.filter { $0.isNumber || $0.isLetter }.suffix(18))
         let tableName = "CI Join " + suffix
         let deckName = "XMage Live Acceptance"
-        let deck = [
-            XMageDeckCardEntry(
-                amount: 60,
-                cardName: "Forest",
-                setCode: "M21",
-                cardNumber: "277"
-            )
-        ]
+        let deck: [XMageDeckCardEntry]
+        if verifyPlayableCardCasts {
+            // Four copies each stay within normal constructed copy limits.
+            // These uncomplicated green creatures have no cast-time targets.
+            deck = [
+                XMageDeckCardEntry(amount: 36, cardName: "Forest", setCode: "M12", cardNumber: "246"),
+                XMageDeckCardEntry(amount: 4, cardName: "Llanowar Elves", setCode: "M12", cardNumber: "182"),
+                XMageDeckCardEntry(amount: 4, cardName: "Birds of Paradise", setCode: "M12", cardNumber: "165"),
+                XMageDeckCardEntry(amount: 4, cardName: "Arbor Elf", setCode: "M13", cardNumber: "160"),
+                XMageDeckCardEntry(amount: 4, cardName: "Gladecover Scout", setCode: "M12", cardNumber: "178"),
+                XMageDeckCardEntry(amount: 4, cardName: "Glistener Elf", setCode: "NPH", cardNumber: "111"),
+                XMageDeckCardEntry(amount: 4, cardName: "Elvish Mystic", setCode: "M14", cardNumber: "169")
+            ]
+        } else {
+            deck = [
+                XMageDeckCardEntry(
+                    amount: 60,
+                    cardName: "Forest",
+                    setCode: "M21",
+                    cardNumber: "277"
+                )
+            ]
+        }
 
         print("XMAGE_LIVE_TABLE_GAME_TYPE=\(gameType.name)")
         print("XMAGE_LIVE_TABLE_DECK_TYPE=\(deckType)")
@@ -921,6 +1062,13 @@ struct XMageLiveAcceptance {
                                         playerSessionID: peerPlayerSessionID
                                     )
                                     await gameJoinResponses.record(peerUsername)
+                                    if verifyPlayableCardCasts {
+                                        try await peerSession.sendPlayerAction(
+                                            .manaAutoPayment(enabled: true),
+                                            gameID: gameID,
+                                            playerSessionID: peerPlayerSessionID
+                                        )
+                                    }
                                 }
                                 if autoKeepInitialHand {
                                     await mulliganResponses.recordCallback(
@@ -968,6 +1116,75 @@ struct XMageLiveAcceptance {
                                         value: false
                                     )
                                     await mulliganResponses.record(peerUsername)
+                                }
+                                if verifyPlayableCardCasts,
+                                   Self.isCombatSelectionPrompt(event),
+                                   answeredPromptIDs.insert(event.messageID).inserted {
+                                    guard let promptGameID = event.objectID, !promptGameID.isEmpty else {
+                                        return "The peer empty combat selection omitted its game UUID."
+                                    }
+                                    try await peerSession.sendPlayerBoolean(
+                                        gameID: promptGameID,
+                                        playerSessionID: peerPlayerSessionID,
+                                        value: true
+                                    )
+                                }
+                                if verifyPlayableCardCasts,
+                                   Self.isPlayableCardPriorityPrompt(event),
+                                   answeredPromptIDs.insert(event.messageID).inserted {
+                                    guard let promptGameID = event.objectID, !promptGameID.isEmpty else {
+                                        return "The peer playable-card GAME_SELECT omitted its game UUID."
+                                    }
+                                    while !Task.isCancelled {
+                                        if await mulliganResponses.isSpectatorReady() { break }
+                                        try? await Task.sleep(nanoseconds: 10_000_000)
+                                    }
+                                    guard !Task.isCancelled else { return nil }
+                                    let hasCreature = await playableCardCastResponses.cardID(for: peerUsername) != nil
+                                    if let action = Self.nextPlayableCardAction(event, hasAlreadyCastCreature: hasCreature) {
+                                        switch action {
+                                        case .land(let cardID):
+                                            try await peerSession.sendPlayerUUID(
+                                                gameID: promptGameID,
+                                                playerSessionID: peerPlayerSessionID,
+                                                valueUUID: cardID
+                                            )
+                                        case .creature(let cardID, let cardName):
+                                            try await peerSession.sendPlayerUUID(
+                                                gameID: promptGameID,
+                                                playerSessionID: peerPlayerSessionID,
+                                                valueUUID: cardID
+                                            )
+                                            await playableCardCastResponses.record(
+                                                peerUsername,
+                                                cardID: cardID,
+                                                cardName: cardName
+                                            )
+                                        }
+                                    } else {
+                                        try await peerSession.sendPlayerBoolean(
+                                            gameID: promptGameID,
+                                            playerSessionID: peerPlayerSessionID,
+                                            value: false
+                                        )
+                                    }
+                                }
+                                if verifyPlayableCardCasts,
+                                   event.methodName == "GAME_PLAY_MANA",
+                                   event.eventKind == "prompt.play_mana",
+                                   answeredPromptIDs.insert(event.messageID).inserted {
+                                    guard let promptGameID = event.objectID, !promptGameID.isEmpty else {
+                                        return "The peer GAME_PLAY_MANA prompt omitted its game UUID."
+                                    }
+                                    guard let sourceID = Self.nextPlayableManaSource(event) else {
+                                        return "The peer GAME_PLAY_MANA prompt did not expose exactly one valid mana-source UUID."
+                                    }
+                                    try await peerSession.sendPlayerUUID(
+                                        gameID: promptGameID,
+                                        playerSessionID: peerPlayerSessionID,
+                                        valueUUID: sourceID
+                                    )
+                                    await playableCardCastResponses.recordManaSource(peerUsername, sourceID: sourceID)
                                 }
                                 if verifyGameSelectProgression,
                                    Self.isStockGameSelectPrompt(event),
@@ -1122,8 +1339,10 @@ struct XMageLiveAcceptance {
                             verifyChat: verifySpectatorChat,
                             verifyGameUpdates: verifySpectatorGameUpdates,
                             verifyGameSelectProgression: verifyGameSelectProgression,
+                            verifyPlayableCardCasts: verifyPlayableCardCasts,
                             mulliganResponses: mulliganResponses,
                             gameSelectResponses: gameSelectResponses,
+                            playableCardCastResponses: playableCardCastResponses,
                             chatSenderSession: peerSession
                         )
                     }
@@ -1262,8 +1481,10 @@ struct XMageLiveAcceptance {
         verifyChat: Bool,
         verifyGameUpdates: Bool,
         verifyGameSelectProgression: Bool,
+        verifyPlayableCardCasts: Bool,
         mulliganResponses: MulliganPromptResponses,
         gameSelectResponses: GameSelectPromptResponses,
+        playableCardCastResponses: PlayableCardCastResponses,
         chatSenderSession: XMageNativeSession
     ) async throws {
         var watcherOptions = ownerOptions
@@ -1388,6 +1609,8 @@ struct XMageLiveAcceptance {
                         mulliganResponses: mulliganResponses,
                         verifyGameSelectProgression: verifyGameSelectProgression,
                         gameSelectResponses: gameSelectResponses,
+                        verifyPlayableCardCasts: verifyPlayableCardCasts,
+                        playableCardCastResponses: playableCardCastResponses,
                         observedCallbacks: observedCallbacks
                     )
                     observedCallbacks = updateResult.observedCallbacks
@@ -1492,6 +1715,8 @@ struct XMageLiveAcceptance {
         mulliganResponses: MulliganPromptResponses,
         verifyGameSelectProgression: Bool,
         gameSelectResponses: GameSelectPromptResponses,
+        verifyPlayableCardCasts: Bool,
+        playableCardCastResponses: PlayableCardCastResponses,
         observedCallbacks initialCallbacks: [String]
     ) async throws -> SpectatorGameUpdateResult {
         var observedCallbacks = initialCallbacks
@@ -1562,6 +1787,18 @@ struct XMageLiveAcceptance {
                         baseline: updated,
                         initialMessageID: event.messageID,
                         gameSelectResponses: gameSelectResponses,
+                        observedCallbacks: observedCallbacks,
+                        previousMessageID: previousMessageID
+                    )
+                }
+                if verifyPlayableCardCasts {
+                    return try await verifySpectatorPlayableCardCasts(
+                        watcherSession: watcherSession,
+                        gameID: gameID,
+                        ownerName: ownerName,
+                        peerName: peerName,
+                        playableCardCastResponses: playableCardCastResponses,
+                        mulliganResponses: mulliganResponses,
                         observedCallbacks: observedCallbacks,
                         previousMessageID: previousMessageID
                     )
@@ -1657,9 +1894,234 @@ struct XMageLiveAcceptance {
         return payload["type"] as? String == "game_message"
     }
 
+    private static func isPlayableCardPriorityPrompt(_ event: XMageNativeEvent) -> Bool {
+        guard event.methodName == "GAME_SELECT",
+              event.eventKind == "prompt.select",
+              let data = event.payloadJSON.data(using: .utf8),
+              let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              payload["type"] as? String == "game_message",
+              let gameView = payload["game_view"] as? [String: Any],
+              gameView["phase"] as? String != nil else {
+            return false
+        }
+        let message = payload["message"] as? String ?? ""
+        guard message == "Play spells and abilities"
+                || message == "Play instants and activated abilities" else {
+            return false
+        }
+        let options = payload["options_entries"] as? [[String: Any]] ?? []
+        return !options.contains { entry in
+            let key = entry["key_text"] as? String
+            return key == "possibleAttackers" || key == "possibleBlockers"
+        }
+    }
+
+    private static func isCombatSelectionPrompt(_ event: XMageNativeEvent) -> Bool {
+        guard event.methodName == "GAME_SELECT",
+              event.eventKind == "prompt.select",
+              let data = event.payloadJSON.data(using: .utf8),
+              let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              payload["type"] as? String == "game_message",
+              let options = payload["options_entries"] as? [[String: Any]] else {
+            return false
+        }
+        let selectionCount = options.filter { entry in
+            let key = entry["key_text"] as? String
+            return key == "possibleAttackers" || key == "possibleBlockers"
+        }.count
+        return selectionCount == 1
+    }
+
+    private static func nextPlayableManaSource(_ event: XMageNativeEvent) -> String? {
+        guard event.methodName == "GAME_PLAY_MANA",
+              event.eventKind == "prompt.play_mana",
+              let data = event.payloadJSON.data(using: .utf8),
+              let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              payload["type"] as? String == "game_message",
+              let gameView = payload["game_view"] as? [String: Any],
+              gameView["phase"] as? String == "PRECOMBAT_MAIN",
+              let playable = gameView["can_play_objects"] as? [String: Any],
+              let entries = playable["entries"] as? [[String: Any]] else {
+            return nil
+        }
+
+        let sources = entries.compactMap { entry -> String? in
+            guard let id = entry["key_uuid"] as? String,
+                  UUID(uuidString: id) != nil,
+                  let stats = entry["stats"] as? [String: Any],
+                  let abilities = stats["basic_mana_abilities"] as? [Any],
+                  abilities.contains(where: { $0 is [String: Any] }) else {
+                return nil
+            }
+            return id
+        }
+        guard sources.count == 1 else { return nil }
+        return sources[0]
+    }
+
+    private static func nextPlayableCardAction(
+        _ event: XMageNativeEvent,
+        hasAlreadyCastCreature: Bool
+    ) -> LivePlayableCardAction? {
+        guard event.methodName == "GAME_SELECT",
+              event.eventKind == "prompt.select",
+              let data = event.payloadJSON.data(using: .utf8),
+              let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              payload["type"] as? String == "game_message",
+              let gameView = payload["game_view"] as? [String: Any],
+              gameView["phase"] as? String == "PRECOMBAT_MAIN",
+              let hand = gameView["my_hand"] as? [String: Any],
+              let handEntries = hand["entries"] as? [[String: Any]],
+              let playable = gameView["can_play_objects"] as? [String: Any],
+              let playableEntries = playable["entries"] as? [[String: Any]] else {
+            return nil
+        }
+
+        var handNames: [String: String] = [:]
+        for entry in handEntries {
+            guard let id = entry["key_uuid"] as? String,
+                  UUID(uuidString: id) != nil,
+                  let card = entry["card"] as? [String: Any] else {
+                continue
+            }
+            let name = (card["display_name"] as? String)
+                ?? (card["display_full_name"] as? String)
+                ?? (card["name"] as? String)
+            if let name, !name.isEmpty {
+                handNames[id.lowercased()] = name
+            }
+        }
+        guard !handNames.isEmpty else { return nil }
+
+        var landID: String?
+        var creature: (id: String, name: String)?
+        for entry in playableEntries {
+            guard let id = entry["key_uuid"] as? String,
+                  UUID(uuidString: id) != nil,
+                  handNames[id.lowercased()] != nil,
+                  let stats = entry["stats"] as? [String: Any] else {
+                continue
+            }
+            let playAbilities = stats["basic_play_abilities"] as? [Any] ?? []
+            if !playAbilities.isEmpty {
+                landID = id
+                break
+            }
+            let castAbilities = stats["basic_cast_abilities"] as? [Any] ?? []
+            if !hasAlreadyCastCreature, creature == nil, !castAbilities.isEmpty,
+               let name = handNames[id.lowercased()] {
+                creature = (id, name)
+            }
+        }
+        if let landID { return .land(landID) }
+        if let creature { return .creature(creature.id, creature.name) }
+        return nil
+    }
+
+    private static func verifySpectatorPlayableCardCasts(
+        watcherSession: XMageNativeSession,
+        gameID: String,
+        ownerName: String,
+        peerName: String,
+        playableCardCastResponses: PlayableCardCastResponses,
+        mulliganResponses: MulliganPromptResponses,
+        observedCallbacks initialCallbacks: [String],
+        previousMessageID initialPreviousMessageID: Int32?
+    ) async throws -> SpectatorGameUpdateResult {
+        var observedCallbacks = initialCallbacks
+        var previousMessageID = initialPreviousMessageID
+        let deadline = ProcessInfo.processInfo.systemUptime + 75
+        var ownerCardID = await playableCardCastResponses.cardID(for: ownerName)
+        var peerCardID = await playableCardCastResponses.cardID(for: peerName)
+        while ProcessInfo.processInfo.systemUptime < deadline {
+            ownerCardID = await playableCardCastResponses.cardID(for: ownerName)
+            peerCardID = await playableCardCastResponses.cardID(for: peerName)
+            if let event = try watcherSession.nextEvent() {
+                guard !event.methodName.isEmpty,
+                      !event.eventKind.isEmpty,
+                      !event.rawWireBytes.isEmpty else {
+                    throw AcceptanceFailure(message: "Spectator playable-card verification received an incomplete callback.")
+                }
+                if let previousMessageID, event.messageID <= previousMessageID {
+                    throw AcceptanceFailure(message: "Spectator callback message IDs were not strictly increasing during playable-card verification.")
+                }
+                previousMessageID = event.messageID
+                if observedCallbacks.count < 48 {
+                    observedCallbacks.append("\(event.methodName)#\(event.messageID) object=\(event.objectID ?? "nil")")
+                }
+                guard event.methodName == "GAME_UPDATE",
+                      event.eventKind == "update.game_snapshot",
+                      event.objectID == gameID,
+                      let payload = try JSONSerialization.jsonObject(
+                        with: Data(event.payloadJSON.utf8)
+                      ) as? [String: Any],
+                      payload["type"] as? String == "game_snapshot" else {
+                    continue
+                }
+                guard let ownerCardID, let peerCardID else { continue }
+                if Self.spectatorPlayerHasCard(payload, playerName: ownerName, cardID: ownerCardID)
+                    && Self.spectatorPlayerHasCard(payload, playerName: peerName, cardID: peerCardID) {
+                    print("XMAGE_LIVE_OWNER_CREATURE_CAST_REQUESTED=true")
+                    print("XMAGE_LIVE_PEER_CREATURE_CAST_REQUESTED=true")
+                    print("XMAGE_LIVE_SPECTATOR_OWNER_CREATURE_ON_BATTLEFIELD=true")
+                    print("XMAGE_LIVE_SPECTATOR_PEER_CREATURE_ON_BATTLEFIELD=true")
+                    print("XMAGE_LIVE_PLAYABLE_CARD_CAST_ACCEPTANCE_PASSED=true")
+                    return SpectatorGameUpdateResult(
+                        previousMessageID: previousMessageID,
+                        observedCallbacks: observedCallbacks
+                    )
+                }
+            }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+
+        let diagnostics = await playableCardCastResponses.diagnostics()
+        let promptDiagnostics = await mulliganResponses.callbackDiagnostics()
+        throw AcceptanceFailure(
+            message: "Both seated players did not cast a creature that appeared on the matching spectator battlefield view within 75 seconds (owner=\(ownerCardID ?? "missing"), peer=\(peerCardID ?? "missing")). Cast requests: \(diagnostics). Player callbacks: \(promptDiagnostics)."
+        )
+    }
+
+    private static func spectatorPlayerHasCard(
+        _ payload: [String: Any],
+        playerName: String,
+        cardID: String
+    ) -> Bool {
+        guard let players = payload["player_views"] as? [[String: Any]] else {
+            return false
+        }
+        for player in players {
+            guard let name = player["name"] as? String,
+                  name.caseInsensitiveCompare(playerName) == .orderedSame,
+                  let permanents = player["battlefield_permanents"] as? [[String: Any]] else {
+                continue
+            }
+            return permanents.contains {
+                ($0["key_uuid"] as? String)?.caseInsensitiveCompare(cardID) == .orderedSame
+            }
+        }
+        return false
+    }
+
     private static func promptDebugSummary(_ event: XMageNativeEvent) -> String {
         let payload = event.payloadJSON.data(using: .utf8)
             .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        let gameView = payload?["game_view"] as? [String: Any]
+        let handEntries = (gameView?["my_hand"] as? [String: Any])?["entries"] as? [[String: Any]]
+        let playableEntries = (gameView?["can_play_objects"] as? [String: Any])?["entries"] as? [[String: Any]]
+        let manaSourceIDs = playableEntries?.compactMap { entry -> String? in
+            guard let id = entry["key_uuid"] as? String,
+                  let stats = entry["stats"] as? [String: Any],
+                  let abilities = stats["basic_mana_abilities"] as? [Any],
+                  abilities.contains(where: { $0 is [String: Any] }) else {
+                return nil
+            }
+            return id
+        }.prefix(4).joined(separator: ",") ?? ""
+        let optionKeys = (payload?["options_entries"] as? [[String: Any]])?
+            .compactMap { $0["key_text"] as? String }
+            .prefix(8)
+            .joined(separator: ",") ?? ""
         let message = (payload?["message"] as? String)
             ?? (payload?["title"] as? String)
             ?? ""
@@ -1668,7 +2130,7 @@ struct XMageLiveAcceptance {
             .map { String(describing: $0) }
             .joined(separator: ",") ?? ""
         let compactMessage = String(message.prefix(100))
-        return "id=\(event.messageID) \(event.methodName)/\(event.eventKind) object=\(event.objectID ?? "nil") type=\(payload?["type"] as? String ?? "nil") message=\(compactMessage) targets=[\(targets)]"
+        return "id=\(event.messageID) \(event.methodName)/\(event.eventKind) object=\(event.objectID ?? "nil") type=\(payload?["type"] as? String ?? "nil") phase=\(gameView?["phase"] as? String ?? "nil") hand=\(handEntries?.count ?? -1) playable=\(playableEntries?.count ?? -1) manaSources=[\(manaSourceIDs)] options=[\(optionKeys)] message=\(compactMessage) targets=[\(targets)]"
     }
 
     private static func isStartingPlayerPrompt(_ event: XMageNativeEvent) -> Bool {
