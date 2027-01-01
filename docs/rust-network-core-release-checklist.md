@@ -243,10 +243,12 @@ Do not mark the client release-ready until every required item is checked.
   output did not report a server build or JVM/JDK version.
 - [ ] Verify live spectator watch, chat and other table transitions against
   XMage 1.4.64-V1. The manual `check_spectator_watch` runner now creates a
-  two-player match, joins a third client with `roomWatchTable`, and requires a
-  typed `GAME_INIT` for the same game UUID with both seated player views;
-  leave this unchecked until that live workflow run passes. Chat and ongoing
-  table/game updates remain separate acceptance gaps.
+  two-player match, joins a third client with `roomWatchTable`, requires its
+  `WATCH_GAME` callback, calls `gameWatchStart`, and requires a typed
+  `GAME_INIT` for the same game UUID with both seated player views; leave this
+  unchecked until that live workflow run passes. The app controller also starts
+  game watching once per game when it receives `table.watch_game`. Chat and
+  ongoing table/game updates remain separate acceptance gaps.
 - [ ] Play a game vs AI and exercise each prompt family, including cancel,
   timeout, multi-choice and variable-amount prompts.
 - [ ] Verify live `GAME_TARGET` target toggles/completion and `GAME_SELECT` attacker/blocker toggles, completion and `All attack` against the pinned
