@@ -1613,6 +1613,8 @@ struct XMageLiveAcceptance {
         mulliganResponses: MulliganPromptResponses,
         verifyGameSelectProgression: Bool,
         gameSelectResponses: GameSelectPromptResponses,
+        verifyPlayableCardCasts: Bool,
+        playableCardCastResponses: PlayableCardCastResponses,
         observedCallbacks initialCallbacks: [String]
     ) async throws -> SpectatorGameUpdateResult {
         var observedCallbacks = initialCallbacks
@@ -1683,6 +1685,17 @@ struct XMageLiveAcceptance {
                         baseline: updated,
                         initialMessageID: event.messageID,
                         gameSelectResponses: gameSelectResponses,
+                        observedCallbacks: observedCallbacks,
+                        previousMessageID: previousMessageID
+                    )
+                }
+                if verifyPlayableCardCasts {
+                    return try await verifySpectatorPlayableCardCasts(
+                        watcherSession: watcherSession,
+                        gameID: gameID,
+                        ownerName: ownerName,
+                        peerName: peerName,
+                        playableCardCastResponses: playableCardCastResponses,
                         observedCallbacks: observedCallbacks,
                         previousMessageID: previousMessageID
                     )
@@ -1776,6 +1789,141 @@ struct XMageLiveAcceptance {
             return false
         }
         return payload["type"] as? String == "game_message"
+    }
+
+    private static func nextPlayableCardAction(
+        _ event: XMageNativeEvent,
+        hasAlreadyCastCreature: Bool
+    ) -> LivePlayableCardAction? {
+        guard event.methodName == "GAME_SELECT",
+              event.eventKind == "prompt.select",
+              let data = event.payloadJSON.data(using: .utf8),
+              let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              payload["type"] as? String == "game_message",
+              let gameView = payload["game_view_typed"] as? [String: Any],
+              gameView["phase"] as? String == "PRECOMBAT_MAIN",
+              let hand = gameView["my_hand"] as? [String: Any],
+              let handEntries = hand["entries"] as? [[String: Any]],
+              let playable = gameView["can_play_objects"] as? [String: Any],
+              let playableEntries = playable["entries"] as? [[String: Any]] else {
+            return nil
+        }
+
+        let handIDs = Set(handEntries.compactMap { entry -> String? in
+            guard let id = entry["key_uuid"] as? String,
+                  UUID(uuidString: id) != nil else {
+                return nil
+            }
+            return id.lowercased()
+        })
+        guard !handIDs.isEmpty else { return nil }
+
+        var landID: String?
+        var creatureID: String?
+        for entry in playableEntries {
+            guard let id = entry["key_uuid"] as? String,
+                  UUID(uuidString: id) != nil,
+                  handIDs.contains(id.lowercased()),
+                  let stats = entry["stats"] as? [String: Any] else {
+                continue
+            }
+            let playAbilities = stats["basic_play_abilities"] as? [Any] ?? []
+            if !playAbilities.isEmpty {
+                landID = id
+                break
+            }
+            let castAbilities = stats["basic_cast_abilities"] as? [Any] ?? []
+            if !hasAlreadyCastCreature, creatureID == nil, !castAbilities.isEmpty {
+                creatureID = id
+            }
+        }
+        if let landID { return .land(landID) }
+        if let creatureID { return .creature(creatureID) }
+        return nil
+    }
+
+    private static func verifySpectatorPlayableCardCasts(
+        watcherSession: XMageNativeSession,
+        gameID: String,
+        ownerName: String,
+        peerName: String,
+        playableCardCastResponses: PlayableCardCastResponses,
+        observedCallbacks initialCallbacks: [String],
+        previousMessageID initialPreviousMessageID: Int32?
+    ) async throws -> SpectatorGameUpdateResult {
+        var observedCallbacks = initialCallbacks
+        var previousMessageID = initialPreviousMessageID
+        let deadline = ProcessInfo.processInfo.systemUptime + 75
+        var ownerCardID = await playableCardCastResponses.cardID(for: ownerName)
+        var peerCardID = await playableCardCastResponses.cardID(for: peerName)
+
+        while ProcessInfo.processInfo.systemUptime < deadline {
+            ownerCardID = await playableCardCastResponses.cardID(for: ownerName)
+            peerCardID = await playableCardCastResponses.cardID(for: peerName)
+            if let event = try watcherSession.nextEvent() {
+                guard !event.methodName.isEmpty,
+                      !event.eventKind.isEmpty,
+                      !event.rawWireBytes.isEmpty else {
+                    throw AcceptanceFailure(message: "Spectator playable-card verification received an incomplete callback.")
+                }
+                if let previousMessageID, event.messageID <= previousMessageID {
+                    throw AcceptanceFailure(message: "Spectator callback message IDs were not strictly increasing during playable-card verification.")
+                }
+                previousMessageID = event.messageID
+                if observedCallbacks.count < 48 {
+                    observedCallbacks.append("\(event.methodName)#\(event.messageID) object=\(event.objectID ?? "nil")")
+                }
+                guard event.methodName == "GAME_UPDATE",
+                      event.eventKind == "update.game_snapshot",
+                      event.objectID == gameID,
+                      let payload = try JSONSerialization.jsonObject(
+                        with: Data(event.payloadJSON.utf8)
+                      ) as? [String: Any],
+                      payload["type"] as? String == "game_snapshot" else {
+                    continue
+                }
+                guard let ownerCardID, let peerCardID else { continue }
+                if Self.spectatorPlayerHasCard(payload, playerName: ownerName, cardID: ownerCardID)
+                    && Self.spectatorPlayerHasCard(payload, playerName: peerName, cardID: peerCardID) {
+                    print("XMAGE_LIVE_OWNER_CREATURE_CAST_REQUESTED=true")
+                    print("XMAGE_LIVE_PEER_CREATURE_CAST_REQUESTED=true")
+                    print("XMAGE_LIVE_SPECTATOR_OWNER_CREATURE_ON_BATTLEFIELD=true")
+                    print("XMAGE_LIVE_SPECTATOR_PEER_CREATURE_ON_BATTLEFIELD=true")
+                    print("XMAGE_LIVE_PLAYABLE_CARD_CAST_ACCEPTANCE_PASSED=true")
+                    return SpectatorGameUpdateResult(
+                        previousMessageID: previousMessageID,
+                        observedCallbacks: observedCallbacks
+                    )
+                }
+            }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+
+        let diagnostics = await playableCardCastResponses.diagnostics()
+        throw AcceptanceFailure(
+            message: "Both seated players did not cast a creature that appeared on the matching spectator battlefield view within 75 seconds (owner=\(ownerCardID ?? "missing"), peer=\(peerCardID ?? "missing")). Cast requests: \(diagnostics)."
+        )
+    }
+
+    private static func spectatorPlayerHasCard(
+        _ payload: [String: Any],
+        playerName: String,
+        cardID: String
+    ) -> Bool {
+        guard let players = payload["player_views"] as? [[String: Any]] else {
+            return false
+        }
+        for player in players {
+            guard let name = player["name"] as? String,
+                  name.caseInsensitiveCompare(playerName) == .orderedSame,
+                  let permanents = player["battlefield_permanents"] as? [[String: Any]] else {
+                continue
+            }
+            return permanents.contains {
+                ($0["key_uuid"] as? String)?.caseInsensitiveCompare(cardID) == .orderedSame
+            }
+        }
+        return false
     }
 
     private static func promptDebugSummary(_ event: XMageNativeEvent) -> String {
