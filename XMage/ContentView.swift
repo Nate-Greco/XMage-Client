@@ -2120,7 +2120,7 @@ final class DeckAppModel: ObservableObject {
     }
 
     var hasMoreFullSearchResults: Bool {
-        nextFullSearchPageURL != nil
+        nextFullSearchPageURL != nil || nextFullSearchDatabaseOffset != nil
     }
 
     private var database: CardDatabase?
@@ -2128,6 +2128,8 @@ final class DeckAppModel: ObservableObject {
     private var searchTask: Task<Void, Never>?
     private var searchGeneration = 0
     private var nextFullSearchPageURL: URL?
+    private var nextFullSearchDatabaseOffset: Int?
+    private var fullSearchDatabaseFilter: CardDatabaseSearch?
     private var collectionSearchTask: Task<Void, Never>?
 
     init() {
@@ -2314,9 +2316,11 @@ final class DeckAppModel: ObservableObject {
         let generation = searchGeneration
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         let shouldLoadFullResults = isFullSearchMode
+        let collectionNames = selectedCollectionFilter?.cardNames
+        let isCollectionSearch = collectionNames != nil
 
         searchTask?.cancel()
-        isSearching = !query.isEmpty
+        isSearching = !query.isEmpty || isCollectionSearch
         isLoadingMoreSearchResults = false
         searchError = nil
         quickSearchResults = []
@@ -2326,6 +2330,49 @@ final class DeckAppModel: ObservableObject {
             fullSearchResultCount = 0
             fullSearchScannedCount = 0
             nextFullSearchPageURL = nil
+            nextFullSearchDatabaseOffset = nil
+            fullSearchDatabaseFilter = nil
+
+            if let collectionNames {
+                let databaseFilter = CardDatabaseSearch(
+                    filter: CardSearchFilter(query: query),
+                    restrictedToCardNames: collectionNames
+                )
+                fullSearchDatabaseFilter = databaseFilter
+
+                searchTask = Task { [weak self] in
+                    do {
+                        let totalMatches = try await database.countMatches(databaseFilter)
+                        let records = try await database.search(
+                            databaseFilter,
+                            limit: 100
+                        )
+                        let cards = try records.map {
+                            try CardDatabaseLoader.makeCard(from: $0)
+                        }
+
+                        guard let self,
+                              generation == self.searchGeneration,
+                              !Task.isCancelled else { return }
+
+                        self.fullSearchResults = cards
+                        self.fullSearchResultCount = totalMatches
+                        self.fullSearchScannedCount = records.count
+                        self.nextFullSearchDatabaseOffset = records.count < totalMatches
+                            ? records.count
+                            : nil
+                        self.isSearching = false
+                    } catch {
+                        guard let self,
+                              generation == self.searchGeneration,
+                              !Task.isCancelled else { return }
+
+                        self.isSearching = false
+                        self.searchError = error.localizedDescription
+                    }
+                }
+                return
+            }
 
             guard !query.isEmpty else {
                 isSearching = false
@@ -2334,27 +2381,8 @@ final class DeckAppModel: ObservableObject {
 
             searchTask = Task { [weak self] in
                 do {
-                    var page = try await ScryfallCardSearchAPI.firstPage(query: query)
-                    var cards = page.data.map { $0.makeCard() }
-                    var scannedCount = cards.count
-                    var pagesScanned = 1
-                    let initialPageLimit = self?.selectedCollectionFilterID == nil ? 1 : 5
-
-                    // Collection filtering is client-side, so scan several Scryfall
-                    // pages up front instead of showing an empty first page when the
-                    // collection's cards occur later in the result ordering.
-                    while page.hasMore && pagesScanned < initialPageLimit {
-                        try Task.checkCancellation()
-                        guard let nextPageURL = page.nextPage else { break }
-                        page = try await ScryfallCardSearchAPI.nextPage(nextPageURL)
-                        let nextCards = page.data.map { $0.makeCard() }
-                        cards.append(contentsOf: nextCards)
-                        scannedCount += nextCards.count
-                        pagesScanned += 1
-                        if let self, self.filterSearchResults(cards).count >= 12 {
-                            break
-                        }
-                    }
+                    let page = try await ScryfallCardSearchAPI.firstPage(query: query)
+                    let cards = page.data.map { $0.makeCard() }
 
                     guard let self,
                           generation == self.searchGeneration,
@@ -2362,8 +2390,44 @@ final class DeckAppModel: ObservableObject {
 
                     self.fullSearchResults = cards
                     self.fullSearchResultCount = page.totalCards
-                    self.fullSearchScannedCount = scannedCount
+                    self.fullSearchScannedCount = cards.count
                     self.nextFullSearchPageURL = page.hasMore ? page.nextPage : nil
+                    self.isSearching = false
+                } catch {
+                    guard let self,
+                          generation == self.searchGeneration,
+                          !Task.isCancelled else { return }
+
+                    self.isSearching = false
+                    self.searchError = error.localizedDescription
+                }
+            }
+            return
+        }
+
+        if let collectionNames {
+            // Restrict the database query to the selected collection first. The
+            // search expression is then evaluated against those collection cards,
+            // so unrelated early database rows can never hide later collection hits.
+            let databaseFilter = CardDatabaseSearch(
+                filter: CardSearchFilter(query: query),
+                restrictedToCardNames: collectionNames
+            )
+            searchTask = Task { [weak self] in
+                do {
+                    let records = try await database.search(
+                        databaseFilter,
+                        limit: 30
+                    )
+                    let cards = try records.map {
+                        try CardDatabaseLoader.makeCard(from: $0)
+                    }
+
+                    guard let self,
+                          generation == self.searchGeneration,
+                          !Task.isCancelled else { return }
+
+                    self.quickSearchResults = cards
                     self.isSearching = false
                 } catch {
                     guard let self,
@@ -2395,42 +2459,11 @@ final class DeckAppModel: ObservableObject {
         }
 
         let databaseFilter = CardDatabaseSearch(filter: CardSearchFilter(query: query))
-        let isFilteringCollection = selectedCollectionFilterID != nil
-        let searchLimit = isFilteringCollection ? 300 : 8
         searchTask = Task { [weak self] in
             do {
-                let cards: [Card]
-                if isFilteringCollection {
-                    // The database applies LIMIT before collection membership is checked.
-                    // Walk matching database rows in batches so collection cards later in
-                    // the alphabet are not hidden behind the first 300 unrelated results.
-                    let totalMatches = try await database.countMatches(databaseFilter)
-                    var offset = 0
-                    var matchingCards: [Card] = []
-                    while offset < totalMatches && matchingCards.count < 12 {
-                        try Task.checkCancellation()
-                        let records = try await database.search(
-                            databaseFilter,
-                            limit: searchLimit,
-                            offset: offset
-                        )
-                        guard !records.isEmpty else { break }
-                        let batch = try records.map {
-                            try CardDatabaseLoader.makeCard(from: $0)
-                        }
-                        if let self, let collection = self.selectedCollectionFilter {
-                            matchingCards.append(contentsOf: batch.filter {
-                                collection.contains(cardNamed: $0.name)
-                            })
-                        }
-                        offset += records.count
-                    }
-                    cards = matchingCards
-                } else {
-                    let records = try await database.search(databaseFilter, limit: searchLimit)
-                    cards = try records.map {
-                        try CardDatabaseLoader.makeCard(from: $0)
-                    }
+                let records = try await database.search(databaseFilter, limit: 8)
+                let cards = try records.map {
+                    try CardDatabaseLoader.makeCard(from: $0)
                 }
 
                 guard let self,
@@ -2461,6 +2494,40 @@ final class DeckAppModel: ObservableObject {
     }
 
     func loadMoreFullSearchResults() {
+        if let nextOffset = nextFullSearchDatabaseOffset,
+           let databaseFilter = fullSearchDatabaseFilter,
+           let database,
+           !isLoadingMoreSearchResults {
+            let generation = searchGeneration
+            isLoadingMoreSearchResults = true
+            Task { [weak self] in
+                do {
+                    let records = try await database.search(
+                        databaseFilter,
+                        limit: 100,
+                        offset: nextOffset
+                    )
+                    let cards = try records.map {
+                        try CardDatabaseLoader.makeCard(from: $0)
+                    }
+
+                    guard let self, generation == self.searchGeneration else { return }
+                    self.fullSearchResults.append(contentsOf: cards)
+                    self.fullSearchScannedCount += records.count
+                    let followingOffset = nextOffset + records.count
+                    self.nextFullSearchDatabaseOffset = followingOffset < self.fullSearchResultCount
+                        ? followingOffset
+                        : nil
+                    self.isLoadingMoreSearchResults = false
+                } catch {
+                    guard let self, generation == self.searchGeneration else { return }
+                    self.isLoadingMoreSearchResults = false
+                    self.searchError = error.localizedDescription
+                }
+            }
+            return
+        }
+
         guard let nextPageURL = nextFullSearchPageURL,
               !isLoadingMoreSearchResults else { return }
 
@@ -3062,10 +3129,11 @@ struct CardSearchWindowView: View {
 
     private var quickSearchRequiresFullSearch: Bool {
         let terms = ScryfallSearchQueryParser.terms(in: model.searchText)
-        return terms.contains { $0.field != "name" || $0.comparison != ":" }
-            || ScryfallSearchQueryParser.containsDisjunction(in: model.searchText)
-            || model.searchText.contains("(")
-            || model.searchText.contains(")")
+        return model.selectedCollectionFilter == nil
+            && (terms.contains { $0.field != "name" || $0.comparison != ":" }
+                || ScryfallSearchQueryParser.containsDisjunction(in: model.searchText)
+                || model.searchText.contains("(")
+                || model.searchText.contains(")"))
     }
 
     var body: some View {
@@ -3152,11 +3220,11 @@ struct CardSearchWindowView: View {
         .onAppear {
             model.refreshSearchResults()
         }
-        .onChange(of: model.isFullSearchMode) { _, isFullSearch in
-            if isFullSearch { model.refreshSearchResults() }
+        .onChange(of: model.isFullSearchMode) { _, _ in
+            model.refreshSearchResults()
         }
         .onChange(of: model.selectedCollectionFilterID) { _, _ in
-            if !model.isFullSearchMode { model.refreshSearchResults() }
+            model.refreshSearchResults()
         }
     }
 
@@ -3172,7 +3240,8 @@ struct CardSearchWindowView: View {
             .padding(.horizontal, 16)
             .padding(.top, 12)
 
-            if model.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if model.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && model.selectedCollectionFilter == nil {
                 ContentUnavailableView(
                     "Search for a card",
                     systemImage: "magnifyingglass",
@@ -3180,7 +3249,9 @@ struct CardSearchWindowView: View {
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if model.isSearching && model.quickSearchResults.isEmpty {
-                ProgressView("Searching Scryfall...")
+                ProgressView(model.selectedCollectionFilter == nil
+                    ? "Searching card database..."
+                    : "Searching collection...")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let searchError = model.searchError {
                 ContentUnavailableView(
@@ -3490,9 +3561,9 @@ struct CardSearchWindowView: View {
                 Text("Search Results")
                     .font(.title2.weight(.semibold))
                 Spacer()
-                Text(isCollectionMode || model.selectedCollectionFilter == nil
+                Text(model.selectedCollectionFilter == nil
                     ? "\(model.fullSearchResultCount) Scryfall matches"
-                    : "\(model.filteredFullSearchResults.count) in collection • \(model.fullSearchScannedCount) scanned")
+                    : "\(model.fullSearchResultCount) cards in collection • \(model.fullSearchScannedCount) loaded")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             }
@@ -3509,7 +3580,8 @@ struct CardSearchWindowView: View {
                     description: Text(searchError)
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if model.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            } else if model.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && model.selectedCollectionFilter == nil {
                 ContentUnavailableView(
                     "Enter a Scryfall query",
                     systemImage: "magnifyingglass",

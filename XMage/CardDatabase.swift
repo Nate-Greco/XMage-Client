@@ -9,8 +9,9 @@ struct CardDatabaseSearch: Sendable {
     let selectedRarities: [String]
     let selectedColors: [String]
     let selectedColorIdentity: [String]
+    let restrictedCardNames: [String]?
 
-    init(filter: CardSearchFilter) {
+    init(filter: CardSearchFilter, restrictedToCardNames: [String]? = nil) {
         query = filter.query.trimmingCharacters(in: .whitespacesAndNewlines)
         queryExpression = ScryfallSearchQueryParser.parse(query)
         selectedSet = filter.selectedSet
@@ -18,6 +19,9 @@ struct CardDatabaseSearch: Sendable {
         selectedRarities = filter.selectedRarities.sorted()
         selectedColors = filter.selectedColors.sorted()
         selectedColorIdentity = filter.selectedColorIdentity.sorted()
+        restrictedCardNames = restrictedToCardNames?.filter {
+            !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
     }
 }
 
@@ -258,6 +262,18 @@ actor CardDatabase {
             let foldedQuery = Self.normalizedSearchText(filter.query)
             clauses.append("instr(c.name_folded, ?) > 0")
             values.append(.text(foldedQuery))
+        }
+
+        if let restrictedCardNames = filter.restrictedCardNames {
+            let names = Array(restrictedCardNames.prefix(30_000))
+            guard !names.isEmpty else {
+                clauses.append("0")
+                return (clauses.joined(separator: " AND "), values)
+            }
+            let placeholders = Array(repeating: "?", count: names.count)
+                .joined(separator: ", ")
+            clauses.append("c.name COLLATE NOCASE IN (\(placeholders))")
+            values.append(contentsOf: names.map(Value.text))
         }
 
         if filter.selectedSet != nil || !filter.selectedRarities.isEmpty {
