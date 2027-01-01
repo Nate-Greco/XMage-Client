@@ -199,7 +199,7 @@ struct XMageLiveAcceptance {
             print("XMAGE_LIVE_ACTION2_RECOVERY_OK=true")
             print("XMAGE_LIVE_CALLBACK_LISTENER_REATTACHED=true")
             print("XMAGE_LIVE_CALLBACK_STREAM_REOPENED=true")
-            let playerSessionValid = try session.liveAcceptancePlayerSessionValid(
+            let playerSessionValid = try await session.liveAcceptancePlayerSessionValid(
                 playerSessionID: options.playerSessionID
             )
             print("XMAGE_LIVE_PLAYER_SESSION_AFTER_ACTION2_RECOVERY=\(playerSessionValid)")
