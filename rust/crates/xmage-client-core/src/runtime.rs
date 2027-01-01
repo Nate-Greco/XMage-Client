@@ -509,9 +509,7 @@ enum RpcCommand {
         reply: mpsc::Sender<Result<(), RpcError>>,
     },
     #[cfg(feature = "live-acceptance-fault-injection")]
-    DisconnectPrimaryForLiveAcceptance {
-        reply: mpsc::Sender<()>,
-    },
+    DisconnectPrimaryForLiveAcceptance,
     Close {
         reply: mpsc::Sender<Result<(), RpcError>>,
     },
@@ -619,9 +617,8 @@ fn execute_rpc_command(session: &mut MageServerRpcSession, command: RpcCommand) 
             }
         }
         #[cfg(feature = "live-acceptance-fault-injection")]
-        RpcCommand::DisconnectPrimaryForLiveAcceptance { reply } => {
+        RpcCommand::DisconnectPrimaryForLiveAcceptance => {
             session.disconnect_primary_for_live_acceptance();
-            let _ = reply.send(());
         }
         RpcCommand::Close { reply } => {
             let _ = reply.send(session.close());
@@ -858,15 +855,14 @@ impl SessionRuntime {
     /// Close the primary socket on its owning worker so the next lease renewal
     /// observes a real transport failure and transitions to ReconnectRequired.
     #[cfg(feature = "live-acceptance-fault-injection")]
-    pub fn disconnect_primary_for_live_acceptance(&mut self) -> Result<(), SessionRuntimeError> {
+    pub fn disconnect_primary_for_live_acceptance(&self) -> Result<(), SessionRuntimeError> {
         self.ensure_active()?;
-        let (reply, receiver) = mpsc::channel();
         self.rpc_control_commands
-            .send(RpcCommand::DisconnectPrimaryForLiveAcceptance { reply })
-            .map_err(|_| SessionRuntimeError::RpcWorkerStopped)?;
-        receiver
-            .recv()
-            .map_err(|_| SessionRuntimeError::RpcWorkerStopped)
+            .try_send(RpcCommand::DisconnectPrimaryForLiveAcceptance)
+            .map_err(|error| match error {
+                TrySendError::Full(_) => SessionRuntimeError::RpcQueueFull,
+                TrySendError::Disconnected(_) => SessionRuntimeError::RpcWorkerStopped,
+            })
     }
 
     pub fn lease(&self) -> &CallbackLease {
