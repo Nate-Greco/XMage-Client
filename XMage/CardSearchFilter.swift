@@ -1712,30 +1712,35 @@ enum BoosterPackCollator {
         guard canMake2027BoosterPack(from: candidates) else { return [] }
         var remaining = uniqueCandidates(candidates)
         var pulls: [BoosterPackCandidate] = []
-        // The seventh common slot may instead be a Special Guests card.
-        // The official guide does not state its insertion probability, so the
-        // simulator uses a 50/50 choice when an eligible SPG printing exists.
-        draw(count: 6, matching: { $0.normalizedRarity == "common" && !$0.isBasicLand }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
-        let hasSpecialGuests = remaining.contains { $0.setCode == "SPG" && $0.availableFinishes.contains("nonfoil") }
-        if hasSpecialGuests && Bool.random(using: &generator) {
-            draw(count: 1, matching: { $0.setCode == "SPG" }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
+        // The seventh common slot may instead contain a Special Guests card.
+        // The exact 2027 rate is unpublished; use the historic 1.56% rate.
+        draw(count: 6, matching: { $0.setCode == "NAU" && $0.normalizedRarity == "common" && !$0.isBasicLand }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
+        let hasSpecialGuests = remaining.contains {
+            $0.setCode == "SPG" && $0.isRareOrMythic && $0.availableFinishes.contains("nonfoil")
+        }
+        if hasSpecialGuests && Double.random(in: 0..<1, using: &generator) < specialGuestsSlotChance {
+            drawWeightedRarity(count: 1, weights: rareMythicWeights, matching: { $0.setCode == "SPG" },
+                               finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
         } else {
-            draw(count: 1, matching: { $0.normalizedRarity == "common" && !$0.isBasicLand }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
+            draw(count: 1, matching: { $0.setCode == "NAU" && $0.normalizedRarity == "common" && !$0.isBasicLand }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
         }
 
-        // The flex slot can be a non-foil common or a foil rare/mythic.
-        // Draw the foil branch first so it cannot be consumed by earlier slots.
-        let foilFlex = Bool.random(using: &generator)
+        // 2027 foil rare/mythic flex-slot odds are unpublished; 25% is a
+        // provisional estimate, not an official product probability.
+        let foilFlex = Double.random(in: 0..<1, using: &generator) < estimated2027FoilRareMythicSlotChance
         if foilFlex {
-            draw(count: 1, matching: { $0.isRareOrMythic }, finish: "foil", from: &remaining, into: &pulls, using: &generator)
+            drawWeightedRarity(count: 1, weights: rareMythicWeights, matching: { $0.setCode == "NAU" },
+                               finish: "foil", from: &remaining, into: &pulls, using: &generator)
         }
-        draw(count: 3, matching: { $0.normalizedRarity == "uncommon" }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
-        draw(count: 1, matching: { $0.isRareOrMythic }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
-        draw(count: 1, matching: { $0.normalizedRarity == "uncommon" || $0.isRareOrMythic }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
+        draw(count: 3, matching: { $0.setCode == "NAU" && $0.normalizedRarity == "uncommon" }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
+        drawWeightedRarity(count: 1, weights: rareMythicWeights, matching: { $0.setCode == "NAU" },
+                           finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
+        drawWeightedRarity(count: 1, weights: uncommonRareMythicWeights, matching: { $0.setCode == "NAU" },
+                           finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
         if !foilFlex {
-            draw(count: 1, matching: { $0.normalizedRarity == "common" && !$0.isBasicLand }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
+            draw(count: 1, matching: { $0.setCode == "NAU" && $0.normalizedRarity == "common" && !$0.isBasicLand }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
         }
-        draw(count: 1, matching: { $0.isBasicLand }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
+        draw(count: 1, matching: { $0.setCode == "NAU" && $0.isBasicLand }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
         guard pulls.count == 14 else { return [] }
         pulls.shuffle(using: &generator)
         return pulls
@@ -1754,15 +1759,15 @@ enum BoosterPackCollator {
             draw(count: 3, matching: { $0.normalizedRarity == "common" && !$0.isBasicLand }, finish: "foil", from: &remaining, into: &pulls, using: &generator)
             draw(count: 3, matching: { $0.normalizedRarity == "uncommon" }, finish: "foil", from: &remaining, into: &pulls, using: &generator)
             draw(count: 1, matching: { $0.isBasicLand }, finish: nil, from: &remaining, into: &pulls, using: &generator)
-            draw(count: 1, matching: { $0.isRareOrMythic && $0.setCode == "NAU" && !$0.isBoosterFun }, finish: "foil", from: &remaining, into: &pulls, using: &generator)
-            draw(count: 1, matching: { $0.isRareOrMythic && $0.setCode == "NAC" && !$0.isBoosterFun }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
-            draw(count: 2, matching: { $0.isRareOrMythic && $0.isBoosterFun }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
-            draw(count: 1, matching: { $0.isRareOrMythic && $0.isBoosterFun }, finish: "foil", from: &remaining, into: &pulls, using: &generator)
+            drawWeightedRarity(count: 1, weights: rareMythicWeights, matching: { $0.setCode == "NAU" && !$0.isBoosterFun }, finish: "foil", from: &remaining, into: &pulls, using: &generator)
+            drawWeightedRarity(count: 1, weights: rareMythicWeights, matching: { $0.setCode == "NAC" && !$0.isBoosterFun }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
+            drawWeightedRarity(count: 2, weights: rareMythicWeights, matching: { $0.isBoosterFun }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
+            drawWeightedRarity(count: 1, weights: rareMythicWeights, matching: { $0.isBoosterFun }, finish: "foil", from: &remaining, into: &pulls, using: &generator)
         } else {
             // Generic published Collector Booster baseline: 5 rare/mythic,
             // 4 uncommon, 5 common, 1 land, with 12–13 foil finishes.
-            draw(count: 4, matching: { $0.isRareOrMythic }, finish: "foil", from: &remaining, into: &pulls, using: &generator)
-            draw(count: 1, matching: { $0.isRareOrMythic }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
+            drawWeightedRarity(count: 4, weights: rareMythicWeights, matching: { true }, finish: "foil", from: &remaining, into: &pulls, using: &generator)
+            drawWeightedRarity(count: 1, weights: rareMythicWeights, matching: { true }, finish: "nonfoil", from: &remaining, into: &pulls, using: &generator)
             draw(count: 4, matching: { $0.normalizedRarity == "uncommon" }, finish: "foil", from: &remaining, into: &pulls, using: &generator)
             draw(count: 4, matching: { $0.normalizedRarity == "common" && !$0.isBasicLand }, finish: "foil", from: &remaining, into: &pulls, using: &generator)
             draw(count: 1, matching: { $0.normalizedRarity == "common" && !$0.isBasicLand }, finish: "any", from: &remaining, into: &pulls, using: &generator)
@@ -1776,6 +1781,59 @@ enum BoosterPackCollator {
     private static func uniqueCandidates(_ candidates: [BoosterPackCandidate]) -> [BoosterPackCandidate] {
         var seen = Set<String>()
         return candidates.filter { seen.insert($0.id).inserted }
+    }
+
+    private static func drawWeightedRarity<Generator: RandomNumberGenerator>(
+        count: Int,
+        weights: [(rarity: String, weight: Double)],
+        matching predicate: (BoosterPackCandidate) -> Bool,
+        finish: String?,
+        from remaining: inout [BoosterPackCandidate],
+        into pulls: inout [BoosterPackCandidate],
+        using generator: inout Generator
+    ) {
+        guard count > 0 else { return }
+        for _ in 0..<count {
+            let weightedPools: [([Int], Double)] = weights.compactMap { option in
+                guard option.weight > 0 else { return nil }
+                let indices = remaining.indices.filter { index in
+                    let candidate = remaining[index]
+                    let finishMatches: Bool
+                    if let finish, finish != "any" {
+                        finishMatches = candidate.availableFinishes.contains(finish)
+                    } else {
+                        finishMatches = !candidate.availableFinishes.isEmpty
+                    }
+                    return predicate(candidate)
+                        && candidate.normalizedRarity == option.rarity
+                        && finishMatches
+                }
+                return indices.isEmpty ? nil : (indices, option.weight)
+            }
+            guard !weightedPools.isEmpty else { return }
+            let totalWeight = weightedPools.reduce(0.0) { $0 + $1.1 }
+            guard totalWeight > 0 else { return }
+            var target = Double.random(in: 0..<totalWeight, using: &generator)
+            var selectedIndices = weightedPools[0].0
+            for (indices, weight) in weightedPools {
+                if target < weight {
+                    selectedIndices = indices
+                    break
+                }
+                target -= weight
+            }
+            guard let selectedIndex = selectedIndices.randomElement(using: &generator) else { return }
+            var selected = remaining.remove(at: selectedIndex)
+            if finish == "foil" {
+                selected.isFoil = true
+            } else if finish == nil || finish == "any" {
+                selected.isFoil = selected.availableFinishes.contains("foil")
+                    && Bool.random(using: &generator)
+            } else {
+                selected.isFoil = false
+            }
+            pulls.append(selected)
+        }
     }
 
     private static func draw<Generator: RandomNumberGenerator>(
