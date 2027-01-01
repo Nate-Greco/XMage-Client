@@ -951,6 +951,33 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertFalse(state.latestPrompt?.supportsTargetResponse ?? true)
     }
 
+    func testTargetPromptRejectsMalformedCandidateUUIDs() {
+        let validID = "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001"
+        var state = XMageSessionClientState()
+        state.consume(event(
+            id: 89,
+            method: "GAME_TARGET",
+            kind: "prompt.target",
+            objectID: "12345678-1234-5678-9abc-def012345678",
+            payload: """
+            {
+              "type": "game_message",
+              "flag": true,
+              "target_ids": ["\(validID)", null],
+              "cards_view1_typed": {
+                "entries": [
+                  {"key_uuid": "\(validID)", "card": {"display_name": "Forest"}}
+                ]
+              }
+            }
+            """
+        ))
+
+        XCTAssertEqual(state.latestPrompt?.targetOptions.map(\.id), [validID])
+        XCTAssertFalse(state.latestPrompt?.targetOptionsComplete ?? true)
+        XCTAssertFalse(state.latestPrompt?.supportsTargetResponse ?? true)
+    }
+
     func testGeneralChoicePromptDecodesSimpleAndKeyedChoicesAndSpecialRules() {
         var state = XMageSessionClientState()
         state.consume(event(
