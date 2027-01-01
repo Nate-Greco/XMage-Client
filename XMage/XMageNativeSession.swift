@@ -230,23 +230,33 @@ public final class XMageNativeSession: XMageSessionDriving, @unchecked Sendable 
     }
 
     func liveAcceptancePlayerSessionValid(playerSessionID: String) async throws -> Bool {
-        // The C hook waits for one primary-RPC reply. Keep that diagnostic wait
-        // off the user-initiated callback/event-polling task.
-        try await Task.detached(priority: .utility) {
-            try self.liveAcceptancePlayerSessionValidSynchronously(
+        try beginAsyncOperation()
+        defer { endAsyncOperation() }
+
+        // The operation gate keeps the native handle alive during this async
+        // diagnostic request. Copy it under the short session lock, then release
+        // that lock before the C hook waits for the primary-RPC response.
+        let sessionHandle: OpaquePointer
+        lock.lock()
+        guard let handle else {
+            lock.unlock()
+            throw XMageNativeSessionError.rpc("session has already been shut down")
+        }
+        sessionHandle = handle
+        lock.unlock()
+
+        return try await Task.detached(priority: .utility) {
+            try Self.liveAcceptancePlayerSessionValidSynchronously(
+                handle: sessionHandle,
                 playerSessionID: playerSessionID
             )
         }.value
     }
 
-    private func liveAcceptancePlayerSessionValidSynchronously(
+    private static func liveAcceptancePlayerSessionValidSynchronously(
+        handle: OpaquePointer,
         playerSessionID: String
     ) throws -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        guard let handle else {
-            throw XMageNativeSessionError.rpc("session has already been shut down")
-        }
         var valid: UInt8 = 0
         var errorPointer: UnsafeMutablePointer<CChar>?
         let status = playerSessionID.withCString {
