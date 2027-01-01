@@ -288,10 +288,18 @@ Do not mark the client release-ready until every required item is checked.
   players quit and the temporary table was absent at cleanup. This verifies
   basic land/cast/mana/spectator flow, not full combat or target selection.
 
-- [ ] Verify full turn/combat progression, live `GAME_TARGET` target
-  toggles/completion, `GAME_SELECT` attacker/blocker toggles, completion and
-  `All attack`, and the remaining prompt families during a real game. Full
-  playable-game acceptance remains open.
+- [x] Verify live `GAME_SELECT` attacker and blocker UUID selection
+  against XMage 1.4.64-V1. Run:
+  [live combat acceptance](https://github.com/Nate-Greco/XMage-Client/actions/runs/53209246739).
+  Both seated players cast ground creatures using advertised playable-object
+  UUIDs; the attacking and defending clients each sent a valid UUID from the
+  corresponding server-advertised selection list. The spectator received one
+  combat group containing those exact attacker and blocker UUIDs together.
+  Both players quit and the temporary table was absent at cleanup.
+- [ ] Verify remaining full turn/combat progression, live `GAME_TARGET` spell
+  target toggles/completion, `All attack`, damage resolution and subsequent
+  turn sequencing, plus the remaining prompt families during a real game.
+  Full playable-game acceptance remains open.
 - [ ] Play a game vs AI and exercise each prompt family, including cancel,
   timeout, multi-choice and variable-amount prompts.
 - [ ] Verify representative typed `sendPlayerAction` payloads (null,

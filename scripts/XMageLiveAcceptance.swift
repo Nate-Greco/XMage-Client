@@ -71,6 +71,30 @@ private enum LivePlayableCardAction {
     case creature(String, String)
 }
 
+private enum LiveCombatSelectionKind: String, Hashable, Sendable {
+    case attackers = "possibleAttackers"
+    case blockers = "possibleBlockers"
+}
+
+private actor CombatSelectionResponses {
+    private var selectionsByPlayer: [String: [LiveCombatSelectionKind: String]] = [:]
+
+    func record(_ username: String, kind: LiveCombatSelectionKind, uuid: String) {
+        selectionsByPlayer[username.lowercased(), default: [:]][kind] = uuid
+    }
+
+    func selectedUUIDs(for kind: LiveCombatSelectionKind) -> [String] {
+        selectionsByPlayer.values.compactMap { $0[kind] }.sorted()
+    }
+
+    func diagnostics() -> String {
+        selectionsByPlayer.keys.sorted().map { player in
+            let selections = selectionsByPlayer[player] ?? [:]
+            return "\(player)=attackers[\(selections[.attackers] ?? "none")], blockers[\(selections[.blockers] ?? "none")]"
+        }.joined(separator: ", ")
+    }
+}
+
 private actor GameSelectPromptResponses {
     private var responsesByPlayer: [String: Int] = [:]
 
@@ -270,6 +294,8 @@ struct XMageLiveAcceptance {
         let checkSpectatorGameUpdates = flag("XMAGE_LIVE_CHECK_SPECTATOR_GAME_UPDATES", in: environment)
         let checkGameSelectProgression = flag("XMAGE_LIVE_CHECK_GAME_SELECT_PROGRESSION", in: environment)
         let checkPlayableCardCast = flag("XMAGE_LIVE_CHECK_PLAYABLE_CARD_CAST", in: environment)
+        let checkCombatSelection = flag("XMAGE_LIVE_CHECK_COMBAT_SELECTION", in: environment)
+        let verifyPlayableCardCasts = checkPlayableCardCast || checkCombatSelection
 
         guard idleSeconds >= 6 else {
             throw AcceptanceFailure(message: "XMAGE_LIVE_IDLE_SECONDS must be at least 6 to cross a lease-renewal deadline.")
@@ -280,8 +306,9 @@ struct XMageLiveAcceptance {
         guard !checkCallbackRecovery || callbackTimeout >= 12 else {
             throw AcceptanceFailure(message: "XMAGE_LIVE_CALLBACK_TIMEOUT_SECONDS must be at least 12 for two Bisocket keepalive intervals.")
         }
-        guard !(checkGameSelectProgression && checkPlayableCardCast) else {
-            throw AcceptanceFailure(message: "Choose either GAME_SELECT pass-priority progression or playable-card casting; both modes consume the same prompt and cannot run together.")
+        guard !(checkGameSelectProgression && verifyPlayableCardCasts),
+              !(checkPlayableCardCast && checkCombatSelection) else {
+            throw AcceptanceFailure(message: "Choose one GAME_SELECT acceptance mode; combat selection includes playable-card casting.")
         }
 
         let options = XMageNativeConnectionOptions(
@@ -377,7 +404,7 @@ struct XMageLiveAcceptance {
                 throw AcceptanceFailure(message: "Action-2 callback recovery completed, but MageServer.ping no longer recognizes the authenticated player session.")
             }
         }
-        if checkTableJoin || checkCallbackRecovery || checkActiveGameReconnect || checkSpectatorWatch || checkSpectatorChat || checkSpectatorGameUpdates || checkGameSelectProgression || checkPlayableCardCast {
+        if checkTableJoin || checkCallbackRecovery || checkActiveGameReconnect || checkSpectatorWatch || checkSpectatorChat || checkSpectatorGameUpdates || checkGameSelectProgression || verifyPlayableCardCasts {
             // Keep the runtime's callback/control polling alive while the
             // asynchronous table-create and join RPCs are waiting for replies.
             let lastRecoveryMessageID = previousMessageID
@@ -386,9 +413,11 @@ struct XMageLiveAcceptance {
             let mulliganResponses = MulliganPromptResponses()
             let gameSelectResponses = GameSelectPromptResponses()
             let playableCardCastResponses = PlayableCardCastResponses()
-            let autoKeepInitialHand = checkSpectatorGameUpdates || checkGameSelectProgression || checkPlayableCardCast
+            let combatSelectionResponses = CombatSelectionResponses()
+            let autoKeepInitialHand = checkSpectatorGameUpdates || checkGameSelectProgression || verifyPlayableCardCasts
             let eventPump = Task.detached(priority: .userInitiated) {
                 () -> (count: Int, startGameCount: Int, lastMessageID: Int32?, failure: String?) in
+                var selectedCombatKinds = Set<LiveCombatSelectionKind>()
                 var count = 0
                 var startGameCount = 0
                 var previous: Int32? = lastRecoveryMessageID
@@ -422,7 +451,7 @@ struct XMageLiveAcceptance {
                                             playerSessionID: options.playerSessionID
                                         )
                                         await gameJoinResponses.record(options.username)
-                                        if checkPlayableCardCast {
+                                        if verifyPlayableCardCasts {
                                             try await session.sendPlayerAction(
                                                 .manaAutoPayment(enabled: true),
                                                 gameID: gameID,
@@ -478,19 +507,34 @@ struct XMageLiveAcceptance {
                                 )
                                 await mulliganResponses.record(options.username)
                             }
-                            if checkPlayableCardCast,
+                            if verifyPlayableCardCasts,
                                Self.isCombatSelectionPrompt(event),
                                answeredPromptIDs.insert(event.messageID).inserted {
                                 guard let gameID = event.objectID, !gameID.isEmpty else {
-                                    return (count, startGameCount, previous, "Empty combat selection omitted its game UUID.")
+                                    return (count, startGameCount, previous, "Combat selection omitted its game UUID.")
                                 }
-                                try await session.sendPlayerBoolean(
-                                    gameID: gameID,
-                                    playerSessionID: options.playerSessionID,
-                                    value: true
-                                )
+                                if checkCombatSelection,
+                                   let selection = Self.nextCombatSelection(event, alreadySelected: selectedCombatKinds) {
+                                    try await session.sendPlayerUUID(
+                                        gameID: gameID,
+                                        playerSessionID: options.playerSessionID,
+                                        valueUUID: selection.uuid
+                                    )
+                                    selectedCombatKinds.insert(selection.kind)
+                                    await combatSelectionResponses.record(
+                                        options.username,
+                                        kind: selection.kind,
+                                        uuid: selection.uuid
+                                    )
+                                } else {
+                                    try await session.sendPlayerBoolean(
+                                        gameID: gameID,
+                                        playerSessionID: options.playerSessionID,
+                                        value: true
+                                    )
+                                }
                             }
-                            if checkPlayableCardCast,
+                            if verifyPlayableCardCasts,
                                Self.isPlayableCardPriorityPrompt(event),
                                answeredPromptIDs.insert(event.messageID).inserted {
                                 guard let gameID = event.objectID, !gameID.isEmpty else {
@@ -504,7 +548,11 @@ struct XMageLiveAcceptance {
                                     return (count, startGameCount, previous, nil)
                                 }
                                 let hasCreature = await playableCardCastResponses.cardID(for: options.username) != nil
-                                if let action = Self.nextPlayableCardAction(event, hasAlreadyCastCreature: hasCreature) {
+                                if let action = Self.nextPlayableCardAction(
+                                    event,
+                                    hasAlreadyCastCreature: hasCreature,
+                                    avoidFlyingCreature: checkCombatSelection
+                                ) {
                                     switch action {
                                     case .land(let cardID):
                                         try await session.sendPlayerUUID(
@@ -532,7 +580,7 @@ struct XMageLiveAcceptance {
                                     )
                                 }
                             }
-                            if checkPlayableCardCast,
+                            if verifyPlayableCardCasts,
                                event.methodName == "GAME_PLAY_MANA",
                                event.eventKind == "prompt.play_mana",
                                answeredPromptIDs.insert(event.messageID).inserted {
@@ -586,17 +634,19 @@ struct XMageLiveAcceptance {
                     using: session,
                     options: options,
                     runID: environment["GITHUB_RUN_ID"] ?? "local",
-                    verifyPeerCallback: checkCallbackRecovery || checkActiveGameReconnect || checkSpectatorWatch || checkSpectatorChat || checkSpectatorGameUpdates || checkGameSelectProgression || checkPlayableCardCast,
-                    verifySpectatorWatch: checkSpectatorWatch || checkSpectatorChat || checkSpectatorGameUpdates || checkGameSelectProgression || checkPlayableCardCast,
+                    verifyPeerCallback: checkCallbackRecovery || checkActiveGameReconnect || checkSpectatorWatch || checkSpectatorChat || checkSpectatorGameUpdates || checkGameSelectProgression || verifyPlayableCardCasts,
+                    verifySpectatorWatch: checkSpectatorWatch || checkSpectatorChat || checkSpectatorGameUpdates || checkGameSelectProgression || verifyPlayableCardCasts,
                     verifySpectatorChat: checkSpectatorChat,
-                    verifySpectatorGameUpdates: checkSpectatorGameUpdates || checkGameSelectProgression || checkPlayableCardCast,
+                    verifySpectatorGameUpdates: checkSpectatorGameUpdates || checkGameSelectProgression || verifyPlayableCardCasts,
                     verifyGameSelectProgression: checkGameSelectProgression,
-                    verifyPlayableCardCasts: checkPlayableCardCast,
+                    verifyPlayableCardCasts: verifyPlayableCardCasts,
+                    verifyCombatSelection: checkCombatSelection,
                     autoKeepInitialHand: autoKeepInitialHand,
                     gameJoinResponses: gameJoinResponses,
                     mulliganResponses: mulliganResponses,
                     gameSelectResponses: gameSelectResponses,
                     playableCardCastResponses: playableCardCastResponses,
+                    combatSelectionResponses: combatSelectionResponses,
                     keepGameActiveForReconnect: checkActiveGameReconnect,
                     startGameCapture: startGameCapture
                 )
@@ -891,11 +941,13 @@ struct XMageLiveAcceptance {
         verifySpectatorGameUpdates: Bool,
         verifyGameSelectProgression: Bool,
         verifyPlayableCardCasts: Bool,
+        verifyCombatSelection: Bool,
         autoKeepInitialHand: Bool,
         gameJoinResponses: GameJoinResponses,
         mulliganResponses: MulliganPromptResponses,
         gameSelectResponses: GameSelectPromptResponses,
         playableCardCastResponses: PlayableCardCastResponses,
+        combatSelectionResponses: CombatSelectionResponses,
         keepGameActiveForReconnect: Bool,
         startGameCapture: StartGameCapture
     ) async throws -> LiveActiveGame? {
@@ -1048,6 +1100,7 @@ struct XMageLiveAcceptance {
                 let peerPlayerSessionID = peerOptions.playerSessionID
                 let peerSession = try XMageNativeSession(options: peerOptions)
                 let peerEventPump = Task.detached(priority: .userInitiated) { () -> String? in
+                    var selectedCombatKinds = Set<LiveCombatSelectionKind>()
                     var joinedGameIDs = Set<String>()
                     var answeredPromptIDs = Set<Int32>()
                     while !Task.isCancelled {
@@ -1121,13 +1174,28 @@ struct XMageLiveAcceptance {
                                    Self.isCombatSelectionPrompt(event),
                                    answeredPromptIDs.insert(event.messageID).inserted {
                                     guard let promptGameID = event.objectID, !promptGameID.isEmpty else {
-                                        return "The peer empty combat selection omitted its game UUID."
+                                        return "The peer combat selection omitted its game UUID."
                                     }
-                                    try await peerSession.sendPlayerBoolean(
-                                        gameID: promptGameID,
-                                        playerSessionID: peerPlayerSessionID,
-                                        value: true
-                                    )
+                                    if verifyCombatSelection,
+                                       let selection = Self.nextCombatSelection(event, alreadySelected: selectedCombatKinds) {
+                                        try await peerSession.sendPlayerUUID(
+                                            gameID: promptGameID,
+                                            playerSessionID: peerPlayerSessionID,
+                                            valueUUID: selection.uuid
+                                        )
+                                        selectedCombatKinds.insert(selection.kind)
+                                        await combatSelectionResponses.record(
+                                            peerUsername,
+                                            kind: selection.kind,
+                                            uuid: selection.uuid
+                                        )
+                                    } else {
+                                        try await peerSession.sendPlayerBoolean(
+                                            gameID: promptGameID,
+                                            playerSessionID: peerPlayerSessionID,
+                                            value: true
+                                        )
+                                    }
                                 }
                                 if verifyPlayableCardCasts,
                                    Self.isPlayableCardPriorityPrompt(event),
@@ -1141,7 +1209,11 @@ struct XMageLiveAcceptance {
                                     }
                                     guard !Task.isCancelled else { return nil }
                                     let hasCreature = await playableCardCastResponses.cardID(for: peerUsername) != nil
-                                    if let action = Self.nextPlayableCardAction(event, hasAlreadyCastCreature: hasCreature) {
+                                    if let action = Self.nextPlayableCardAction(
+                                        event,
+                                        hasAlreadyCastCreature: hasCreature,
+                                        avoidFlyingCreature: verifyCombatSelection
+                                    ) {
                                         switch action {
                                         case .land(let cardID):
                                             try await peerSession.sendPlayerUUID(
@@ -1340,9 +1412,11 @@ struct XMageLiveAcceptance {
                             verifyGameUpdates: verifySpectatorGameUpdates,
                             verifyGameSelectProgression: verifyGameSelectProgression,
                             verifyPlayableCardCasts: verifyPlayableCardCasts,
+                            verifyCombatSelection: verifyCombatSelection,
                             mulliganResponses: mulliganResponses,
                             gameSelectResponses: gameSelectResponses,
                             playableCardCastResponses: playableCardCastResponses,
+                            combatSelectionResponses: combatSelectionResponses,
                             chatSenderSession: peerSession
                         )
                     }
@@ -1482,9 +1556,11 @@ struct XMageLiveAcceptance {
         verifyGameUpdates: Bool,
         verifyGameSelectProgression: Bool,
         verifyPlayableCardCasts: Bool,
+        verifyCombatSelection: Bool,
         mulliganResponses: MulliganPromptResponses,
         gameSelectResponses: GameSelectPromptResponses,
         playableCardCastResponses: PlayableCardCastResponses,
+        combatSelectionResponses: CombatSelectionResponses,
         chatSenderSession: XMageNativeSession
     ) async throws {
         var watcherOptions = ownerOptions
@@ -1610,7 +1686,9 @@ struct XMageLiveAcceptance {
                         verifyGameSelectProgression: verifyGameSelectProgression,
                         gameSelectResponses: gameSelectResponses,
                         verifyPlayableCardCasts: verifyPlayableCardCasts,
+                        verifyCombatSelection: verifyCombatSelection,
                         playableCardCastResponses: playableCardCastResponses,
+                        combatSelectionResponses: combatSelectionResponses,
                         observedCallbacks: observedCallbacks
                     )
                     observedCallbacks = updateResult.observedCallbacks
@@ -1716,7 +1794,9 @@ struct XMageLiveAcceptance {
         verifyGameSelectProgression: Bool,
         gameSelectResponses: GameSelectPromptResponses,
         verifyPlayableCardCasts: Bool,
+        verifyCombatSelection: Bool,
         playableCardCastResponses: PlayableCardCastResponses,
+        combatSelectionResponses: CombatSelectionResponses,
         observedCallbacks initialCallbacks: [String]
     ) async throws -> SpectatorGameUpdateResult {
         var observedCallbacks = initialCallbacks
@@ -1792,7 +1872,7 @@ struct XMageLiveAcceptance {
                     )
                 }
                 if verifyPlayableCardCasts {
-                    return try await verifySpectatorPlayableCardCasts(
+                    let castResult = try await verifySpectatorPlayableCardCasts(
                         watcherSession: watcherSession,
                         gameID: gameID,
                         ownerName: ownerName,
@@ -1802,6 +1882,16 @@ struct XMageLiveAcceptance {
                         observedCallbacks: observedCallbacks,
                         previousMessageID: previousMessageID
                     )
+                    if verifyCombatSelection {
+                        return try await verifySpectatorCombatSelection(
+                            watcherSession: watcherSession,
+                            gameID: gameID,
+                            combatSelectionResponses: combatSelectionResponses,
+                            observedCallbacks: castResult.observedCallbacks,
+                            previousMessageID: castResult.previousMessageID
+                        )
+                    }
+                    return castResult
                 }
                 return SpectatorGameUpdateResult(
                     previousMessageID: previousMessageID,
@@ -1916,6 +2006,62 @@ struct XMageLiveAcceptance {
         }
     }
 
+    private static func nextCombatSelection(
+        _ event: XMageNativeEvent,
+        alreadySelected: Set<LiveCombatSelectionKind>
+    ) -> (kind: LiveCombatSelectionKind, uuid: String)? {
+        guard event.methodName == "GAME_SELECT",
+              event.eventKind == "prompt.select",
+              let data = event.payloadJSON.data(using: .utf8),
+              let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              payload["type"] as? String == "game_message",
+              let options = payload["options_entries"] as? [[String: Any]] else {
+            return nil
+        }
+
+        let candidates = options.compactMap { entry -> (LiveCombatSelectionKind, [Any])? in
+            guard let key = entry["key_text"] as? String,
+                  let kind = LiveCombatSelectionKind(rawValue: key),
+                  let values = entry["value_uuids"] as? [Any] else {
+                return nil
+            }
+            return (kind, values)
+        }
+        guard candidates.count == 1,
+              let (kind, values) = candidates.first,
+              !alreadySelected.contains(kind) else {
+            return nil
+        }
+
+        var selectedIDs = Set<String>()
+        let players = (payload["game_view_typed"] as? [String: Any])?["player_views"] as? [[String: Any]] ?? []
+        for player in players {
+            for permanent in player["battlefield_permanents"] as? [[String: Any]] ?? [] {
+                guard let id = permanent["key_uuid"] as? String,
+                      let card = permanent["card"] as? [String: Any],
+                      card["is_selected"] as? Bool == true else {
+                    continue
+                }
+                selectedIDs.insert(id.lowercased())
+            }
+        }
+
+        var seen = Set<String>()
+        for rawValue in values {
+            guard let uuid = rawValue as? String,
+                  UUID(uuidString: uuid) != nil else {
+                continue
+            }
+            let normalized = uuid.lowercased()
+            guard seen.insert(normalized).inserted,
+                  !selectedIDs.contains(normalized) else {
+                continue
+            }
+            return (kind, uuid)
+        }
+        return nil
+    }
+
     private static func isCombatSelectionPrompt(_ event: XMageNativeEvent) -> Bool {
         guard event.methodName == "GAME_SELECT",
               event.eventKind == "prompt.select",
@@ -1961,7 +2107,8 @@ struct XMageLiveAcceptance {
 
     private static func nextPlayableCardAction(
         _ event: XMageNativeEvent,
-        hasAlreadyCastCreature: Bool
+        hasAlreadyCastCreature: Bool,
+        avoidFlyingCreature: Bool = false
     ) -> LivePlayableCardAction? {
         guard event.methodName == "GAME_SELECT",
               event.eventKind == "prompt.select",
@@ -2009,13 +2156,89 @@ struct XMageLiveAcceptance {
             }
             let castAbilities = stats["basic_cast_abilities"] as? [Any] ?? []
             if !hasAlreadyCastCreature, creature == nil, !castAbilities.isEmpty,
-               let name = handNames[id.lowercased()] {
+               let name = handNames[id.lowercased()],
+               !(avoidFlyingCreature && name == "Birds of Paradise") {
                 creature = (id, name)
             }
         }
         if let landID { return .land(landID) }
         if let creature { return .creature(creature.id, creature.name) }
         return nil
+    }
+
+    private static func verifySpectatorCombatSelection(
+        watcherSession: XMageNativeSession,
+        gameID: String,
+        combatSelectionResponses: CombatSelectionResponses,
+        observedCallbacks initialCallbacks: [String],
+        previousMessageID initialPreviousMessageID: Int32?
+    ) async throws -> SpectatorGameUpdateResult {
+        var observedCallbacks = initialCallbacks
+        var previousMessageID = initialPreviousMessageID
+        let deadline = ProcessInfo.processInfo.systemUptime + 90
+
+        while ProcessInfo.processInfo.systemUptime < deadline {
+            let attackerID = await combatSelectionResponses.selectedUUIDs(for: .attackers).first
+            let blockerID = await combatSelectionResponses.selectedUUIDs(for: .blockers).first
+            if let event = try watcherSession.nextEvent() {
+                guard !event.methodName.isEmpty,
+                      !event.eventKind.isEmpty,
+                      !event.rawWireBytes.isEmpty else {
+                    throw AcceptanceFailure(message: "Spectator combat verification received an incomplete callback.")
+                }
+                if let previousMessageID, event.messageID <= previousMessageID {
+                    throw AcceptanceFailure(message: "Spectator callback message IDs were not strictly increasing during combat verification.")
+                }
+                previousMessageID = event.messageID
+                if observedCallbacks.count < 64 {
+                    observedCallbacks.append("\(event.methodName)#\(event.messageID) object=\(event.objectID ?? "nil")")
+                }
+                guard event.methodName == "GAME_UPDATE",
+                      event.eventKind == "update.game_snapshot",
+                      event.objectID == gameID,
+                      let attackerID,
+                      let blockerID,
+                      let payload = try JSONSerialization.jsonObject(
+                        with: Data(event.payloadJSON.utf8)
+                      ) as? [String: Any],
+                      payload["type"] as? String == "game_snapshot" else {
+                    continue
+                }
+                if Self.spectatorCombatGroupContains(payload, attackerID: attackerID, blockerID: blockerID) {
+                    print("XMAGE_LIVE_ATTACKER_UUID_SELECTED=true")
+                    print("XMAGE_LIVE_BLOCKER_UUID_SELECTED=true")
+                    print("XMAGE_LIVE_SPECTATOR_COMBAT_GROUP_VERIFIED=true")
+                    print("XMAGE_LIVE_COMBAT_SELECTION_ACCEPTANCE_PASSED=true")
+                    return SpectatorGameUpdateResult(
+                        previousMessageID: previousMessageID,
+                        observedCallbacks: observedCallbacks
+                    )
+                }
+            } else {
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+        }
+
+        throw AcceptanceFailure(
+            message: "Live combat did not expose a spectator combat group containing the exact selected attacker and blocker UUIDs within 90 seconds. Selections: \(await combatSelectionResponses.diagnostics())."
+        )
+    }
+
+    private static func spectatorCombatGroupContains(
+        _ payload: [String: Any],
+        attackerID: String,
+        blockerID: String
+    ) -> Bool {
+        guard let rawGroups = payload["combat_groups"] as? [Any] else { return false }
+        return rawGroups.compactMap { $0 as? [String: Any] }.contains { group in
+            func contains(_ id: String, in key: String) -> Bool {
+                let entries = (group[key] as? [String: Any])?["entries"] as? [[String: Any]] ?? []
+                return entries.contains {
+                    ($0["key_uuid"] as? String)?.caseInsensitiveCompare(id) == .orderedSame
+                }
+            }
+            return contains(attackerID, in: "attackers") && contains(blockerID, in: "blockers")
+        }
     }
 
     private static func verifySpectatorPlayableCardCasts(
