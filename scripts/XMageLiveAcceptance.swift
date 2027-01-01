@@ -1569,7 +1569,6 @@ struct XMageLiveAcceptance {
                         gameSelectResponses: gameSelectResponses,
                         verifyPlayableCardCasts: verifyPlayableCardCasts,
                         playableCardCastResponses: playableCardCastResponses,
-                        mulliganResponses: mulliganResponses,
                         observedCallbacks: observedCallbacks
                     )
                     observedCallbacks = updateResult.observedCallbacks
@@ -1757,6 +1756,7 @@ struct XMageLiveAcceptance {
                         ownerName: ownerName,
                         peerName: peerName,
                         playableCardCastResponses: playableCardCastResponses,
+                        mulliganResponses: mulliganResponses,
                         observedCallbacks: observedCallbacks,
                         previousMessageID: previousMessageID
                     )
