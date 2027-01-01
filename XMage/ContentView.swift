@@ -2471,8 +2471,8 @@ final class DeckAppModel: ObservableObject {
     @Published private(set) var packPoolNotices: [String: String] = [:]
 
     private var mtgjsonSetDataByCode: [String: MTGJSONSetData] = [:]
-    private var mtgjsonCardsByUUID: [String: MTGJSONCardRecord] = [:]
     private var packBoosterConfigurationsBySet: [String: [String: MTGJSONBoosterConfiguration]] = [:]
+    private var resolvedBoosterCardsByProduct: [String: [String: (Card, CardPrinting)]] = [:]
     private var packSetCatalogLoaded = false
     private var collectionSaveNotificationID = UUID()
 
@@ -2843,7 +2843,6 @@ final class DeckAppModel: ObservableObject {
             }
 
             mtgjsonSetDataByCode = setData
-            mtgjsonCardsByUUID = cardRecords
             packProductOptionsBySet = optionsBySet
             packBoosterConfigurationsBySet = configurationsBySet
             packSets = availableSets
@@ -2888,42 +2887,51 @@ final class DeckAppModel: ObservableObject {
 
         var boosterCards: [String: MTGJSONBoosterCard] = [:]
         var resolvedCards: [String: (Card, CardPrinting)] = [:]
-        var scryfallByID: [String: ScryfallSearchCard] = [:]
-
-        // MTGJSON controls sheet membership and weights. Scryfall only enriches
-        // matching printings with current artwork and market-price metadata.
-        let searchQuery = sourceCodes.map { "set:\($0.lowercased())" }.joined(separator: " or ")
-        if !searchQuery.isEmpty {
-            do {
-                for result in try await ScryfallCardSearchAPI.allPrintings(query: searchQuery) {
-                    scryfallByID[result.id] = result
-                }
-            } catch {
-                // Keep exact MTGJSON printings usable when Scryfall is unavailable.
-            }
-        }
+        let productCacheKey = "\(normalizedCode)|\(productKey)"
 
         for (uuid, record) in sourceRecords {
             boosterCards[uuid] = record.boosterCandidate
+        }
 
-            let card: Card
-            if let scryfallID = record.identifiers?.scryfallId,
-               let scryfallCard = scryfallByID[scryfallID] {
-                card = scryfallCard.makeCard()
-            } else {
-                card = record.makeCard()
+        if let cachedCards = resolvedBoosterCardsByProduct[productCacheKey] {
+            resolvedCards = cachedCards
+        } else {
+            var scryfallByID: [String: ScryfallSearchCard] = [:]
+
+            // MTGJSON controls sheet membership and weights. Scryfall only enriches
+            // matching printings with current artwork and market-price metadata.
+            let searchQuery = sourceCodes.map { "set:\($0.lowercased())" }.joined(separator: " or ")
+            if !searchQuery.isEmpty {
+                do {
+                    for result in try await ScryfallCardSearchAPI.allPrintings(query: searchQuery) {
+                        scryfallByID[result.id] = result
+                    }
+                } catch {
+                    // Keep exact MTGJSON printings usable when Scryfall is unavailable.
+                }
             }
 
-            let expectedScryfallID = record.identifiers?.scryfallId
-            let printing = card.printings.first(where: {
-                if let expectedScryfallID {
-                    return $0.scryfallID == expectedScryfallID
+            for (uuid, record) in sourceRecords {
+                let card: Card
+                if let scryfallID = record.identifiers?.scryfallId,
+                   let scryfallCard = scryfallByID[scryfallID] {
+                    card = scryfallCard.makeCard()
+                } else {
+                    card = record.makeCard()
                 }
-                return $0.setCode.caseInsensitiveCompare(record.setCode) == .orderedSame
-                    && ScryfallPrintingMatcher.collectorNumbersMatch($0.cardNumber, requested: record.number)
-            }) ?? record.makeCard().printings[0]
 
-            resolvedCards[uuid] = (card, printing)
+                let expectedScryfallID = record.identifiers?.scryfallId
+                let printing = card.printings.first(where: {
+                    if let expectedScryfallID {
+                        return $0.scryfallID == expectedScryfallID
+                    }
+                    return $0.setCode.caseInsensitiveCompare(record.setCode) == .orderedSame
+                        && ScryfallPrintingMatcher.collectorNumbersMatch($0.cardNumber, requested: record.number)
+                }) ?? record.makeCard().printings[0]
+
+                resolvedCards[uuid] = (card, printing)
+            }
+            resolvedBoosterCardsByProduct[productCacheKey] = resolvedCards
         }
 
         guard configuration.isStructurallyOpenable(cardsByUUID: boosterCards) else {
@@ -3465,7 +3473,7 @@ struct CardPackOpenerWindow: View {
                                     Text(option.displayName).tag(option.key)
                                 }
                             }
-                            .pickerStyle(productOptions.count == 2 ? .segmented : .menu)
+                            .pickerStyle(.menu)
                             .labelsHidden()
                         } else if let onlyProduct = productOptions.first {
                             Text("Product: \(onlyProduct.displayName)")
