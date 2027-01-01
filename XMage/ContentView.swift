@@ -2452,7 +2452,17 @@ final class DeckAppModel: ObservableObject {
     @Published var isLoadingPackSets = false
     @Published var packSetLoadError: String?
     @Published private(set) var packSetLoadProgress = ""
+    @Published private(set) var packSetCatalogFailures: [String: String] = [:]
     @Published private(set) var packPoolNotices: [String: String] = [:]
+
+    var packSetCatalogFailureSummary: String? {
+        guard !packSetCatalogFailures.isEmpty else { return nil }
+        let failedCodes = packSetCatalogFailures.keys.sorted()
+        let examples = failedCodes.prefix(6).joined(separator: ", ")
+        let remaining = failedCodes.count - min(6, failedCodes.count)
+        return "MTGJSON could not load \(failedCodes.count) set file(s): \(examples)"
+            + (remaining > 0 ? " and \(remaining) more." : ".")
+    }
 
     private var mtgjsonSetDataByCode: [String: MTGJSONSetData] = [:]
     private var packBoosterConfigurationsBySet: [String: [String: MTGJSONBoosterConfiguration]] = [:]
@@ -2719,6 +2729,7 @@ final class DeckAppModel: ObservableObject {
     private func performPackSetCatalogLoad() async {
         isLoadingPackSets = true
         packSetLoadError = nil
+        packSetCatalogFailures = [:]
         packSetLoadProgress = "Fetching Scryfall set catalog…"
         defer {
             isLoadingPackSets = false
@@ -2727,11 +2738,10 @@ final class DeckAppModel: ObservableObject {
         }
 
         do {
-            // Let MTGJSON contents decide whether a set is openable. A fixed
-            // Scryfall set-type allow-list hid valid supplemental and historical
-            // product families, including masterpiece, promo, and other sets.
+            // Let MTGJSON's validated contents decide availability. Avoid both
+            // Scryfall set-type and card-count allow-lists, which can hide product
+            // sets with zero standalone cards or an uncommon supplemental type.
             let catalogSets = try await ScryfallPackSetAPI.fetchSets()
-                .filter { $0.cardCount > 0 }
                 .sorted {
                     let leftYear = $0.releaseYear ?? 0
                     let rightYear = $1.releaseYear ?? 0
@@ -2745,23 +2755,27 @@ final class DeckAppModel: ObservableObject {
             packSetLoadProgress = "Checking MTGJSON booster recipes (0/\(catalogSets.count))…"
             for start in stride(from: 0, to: catalogSets.count, by: batchSize) {
                 let batch = Array(catalogSets[start..<min(start + batchSize, catalogSets.count)])
-                let results = await withTaskGroup(of: (String, MTGJSONSetData?).self) { group in
+                let results = await withTaskGroup(of: (String, MTGJSONSetData?, String?).self) { group in
                     for set in batch {
                         group.addTask {
                             do {
                                 let file = try await MTGJSONBoosterAPI.fetchSetFile(for: set.code)
-                                return (set.code.uppercased(), file.data)
+                                return (set.code.uppercased(), file.data, nil)
                             } catch {
-                                return (set.code.uppercased(), nil)
+                                return (set.code.uppercased(), nil, error.localizedDescription)
                             }
                         }
                     }
-                    var values: [(String, MTGJSONSetData?)] = []
+                    var values: [(String, MTGJSONSetData?, String?)] = []
                     for await value in group { values.append(value) }
                     return values
                 }
-                for (code, data) in results {
-                    if let data { setData[code] = data }
+                for (code, data, failure) in results {
+                    if let data {
+                        setData[code] = data
+                    } else if let failure {
+                        packSetCatalogFailures[code] = failure
+                    }
                 }
                 completedSetFiles += batch.count
                 packSetLoadProgress = "Checking MTGJSON booster recipes (\(completedSetFiles)/\(catalogSets.count))…"
@@ -2783,24 +2797,26 @@ final class DeckAppModel: ObservableObject {
                 for start in stride(from: 0, to: missingSourceCodes.count, by: batchSize) {
                     let batch = Array(missingSourceCodes[start..<min(start + batchSize, missingSourceCodes.count)])
                     requestedSourceCodes.formUnion(batch)
-                    let results = await withTaskGroup(of: (String, MTGJSONSetData?).self) { group in
+                    let results = await withTaskGroup(of: (String, MTGJSONSetData?, String?).self) { group in
                         for code in batch {
                             group.addTask {
                                 do {
                                     let file = try await MTGJSONBoosterAPI.fetchSetFile(for: code)
-                                    return (code, file.data)
+                                    return (code, file.data, nil)
                                 } catch {
-                                    return (code, nil)
+                                    return (code, nil, error.localizedDescription)
                                 }
                             }
                         }
-                        var values: [(String, MTGJSONSetData?)] = []
+                        var values: [(String, MTGJSONSetData?, String?)] = []
                         for await value in group { values.append(value) }
                         return values
                     }
-                    for (code, data) in results {
+                    for (code, data, failure) in results {
                         if let data {
                             setData[code] = data
+                        } else if let failure {
+                            packSetCatalogFailures[code] = failure
                         }
                     }
                     completedSourceFiles += batch.count
@@ -4099,6 +4115,13 @@ struct CardPackOpenerWindow: View {
                     Text("Only products with complete MTGJSON contents and resolvable card printings are listed.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if let failureSummary = model.packSetCatalogFailureSummary {
+                    Text(failureSummary)
+                        .font(.caption2)
+                        .foregroundStyle(.orange)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
