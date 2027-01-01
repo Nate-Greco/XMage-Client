@@ -3390,16 +3390,24 @@ struct CardPackOpenerWindow: View {
     private func packSection(_ packNumber: Int, isLatest: Bool) -> some View {
         let packPulls = pulls.filter { $0.packNumber == packNumber }
         let firstPull = packPulls.first
-        let pricedValues = packPulls.compactMap { $0.estimatedUSDValue }
-        let unpricedCount = packPulls.count - pricedValues.count
-        let totalValueLabel: String = {
-            guard !pricedValues.isEmpty else { return "Value unavailable" }
+        let revealedPulls = packPulls.filter { revealedPullIDs.contains($0.id) }
+        let pricedValues = revealedPulls.compactMap { $0.estimatedUSDValue }
+        let unpricedCount = revealedPulls.count - pricedValues.count
+        let totalValueLabel: String? = {
+            guard !revealedPulls.isEmpty else { return nil }
+            guard !pricedValues.isEmpty else {
+                return "Revealed · value unavailable · \(revealedPulls.count)/\(packPulls.count)"
+            }
             let total = pricedValues.reduce(0, +)
             let formattedTotal = String(format: "$%.2f USD", total)
-            if unpricedCount == 0 {
-                return "Total " + formattedTotal
+            let progress = "\(revealedPulls.count)/\(packPulls.count) revealed"
+            if revealedPulls.count == packPulls.count {
+                return unpricedCount == 0
+                    ? "Total " + formattedTotal
+                    : "Partial " + formattedTotal + " · " + String(unpricedCount) + " unpriced"
             }
-            return "Partial " + formattedTotal + " · " + String(unpricedCount) + " unpriced"
+            return "Revealed " + formattedTotal + " · " + progress
+                + (unpricedCount > 0 ? " · " + String(unpricedCount) + " unpriced" : "")
         }()
         let setAndProduct = "\(firstPull?.packSetName ?? "Unknown set") · \(firstPull?.productName ?? "Booster")"
 
@@ -3407,9 +3415,13 @@ struct CardPackOpenerWindow: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
                     Text("Pack \(packNumber)").font(.headline)
-                    Text(totalValueLabel)
-                        .font(.caption.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(.secondary)
+                    if let totalValueLabel {
+                        if let totalValueLabel {
+                            Text(totalValueLabel)
+                                .font(.caption.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                     Spacer()
                     Text("\(packPulls.count) cards").font(.caption).foregroundStyle(.secondary)
                 }
@@ -3508,10 +3520,10 @@ private struct FoilShineOverlay: View {
             ZStack {
                 LinearGradient(
                     colors: [
-                        Color.cyan.opacity(0.05),
-                        Color.purple.opacity(0.08),
-                        Color.pink.opacity(0.07),
-                        Color.yellow.opacity(0.05)
+                        Color.pink.opacity(0.18),
+                        Color.pink.opacity(0.10),
+                        Color.purple.opacity(0.13),
+                        Color.white.opacity(0.08)
                     ],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
@@ -3520,9 +3532,9 @@ private struct FoilShineOverlay: View {
                 LinearGradient(
                     stops: [
                         .init(color: .clear, location: 0),
-                        .init(color: .white.opacity(0.12), location: 0.36),
-                        .init(color: .white.opacity(0.78), location: 0.5),
-                        .init(color: Color.cyan.opacity(0.34), location: 0.58),
+                        .init(color: Color.pink.opacity(0.28), location: 0.30),
+                        .init(color: .white.opacity(0.96), location: 0.48),
+                        .init(color: Color.pink.opacity(0.72), location: 0.56),
                         .init(color: .clear, location: 1)
                     ],
                     startPoint: .leading,
@@ -3538,7 +3550,7 @@ private struct FoilShineOverlay: View {
                         ? geometry.size.width * 1.15
                         : -geometry.size.width * 1.15
                 )
-                .opacity(reduceMotion ? 0.45 : 0.9)
+                .opacity(reduceMotion ? 0.25 : 1.0)
                 .blendMode(.screen)
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
@@ -3548,7 +3560,7 @@ private struct FoilShineOverlay: View {
         .accessibilityHidden(true)
         .onAppear {
             guard !reduceMotion else { return }
-            withAnimation(.linear(duration: 2.6).repeatForever(autoreverses: false)) {
+            withAnimation(.easeOut(duration: 1.15)) {
                 isShining = true
             }
         }
@@ -3638,9 +3650,9 @@ private struct PackPullCard: View {
                         .background(
                             LinearGradient(
                                 colors: [
-                                    Color.cyan.opacity(0.9),
-                                    Color.purple.opacity(0.9),
-                                    Color.pink.opacity(0.9)
+                                    Color.pink.opacity(0.98),
+                                    Color.pink.opacity(0.78),
+                                    Color.purple.opacity(0.9)
                                 ],
                                 startPoint: .leading,
                                 endPoint: .trailing
