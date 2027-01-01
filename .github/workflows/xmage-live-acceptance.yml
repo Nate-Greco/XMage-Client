@@ -1,13 +1,6 @@
 name: XMage live acceptance
 
-concurrency:
-  group: live-acceptance-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'push' }}
-
 on:
-  push:
-    branches:
-      - ci/spectator-watch-acceptance
   workflow_dispatch:
     inputs:
       require_callback:
@@ -91,7 +84,7 @@ jobs:
       XMAGE_LIVE_CHECK_CALLBACK_RECOVERY: ${{ inputs.check_callback_recovery }}
       XMAGE_LIVE_CHECK_PRIMARY_RECONNECT: ${{ inputs.check_primary_reconnect }}
       XMAGE_LIVE_CHECK_ACTIVE_GAME_RECONNECT: ${{ inputs.check_active_game_reconnect }}
-      XMAGE_LIVE_CHECK_SPECTATOR_WATCH: ${{ (github.event_name == 'push' && github.ref_name == 'ci/spectator-watch-acceptance') || inputs.check_spectator_watch }}
+      XMAGE_LIVE_CHECK_SPECTATOR_WATCH: ${{ inputs.check_spectator_watch }}
       XMAGE_LIVE_IDLE_SECONDS: ${{ inputs.idle_seconds || '12' }}
       XMAGE_LIVE_CALLBACK_TIMEOUT_SECONDS: ${{ inputs.callback_timeout_seconds || '30' }}
     steps:
