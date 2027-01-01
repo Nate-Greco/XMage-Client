@@ -2075,6 +2075,7 @@ final class TinyLeadersDeckValidatorTests: XCTestCase {
               },
               "collector": {
                 "name": "Collector Booster",
+                "boostersTotalWeight": 1,
                 "boosters": [
                   { "contents": { "collector": 2 }, "weight": 1 }
                 ],
