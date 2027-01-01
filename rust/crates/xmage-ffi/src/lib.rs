@@ -5454,6 +5454,151 @@ mod tests {
     }
 
     #[test]
+    fn game_snapshot_json_forwards_all_projected_card_collections() {
+        let node = |value| Some(xmage_client_core::java_serialization::NodeId(value));
+        let cards = || Some(xmage_client_core::CardsViewProjection::default());
+        let view = GameSnapshotView {
+            stack: node(1),
+            stack_cards: cards(),
+            revealed: node(2),
+            revealed_cards: cards(),
+            my_hand: node(3),
+            my_hand_cards: cards(),
+            my_helper_emblems: node(4),
+            my_helper_emblems_cards: cards(),
+            ..GameSnapshotView::default()
+        };
+
+        let payload = game_snapshot_json(&view);
+        for key in ["stack_cards", "revealed_cards", "my_hand", "my_helper_emblems"] {
+            assert_eq!(
+                payload[key]["entries"].as_array().unwrap().len(),
+                0,
+                "{key} should expose the typed CardsView"
+            );
+        }
+        assert_eq!(payload["stack_node"], "NodeId(1)");
+        assert_eq!(payload["revealed_node"], "NodeId(2)");
+        assert_eq!(payload["my_hand_node"], "NodeId(3)");
+        assert_eq!(payload["my_helper_emblems_node"], "NodeId(4)");
+    }
+
+    #[test]
+    fn player_json_forwards_typed_collections_metadata_and_command_objects() {
+        use xmage_client_core::events::CommandObjectProjection;
+        use xmage_client_core::{CardMapEntryView, CounterView, ManaPoolView};
+
+        let node = |value| Some(xmage_client_core::java_serialization::NodeId(value));
+        let cards = || Some(xmage_client_core::CardsViewProjection::default());
+        let view = PlayerView {
+            buffer_time_left: Some(15),
+            controlled: Some(true),
+            initiative: Some(true),
+            monarch: Some(false),
+            passed_all_turns: Some(false),
+            passed_turn: Some(true),
+            passed_until_end_of_turn: Some(true),
+            passed_until_end_step_before_my_turn: Some(false),
+            passed_until_next_main: Some(true),
+            passed_until_stack_resolved: Some(false),
+            priority_time_left_secs: Some(23),
+            priority_time_saved_time_ms: Some(4567),
+            states_saved_size: Some(8192),
+            player_id: node(1),
+            player_id_uuid: Some("aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001".into()),
+            battlefield: node(2),
+            battlefield_cards: cards(),
+            battlefield_permanents: Some(vec![CardMapEntryView {
+                key_node: node(3),
+                key_uuid: Some("12345678-1234-5678-9abc-def012345678".into()),
+                card_node: node(4),
+                card: Some(CardViewProjection {
+                    display_name: Some("Grizzly Bears".into()),
+                    ..CardViewProjection::default()
+                }),
+            }]),
+            command_list: node(5),
+            command_list_objects: Some(vec![Some(CommandObjectProjection {
+                node: xmage_client_core::java_serialization::NodeId(6),
+                class_name: Some("mage.view.EmblemView".into()),
+                id: node(7),
+                id_uuid: Some("bbbbbbbb-cccc-dddd-eeee-ffffffff0001".into()),
+                name: Some("Koth Emblem".into()),
+                expansion_set_code: Some("SOM".into()),
+                image_file_name: Some("SOM-001.jpg".into()),
+                image_number: Some(1),
+                card_number: Some("001".into()),
+                uses_various_art: Some(false),
+                rules_node: node(8),
+                rules: Some(vec![Some("Mountains you control tap for an additional red mana.".into())]),
+                playable_stats_node: node(9),
+                playable_stats: None,
+                card_view: None,
+            })]),
+            counters: node(10),
+            counters_typed: Some(vec![Some(CounterView {
+                count: Some(2),
+                name: Some("poison".into()),
+            })]),
+            exile: node(11),
+            exile_cards: cards(),
+            graveyard: node(12),
+            graveyard_cards: cards(),
+            helper_cards: node(13),
+            helper_cards_view: cards(),
+            mana_pool: node(14),
+            mana_pool_typed: Some(ManaPoolView {
+                red: Some(2),
+                ..ManaPoolView::default()
+            }),
+            sideboard: node(15),
+            sideboard_cards: cards(),
+            top_card: node(16),
+            top_card_typed: Some(CardViewProjection {
+                display_name: Some("Mountain".into()),
+                ..CardViewProjection::default()
+            }),
+            user_data: node(17),
+            user_data_typed: Some(xmage_client_core::UserDataProjection::default()),
+            ..PlayerView::default()
+        };
+
+        let payload = player_json(&view);
+        assert_eq!(payload["buffer_time_left"], 15);
+        assert_eq!(payload["controlled"], true);
+        assert_eq!(payload["initiative"], true);
+        assert_eq!(payload["monarch"], false);
+        assert_eq!(payload["passed_turn"], true);
+        assert_eq!(payload["priority_time_left_secs"], 23);
+        assert_eq!(payload["priority_time_saved_time_ms"], 4567);
+        assert_eq!(payload["states_saved_size"], 8192);
+        assert_eq!(payload["player_id"], "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001");
+        assert_eq!(payload["battlefield_cards"]["entries"].as_array().unwrap().len(), 0);
+        assert_eq!(payload["battlefield_permanents"][0]["key_uuid"], "12345678-1234-5678-9abc-def012345678");
+        assert_eq!(payload["battlefield_permanents"][0]["card"]["display_name"], "Grizzly Bears");
+        assert_eq!(payload["command_list_objects"][0]["class_name"], "mage.view.EmblemView");
+        assert_eq!(payload["command_list_objects"][0]["name"], "Koth Emblem");
+        assert_eq!(payload["command_list_objects"][0]["rules"][0], "Mountains you control tap for an additional red mana.");
+        assert_eq!(payload["exile_cards"]["entries"].as_array().unwrap().len(), 0);
+        assert_eq!(payload["graveyard_cards"]["entries"].as_array().unwrap().len(), 0);
+        assert_eq!(payload["helper_cards"]["entries"].as_array().unwrap().len(), 0);
+        assert_eq!(payload["mana_pool"]["red"], 2);
+        assert_eq!(payload["sideboard_cards"]["entries"].as_array().unwrap().len(), 0);
+        assert_eq!(payload["top_card"]["display_name"], "Mountain");
+        assert_eq!(payload["counters"][0]["count"], 2);
+        assert_eq!(payload["user_data"], Value::Null);
+        assert_eq!(payload["battlefield_node"], "NodeId(2)");
+        assert_eq!(payload["command_list_node"], "NodeId(5)");
+        assert_eq!(payload["exile_node"], "NodeId(11)");
+        assert_eq!(payload["graveyard_node"], "NodeId(12)");
+        assert_eq!(payload["helper_cards_node"], "NodeId(13)");
+        assert_eq!(payload["mana_pool_node"], "NodeId(14)");
+        assert_eq!(payload["sideboard_node"], "NodeId(15)");
+        assert_eq!(payload["top_card_node"], "NodeId(16)");
+        assert_eq!(payload["user_data_node"], "NodeId(17)");
+    }
+
+    #[test]
     fn game_message_json_includes_typed_choice_options_and_special_rules() {
         let choice = ChoiceViewProjection {
             class_name: Some("mage.choices.ChoiceImpl".into()),
