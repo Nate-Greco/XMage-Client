@@ -419,6 +419,15 @@ public final class XMageNativeSession: XMageSessionDriving, @unchecked Sendable 
         }
     }
 
+    /// Join the actual game after START_GAME. The stock XMage client always
+    /// calls MageServer.gameJoin before it can receive player prompts.
+    public func joinGame(gameID: String, playerSessionID: String) async throws {
+        try await invoke(
+            method: "gameJoin",
+            arguments: [.uuid(gameID), .string(playerSessionID)]
+        )
+    }
+
     /// Start receiving game callbacks after roomWatchTable has selected the table.
     /// XMage uses a separate MageServer.gameWatchStart RPC for this second step.
     public func watchGame(gameID: String, playerSessionID: String) async throws {
