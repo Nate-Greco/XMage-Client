@@ -19,6 +19,16 @@ final class CardSearchFilterTests: XCTestCase {
         CardSearchPrinting(setCode: "DOM", cardNumber: "12", rarity: "Common")
     ]
 
+    func testCardRarityDisplayPreservesEachPrintingRarity() {
+        XCTAssertEqual(CardRarity.displayName(for: "common"), "Common")
+        XCTAssertEqual(CardRarity.displayName(for: "uncommon"), "Uncommon")
+        XCTAssertEqual(CardRarity.displayName(for: "rare"), "Rare")
+        XCTAssertEqual(CardRarity.displayName(for: "mythic"), "Mythic Rare")
+        XCTAssertEqual(CardRarity.displayName(for: "special"), "Special")
+        XCTAssertEqual(CardRarity.displayName(for: "bonus"), "Bonus")
+        XCTAssertEqual(CardRarity.displayName(for: "future rarity"), "Future Rarity")
+    }
+
     func testScryfallImageURLUsesImageAPIEndpoint() throws {
         let url = try XCTUnwrap(
             ScryfallCardImageURLBuilder.imageURL(
