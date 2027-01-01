@@ -4539,7 +4539,7 @@ private struct PackPullCard: View {
     }
 
     private var copyCountBadge: some View {
-        Text("×\\(copyCount)")
+        Text("×\(copyCount)")
             .font(.caption.weight(.bold).monospacedDigit())
             .foregroundStyle(.white)
             .padding(.horizontal, 8)
@@ -4617,14 +4617,14 @@ private struct PackPullCard: View {
                 HStack(spacing: 5) {
                     Text(pull.printing.setCode.uppercased())
                     Text("·")
-                    Text("#\\(pull.printing.cardNumber)")
+                    Text("#\(pull.printing.cardNumber)")
                 }
                 .font(.system(size: 9, weight: .medium, design: .monospaced))
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .center)
 
                 if let pullProbability = pull.pullProbability {
-                    Text("\\(pull.probabilityIsApproximate ? "Approx. " : "")\\(String(format: "%.3g%%", pullProbability * 100)) \\(pull.probabilityContext)")
+                    Text("\(pull.probabilityIsApproximate ? "Approx. " : "")\(String(format: "%.3g%%", pullProbability * 100)) \(pull.probabilityContext)")
                         .font(.caption2.weight(.medium).monospacedDigit())
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
