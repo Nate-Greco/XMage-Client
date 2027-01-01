@@ -3580,7 +3580,7 @@ mod tests {
         assert_eq!(view.target_uuids.as_ref().unwrap()[0].as_deref(), Some("12345678-9abc-def0-0fed-cba987654321"));
         assert_eq!(view.banded_card_uuids.as_ref().unwrap().len(), 1);
         assert_eq!(view.paired_card_uuid.as_deref(), Some("12345678-9abc-def0-0fed-cba987654321"));
-        assert_eq!(view.parent_id_uuid.as_deref(), Some("aaaaaaaabbbbccccddddeeeeffff0001"));
+        assert_eq!(view.parent_id_uuid.as_deref(), Some("aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001"));
 
         let counters = view.counters_typed.as_ref().unwrap();
         assert_eq!(counters[0].as_ref().unwrap().count, Some(3));
