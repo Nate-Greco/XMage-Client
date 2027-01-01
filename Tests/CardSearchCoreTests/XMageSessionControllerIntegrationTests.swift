@@ -53,6 +53,124 @@ final class XMageSessionControllerIntegrationTests: XCTestCase {
         XCTAssertEqual(secondDriver.shutdownCount, 1)
     }
 
+    func testTypedPlayerActionsUseSchemaPinnedEnumAndExactDataTypes() async throws {
+        let gameID = "12345678-1234-5678-9abc-def012345678"
+        let playerID = "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001"
+        let driver = FakeSessionDriver(steps: [.empty])
+        let controller = XMageSessionController(sessionFactory: { _ in driver })
+        let options = makeConnectionOptions(username: "player-actions")
+        try await controller.connect(options: options)
+
+        func assertArguments(
+            action: String,
+            dataType: String,
+            dataString: String? = nil,
+            dataInteger: Int? = nil
+        ) throws {
+            XCTAssertEqual(driver.lastCatalogInvokeMethod, "sendPlayerAction")
+            let arguments = try XCTUnwrap(driver.lastCatalogInvokeArguments)
+            let encoded = try JSONEncoder().encode(arguments)
+            let values = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [[String: Any]])
+            XCTAssertEqual(values.count, 4)
+            XCTAssertEqual(values[0]["type"] as? String, "enum")
+            XCTAssertEqual(values[0]["class"] as? String, "mage.constants.PlayerAction")
+            XCTAssertEqual(values[0]["value"] as? String, action)
+            XCTAssertEqual(values[1]["type"] as? String, "uuid")
+            XCTAssertEqual(values[1]["value"] as? String, gameID)
+            XCTAssertEqual(values[2]["type"] as? String, "string")
+            XCTAssertEqual(values[2]["value"] as? String, options.playerSessionID)
+            XCTAssertEqual(values[3]["type"] as? String, dataType)
+            if let dataString {
+                XCTAssertEqual(values[3]["value"] as? String, dataString)
+            }
+            if let dataInteger {
+                XCTAssertEqual(values[3]["value"] as? Int, dataInteger)
+            }
+        }
+
+        try await controller.sendPlayerAction(
+            .rollbackTurns(2),
+            gameID: gameID,
+            playerSessionID: options.playerSessionID
+        )
+        try assertArguments(action: "ROLLBACK_TURNS", dataType: "integer", dataInteger: 2)
+
+        try await controller.sendPlayerAction(
+            .requestHandVisibility(ofPlayerID: playerID),
+            gameID: gameID,
+            playerSessionID: options.playerSessionID
+        )
+        try assertArguments(
+            action: "REQUEST_PERMISSION_TO_SEE_HAND_CARDS",
+            dataType: "uuid",
+            dataString: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEFFFF0001"
+        )
+
+        try await controller.sendPlayerAction(
+            .autoAnswerByAbility(abilityID: playerID, message: "May I draw?", yes: true),
+            gameID: gameID,
+            playerSessionID: options.playerSessionID
+        )
+        try assertArguments(
+            action: "REQUEST_AUTO_ANSWER_ID_YES",
+            dataType: "string",
+            dataString: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEFFFF0001" + "#May I draw?"
+        )
+
+        try await controller.sendPlayerAction(
+            .passPriority(.untilStackResolved),
+            gameID: gameID,
+            playerSessionID: options.playerSessionID
+        )
+        try assertArguments(action: "PASS_PRIORITY_UNTIL_STACK_RESOLVED", dataType: "null")
+
+        await controller.disconnect()
+        XCTAssertEqual(driver.shutdownCount, 1)
+    }
+
+    func testTypedPlayerActionsRejectInvalidValuesBeforeRPC() async throws {
+        let driver = FakeSessionDriver(steps: [.empty])
+        let controller = XMageSessionController(sessionFactory: { _ in driver })
+        let options = makeConnectionOptions(username: "invalid-player-action")
+        try await controller.connect(options: options)
+
+        do {
+            try await controller.sendPlayerAction(
+                .rollbackTurns(-1),
+                gameID: "12345678-1234-5678-9abc-def012345678",
+                playerSessionID: options.playerSessionID
+            )
+            XCTFail("negative rollback turns must be rejected")
+        } catch {
+            XCTAssertTrue(error is XMageNativeSessionError)
+        }
+
+        do {
+            try await controller.sendPlayerAction(
+                .viewLimitedDeck(ofPlayerID: "not-a-uuid"),
+                gameID: "12345678-1234-5678-9abc-def012345678",
+                playerSessionID: options.playerSessionID
+            )
+            XCTFail("player IDs must be valid UUIDs")
+        } catch {
+            XCTAssertTrue(error is XMageNativeSessionError)
+        }
+
+        do {
+            try await controller.sendPlayerAction(
+                .undo,
+                gameID: "not-a-game-uuid",
+                playerSessionID: options.playerSessionID
+            )
+            XCTFail("game ID must be a valid UUID")
+        } catch {
+            XCTAssertTrue(error is XMageNativeSessionError)
+        }
+
+        XCTAssertNil(driver.lastCatalogInvokeMethod)
+        await controller.disconnect()
+    }
+
     func testPileChoicePromptSelectsPileOneWithBooleanTrue() async throws {
         let gameID = "12345678-1234-5678-9abc-def012345678"
         let callback = XMageNativeEvent(

@@ -336,8 +336,12 @@ pinned XMage `ManaType` enum. The C ABI bounds outstanding completion handles to
 per session. Local cancellation drops the completion handle only; it cannot revoke an
 RPC that has already reached the transport.
 
-Object-valued `sendPlayerAction` responses remain outside the public API until their
-Java object payloads and legal value sets are represented by schema-backed DTOs.
+`sendPlayerAction` is exposed through a typed Swift `XMagePlayerAction` model.
+Action-specific builders cover the stock null, Integer, UUID and String payloads
+observed in the pinned 1.4.64-V1 client/server code; the API deliberately does not
+expose its arbitrary Java `Object` parameter or permit mismatched action/data pairs.
+The server-side `GameController.sendPlayerAction` thread-affinity TODO remains an
+upstream concern and is not changed by this client-only implementation.
 
 ## Callback-channel recovery policy
 
