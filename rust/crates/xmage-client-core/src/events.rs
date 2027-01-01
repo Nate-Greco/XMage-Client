@@ -632,6 +632,27 @@ pub struct UserDataProjection {
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct CommandObjectProjection {
+    /// Original object node remains addressable for unsupported fields/types.
+    pub node: NodeId,
+    pub class_name: Option<String>,
+    pub id: Option<NodeId>,
+    pub id_uuid: Option<String>,
+    pub name: Option<String>,
+    pub expansion_set_code: Option<String>,
+    pub image_file_name: Option<String>,
+    pub image_number: Option<i32>,
+    pub card_number: Option<String>,
+    pub uses_various_art: Option<bool>,
+    pub rules_node: Option<NodeId>,
+    pub rules: Option<Vec<Option<String>>>,
+    pub playable_stats_node: Option<NodeId>,
+    pub playable_stats: Option<PlayableObjectStatsProjection>,
+    /// CommanderView is a CardView; its full card projection is available here.
+    pub card_view: Option<CardViewProjection>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct PlayerView {
     pub buffer_time_left: Option<i32>,
     pub controlled: Option<bool>,
@@ -680,7 +701,7 @@ pub struct PlayerView {
     pub battlefield_permanents: Option<Vec<CardMapEntryView>>,
     pub graveyard_cards: Option<CardsViewProjection>,
     pub sideboard_cards: Option<CardsViewProjection>,
-    pub command_list_cards: Option<CardsViewProjection>,
+    pub command_list_objects: Option<Vec<Option<CommandObjectProjection>>>,
     pub helper_cards_view: Option<CardsViewProjection>,
     pub counters_typed: Option<Vec<Option<CounterView>>>,
     pub mana_pool_typed: Option<ManaPoolView>,
@@ -1751,13 +1772,62 @@ fn project_player_view(graph: &ObjectGraph, node: NodeId) -> Option<PlayerView> 
             .and_then(|items| project_card_map_entries(graph, items)),
         graveyard_cards: graveyard.and_then(|cards| project_cards_view(graph, cards)),
         sideboard_cards: sideboard.and_then(|cards| project_cards_view(graph, cards)),
-        command_list_cards: command_list.and_then(|cards| project_cards_view(graph, cards)),
+        command_list_objects: command_list
+            .and_then(|items| project_collection(graph, items, project_command_object)),
         helper_cards_view: helper_cards.and_then(|cards| project_cards_view(graph, cards)),
         counters_typed: counters
             .and_then(|items| project_collection(graph, items, project_counter_view)),
         mana_pool_typed: mana_pool.and_then(|pool| project_mana_pool(graph, pool)),
         user_data,
         user_data_typed: user_data.and_then(|data| project_user_data(graph, data)),
+    })
+}
+
+fn project_command_object(
+    graph: &ObjectGraph,
+    node: NodeId,
+) -> Option<CommandObjectProjection> {
+    const SIMPLE_CARD: &str = "mage.view.SimpleCardView";
+    const CARD: &str = "mage.view.CardView";
+    const COMMANDER: &str = "mage.view.CommanderView";
+
+    let class_name = class_name(graph, node)?;
+    let commander = class_name == COMMANDER;
+    let known = commander
+        || matches!(
+            class_name.as_str(),
+            "mage.view.EmblemView" | "mage.view.PlaneView" | "mage.view.DungeonView"
+        );
+    if !known {
+        return Some(CommandObjectProjection {
+            node,
+            class_name: Some(class_name),
+            ..CommandObjectProjection::default()
+        });
+    }
+
+    let identity_class = if commander { SIMPLE_CARD } else { class_name.as_str() };
+    let detail_class = if commander { CARD } else { class_name.as_str() };
+    let id = reference_field(graph, node, identity_class, "id");
+    let rules_node = reference_field(graph, node, detail_class, "rules");
+    let playable_stats_node = reference_field(graph, node, identity_class, "playableStats");
+    Some(CommandObjectProjection {
+        node,
+        class_name: Some(class_name.clone()),
+        id,
+        id_uuid: id.and_then(|id| uuid_string_node(graph, id)),
+        name: string_field(graph, node, detail_class, "name"),
+        expansion_set_code: string_field(graph, node, identity_class, "expansionSetCode"),
+        image_file_name: string_field(graph, node, detail_class, "imageFileName"),
+        image_number: int_field(graph, node, detail_class, "imageNumber"),
+        card_number: string_field(graph, node, identity_class, "cardNumber"),
+        uses_various_art: bool_field(graph, node, identity_class, "usesVariousArt"),
+        rules_node,
+        rules: rules_node.and_then(|items| project_string_list(graph, items)),
+        playable_stats_node,
+        playable_stats: playable_stats_node
+            .and_then(|stats| project_playable_object_stats(graph, stats)),
+        card_view: commander.then(|| project_card_view(graph, node)).flatten(),
     })
 }
 
