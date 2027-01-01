@@ -1569,6 +1569,7 @@ struct XMageLiveAcceptance {
                         gameSelectResponses: gameSelectResponses,
                         verifyPlayableCardCasts: verifyPlayableCardCasts,
                         playableCardCastResponses: playableCardCastResponses,
+                        mulliganResponses: mulliganResponses,
                         observedCallbacks: observedCallbacks
                     )
                     observedCallbacks = updateResult.observedCallbacks
@@ -1949,6 +1950,7 @@ struct XMageLiveAcceptance {
         ownerName: String,
         peerName: String,
         playableCardCastResponses: PlayableCardCastResponses,
+        mulliganResponses: MulliganPromptResponses,
         observedCallbacks initialCallbacks: [String],
         previousMessageID initialPreviousMessageID: Int32?
     ) async throws -> SpectatorGameUpdateResult {
@@ -2000,8 +2002,9 @@ struct XMageLiveAcceptance {
         }
 
         let diagnostics = await playableCardCastResponses.diagnostics()
+        let promptDiagnostics = await mulliganResponses.callbackDiagnostics()
         throw AcceptanceFailure(
-            message: "Both seated players did not cast a creature that appeared on the matching spectator battlefield view within 75 seconds (owner=\(ownerCardID ?? "missing"), peer=\(peerCardID ?? "missing")). Cast requests: \(diagnostics)."
+            message: "Both seated players did not cast a creature that appeared on the matching spectator battlefield view within 75 seconds (owner=\(ownerCardID ?? "missing"), peer=\(peerCardID ?? "missing")). Cast requests: \(diagnostics). Player callbacks: \(promptDiagnostics)."
         )
     }
 
@@ -2029,6 +2032,13 @@ struct XMageLiveAcceptance {
     private static func promptDebugSummary(_ event: XMageNativeEvent) -> String {
         let payload = event.payloadJSON.data(using: .utf8)
             .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        let gameView = payload?["game_view_typed"] as? [String: Any]
+        let handEntries = (gameView?["my_hand"] as? [String: Any])?["entries"] as? [[String: Any]]
+        let playableEntries = (gameView?["can_play_objects"] as? [String: Any])?["entries"] as? [[String: Any]]
+        let optionKeys = (payload?["options_entries"] as? [[String: Any]])?
+            .compactMap { $0["key_text"] as? String }
+            .prefix(8)
+            .joined(separator: ",") ?? ""
         let message = (payload?["message"] as? String)
             ?? (payload?["title"] as? String)
             ?? ""
@@ -2037,7 +2047,7 @@ struct XMageLiveAcceptance {
             .map { String(describing: $0) }
             .joined(separator: ",") ?? ""
         let compactMessage = String(message.prefix(100))
-        return "id=\(event.messageID) \(event.methodName)/\(event.eventKind) object=\(event.objectID ?? "nil") type=\(payload?["type"] as? String ?? "nil") message=\(compactMessage) targets=[\(targets)]"
+        return "id=\(event.messageID) \(event.methodName)/\(event.eventKind) object=\(event.objectID ?? "nil") type=\(payload?["type"] as? String ?? "nil") phase=\(gameView?["phase"] as? String ?? "nil") hand=\(handEntries?.count ?? -1) playable=\(playableEntries?.count ?? -1) options=[\(optionKeys)] message=\(compactMessage) targets=[\(targets)]"
     }
 
     private static func isStartingPlayerPrompt(_ event: XMageNativeEvent) -> Bool {
