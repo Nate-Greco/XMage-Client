@@ -1884,7 +1884,12 @@ struct XMageLiveAcceptance {
               let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               payload["type"] as? String == "game_message",
               let gameView = payload["game_view"] as? [String: Any],
-              gameView["phase"] as? String == "PRECOMBAT_MAIN" else {
+              gameView["phase"] as? String != nil else {
+            return false
+        }
+        let message = payload["message"] as? String ?? ""
+        guard message == "Play spells and abilities"
+                || message == "Play instants and activated abilities" else {
             return false
         }
         let options = payload["options_entries"] as? [[String: Any]] ?? []
