@@ -471,6 +471,18 @@ struct XMageLiveAcceptance {
                                 await mulliganResponses.record(options.username)
                             }
                             if checkPlayableCardCast,
+                               Self.isEmptyGameSelectionCompletionPrompt(event),
+                               answeredPromptIDs.insert(event.messageID).inserted {
+                                guard let gameID = event.objectID, !gameID.isEmpty else {
+                                    return (count, startGameCount, previous, "Empty combat selection omitted its game UUID.")
+                                }
+                                try await session.sendPlayerBoolean(
+                                    gameID: gameID,
+                                    playerSessionID: options.playerSessionID,
+                                    value: true
+                                )
+                            }
+                            if checkPlayableCardCast,
                                Self.isPlayableCardPriorityPrompt(event),
                                answeredPromptIDs.insert(event.messageID).inserted {
                                 guard let gameID = event.objectID, !gameID.isEmpty else {
@@ -907,12 +919,13 @@ struct XMageLiveAcceptance {
             // Four copies each stay within normal constructed copy limits.
             // These uncomplicated green creatures have no cast-time targets.
             deck = [
-                XMageDeckCardEntry(amount: 40, cardName: "Forest", setCode: "M12", cardNumber: "246"),
+                XMageDeckCardEntry(amount: 36, cardName: "Forest", setCode: "M12", cardNumber: "246"),
                 XMageDeckCardEntry(amount: 4, cardName: "Llanowar Elves", setCode: "M12", cardNumber: "182"),
-                XMageDeckCardEntry(amount: 4, cardName: "Garruk's Companion", setCode: "M12", cardNumber: "175"),
-                XMageDeckCardEntry(amount: 4, cardName: "Giant Spider", setCode: "M12", cardNumber: "177"),
-                XMageDeckCardEntry(amount: 4, cardName: "Runeclaw Bear", setCode: "M12", cardNumber: "193"),
-                XMageDeckCardEntry(amount: 4, cardName: "Centaur Courser", setCode: "M13", cardNumber: "164")
+                XMageDeckCardEntry(amount: 4, cardName: "Birds of Paradise", setCode: "M12", cardNumber: "165"),
+                XMageDeckCardEntry(amount: 4, cardName: "Arbor Elf", setCode: "M13", cardNumber: "160"),
+                XMageDeckCardEntry(amount: 4, cardName: "Gladecover Scout", setCode: "M12", cardNumber: "178"),
+                XMageDeckCardEntry(amount: 4, cardName: "Glistener Elf", setCode: "NPH", cardNumber: "111"),
+                XMageDeckCardEntry(amount: 4, cardName: "Elvish Mystic", setCode: "M14", cardNumber: "169")
             ]
         } else {
             deck = [
@@ -1078,6 +1091,18 @@ struct XMageLiveAcceptance {
                                         value: false
                                     )
                                     await mulliganResponses.record(peerUsername)
+                                }
+                                if verifyPlayableCardCasts,
+                                   Self.isEmptyGameSelectionCompletionPrompt(event),
+                                   answeredPromptIDs.insert(event.messageID).inserted {
+                                    guard let promptGameID = event.objectID, !promptGameID.isEmpty else {
+                                        return "The peer empty combat selection omitted its game UUID."
+                                    }
+                                    try await peerSession.sendPlayerBoolean(
+                                        gameID: promptGameID,
+                                        playerSessionID: peerPlayerSessionID,
+                                        value: true
+                                    )
                                 }
                                 if verifyPlayableCardCasts,
                                    Self.isPlayableCardPriorityPrompt(event),
@@ -1841,6 +1866,26 @@ struct XMageLiveAcceptance {
             let key = entry["key_text"] as? String
             return key == "possibleAttackers" || key == "possibleBlockers"
         }
+    }
+
+    private static func isEmptyGameSelectionCompletionPrompt(_ event: XMageNativeEvent) -> Bool {
+        guard event.methodName == "GAME_SELECT",
+              event.eventKind == "prompt.select",
+              let data = event.payloadJSON.data(using: .utf8),
+              let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              payload["type"] as? String == "game_message",
+              let options = payload["options_entries"] as? [[String: Any]] else {
+            return false
+        }
+        let selections = options.filter { entry in
+            let key = entry["key_text"] as? String
+            return key == "possibleAttackers" || key == "possibleBlockers"
+        }
+        guard selections.count == 1,
+              let ids = selections[0]["value_uuids"] as? [Any] else {
+            return false
+        }
+        return ids.isEmpty
     }
 
     private static func nextPlayableCardAction(
