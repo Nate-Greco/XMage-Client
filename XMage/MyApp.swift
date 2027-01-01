@@ -29,6 +29,12 @@ struct MyApp: App {
         .defaultSize(width: 1040, height: 760)
         .windowResizability(.contentMinSize)
 
+        Window("Card Pack Opener", id: "pack-opener") {
+            CardPackOpenerWindow(model: model)
+        }
+        .defaultSize(width: 1240, height: 920)
+        .windowResizability(.contentMinSize)
+
         Window("Battlefield Preview", id: "battlefield-preview") {
             XMageBattlefieldWindow()
         }

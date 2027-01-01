@@ -1758,6 +1758,47 @@ final class TinyLeadersDeckValidatorTests: XCTestCase {
         XCTAssertTrue(collection.contains(cardNamed: "sol ring"))
     }
 
+    func testBoosterPackCollatorCreatesFifteenDistinctCardsWithClassicSlots() {
+        var candidates: [BoosterPackCandidate] = []
+        candidates += (1...20).map {
+            BoosterPackCandidate(id: "C\($0)", rarity: "common", typeLine: "Creature — Bear")
+        }
+        candidates += (1...6).map {
+            BoosterPackCandidate(id: "U\($0)", rarity: "uncommon", typeLine: "Instant")
+        }
+        candidates += (1...8).map {
+            BoosterPackCandidate(id: "R\($0)", rarity: "rare", typeLine: "Creature — Dragon")
+        }
+        candidates += (1...2).map {
+            BoosterPackCandidate(id: "M\($0)", rarity: "mythic", typeLine: "Planeswalker")
+        }
+        candidates += (1...5).map {
+            BoosterPackCandidate(id: "L\($0)", rarity: "common", typeLine: "Basic Land — Forest")
+        }
+
+        var generator = SystemRandomNumberGenerator()
+        let pack = BoosterPackCollator.makePack(from: candidates, using: &generator)
+
+        XCTAssertEqual(pack.count, 15)
+        XCTAssertEqual(Set(pack.map(\.id)).count, 15)
+        XCTAssertEqual(pack.filter { $0.normalizedRarity == "common" && !$0.isBasicLand }.count, 10)
+        XCTAssertEqual(pack.filter { $0.normalizedRarity == "uncommon" }.count, 3)
+        XCTAssertEqual(pack.filter { ["rare", "mythic"].contains($0.normalizedRarity) }.count, 1)
+        XCTAssertEqual(pack.filter(\.isBasicLand).count, 1)
+    }
+
+    func testBoosterPackCollatorSupportsSmallAndSpecialtySetsWithoutStandardRarities() {
+        let candidates = (1...6).map {
+            BoosterPackCandidate(id: "S\($0)", rarity: "special", typeLine: "Artifact")
+        }
+
+        var generator = SystemRandomNumberGenerator()
+        let pack = BoosterPackCollator.makePack(from: candidates, using: &generator)
+
+        XCTAssertEqual(pack.count, 6)
+        XCTAssertEqual(Set(pack.map(\.id)), Set(candidates.map(\.id)))
+    }
+
     private func makeDeck() -> [TinyLeadersDeckCard] {
         var deck = [
             TinyLeadersDeckCard(

@@ -1510,3 +1510,117 @@ enum DCKLineParser {
         )
     }
 }
+
+
+struct BoosterPackCandidate: Equatable, Hashable, Identifiable, Sendable {
+    let id: String
+    let rarity: String
+    let typeLine: String
+
+    var isBasicLand: Bool {
+        typeLine.localizedCaseInsensitiveContains("Basic Land")
+    }
+
+    var normalizedRarity: String {
+        switch rarity.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "mythic", "mythic rare", "mythicrare":
+            return "mythic"
+        case "rare":
+            return "rare"
+        case "uncommon":
+            return "uncommon"
+        case "common":
+            return "common"
+        default:
+            return rarity.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        }
+    }
+}
+
+enum BoosterPackCollator {
+    static func makePack<Generator: RandomNumberGenerator>(
+        from candidates: [BoosterPackCandidate],
+        using generator: inout Generator
+    ) -> [BoosterPackCandidate] {
+        var seen = Set<String>()
+        var remaining = candidates.filter { seen.insert($0.id).inserted }
+        var pulls: [BoosterPackCandidate] = []
+
+        draw(
+            count: 10,
+            matching: { $0.normalizedRarity == "common" && !$0.isBasicLand },
+            from: &remaining,
+            into: &pulls,
+            using: &generator
+        )
+        draw(
+            count: 3,
+            matching: { $0.normalizedRarity == "uncommon" },
+            from: &remaining,
+            into: &pulls,
+            using: &generator
+        )
+
+        let hasMythics = remaining.contains { $0.normalizedRarity == "mythic" }
+        let hasRares = remaining.contains { $0.normalizedRarity == "rare" }
+        let chooseMythic = hasMythics && (!hasRares || Int.random(in: 0..<8, using: &generator) == 0)
+        draw(
+            count: 1,
+            matching: { $0.normalizedRarity == (chooseMythic ? "mythic" : "rare") },
+            from: &remaining,
+            into: &pulls,
+            using: &generator
+        )
+
+        let basicLandCountBefore = pulls.count
+        draw(
+            count: 1,
+            matching: { $0.isBasicLand },
+            from: &remaining,
+            into: &pulls,
+            using: &generator
+        )
+        if pulls.count == basicLandCountBefore {
+            draw(
+                count: 1,
+                matching: { $0.normalizedRarity == "common" },
+                from: &remaining,
+                into: &pulls,
+                using: &generator
+            )
+        }
+
+        // Older, supplemental, and specialty releases do not always have the
+        // traditional rarity breakdown. Fill any remaining slots from the
+        // unselected set pool while never duplicating a printing.
+        while pulls.count < 15 && !remaining.isEmpty {
+            let preferredIndex = remaining.firstIndex {
+                $0.normalizedRarity == "common" && !$0.isBasicLand
+            } ?? remaining.firstIndex {
+                $0.normalizedRarity == "uncommon"
+            } ?? remaining.indices.first
+            guard let preferredIndex else { break }
+            pulls.append(remaining.remove(at: preferredIndex))
+        }
+
+        pulls.shuffle(using: &generator)
+        return pulls
+    }
+
+    private static func draw<Generator: RandomNumberGenerator>(
+        count: Int,
+        matching predicate: (BoosterPackCandidate) -> Bool,
+        from remaining: inout [BoosterPackCandidate],
+        into pulls: inout [BoosterPackCandidate],
+        using generator: inout Generator
+    ) {
+        guard count > 0 else { return }
+        for _ in 0..<count {
+            let matchingIndices = remaining.indices.filter { predicate(remaining[$0]) }
+            guard let selectedIndex = matchingIndices.randomElement(using: &generator) else {
+                return
+            }
+            pulls.append(remaining.remove(at: selectedIndex))
+        }
+    }
+}
