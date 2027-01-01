@@ -114,7 +114,7 @@ final class XMageSessionControllerIntegrationTests: XCTestCase {
         try assertArguments(
             action: "REQUEST_AUTO_ANSWER_ID_YES",
             dataType: "string",
-            dataString: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEFFFF0001" + "#May I draw?"
+            dataString: "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001#May I draw?"
         )
 
         try await controller.sendPlayerAction(
