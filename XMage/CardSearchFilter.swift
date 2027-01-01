@@ -2038,8 +2038,128 @@ struct MTGJSONBoosterProductOption: Hashable, Identifiable, Sendable {
     let key: String
     let displayName: String
     let cardCountLabel: String
+    let sealedProductUUID: String?
+
+    init(
+        key: String,
+        displayName: String,
+        cardCountLabel: String,
+        sealedProductUUID: String? = nil
+    ) {
+        self.key = key
+        self.displayName = displayName
+        self.cardCountLabel = cardCountLabel
+        self.sealedProductUUID = sealedProductUUID
+    }
 
     var id: String { key }
+}
+
+// MARK: - MTGJSON sealed product contents
+
+struct MTGJSONSealedProductCard: Decodable, Sendable {
+    let uuid: String
+    let name: String
+    let number: String
+    let set: String
+    let foil: Bool?
+    let etched: Bool?
+}
+
+struct MTGJSONSealedProductDeck: Decodable, Sendable {
+    let name: String
+    let set: String
+}
+
+struct MTGJSONSealedProductPack: Decodable, Sendable {
+    let code: String
+    let set: String
+}
+
+struct MTGJSONSealedProductSealed: Decodable, Sendable {
+    let count: Int
+    let name: String
+    let set: String
+    let uuid: String
+}
+
+struct MTGJSONSealedProductVariable: Decodable, Sendable {
+    let configs: [MTGJSONSealedProductContents]
+}
+
+struct MTGJSONSealedProductContents: Decodable, Sendable {
+    let card: [MTGJSONSealedProductCard]?
+    let deck: [MTGJSONSealedProductDeck]?
+    let pack: [MTGJSONSealedProductPack]?
+    let sealed: [MTGJSONSealedProductSealed]?
+    let variable: [MTGJSONSealedProductVariable]?
+
+    var hasOpenableEntries: Bool {
+        !(card ?? []).isEmpty
+            || !(deck ?? []).isEmpty
+            || !(pack ?? []).isEmpty
+            || !(sealed ?? []).isEmpty
+            || !(variable ?? []).isEmpty
+    }
+
+    var referencedSetCodes: Set<String> {
+        var codes = Set<String>()
+        codes.formUnion((card ?? []).map { $0.set.uppercased() })
+        codes.formUnion((deck ?? []).map { $0.set.uppercased() })
+        codes.formUnion((pack ?? []).map { $0.set.uppercased() })
+        codes.formUnion((sealed ?? []).map { $0.set.uppercased() })
+        for group in variable ?? [] {
+            for config in group.configs {
+                codes.formUnion(config.referencedSetCodes)
+            }
+        }
+        return codes
+    }
+}
+
+struct MTGJSONSealedProduct: Decodable, Sendable, Identifiable {
+    let uuid: String
+    let name: String
+    let category: String?
+    let subtype: String?
+    let cardCount: Int?
+    let contents: MTGJSONSealedProductContents?
+
+    var id: String { uuid }
+}
+
+struct MTGJSONDeckCard: Decodable, Sendable {
+    let count: Int
+    let uuid: String
+    let isFoil: Bool?
+    let isEtched: Bool?
+}
+
+struct MTGJSONDeckSet: Decodable, Sendable {
+    let code: String
+    let name: String
+    let mainBoard: [MTGJSONDeckCard]
+    let sideBoard: [MTGJSONDeckCard]
+    let commander: [MTGJSONDeckCard]?
+    let displayCommander: [MTGJSONDeckCard]?
+    let tokens: [MTGJSONDeckCard]?
+    let planes: [MTGJSONDeckCard]?
+    let schemes: [MTGJSONDeckCard]?
+    let sourceSetCodes: [String]?
+
+    var allCards: [MTGJSONDeckCard] {
+        mainBoard
+            + sideBoard
+            + (commander ?? [])
+            + (displayCommander ?? [])
+            + (tokens ?? [])
+            + (planes ?? [])
+            + (schemes ?? [])
+    }
+
+    var referencedSetCodes: Set<String> {
+        Set((sourceSetCodes ?? [code]).map { $0.uppercased() })
+    }
 }
 
 struct MTGJSONCardIdentifiers: Decodable, Sendable {
@@ -2085,9 +2205,30 @@ struct MTGJSONSetData: Decodable, Sendable {
     let name: String
     let cards: [MTGJSONCardRecord]
     let booster: MTGJSONBoosterCatalog?
+    let decks: [MTGJSONDeckSet]?
+    let sealedProduct: [MTGJSONSealedProduct]?
 
     enum CodingKeys: String, CodingKey {
-        case code, name, cards, booster
+        case code, name, cards, booster, decks, sealedProduct
+    }
+
+    var referencedSetCodes: Set<String> {
+        var codes = Set<String>()
+        if let booster {
+            for configuration in booster.configurations.values {
+                let references = configuration.referencedSetCodes.isEmpty
+                    ? [code]
+                    : configuration.referencedSetCodes
+                codes.formUnion(references.map { $0.uppercased() })
+            }
+        }
+        for deck in decks ?? [] {
+            codes.formUnion(deck.referencedSetCodes)
+        }
+        for product in sealedProduct ?? [] {
+            codes.formUnion(product.contents?.referencedSetCodes ?? [])
+        }
+        return codes
     }
 }
 
