@@ -784,6 +784,8 @@ pub struct OpaqueMapEntryView {
     pub value_string: Option<String>,
     pub value_boolean: Option<bool>,
     pub value_integer: Option<i32>,
+    /// String members for map values that are serialized as Java collections.
+    pub value_strings: Option<Vec<Option<String>>>,
     /// UUID members for prompt option values such as possibleTargets/chosenTargets.
     pub value_uuids: Option<Vec<Option<String>>>,
 }
@@ -794,6 +796,8 @@ pub struct ChoiceViewProjection {
     pub message: Option<String>,
     pub sub_message: Option<String>,
     pub required: Option<bool>,
+    pub chosen_normal: Option<bool>,
+    pub chosen_special: Option<bool>,
     pub choices_node: Option<NodeId>,
     pub choices: Option<Vec<Option<String>>>,
     pub key_choices_node: Option<NodeId>,
@@ -809,7 +813,9 @@ pub struct ChoiceViewProjection {
     pub selected_choice: Option<String>,
     pub selected_choice_key: Option<String>,
     pub sort_data_node: Option<NodeId>,
+    pub sort_data: Option<Vec<OpaqueMapEntryView>>,
     pub hint_data_node: Option<NodeId>,
+    pub hint_data: Option<Vec<OpaqueMapEntryView>>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -2059,11 +2065,15 @@ fn project_choice(graph: &ObjectGraph, node: NodeId) -> Option<ChoiceViewProject
     }
     let choices_node = reference_field(graph, node, CLASS, "choices");
     let key_choices_node = reference_field(graph, node, CLASS, "keyChoices");
+    let sort_data_node = reference_field(graph, node, CLASS, "sortData");
+    let hint_data_node = reference_field(graph, node, CLASS, "hintData");
     Some(ChoiceViewProjection {
         class_name: class_name(graph, node),
         message: string_field(graph, node, CLASS, "message"),
         sub_message: string_field(graph, node, CLASS, "subMessage"),
         required: bool_field(graph, node, CLASS, "required"),
+        chosen_normal: bool_field(graph, node, CLASS, "chosenNormal"),
+        chosen_special: bool_field(graph, node, CLASS, "chosenSpecial"),
         choices_node,
         choices: choices_node.and_then(|items| project_string_list(graph, items)),
         key_choices_node,
@@ -2078,8 +2088,10 @@ fn project_choice(graph: &ObjectGraph, node: NodeId) -> Option<ChoiceViewProject
         mana_color_choice: bool_field(graph, node, CLASS, "manaColorChoice"),
         selected_choice: string_field(graph, node, CLASS, "choice"),
         selected_choice_key: string_field(graph, node, CLASS, "choiceKey"),
-        sort_data_node: reference_field(graph, node, CLASS, "sortData"),
-        hint_data_node: reference_field(graph, node, CLASS, "hintData"),
+        sort_data_node,
+        sort_data: sort_data_node.and_then(|items| project_opaque_map_entries(graph, items)),
+        hint_data_node,
+        hint_data: hint_data_node.and_then(|items| project_opaque_map_entries(graph, items)),
     })
 }
 
@@ -2252,6 +2264,7 @@ fn project_opaque_map_entries(
             "java.lang.Integer",
             "value",
         )),
+        value_strings: value_node.and_then(|value| project_string_list(graph, value)),
         value_uuids: value_node.and_then(|value| project_uuid_collection(graph, value)),
         value_node,
     })
@@ -3960,6 +3973,8 @@ mod tests {
                     ClassField { name: "message".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
                     ClassField { name: "subMessage".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
                     ClassField { name: "required".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "chosenNormal".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "chosenSpecial".into(), type_code: b'Z', signature: None },
                     ClassField { name: "choices".into(), type_code: b'L', signature: Some("Ljava/util/Set;".into()) },
                     ClassField { name: "keyChoices".into(), type_code: b'L', signature: Some("Ljava/util/Map;".into()) },
                     ClassField { name: "searchEnabled".into(), type_code: b'Z', signature: None },
@@ -4011,15 +4026,79 @@ mod tests {
                 },
             )
             .unwrap();
-        let empty_map = builder.reserve_node().unwrap();
+        let integer_class = builder
+            .add_class(descriptor(
+                "java.lang.Integer",
+                &[ClassField { name: "value".into(), type_code: b'I', signature: None }],
+            ))
+            .unwrap();
+        let sort_value = builder.reserve_node().unwrap();
         builder
             .define_node(
-                empty_map,
+                sort_value,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: integer_class,
+                        fields: vec![FieldValue::Primitive(PrimitiveValue::Int(4))],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+        let sort_data = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                sort_data,
                 ValueNode::Object {
                     class_data: vec![ClassData {
                         class: map_class,
                         fields: vec![],
-                        custom_data: vec![CustomData::Block(vec![0, 0, 0, 0])],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 1]),
+                            CustomData::Value(key),
+                            CustomData::Value(sort_value),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let mut array_list_descriptor = descriptor("java.util.ArrayList", &[]);
+        array_list_descriptor.flags = 0x03;
+        let array_list_class = builder.add_class(array_list_descriptor).unwrap();
+        let hint_key = add_string(&mut builder, "specialHint");
+        let hint_one = add_string(&mut builder, "Choose wisely");
+        let hint_two = add_string(&mut builder, "This action is optional");
+        let hint_values = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                hint_values,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: array_list_class,
+                        fields: vec![],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 2]),
+                            CustomData::Value(hint_one),
+                            CustomData::Value(hint_two),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+        let hint_data = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                hint_data,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: map_class,
+                        fields: vec![],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 1]),
+                            CustomData::Value(hint_key),
+                            CustomData::Value(hint_values),
+                        ],
                     }],
                 },
             )
@@ -4036,6 +4115,8 @@ mod tests {
                             FieldValue::Reference(Some(message)),
                             FieldValue::Reference(Some(sub_message)),
                             FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(false)),
                             FieldValue::Reference(Some(choices)),
                             FieldValue::Reference(Some(key_choices)),
                             FieldValue::Primitive(PrimitiveValue::Boolean(true)),
@@ -4048,8 +4129,8 @@ mod tests {
                             FieldValue::Primitive(PrimitiveValue::Boolean(false)),
                             FieldValue::Reference(Some(selected)),
                             FieldValue::Reference(Some(selected_key)),
-                            FieldValue::Reference(Some(empty_map)),
-                            FieldValue::Reference(Some(empty_map)),
+                            FieldValue::Reference(Some(sort_data)),
+                            FieldValue::Reference(Some(hint_data)),
                         ],
                         custom_data: vec![],
                     }],
@@ -4063,6 +4144,8 @@ mod tests {
         assert_eq!(choice.message.as_deref(), Some("Choose a mode"));
         assert_eq!(choice.sub_message.as_deref(), Some("Optional action"));
         assert_eq!(choice.required, Some(false));
+        assert_eq!(choice.chosen_normal, Some(true));
+        assert_eq!(choice.chosen_special, Some(false));
         assert_eq!(choice.choices.as_ref().unwrap()[0].as_deref(), Some("Draw"));
         assert_eq!(choice.choices.as_ref().unwrap()[1].as_deref(), Some("Discard"));
         assert_eq!(choice.key_choices.as_ref().unwrap()[0].key_text.as_deref(), Some("left"));
@@ -4076,6 +4159,15 @@ mod tests {
         assert_eq!(choice.mana_color_choice, Some(false));
         assert_eq!(choice.selected_choice.as_deref(), Some("Draw"));
         assert_eq!(choice.selected_choice_key.as_deref(), Some("left"));
+        assert_eq!(choice.sort_data_node, Some(sort_data));
+        assert_eq!(choice.sort_data.as_ref().unwrap()[0].key_text.as_deref(), Some("left"));
+        assert_eq!(choice.sort_data.as_ref().unwrap()[0].value_integer, Some(4));
+        assert_eq!(choice.hint_data_node, Some(hint_data));
+        assert_eq!(choice.hint_data.as_ref().unwrap()[0].key_text.as_deref(), Some("specialHint"));
+        assert_eq!(
+            choice.hint_data.as_ref().unwrap()[0].value_strings,
+            Some(vec![Some("Choose wisely".to_owned()), Some("This action is optional".to_owned())])
+        );
     }
 
     #[test]

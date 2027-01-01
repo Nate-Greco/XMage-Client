@@ -228,10 +228,22 @@ public struct XMageChoiceOptionSnapshot: Equatable, Sendable, Identifiable {
     public let responseValue: String
 }
 
+public struct XMageChoiceMetadataEntrySnapshot: Equatable, Sendable, Identifiable {
+    public let key: String
+    public let integerValue: Int?
+    public let stringValues: [String?]?
+
+    public var id: String { key }
+}
+
 public struct XMageChoicePromptSnapshot: Equatable, Sendable {
     public let message: String?
     public let subMessage: String?
     public let required: Bool?
+    public let chosenNormal: Bool?
+    public let chosenSpecial: Bool?
+    public let sortData: [XMageChoiceMetadataEntrySnapshot]
+    public let hintData: [XMageChoiceMetadataEntrySnapshot]
     public let options: [XMageChoiceOptionSnapshot]
     public let isKeyChoice: Bool
     public let searchEnabled: Bool
@@ -247,6 +259,10 @@ public struct XMageChoicePromptSnapshot: Equatable, Sendable {
         message = json["message"] as? String
         subMessage = json["sub_message"] as? String
         required = json["required"] as? Bool
+        chosenNormal = json["chosen_normal"] as? Bool
+        chosenSpecial = json["chosen_special"] as? Bool
+        sortData = Self.parseMetadataEntries(json["sort_data"], valueKind: .integer)
+        hintData = Self.parseMetadataEntries(json["hint_data"], valueKind: .strings)
         searchEnabled = json["search_enabled"] as? Bool ?? false
         searchText = json["search_text"] as? String
         hintType = json["hint_type"] as? String
@@ -283,6 +299,39 @@ public struct XMageChoicePromptSnapshot: Equatable, Sendable {
                 )
             }
             isKeyChoice = false
+        }
+    }
+
+    private enum MetadataValueKind {
+        case integer
+        case strings
+    }
+
+    private static func parseMetadataEntries(
+        _ raw: Any?,
+        valueKind: MetadataValueKind
+    ) -> [XMageChoiceMetadataEntrySnapshot] {
+        (raw as? [[String: Any]] ?? []).compactMap { entry in
+            guard let key = entry["key_text"] as? String, !key.isEmpty else {
+                return nil
+            }
+            switch valueKind {
+            case .integer:
+                return XMageChoiceMetadataEntrySnapshot(
+                    key: key,
+                    integerValue: entry["value_integer"] as? Int,
+                    stringValues: nil
+                )
+            case .strings:
+                let values = (entry["value_strings"] as? [Any])?.map { value in
+                    value as? String
+                }
+                return XMageChoiceMetadataEntrySnapshot(
+                    key: key,
+                    integerValue: nil,
+                    stringValues: values
+                )
+            }
         }
     }
 

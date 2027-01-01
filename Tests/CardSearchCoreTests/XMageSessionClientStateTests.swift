@@ -1010,6 +1010,46 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertFalse(state.latestPrompt?.supportsTargetResponse ?? true)
     }
 
+    func testChoicePromptDecodesChosenFlagsAndMetadataMaps() {
+        var state = XMageSessionClientState()
+        state.consume(event(
+            id: 91,
+            method: "GAME_CHOOSE_CHOICE",
+            kind: "prompt.choice",
+            objectID: "12345678-1234-5678-9abc-def012345678",
+            payload: """
+            {
+              "type": "game_message",
+              "message": "Choose one",
+              "choice": {
+                "message": "Choose one",
+                "required": true,
+                "chosen_normal": true,
+                "chosen_special": false,
+                "choices": ["Draw", "Discard"],
+                "sort_data": [
+                  {"key_text": "left", "value_integer": 4}
+                ],
+                "hint_data": [
+                  {"key_text": "specialHint", "value_strings": ["Choose wisely", null]}
+                ]
+              }
+            }
+            """
+        ))
+
+        let choice = state.latestPrompt?.choice
+        XCTAssertEqual(choice?.chosenNormal, true)
+        XCTAssertEqual(choice?.chosenSpecial, false)
+        XCTAssertEqual(choice?.sortData.first?.key, "left")
+        XCTAssertEqual(choice?.sortData.first?.integerValue, 4)
+        XCTAssertEqual(choice?.hintData.first?.key, "specialHint")
+        XCTAssertEqual(
+            choice?.hintData.first?.stringValues ?? [],
+            ["Choose wisely", nil]
+        )
+    }
+
     func testGeneralChoicePromptDecodesSimpleAndKeyedChoicesAndSpecialRules() {
         var state = XMageSessionClientState()
         state.consume(event(
