@@ -73,7 +73,7 @@ final class XMageSessionControllerIntegrationTests: XCTestCase {
             let values = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [[String: Any]])
             XCTAssertEqual(values.count, 4)
             XCTAssertEqual(values[0]["type"] as? String, "enum")
-            XCTAssertEqual(values[0]["class"] as? String, "mage.constants.PlayerAction")
+            XCTAssertEqual(values[0]["javaClass"] as? String, "mage.constants.PlayerAction")
             XCTAssertEqual(values[0]["value"] as? String, action)
             XCTAssertEqual(values[1]["type"] as? String, "uuid")
             XCTAssertEqual(values[1]["value"] as? String, gameID)
