@@ -618,23 +618,38 @@ public struct XMageGamePromptSnapshot: Equatable, Sendable {
         root: [String: Any],
         optionEntries: [[String: Any]]
     ) -> (options: [XMageTargetOptionSnapshot], complete: Bool) {
-        let possible = optionEntries.first(where: {
-            $0["key_text"] as? String == "possibleTargets"
-        })?["value_uuids"] as? [Any] ?? []
-        let chosen = optionEntries.first(where: {
-            $0["key_text"] as? String == "chosenTargets"
-        })?["value_uuids"] as? [Any] ?? []
+        func decodeUUIDs(_ raw: Any?) -> (ids: [String], valid: Bool) {
+            guard let values = raw as? [Any] else { return ([], raw == nil) }
+            var ids: [String] = []
+            var seen = Set<String>()
+            var valid = true
+            for value in values {
+                guard let id = value as? String, UUID(uuidString: id) != nil else {
+                    valid = false
+                    continue
+                }
+                if seen.insert(id.lowercased()).inserted {
+                    ids.append(id)
+                }
+            }
+            return (ids, valid)
+        }
 
+        let possibleEntry = optionEntries.first(where: {
+            $0["key_text"] as? String == "possibleTargets"
+        })
+        let chosenEntry = optionEntries.first(where: {
+            $0["key_text"] as? String == "chosenTargets"
+        })
+        let direct = decodeUUIDs(root["target_ids"])
+        let possible = decodeUUIDs(possibleEntry?["value_uuids"])
+        let chosen = decodeUUIDs(chosenEntry?["value_uuids"])
         var ids: [String] = []
         var seen = Set<String>()
-        for raw in (root["target_ids"] as? [Any] ?? []) + possible + chosen {
-            guard let id = raw as? String,
-                  UUID(uuidString: id) != nil,
-                  seen.insert(id.lowercased()).inserted else {
-                continue
-            }
+        for id in direct.ids + possible.ids + chosen.ids where seen.insert(id.lowercased()).inserted {
             ids.append(id)
         }
+        let candidatesValid = direct.valid && possible.valid && chosen.valid
         guard !ids.isEmpty else { return ([], false) }
 
         var labels: [String: String] = [:]
@@ -679,7 +694,7 @@ public struct XMageGamePromptSnapshot: Equatable, Sendable {
                 isSelected: selected.contains(id.lowercased())
             )
         }
-        return (options, options.count == ids.count)
+        return (options, candidatesValid && options.count == ids.count)
     }
 }
 
