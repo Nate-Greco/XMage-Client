@@ -308,7 +308,8 @@ struct XMageLiveAcceptance {
                                 guard let gameID = event.objectID, !gameID.isEmpty else {
                                     return (count, startGameCount, previous, "Mulligan prompt omitted its game UUID.")
                                 }
-                                while !Task.isCancelled && !(await mulliganResponses.isSpectatorReady()) {
+                                while !Task.isCancelled {
+                                    if await mulliganResponses.isSpectatorReady() { break }
                                     try? await Task.sleep(nanoseconds: 10_000_000)
                                 }
                                 guard !Task.isCancelled else {
@@ -783,7 +784,8 @@ struct XMageLiveAcceptance {
                                 guard let promptGameID = event.objectID, !promptGameID.isEmpty else {
                                     return "The peer Mulligan prompt omitted its game UUID."
                                 }
-                                while !Task.isCancelled && !(await mulliganResponses.isSpectatorReady()) {
+                                while !Task.isCancelled {
+                                    if await mulliganResponses.isSpectatorReady() { break }
                                     try? await Task.sleep(nanoseconds: 10_000_000)
                                 }
                                 guard !Task.isCancelled else { return nil }
