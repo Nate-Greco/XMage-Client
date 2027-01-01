@@ -3807,8 +3807,6 @@ private struct FoilShineOverlay: View {
 
     private func sparkle(
         size: CGFloat,
-        x: CGFloat,
-        y: CGFloat,
         delay: Double,
         duration: Double
     ) -> some View {
