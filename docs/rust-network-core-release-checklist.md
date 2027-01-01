@@ -141,8 +141,14 @@ Do not mark the client release-ready until every required item is checked.
   `#` mode, optional cancellation via Java null, and special-empty Java null
   only when enabled by the server's ChoiceImpl flags.
   Implemented in [PR #112](https://github.com/Nate-Greco/XMage-Client/pull/112).
-- [ ] Model remaining target and selection prompt responses only after their
-  legal option/value DTOs are fully represented.
+- [x] Model `GAME_TARGET` with server-advertised possible/chosen UUIDs,
+  card/player labels, required/optional completion semantics and guarded UUID
+  responses. Malformed or unidentified candidate UUIDs disable selection.
+  Implemented in [PR #113](https://github.com/Nate-Greco/XMage-Client/pull/113).
+- [x] Model `GAME_SELECT` attacker/blocker UUID lists, stock Boolean completion
+  and the attacker-only `special` / `All attack` action; accept only the
+  exact server-advertised choices and reject malformed candidate UUIDs.
+  Implemented in [PR #114](https://github.com/Nate-Greco/XMage-Client/pull/114).
 - [ ] Add server-captured golden fixtures for every callback family and complex
   prompt payload, including compressed and uncompressed variants.
 
@@ -213,6 +219,8 @@ Do not mark the client release-ready until every required item is checked.
   XMage 1.4.64-V1. Code and CI coverage do not substitute for live acceptance.
 - [ ] Play a game vs AI and exercise each prompt family, including cancel,
   timeout, multi-choice and variable-amount prompts.
+- [ ] Verify live `GAME_TARGET` target toggles/completion and `GAME_SELECT` attacker/blocker toggles, completion and `All attack` against the pinned
+  beta. Reducer/controller fixtures and CI do not substitute for live combat.
 - [x] Verify callback lease renewal during a 30-second live polling session;
   run #30 completed the window without callback/lease maintenance errors.
 - [x] Add opt-in manual-only fault-injection inputs to the live acceptance
