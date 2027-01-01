@@ -1169,6 +1169,23 @@ struct XMageLiveAcceptance {
                                         )
                                     }
                                 }
+                                if verifyPlayableCardCasts,
+                                   event.methodName == "GAME_PLAY_MANA",
+                                   event.eventKind == "prompt.play_mana",
+                                   answeredPromptIDs.insert(event.messageID).inserted {
+                                    guard let promptGameID = event.objectID, !promptGameID.isEmpty else {
+                                        return "The peer GAME_PLAY_MANA prompt omitted its game UUID."
+                                    }
+                                    guard let sourceID = Self.nextPlayableManaSource(event) else {
+                                        return "The peer GAME_PLAY_MANA prompt did not expose exactly one valid mana-source UUID."
+                                    }
+                                    try await peerSession.sendPlayerUUID(
+                                        gameID: promptGameID,
+                                        playerSessionID: peerPlayerSessionID,
+                                        valueUUID: sourceID
+                                    )
+                                    await playableCardCastResponses.recordManaSource(peerUsername, sourceID: sourceID)
+                                }
                                 if verifyGameSelectProgression,
                                    Self.isStockGameSelectPrompt(event),
                                    answeredPromptIDs.insert(event.messageID).inserted {
