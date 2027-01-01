@@ -1934,6 +1934,9 @@ struct MTGJSONBoosterConfiguration: Decodable, Sendable {
                     return false
                 }
 
+                let positiveSheetWeight = sheet.cards.values.filter { $0 > 0 }.reduce(0, +)
+                guard positiveSheetWeight == sheet.totalWeight else { return false }
+
                 let entries = sheet.cards.compactMap { uuid, weight -> MTGJSONBoosterCard? in
                     guard weight > 0, let card = cardsByUUID[uuid] else { return nil }
                     let requiredFinish = sheet.foil ? "foil" : "nonfoil"
@@ -2137,16 +2140,13 @@ enum MTGJSONBoosterCollator {
                 let (selectedCard, _) = remaining[selectedIndex]
                 var candidate = selectedCard.candidate
                 candidate.isFoil = sheet.foil
-                candidate.pullProbability = pullProbability(
+                let probability = pullProbability(
                     for: selectedCard.uuid,
                     in: configuration,
                     cardsByUUID: cardsByUUID
-                )?.value
-                candidate.probabilityIsApproximate = pullProbability(
-                    for: selectedCard.uuid,
-                    in: configuration,
-                    cardsByUUID: cardsByUUID
-                )?.isApproximate ?? false
+                )
+                candidate.pullProbability = probability?.value
+                candidate.probabilityIsApproximate = probability?.isApproximate ?? false
                 pulls.append(candidate)
 
                 if sheet.allowDuplicates != true {
@@ -2224,6 +2224,10 @@ enum MTGJSONBoosterCollator {
                     let nameInclusionProbability = 1 - absentProbability
                     sheetProbability = nameInclusionProbability
                         * Double(targetWeight) / Double(sameNameWeight)
+                    // MTGJSON does not publish a full conditional distribution for
+                    // weighted, duplicate-restricted draws. The marginal uses the
+                    // weighted without-replacement approximation above.
+                    packApproximate = packApproximate || drawCount > 1
                 }
 
                 probabilityAbsentFromPack *= max(0, 1 - min(1, sheetProbability))
