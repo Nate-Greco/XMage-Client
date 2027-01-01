@@ -63,6 +63,10 @@ Do not mark the client release-ready until every required item is checked.
   C event polling retries transient callback failures on the existing poll owner,
   while primary-RPC ambiguity requires fresh authentication and terminal protocol
   failures stop recovery.
+- [x] Queue the action-4 callback stream-open on the serialized RPC worker
+  and complete it through nonblocking reply polling; callback polling no longer
+  synchronously waits for lease renewal or stream-open RPC completion.
+  Implemented in the nonblocking callback recovery PR.
 - [x] Expose a typed C ABI startup failure code and wire the dedicated XMage
   connection form to bounded retries only for transient initial transport
   failures; authentication, configuration and protocol failures are not retried.
