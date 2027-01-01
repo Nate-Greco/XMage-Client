@@ -3444,9 +3444,14 @@ fn game_snapshot_json(view: &GameSnapshotView) -> Value {
         "looked_at_node": node_id(view.looked_at),
         "looked_at_views": view.looked_at_views.as_ref().map(|items| items.iter().map(|item| item.as_ref().map(looked_at_view_json)).collect::<Vec<_>>()),
         "stack_node": node_id(view.stack),
+        "stack_cards": view.stack_cards.as_ref().map(cards_view_json),
         "revealed_node": node_id(view.revealed),
+        "revealed_cards": view.revealed_cards.as_ref().map(cards_view_json),
         "revealed_views": view.revealed_views.as_ref().map(|items| items.iter().map(|item| item.as_ref().map(revealed_view_json)).collect::<Vec<_>>()),
         "my_hand_node": node_id(view.my_hand),
+        "my_hand": view.my_hand_cards.as_ref().map(cards_view_json),
+        "my_helper_emblems_node": node_id(view.my_helper_emblems),
+        "my_helper_emblems": view.my_helper_emblems_cards.as_ref().map(cards_view_json),
         "opponent_hands_node": node_id(view.opponent_hands),
         "opponent_hands": view.opponent_hands_typed.as_ref().map(named_simple_cards_map_json),
         "watched_hands_node": node_id(view.watched_hands),
@@ -3542,32 +3547,100 @@ fn playable_objects_json(view: &xmage_client_core::PlayableObjectsProjection) ->
     })
 }
 
-fn player_json(view: &PlayerView) -> Value {
+fn card_map_entry_json(view: &xmage_client_core::CardMapEntryView) -> Value {
     json!({
+        "key_node": node_id(view.key_node),
+        "key_uuid": view.key_uuid,
+        "card_node": node_id(view.card_node),
+        "card": view.card.as_ref().map(card_json),
+    })
+}
+
+fn command_object_json(view: &xmage_client_core::events::CommandObjectProjection) -> Value {
+    json!({
+        "node": node_id(Some(view.node)),
+        "class_name": view.class_name,
+        "id_node": node_id(view.id),
+        "id": view.id_uuid,
         "name": view.name,
-        "life": view.life,
+        "expansion_set_code": view.expansion_set_code,
+        "image_file_name": view.image_file_name,
+        "image_number": view.image_number,
+        "card_number": view.card_number,
+        "uses_various_art": view.uses_various_art,
+        "rules_node": node_id(view.rules_node),
+        "rules": view.rules,
+        "playable_stats_node": node_id(view.playable_stats_node),
+        "playable_stats": view.playable_stats.as_ref().map(playable_object_stats_json),
+        "card_view": view.card_view.as_ref().map(card_json),
+    })
+}
+
+fn player_json(view: &PlayerView) -> Value {
+    let mut value = json!({
+        "name": view.name,
+        "buffer_time_left": view.buffer_time_left,
+        "controlled": view.controlled,
+        "hand_count": view.hand_count,
+        "has_left": view.has_left,
+        "has_priority": view.has_priority,
+        "initiative": view.initiative,
         "is_active": view.is_active,
         "is_human": view.is_human,
-        "has_priority": view.has_priority,
-        "has_left": view.has_left,
-        "hand_count": view.hand_count,
         "library_count": view.library_count,
+        "life": view.life,
+        "monarch": view.monarch,
+        "passed_all_turns": view.passed_all_turns,
+        "passed_turn": view.passed_turn,
+        "passed_until_end_of_turn": view.passed_until_end_of_turn,
+        "passed_until_end_step_before_my_turn": view.passed_until_end_step_before_my_turn,
+        "passed_until_next_main": view.passed_until_next_main,
+        "passed_until_stack_resolved": view.passed_until_stack_resolved,
+        "priority_time_left_secs": view.priority_time_left_secs,
+        "priority_time_saved_time_ms": view.priority_time_saved_time_ms,
+        "states_saved_size": view.states_saved_size,
         "wins": view.wins,
         "wins_needed": view.wins_needed,
         "timer_active": view.timer_active,
+    });
+    merge_json_object(&mut value, json!({
         "player_id_node": node_id(view.player_id),
+        "player_id": view.player_id_uuid,
         "attachments_node": node_id(view.attachments),
         "attachments": view.attachments_uuids,
         "battlefield_node": node_id(view.battlefield),
-        "graveyard_node": node_id(view.graveyard),
-        "sideboard_node": node_id(view.sideboard),
-        "top_card": view.top_card_typed.as_ref().map(card_json),
+        "battlefield_cards": view.battlefield_cards.as_ref().map(cards_view_json),
+        "battlefield_permanents": view.battlefield_permanents.as_ref().map(|items| {
+            items.iter().map(card_map_entry_json).collect::<Vec<_>>()
+        }),
+        "command_list_node": node_id(view.command_list),
+        "command_list_objects": view.command_list_objects.as_ref().map(|items| {
+            items.iter().map(|item| item.as_ref().map(command_object_json)).collect::<Vec<_>>()
+        }),
+        "counters_node": node_id(view.counters),
+        "counters": view.counters_typed.as_ref().map(|items| {
+            items.iter().map(|item| item.as_ref().map(counter_json)).collect::<Vec<_>>()
+        }),
         "designation_names_node": node_id(view.designation_names),
         "designation_names": view.designation_names_typed,
-        "counters": view.counters_typed.as_ref().map(|items| items.iter().map(|item| item.as_ref().map(counter_json)).collect::<Vec<_>>()),
+    }));
+    merge_json_object(&mut value, json!({
+        "exile_node": node_id(view.exile),
+        "exile_cards": view.exile_cards.as_ref().map(cards_view_json),
+        "graveyard_node": node_id(view.graveyard),
+        "graveyard_cards": view.graveyard_cards.as_ref().map(cards_view_json),
+        "helper_cards_node": node_id(view.helper_cards),
+        "helper_cards": view.helper_cards_view.as_ref().map(cards_view_json),
+        "mana_pool_node": node_id(view.mana_pool),
         "mana_pool": view.mana_pool_typed.as_ref().map(mana_pool_json),
+        "sideboard_node": node_id(view.sideboard),
+        "sideboard_cards": view.sideboard_cards.as_ref().map(cards_view_json),
+        "top_card_node": node_id(view.top_card),
+        "top_card": view.top_card_typed.as_ref().map(card_json),
+        "user_data_node": node_id(view.user_data),
         "user_data": view.user_data_typed.as_ref().map(user_data_json),
-    })
+    }));
+    value
 }
 
 fn counter_json(view: &xmage_client_core::CounterView) -> Value {
@@ -3940,6 +4013,7 @@ fn game_message_json(view: &GameClientMessageView) -> Value {
             entries.iter().map(opaque_map_entry_json).collect::<Vec<_>>()
         }),
         "targets_node": node_id(view.targets),
+        "target_value_class_names": view.target_value_class_names,
         "target_ids": view.target_ids,
     })
 }
@@ -5386,6 +5460,152 @@ mod tests {
     }
 
     #[test]
+    fn game_snapshot_json_forwards_all_projected_card_collections() {
+        let node = |value| Some(xmage_client_core::java_serialization::NodeId(value));
+        let cards = || Some(xmage_client_core::CardsViewProjection::default());
+        let view = GameSnapshotView {
+            stack: node(1),
+            stack_cards: cards(),
+            revealed: node(2),
+            revealed_cards: cards(),
+            my_hand: node(3),
+            my_hand_cards: cards(),
+            my_helper_emblems: node(4),
+            my_helper_emblems_cards: cards(),
+            ..GameSnapshotView::default()
+        };
+
+        let payload = game_snapshot_json(&view);
+        for key in ["stack_cards", "revealed_cards", "my_hand", "my_helper_emblems"] {
+            assert_eq!(
+                payload[key]["entries"].as_array().unwrap().len(),
+                0,
+                "{key} should expose the typed CardsView"
+            );
+        }
+        assert_eq!(payload["stack_node"], "NodeId(1)");
+        assert_eq!(payload["revealed_node"], "NodeId(2)");
+        assert_eq!(payload["my_hand_node"], "NodeId(3)");
+        assert_eq!(payload["my_helper_emblems_node"], "NodeId(4)");
+    }
+
+    #[test]
+    fn player_json_forwards_typed_collections_metadata_and_command_objects() {
+        use xmage_client_core::events::CommandObjectProjection;
+        use xmage_client_core::{CardMapEntryView, CounterView, ManaPoolView};
+
+        let node = |value| Some(xmage_client_core::java_serialization::NodeId(value));
+        let cards = || Some(xmage_client_core::CardsViewProjection::default());
+        let view = PlayerView {
+            buffer_time_left: Some(15),
+            controlled: Some(true),
+            initiative: Some(true),
+            monarch: Some(false),
+            passed_all_turns: Some(false),
+            passed_turn: Some(true),
+            passed_until_end_of_turn: Some(true),
+            passed_until_end_step_before_my_turn: Some(false),
+            passed_until_next_main: Some(true),
+            passed_until_stack_resolved: Some(false),
+            priority_time_left_secs: Some(23),
+            priority_time_saved_time_ms: Some(4567),
+            states_saved_size: Some(8192),
+            player_id: node(1),
+            player_id_uuid: Some("aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001".into()),
+            battlefield: node(2),
+            battlefield_cards: cards(),
+            battlefield_permanents: Some(vec![CardMapEntryView {
+                key_node: node(3),
+                key_uuid: Some("12345678-1234-5678-9abc-def012345678".into()),
+                card_node: node(4),
+                card: Some(CardViewProjection {
+                    display_name: Some("Grizzly Bears".into()),
+                    ..CardViewProjection::default()
+                }),
+            }]),
+            command_list: node(5),
+            command_list_objects: Some(vec![Some(CommandObjectProjection {
+                node: xmage_client_core::java_serialization::NodeId(6),
+                class_name: Some("mage.view.EmblemView".into()),
+                id: node(7),
+                id_uuid: Some("bbbbbbbb-cccc-dddd-eeee-ffffffff0001".into()),
+                name: Some("Koth Emblem".into()),
+                expansion_set_code: Some("SOM".into()),
+                image_file_name: Some("SOM-001.jpg".into()),
+                image_number: Some(1),
+                card_number: Some("001".into()),
+                uses_various_art: Some(false),
+                rules_node: node(8),
+                rules: Some(vec![Some("Mountains you control tap for an additional red mana.".into())]),
+                playable_stats_node: node(9),
+                playable_stats: None,
+                card_view: None,
+            })]),
+            counters: node(10),
+            counters_typed: Some(vec![Some(CounterView {
+                count: Some(2),
+                name: Some("poison".into()),
+            })]),
+            exile: node(11),
+            exile_cards: cards(),
+            graveyard: node(12),
+            graveyard_cards: cards(),
+            helper_cards: node(13),
+            helper_cards_view: cards(),
+            mana_pool: node(14),
+            mana_pool_typed: Some(ManaPoolView {
+                red: Some(2),
+                ..ManaPoolView::default()
+            }),
+            sideboard: node(15),
+            sideboard_cards: cards(),
+            top_card: node(16),
+            top_card_typed: Some(CardViewProjection {
+                display_name: Some("Mountain".into()),
+                ..CardViewProjection::default()
+            }),
+            user_data: node(17),
+            user_data_typed: Some(xmage_client_core::UserDataProjection::default()),
+            ..PlayerView::default()
+        };
+
+        let payload = player_json(&view);
+        assert_eq!(payload["buffer_time_left"], 15);
+        assert_eq!(payload["controlled"], true);
+        assert_eq!(payload["initiative"], true);
+        assert_eq!(payload["monarch"], false);
+        assert_eq!(payload["passed_turn"], true);
+        assert_eq!(payload["priority_time_left_secs"], 23);
+        assert_eq!(payload["priority_time_saved_time_ms"], 4567);
+        assert_eq!(payload["states_saved_size"], 8192);
+        assert_eq!(payload["player_id"], "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001");
+        assert_eq!(payload["battlefield_cards"]["entries"].as_array().unwrap().len(), 0);
+        assert_eq!(payload["battlefield_permanents"][0]["key_uuid"], "12345678-1234-5678-9abc-def012345678");
+        assert_eq!(payload["battlefield_permanents"][0]["card"]["display_name"], "Grizzly Bears");
+        assert_eq!(payload["command_list_objects"][0]["class_name"], "mage.view.EmblemView");
+        assert_eq!(payload["command_list_objects"][0]["name"], "Koth Emblem");
+        assert_eq!(payload["command_list_objects"][0]["rules"][0], "Mountains you control tap for an additional red mana.");
+        assert_eq!(payload["exile_cards"]["entries"].as_array().unwrap().len(), 0);
+        assert_eq!(payload["graveyard_cards"]["entries"].as_array().unwrap().len(), 0);
+        assert_eq!(payload["helper_cards"]["entries"].as_array().unwrap().len(), 0);
+        assert_eq!(payload["mana_pool"]["red"], 2);
+        assert_eq!(payload["sideboard_cards"]["entries"].as_array().unwrap().len(), 0);
+        assert_eq!(payload["top_card"]["display_name"], "Mountain");
+        assert_eq!(payload["counters"][0]["count"], 2);
+        assert!(payload["user_data"].is_object());
+        assert!(payload["user_data"]["flag_name"].is_null());
+        assert_eq!(payload["battlefield_node"], "NodeId(2)");
+        assert_eq!(payload["command_list_node"], "NodeId(5)");
+        assert_eq!(payload["exile_node"], "NodeId(11)");
+        assert_eq!(payload["graveyard_node"], "NodeId(12)");
+        assert_eq!(payload["helper_cards_node"], "NodeId(13)");
+        assert_eq!(payload["mana_pool_node"], "NodeId(14)");
+        assert_eq!(payload["sideboard_node"], "NodeId(15)");
+        assert_eq!(payload["top_card_node"], "NodeId(16)");
+        assert_eq!(payload["user_data_node"], "NodeId(17)");
+    }
+
+    #[test]
     fn game_message_json_includes_typed_choice_options_and_special_rules() {
         let choice = ChoiceViewProjection {
             class_name: Some("mage.choices.ChoiceImpl".into()),
@@ -5517,6 +5737,12 @@ mod tests {
         let view = GameClientMessageView {
             cards_view1_typed: Some(xmage_client_core::CardsViewProjection::default()),
             cards_view2_typed: Some(xmage_client_core::CardsViewProjection::default()),
+            targets: node(8),
+            target_value_class_names: Some(vec![
+                Some("mage.view.CardView".into()),
+                None,
+            ]),
+            target_ids: Some(vec![Some("aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001".into())]),
             game_view_typed: Some(xmage_client_core::GameSnapshotView {
                 turn: Some(12),
                 phase: Some("COMBAT".into()),
@@ -5588,6 +5814,10 @@ mod tests {
         );
         assert!(payload["options_entries"][2]["value_uuids"][1].is_null());
         assert_eq!(payload["options_entries"][3]["value_strings"][0], "Choose carefully");
+        assert_eq!(payload["targets_node"], "NodeId(8)");
+        assert_eq!(payload["target_value_class_names"][0], "mage.view.CardView");
+        assert!(payload["target_value_class_names"][1].is_null());
+        assert_eq!(payload["target_ids"][0], "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001");
         assert!(payload["options_entries"][3]["value_strings"][1].is_null());
     }
 

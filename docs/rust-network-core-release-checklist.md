@@ -87,6 +87,11 @@ Do not mark the client release-ready until every required item is checked.
   FFI JSON and retain the callback message, game UUID and game snapshot in
   Swift; display the personal message in the Network window. Covered by FFI
   JSON and Swift reducer tests.
+- [x] Forward all existing `GameSnapshotView` and `PlayerView` typed
+  fields through FFI JSON, including card collections, UUID-keyed battlefield
+  permanents and command-list objects; retain their source node references.
+  Cover the FFI boundary with nested collection/command-object regression tests
+  and preserve target value runtime-class metadata.
 - [ ] Complete deeper typed DTO coverage for every lobby/table/player/game
   collection and server-defined choice/pile implementation, plus personal-info
   payloads. Unknown DTO nodes remain accessible in the retained object graph.
