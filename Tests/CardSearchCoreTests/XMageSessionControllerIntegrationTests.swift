@@ -293,6 +293,17 @@ final class XMageSessionControllerIntegrationTests: XCTestCase {
 
         do {
             try await controller.sendPlayerAction(
+                .undo,
+                gameID: "12345678-1234-5678-9abc-def012345678",
+                playerSessionID: "  "
+            )
+            XCTFail("player session ID must not be empty")
+        } catch {
+            XCTAssertTrue(error is XMageNativeSessionError)
+        }
+
+        do {
+            try await controller.sendPlayerAction(
                 .triggerOrderByName(name: "Card {this}", first: true),
                 gameID: "12345678-1234-5678-9abc-def012345678",
                 playerSessionID: options.playerSessionID
