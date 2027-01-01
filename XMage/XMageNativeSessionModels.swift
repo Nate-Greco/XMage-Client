@@ -546,6 +546,47 @@ public struct XMageRPCTournamentOptions: Encodable, Sendable, Equatable {
     }
 }
 
+public enum XMagePassPriorityAction: Sendable {
+    case untilMyNextTurn
+    case untilTurnEndStep
+    case untilNextMainPhase
+    case untilNextTurn
+    case untilNextTurnSkipStack
+    case untilStackResolved
+    case untilEndStepBeforeMyNextTurn
+    case cancelAllActions
+}
+
+public enum XMagePlayerAction: Sendable {
+    case passPriority(XMagePassPriorityAction)
+    case undo
+    case rollbackTurns(Int32)
+    case approveRollback
+    case denyRollback
+    case concede
+
+    case manaAutoPayment(enabled: Bool)
+    case restrictedManaAutoPayment(enabled: Bool)
+    case useFirstManaAbility(enabled: Bool)
+    case holdPriority(enabled: Bool)
+    case permissionRequestsAllowed(enabled: Bool)
+
+    case grantHandVisibility(toPlayerID: String)
+    case revokeHandVisibility
+    case requestHandVisibility(ofPlayerID: String)
+    case viewLimitedDeck(ofPlayerID: String)
+    case viewSideboard(ofPlayerID: String)
+
+    case resetAutoSelectReplacementEffects
+    case resetTriggerOrder
+    case triggerOrderByAbility(abilityID: String, first: Bool)
+    case triggerOrderByName(name: String, first: Bool)
+
+    case resetAutoAnswers
+    case autoAnswerByAbility(abilityID: String, message: String, yes: Bool)
+    case autoAnswerByText(message: String, yes: Bool)
+}
+
 public enum XMageRPCArgument: Encodable, Sendable {
     case null
     case string(String)
@@ -626,6 +667,91 @@ public enum XMageRPCArgument: Encodable, Sendable {
             try container.encode(className, forKey: .javaClass)
             try container.encode(value, forKey: .value)
         }
+    }
+}
+
+extension XMagePlayerAction {
+    func rpcFields() throws -> (name: String, data: XMageRPCArgument) {
+        switch self {
+        case .passPriority(let action):
+            let name: String
+            switch action {
+            case .untilMyNextTurn: name = "PASS_PRIORITY_UNTIL_MY_NEXT_TURN"
+            case .untilTurnEndStep: name = "PASS_PRIORITY_UNTIL_TURN_END_STEP"
+            case .untilNextMainPhase: name = "PASS_PRIORITY_UNTIL_NEXT_MAIN_PHASE"
+            case .untilNextTurn: name = "PASS_PRIORITY_UNTIL_NEXT_TURN"
+            case .untilNextTurnSkipStack: name = "PASS_PRIORITY_UNTIL_NEXT_TURN_SKIP_STACK"
+            case .untilStackResolved: name = "PASS_PRIORITY_UNTIL_STACK_RESOLVED"
+            case .untilEndStepBeforeMyNextTurn: name = "PASS_PRIORITY_UNTIL_END_STEP_BEFORE_MY_NEXT_TURN"
+            case .cancelAllActions: name = "PASS_PRIORITY_CANCEL_ALL_ACTIONS"
+            }
+            return (name, .null)
+        case .undo:
+            return ("UNDO", .null)
+        case .rollbackTurns(let turns):
+            guard turns >= 0 else {
+                throw XMageNativeSessionError.rpc("rollback turn count cannot be negative")
+            }
+            return ("ROLLBACK_TURNS", .integer(turns))
+        case .approveRollback:
+            return ("ADD_PERMISSION_TO_ROLLBACK_TURN", .null)
+        case .denyRollback:
+            return ("DENY_PERMISSION_TO_ROLLBACK_TURN", .null)
+        case .concede:
+            return ("CONCEDE", .null)
+        case .manaAutoPayment(let enabled):
+            return (enabled ? "MANA_AUTO_PAYMENT_ON" : "MANA_AUTO_PAYMENT_OFF", .null)
+        case .restrictedManaAutoPayment(let enabled):
+            return (
+                enabled ? "MANA_AUTO_PAYMENT_RESTRICTED_ON" : "MANA_AUTO_PAYMENT_RESTRICTED_OFF",
+                .null
+            )
+        case .useFirstManaAbility(let enabled):
+            return (enabled ? "USE_FIRST_MANA_ABILITY_ON" : "USE_FIRST_MANA_ABILITY_OFF", .null)
+        case .holdPriority(let enabled):
+            return (enabled ? "HOLD_PRIORITY" : "UNHOLD_PRIORITY", .null)
+        case .permissionRequestsAllowed(let enabled):
+            return (enabled ? "PERMISSION_REQUESTS_ALLOWED_ON" : "PERMISSION_REQUESTS_ALLOWED_OFF", .null)
+        case .grantHandVisibility(let playerID):
+            return try ("ADD_PERMISSION_TO_SEE_HAND_CARDS", .uuid(Self.validUUID(playerID)))
+        case .revokeHandVisibility:
+            return ("REVOKE_PERMISSIONS_TO_SEE_HAND_CARDS", .null)
+        case .requestHandVisibility(let playerID):
+            return try ("REQUEST_PERMISSION_TO_SEE_HAND_CARDS", .uuid(Self.validUUID(playerID)))
+        case .viewLimitedDeck(let playerID):
+            return try ("VIEW_LIMITED_DECK", .uuid(Self.validUUID(playerID)))
+        case .viewSideboard(let playerID):
+            return try ("VIEW_SIDEBOARD", .uuid(Self.validUUID(playerID)))
+        case .resetAutoSelectReplacementEffects:
+            return ("RESET_AUTO_SELECT_REPLACEMENT_EFFECTS", .null)
+        case .resetTriggerOrder:
+            return ("TRIGGER_AUTO_ORDER_RESET_ALL", .null)
+        case .triggerOrderByAbility(let abilityID, let first):
+            return try (
+                first ? "TRIGGER_AUTO_ORDER_ABILITY_FIRST" : "TRIGGER_AUTO_ORDER_ABILITY_LAST",
+                .uuid(Self.validUUID(abilityID))
+            )
+        case .triggerOrderByName(let name, let first):
+            guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  !name.contains("{this}") else {
+                throw XMageNativeSessionError.rpc("trigger name must be a complete rules name without {this}")
+            }
+            return (first ? "TRIGGER_AUTO_ORDER_NAME_FIRST" : "TRIGGER_AUTO_ORDER_NAME_LAST", .string(name))
+        case .resetAutoAnswers:
+            return ("REQUEST_AUTO_ANSWER_RESET_ALL", .null)
+        case .autoAnswerByAbility(let abilityID, let message, let yes):
+            let key = try Self.validUUID(abilityID).lowercased() + "#" + message
+            return (yes ? "REQUEST_AUTO_ANSWER_ID_YES" : "REQUEST_AUTO_ANSWER_ID_NO", .string(key))
+        case .autoAnswerByText(let message, let yes):
+            return (yes ? "REQUEST_AUTO_ANSWER_TEXT_YES" : "REQUEST_AUTO_ANSWER_TEXT_NO", .string(message))
+        }
+    }
+
+    private static func validUUID(_ value: String) throws -> String {
+        guard let uuid = UUID(uuidString: value) else {
+            throw XMageNativeSessionError.rpc("player action requires a valid UUID")
+        }
+        return uuid.uuidString
     }
 }
 

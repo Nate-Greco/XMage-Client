@@ -87,8 +87,10 @@ Do not mark the client release-ready until every required item is checked.
   remaining player, lobby, choice or pile DTOs.
 - [x] Add queued typed prompt-response RPC APIs for Boolean, Integer, String,
   UUID and the schema-pinned ManaType enum, with asynchronous C/Swift call IDs.
-- [ ] Add object-valued sendPlayerAction responses after its Java DTO payload and
-  legal response values can be modeled without guessing server state.
+- [x] Add typed `sendPlayerAction` builders for the stock `PlayerAction` cases
+  and their exact null, Integer, UUID or String payloads; no arbitrary Java
+  `Object` payload or mismatched action/data pair is exposed. See
+  [PR #115](https://github.com/Nate-Greco/XMage-Client/pull/115).
 - [x] Preserve unknown callback methods and original serialized callback
   bytes alongside the decoded object graph; typed projections are additive and
   never replace the retained source payload.
@@ -221,6 +223,9 @@ Do not mark the client release-ready until every required item is checked.
   timeout, multi-choice and variable-amount prompts.
 - [ ] Verify live `GAME_TARGET` target toggles/completion and `GAME_SELECT` attacker/blocker toggles, completion and `All attack` against the pinned
   beta. Reducer/controller fixtures and CI do not substitute for live combat.
+- [ ] Verify representative typed `sendPlayerAction` payloads (null,
+  Integer, UUID and String) against a disposable game and confirm their server
+  behavior. Mocked RPC encoding and CI do not substitute for live acceptance.
 - [x] Verify callback lease renewal during a 30-second live polling session;
   run #30 completed the window without callback/lease maintenance errors.
 - [x] Add opt-in manual-only fault-injection inputs to the live acceptance

@@ -197,10 +197,11 @@ Cancelling a call ID releases its local pending-result state. It does not retrac
 that have already been sent to XMage, and it must not be treated as proof that the
 server did not process the response.
 
-`sendPlayerAction` is now callable through the schema-catalogued RPC API with
-concrete supported Java argument values or null. Higher-level action-specific
-builders and legal-response validation remain incomplete; callers should not
-substitute guessed maps or serialized Java objects.
+The Swift controller now exposes stock `sendPlayerAction` operations through
+`XMagePlayerAction`. Its cases encode only the observed XMage 1.4.64-V1 payload
+shapes (null, Integer, UUID or String) for each supported action; UUID and
+rollback values are validated before the catalogued RPC is queued. The API does
+not accept arbitrary Java objects or unreviewed PlayerAction/data combinations.
 
 ## Schema-catalogued RPC arguments
 
