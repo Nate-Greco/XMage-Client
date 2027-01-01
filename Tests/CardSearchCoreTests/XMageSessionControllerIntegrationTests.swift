@@ -3,6 +3,13 @@ import XCTest
 
 @MainActor
 final class XMageSessionControllerIntegrationTests: XCTestCase {
+    func testAsyncShutdownRunsBlockingCleanupAtUtilityQoS() async throws {
+        let driver = FakeSessionDriver(steps: [])
+        try await driver.shutdownAsync()
+        XCTAssertEqual(driver.shutdownQualityOfService, .utility)
+        XCTAssertEqual(driver.shutdownCount, 1)
+    }
+
     func testOldPromptCannotRespondAfterReconnectReusesCallbackID() async throws {
         let callback = XMageNativeEvent(
             messageID: 73,
@@ -1808,6 +1815,7 @@ private final class FakeSessionDriver: XMageSessionDriving, @unchecked Sendable 
     private let lock = NSLock()
     private var steps: [Step]
     private var shutdownCalls = 0
+    private var shutdownQualityOfServiceStorage: QualityOfService?
     private var currentLifecycle = XMageNativeSessionLifecycle.active
     private var catalogInvokeCalls: [(method: String, arguments: [XMageRPCArgument])] = []
     private var booleanResponseCalls = 0
@@ -1839,6 +1847,12 @@ private final class FakeSessionDriver: XMageSessionDriving, @unchecked Sendable 
         lock.lock()
         defer { lock.unlock() }
         return shutdownCalls
+    }
+
+    var shutdownQualityOfService: QualityOfService? {
+        lock.lock()
+        defer { lock.unlock() }
+        return shutdownQualityOfServiceStorage
     }
 
     var lastCatalogInvokeMethod: String? {
@@ -2036,7 +2050,9 @@ private final class FakeSessionDriver: XMageSessionDriving, @unchecked Sendable 
     }
 
     func shutdown() throws {
+        let qualityOfService = Thread.current.qualityOfService
         lock.lock()
+        shutdownQualityOfServiceStorage = qualityOfService
         if createTableStartedStorage && !createTableCancelledStorage {
             shutdownBeforeCreateTableFinishedStorage = true
         }
