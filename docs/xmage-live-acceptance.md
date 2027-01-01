@@ -156,16 +156,18 @@ logged out. Both players then quit and the temporary table was removed.
 The `check_spectator_game_updates` dispatch input creates a temporary
 two-player match, authenticates a third spectator, and completes the normal
 two-stage watch flow through `roomWatchTable`, `WATCH_GAME`,
-`gameWatchStart`, and `GAME_INIT`. The test holds the seated players'
-initial Mulligan responses until the spectator's baseline snapshot has been
-captured. It then answers only the stock `GAME_ASK` Mulligan prompts with
-Boolean `false` (keep hand), matching the behavior of XMage's own
-`LoadCallbackClient`. Both seated responses must succeed, and the spectator
-must receive a subsequent `GAME_UPDATE` / `update.game_snapshot` for the
-same game UUID with at least one typed game-state field changed from the
-initial snapshot. It then logs out the spectator and uses the existing match
-quit/table cleanup path. This proves delivery of a real post-initial state
-update, not a complete playable match or the remaining prompt families.
+`gameWatchStart`, and `GAME_INIT`. It holds the seated clients' initial
+game prompts until the spectator's baseline snapshot has been captured. One
+seated client selects the starting player using the first UUID advertised in
+the `GAME_TARGET` `target_ids` list; both clients then answer only the stock
+`GAME_ASK` Mulligan prompts with Boolean `false` (keep hand), matching the
+behavior of XMage's own `LoadCallbackClient`. Both seated responses must
+succeed, and the spectator must receive a subsequent `GAME_UPDATE` /
+`update.game_snapshot` for the same game UUID with at least one typed
+game-state field changed from the initial snapshot. It then logs out the
+spectator and uses the existing match quit/table cleanup path. This proves
+delivery of a real post-initial state update, not a complete playable match or
+the remaining prompt families.
 
 ## Scope and limitations
 
