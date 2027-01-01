@@ -880,6 +880,7 @@ pub struct AbilityPickerView {
     pub choices: Option<NodeId>,
     pub choices_typed: Option<Vec<AbilityChoiceView>>,
     pub game_view: Option<NodeId>,
+    pub game_view_typed: Option<GameSnapshotView>,
     pub message: Option<String>,
 }
 
@@ -2171,10 +2172,12 @@ fn project_ability_picker(graph: &ObjectGraph, node: NodeId) -> Option<AbilityPi
         return None;
     }
     let choices = reference_field(graph, node, CLASS, "choices");
+    let game_view = reference_field(graph, node, CLASS, "gameView");
     Some(AbilityPickerView {
         choices,
         choices_typed: choices.and_then(|choices| project_uuid_string_map(graph, choices)),
-        game_view: reference_field(graph, node, CLASS, "gameView"),
+        game_view,
+        game_view_typed: game_view.and_then(|view| project_game_snapshot(graph, view)),
         message: string_field(graph, node, CLASS, "message"),
     })
 }
@@ -4710,6 +4713,8 @@ mod tests {
             Some("12345678-9abc-def0-0fed-cba987654321")
         );
         assert_eq!(choice.label.as_deref(), Some("Flying"));
+        assert_eq!(view.game_view, None);
+        assert_eq!(view.game_view_typed, None);
     }
 
     #[test]
