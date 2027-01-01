@@ -2919,6 +2919,52 @@ final class DeckAppModel: ObservableObject {
         }
     }
 
+    private func resolveMTGJSONCardUUID(
+        _ reference: MTGJSONSealedProductCard,
+        in setData: [String: MTGJSONSetData]
+    ) -> String? {
+        guard let sourceSet = setData[reference.set.uppercased()] else { return nil }
+        let cards = sourceSet.cards + (sourceSet.tokens ?? [])
+
+        if let uuid = reference.uuid,
+           cards.contains(where: { $0.uuid == uuid }) {
+            return uuid
+        }
+
+        let normalizedName = reference.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            .folding(
+                options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
+                locale: Locale(identifier: "en_US_POSIX")
+            )
+        return cards.first { card in
+            card.number == reference.number
+                && card.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    .folding(
+                        options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
+                        locale: Locale(identifier: "en_US_POSIX")
+                    ) == normalizedName
+        }?.uuid
+    }
+
+    private func resolveMTGJSONSealedProduct(
+        _ reference: MTGJSONSealedProductSealed,
+        in productsByUUID: [String: (setCode: String, product: MTGJSONSealedProduct)]
+    ) -> (uuid: String, setCode: String, product: MTGJSONSealedProduct)? {
+        if let uuid = reference.uuid,
+           let match = productsByUUID[uuid],
+           match.setCode.caseInsensitiveCompare(reference.set) == .orderedSame,
+           match.product.name.localizedCaseInsensitiveCompare(reference.name) == .orderedSame {
+            return (uuid, match.setCode, match.product)
+        }
+
+        for (uuid, match) in productsByUUID where
+            match.setCode.caseInsensitiveCompare(reference.set) == .orderedSame
+                && match.product.name.localizedCaseInsensitiveCompare(reference.name) == .orderedSame {
+            return (uuid, match.setCode, match.product)
+        }
+        return nil
+    }
+
     private func isMTGJSONContentsOpenable(
         _ contents: MTGJSONSealedProductContents,
         sourceSetCode: String,
@@ -2932,7 +2978,7 @@ final class DeckAppModel: ObservableObject {
         var hasCards = false
 
         for card in contents.card ?? [] {
-            guard let cardUUID = card.uuid,
+            guard let cardUUID = resolveMTGJSONCardUUID(card, in: setData),
                   cardRecords[cardUUID] != nil else { return false }
             hasCards = true
         }
@@ -2963,10 +3009,8 @@ final class DeckAppModel: ObservableObject {
 
         for sealed in contents.sealed ?? [] {
             guard sealed.count > 0,
-                  let nestedUUID = sealed.uuid,
-                  let nested = productsByUUID[nestedUUID],
-                  nested.setCode.caseInsensitiveCompare(sealed.set) == .orderedSame,
-                  !visitedProducts.contains(nestedUUID),
+                  let nested = resolveMTGJSONSealedProduct(sealed, in: productsByUUID),
+                  !visitedProducts.contains(nested.uuid),
                   let nestedContents = nested.product.contents,
                   isMTGJSONContentsOpenable(
                       nestedContents,
@@ -2975,7 +3019,7 @@ final class DeckAppModel: ObservableObject {
                       cardRecords: cardRecords,
                       boosterCards: boosterCards,
                       productsByUUID: productsByUUID,
-                      visitedProducts: visitedProducts.union([nestedUUID])
+                      visitedProducts: visitedProducts.union([nested.uuid])
                   ) else {
                 return false
             }
@@ -3292,14 +3336,13 @@ final class DeckAppModel: ObservableObject {
         }
 
         for sealed in contents.sealed ?? [] {
-            guard let nestedUUID = sealed.uuid,
-                  !visitedProducts.contains(nestedUUID),
-                  let nested = sealedProductsByUUID[nestedUUID],
+            guard let nested = resolveMTGJSONSealedProduct(sealed, in: sealedProductsByUUID),
+                  !visitedProducts.contains(nested.uuid),
                   let nestedContents = nested.product.contents else { continue }
             sourceCodes.formUnion(
                 mtgjsonProductSourceSetCodes(
                     for: nestedContents,
-                    visitedProducts: visitedProducts.union([nestedUUID])
+                    visitedProducts: visitedProducts.union([nested.uuid])
                 )
             )
         }
@@ -3336,12 +3379,12 @@ final class DeckAppModel: ObservableObject {
         }
 
         for card in contents.card ?? [] {
-            guard let cardUUID = card.uuid else {
-                throw packError("An explicit card in this product has no MTGJSON card UUID.")
+            guard let cardUUID = resolveMTGJSONCardUUID(card, in: setData) else {
+                throw packError("An explicit card in this product could not be matched by MTGJSON UUID or exact set/name/collector number.")
             }
             appendCard(
                 uuid: cardUUID,
-                isFoil: card.foil == true,
+                isFoil: card.foil == true || card.etched == true,
                 probability: 1,
                 context: "chance in this product"
             )
@@ -3411,12 +3454,10 @@ final class DeckAppModel: ObservableObject {
 
         for sealed in contents.sealed ?? [] {
             guard sealed.count > 0,
-                  let nestedUUID = sealed.uuid,
-                  let nested = productsByUUID[nestedUUID],
-                  nested.setCode.caseInsensitiveCompare(sealed.set) == .orderedSame,
-                  !visitedProducts.contains(nestedUUID),
+                  let nested = resolveMTGJSONSealedProduct(sealed, in: productsByUUID),
+                  !visitedProducts.contains(nested.uuid),
                   let nestedContents = nested.product.contents else {
-                throw packError("An included sealed product is missing its MTGJSON contents or creates a recursive product reference.")
+                throw packError("An included sealed product could not be resolved by MTGJSON UUID or exact set/name, or it creates a recursive product reference.")
             }
             for _ in 0..<sealed.count {
                 result.append(contentsOf: try expandMTGJSONContents(
@@ -3425,7 +3466,7 @@ final class DeckAppModel: ObservableObject {
                     boosterCards: boosterCards,
                     setData: setData,
                     productsByUUID: productsByUUID,
-                    visitedProducts: visitedProducts.union([nestedUUID]),
+                    visitedProducts: visitedProducts.union([nested.uuid]),
                     probabilityOverrides: probabilityOverrides
                 ))
             }
@@ -3499,7 +3540,9 @@ final class DeckAppModel: ObservableObject {
         productsByUUID: [String: (setCode: String, product: MTGJSONSealedProduct)],
         visitedProducts: Set<String>
     ) -> Set<String> {
-        var ids = Set((contents.card ?? []).compactMap(\.uuid))
+        var ids = Set((contents.card ?? []).compactMap {
+            resolveMTGJSONCardUUID($0, in: setData)
+        })
         for deckReference in contents.deck ?? [] {
             let code = deckReference.set.uppercased()
             if let deck = setData[code]?.decks?.first(where: {
@@ -3517,16 +3560,15 @@ final class DeckAppModel: ObservableObject {
             }
         }
         for sealed in contents.sealed ?? [] {
-            guard let nestedUUID = sealed.uuid,
-                  !visitedProducts.contains(nestedUUID),
-                  let nested = productsByUUID[nestedUUID],
+            guard let nested = resolveMTGJSONSealedProduct(sealed, in: productsByUUID),
+                  !visitedProducts.contains(nested.uuid),
                   let nestedContents = nested.product.contents else { continue }
             ids.formUnion(mtgjsonCardUUIDs(
                 in: nestedContents,
                 sourceSetCode: nested.setCode,
                 setData: setData,
                 productsByUUID: productsByUUID,
-                visitedProducts: visitedProducts.union([nestedUUID])
+                visitedProducts: visitedProducts.union([nested.uuid])
             ))
         }
         for group in contents.variable ?? [] {
