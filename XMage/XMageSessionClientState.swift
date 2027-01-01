@@ -206,6 +206,21 @@ public struct XMageMultiAmountMessageSnapshot: Equatable, Sendable, Identifiable
     public var id: Int { index }
 }
 
+public struct XMagePileCardSnapshot: Equatable, Sendable, Identifiable {
+    public let id: String
+    public let name: String?
+    public let cardNumber: String?
+    public let expansionSetCode: String?
+    public let faceDown: Bool
+    public let hideInfo: Bool
+
+    public var displayName: String {
+        if hideInfo { return "Hidden card" }
+        if faceDown { return "Face-down card" }
+        return name ?? "Unknown card"
+    }
+}
+
 public struct XMageGamePromptSnapshot: Equatable, Sendable {
     public let messageID: Int32
     /// Local connection epoch; callback message IDs restart after reconnect.
@@ -222,6 +237,8 @@ public struct XMageGamePromptSnapshot: Equatable, Sendable {
     public let multiAmountMessages: [XMageMultiAmountMessageSnapshot]
     public let header: String?
     public let canCancel: Bool?
+    public let pile1: [XMagePileCardSnapshot]?
+    public let pile2: [XMagePileCardSnapshot]?
 
     public var supportsAmountResponse: Bool {
         guard kind == "prompt.get_amount",
@@ -249,6 +266,15 @@ public struct XMageGamePromptSnapshot: Equatable, Sendable {
                 && Int32(exactly: item.maximum) != nil
                 && (item.defaultValue.map { $0 >= item.minimum && $0 <= item.maximum && Int32(exactly: $0) != nil } ?? true)
         }
+    }
+
+    public var supportsPileResponse: Bool {
+        guard kind == "prompt.choose_pile",
+              let gameID,
+              UUID(uuidString: gameID) != nil else {
+            return false
+        }
+        return pile1 != nil && pile2 != nil
     }
 
     public var supportsBooleanResponse: Bool {
@@ -288,6 +314,33 @@ public struct XMageGamePromptSnapshot: Equatable, Sendable {
         buttons = buttonKeys.compactMap { root[$0] as? String }.filter { !$0.isEmpty }
         abilityChoices = Self.parseAbilityChoices(root["choices"])
         multiAmountMessages = Self.parseMultiAmountMessages(root["multi_amount_messages"])
+        pile1 = Self.parsePile(root["cards_view1"], idPrefix: "pile1")
+        pile2 = Self.parsePile(root["cards_view2"], idPrefix: "pile2")
+    }
+
+    private static func parsePile(_ value: Any?, idPrefix: String) -> [XMagePileCardSnapshot]? {
+        guard let cardsView = value as? [String: Any],
+              let entries = cardsView["entries"] as? [[String: Any]] else {
+            return nil
+        }
+        return entries.enumerated().map { index, entry in
+            let card = entry["card"] as? [String: Any] ?? [:]
+            let faceDown = card["face_down"] as? Bool ?? false
+            let hideInfo = card["hide_info"] as? Bool ?? false
+            let hidden = faceDown || hideInfo
+            return XMagePileCardSnapshot(
+                id: (entry["key_uuid"] as? String) ?? "\(idPrefix)-\(index)",
+                name: hidden ? nil : (
+                    (card["display_name"] as? String)
+                        ?? (card["display_full_name"] as? String)
+                        ?? (card["name"] as? String)
+                ),
+                cardNumber: hidden ? nil : card["card_number"] as? String,
+                expansionSetCode: hidden ? nil : card["expansion_set_code"] as? String,
+                faceDown: faceDown,
+                hideInfo: hideInfo
+            )
+        }
     }
 
     private static func parseMultiAmountMessages(_ value: Any?) -> [XMageMultiAmountMessageSnapshot] {

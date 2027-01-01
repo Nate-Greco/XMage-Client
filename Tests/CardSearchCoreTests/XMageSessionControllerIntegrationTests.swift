@@ -53,6 +53,84 @@ final class XMageSessionControllerIntegrationTests: XCTestCase {
         XCTAssertEqual(secondDriver.shutdownCount, 1)
     }
 
+    func testPileChoicePromptSelectsPileOneWithBooleanTrue() async throws {
+        let gameID = "12345678-1234-5678-9abc-def012345678"
+        let callback = XMageNativeEvent(
+            messageID: 79,
+            methodName: "GAME_CHOOSE_PILE",
+            eventKind: "prompt.choose_pile",
+            objectID: gameID,
+            payloadJSON: """
+            {
+              "type": "game_message",
+              "message": "Choose a pile",
+              "cards_view1": {"entries": []},
+              "cards_view2": {"entries": []}
+            }
+            """,
+            rawWireBytes: Data([0x01])
+        )
+        let driver = FakeSessionDriver(steps: [.callback(callback)])
+        let controller = XMageSessionController(sessionFactory: { _ in driver })
+        let options = makeConnectionOptions(username: "pile-one-test")
+        try await controller.connect(options: options)
+
+        let promptReady = await waitUntil {
+            controller.clientState.latestPrompt?.supportsPileResponse == true
+        }
+        XCTAssertTrue(promptReady)
+        let prompt = try XCTUnwrap(controller.clientState.latestPrompt)
+        try await controller.choosePilePrompt(prompt, pile1: true)
+
+        XCTAssertEqual(driver.booleanResponseCount, 1)
+        XCTAssertEqual(driver.lastBooleanResponseGameID, gameID)
+        XCTAssertEqual(driver.lastBooleanResponsePlayerSessionID, options.playerSessionID)
+        XCTAssertEqual(driver.lastBooleanResponseValue, true)
+        XCTAssertNil(controller.clientState.latestPrompt)
+
+        await controller.disconnect()
+        XCTAssertEqual(driver.shutdownCount, 1)
+    }
+
+    func testPileChoicePromptSelectsPileTwoWithBooleanFalse() async throws {
+        let gameID = "12345678-1234-5678-9abc-def012345678"
+        let callback = XMageNativeEvent(
+            messageID: 80,
+            methodName: "GAME_CHOOSE_PILE",
+            eventKind: "prompt.choose_pile",
+            objectID: gameID,
+            payloadJSON: """
+            {
+              "type": "game_message",
+              "message": "Choose a pile",
+              "cards_view1": {"entries": []},
+              "cards_view2": {"entries": []}
+            }
+            """,
+            rawWireBytes: Data([0x01])
+        )
+        let driver = FakeSessionDriver(steps: [.callback(callback)])
+        let controller = XMageSessionController(sessionFactory: { _ in driver })
+        let options = makeConnectionOptions(username: "pile-two-test")
+        try await controller.connect(options: options)
+
+        let promptReady = await waitUntil {
+            controller.clientState.latestPrompt?.supportsPileResponse == true
+        }
+        XCTAssertTrue(promptReady)
+        let prompt = try XCTUnwrap(controller.clientState.latestPrompt)
+        try await controller.choosePilePrompt(prompt, pile1: false)
+
+        XCTAssertEqual(driver.booleanResponseCount, 1)
+        XCTAssertEqual(driver.lastBooleanResponseGameID, gameID)
+        XCTAssertEqual(driver.lastBooleanResponsePlayerSessionID, options.playerSessionID)
+        XCTAssertEqual(driver.lastBooleanResponseValue, false)
+        XCTAssertNil(controller.clientState.latestPrompt)
+
+        await controller.disconnect()
+        XCTAssertEqual(driver.shutdownCount, 1)
+    }
+
     func testAbilityPickerPromptOnlySubmitsAnAdvertisedUUIDChoice() async throws {
         let gameID = "12345678-1234-5678-9abc-def012345678"
         let firstChoiceID = "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001"
@@ -314,6 +392,60 @@ final class XMageSessionControllerIntegrationTests: XCTestCase {
 
         XCTAssertEqual(firstDriver.stringResponseCount, 0)
         XCTAssertEqual(secondDriver.stringResponseCount, 0)
+        XCTAssertEqual(firstDriver.shutdownCount, 1)
+
+        await controller.disconnect()
+        XCTAssertEqual(secondDriver.shutdownCount, 1)
+    }
+
+    func testPileChoicePromptFromPreviousSessionCannotSubmit() async throws {
+        let gameID = "12345678-1234-5678-9abc-def012345678"
+        let callback = XMageNativeEvent(
+            messageID: 78,
+            methodName: "GAME_CHOOSE_PILE",
+            eventKind: "prompt.choose_pile",
+            objectID: gameID,
+            payloadJSON: """
+            {
+              "type": "game_message",
+              "message": "Choose a pile",
+              "cards_view1": {"entries": []},
+              "cards_view2": {"entries": []}
+            }
+            """,
+            rawWireBytes: Data([0x01])
+        )
+        let firstDriver = FakeSessionDriver(steps: [.callback(callback)])
+        let secondDriver = FakeSessionDriver(steps: [.callback(callback)])
+        let factory = FakeSessionFactory(drivers: [firstDriver, secondDriver])
+        let controller = XMageSessionController(sessionFactory: { options in
+            try factory.make(options)
+        })
+
+        try await controller.connect(options: makeConnectionOptions(username: "pile-first"))
+        let firstPromptReady = await waitUntil {
+            controller.clientState.latestPrompt?.supportsPileResponse == true
+        }
+        XCTAssertTrue(firstPromptReady)
+        let oldPrompt = try XCTUnwrap(controller.clientState.latestPrompt)
+
+        try await controller.connect(options: makeConnectionOptions(username: "pile-second"))
+        let replacementPromptReady = await waitUntil {
+            controller.clientState.latestPrompt?.sessionGeneration == 2
+        }
+        XCTAssertTrue(replacementPromptReady)
+        let replacementPrompt = try XCTUnwrap(controller.clientState.latestPrompt)
+
+        do {
+            try await controller.choosePilePrompt(oldPrompt, pile1: true)
+            XCTFail("a previous-session pile prompt must not submit a Boolean response")
+        } catch {
+            XCTAssertTrue(error is XMageNativeSessionError)
+        }
+
+        XCTAssertEqual(firstDriver.booleanResponseCount, 0)
+        XCTAssertEqual(secondDriver.booleanResponseCount, 0)
+        XCTAssertEqual(controller.clientState.latestPrompt, replacementPrompt)
         XCTAssertEqual(firstDriver.shutdownCount, 1)
 
         await controller.disconnect()

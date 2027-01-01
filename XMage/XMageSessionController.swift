@@ -809,6 +809,27 @@ public final class XMageSessionController: ObservableObject {
         clientState.dismissPrompt(prompt)
     }
 
+    /// Choose pile 1 (true) or pile 2 (false) for GAME_CHOOSE_PILE.
+    /// XMage's stock PickPileDialog has exactly these two actions and no cancel.
+    public func choosePilePrompt(
+        _ prompt: XMageGamePromptSnapshot,
+        pile1: Bool
+    ) async throws {
+        guard prompt.sessionGeneration == connectionGeneration,
+              clientState.latestPrompt == prompt,
+              prompt.supportsPileResponse,
+              let gameID = prompt.gameID,
+              let playerSessionID else {
+            throw XMageNativeSessionError.rpc("pile choice is invalid or the prompt is no longer active")
+        }
+        try await sendPlayerBoolean(
+            gameID: gameID,
+            playerSessionID: playerSessionID,
+            value: pile1
+        )
+        clientState.dismissPrompt(prompt)
+    }
+
     /// Cancel the stock ability picker using its Boolean-false cancellation response.
     public func cancelAbilityPrompt(_ prompt: XMageGamePromptSnapshot) async throws {
         guard prompt.sessionGeneration == connectionGeneration,
