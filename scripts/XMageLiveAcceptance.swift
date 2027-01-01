@@ -1596,12 +1596,13 @@ struct XMageLiveAcceptance {
             responseCount = await gameSelectResponses.totalCount()
         }
         guard responseCount > 0 else {
+            let diagnostics = await gameSelectResponses.diagnostics()
             throw AcceptanceFailure(
-                message: "No seated player received a GAME_SELECT prompt after Mulligan. Prompt responses: \(await gameSelectResponses.diagnostics())."
+                message: "No seated player received a GAME_SELECT prompt after Mulligan. Prompt responses: \(diagnostics)."
             )
         }
         print("XMAGE_LIVE_GAME_SELECT_FALSE_RESPONSES=\(responseCount)")
-        var baseline = initialFingerprint
+        let baseline = initialFingerprint
         let deadline = ProcessInfo.processInfo.systemUptime + 45
         while ProcessInfo.processInfo.systemUptime < deadline {
             if let event = try watcherSession.nextEvent() {
