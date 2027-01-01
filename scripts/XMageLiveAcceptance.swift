@@ -104,6 +104,7 @@ struct XMageLiveAcceptance {
         let checkPrimaryReconnect = flag("XMAGE_LIVE_CHECK_PRIMARY_RECONNECT", in: environment)
         let checkActiveGameReconnect = flag("XMAGE_LIVE_CHECK_ACTIVE_GAME_RECONNECT", in: environment)
         let checkSpectatorWatch = flag("XMAGE_LIVE_CHECK_SPECTATOR_WATCH", in: environment)
+        let checkSpectatorChat = flag("XMAGE_LIVE_CHECK_SPECTATOR_CHAT", in: environment)
 
         guard idleSeconds >= 6 else {
             throw AcceptanceFailure(message: "XMAGE_LIVE_IDLE_SECONDS must be at least 6 to cross a lease-renewal deadline.")
@@ -208,7 +209,7 @@ struct XMageLiveAcceptance {
                 throw AcceptanceFailure(message: "Action-2 callback recovery completed, but MageServer.ping no longer recognizes the authenticated player session.")
             }
         }
-        if checkTableJoin || checkCallbackRecovery || checkActiveGameReconnect || checkSpectatorWatch {
+        if checkTableJoin || checkCallbackRecovery || checkActiveGameReconnect || checkSpectatorWatch || checkSpectatorChat {
             // Keep the runtime's callback/control polling alive while the
             // asynchronous table-create and join RPCs are waiting for replies.
             let lastRecoveryMessageID = previousMessageID
@@ -254,8 +255,9 @@ struct XMageLiveAcceptance {
                     using: session,
                     options: options,
                     runID: environment["GITHUB_RUN_ID"] ?? "local",
-                    verifyPeerCallback: checkCallbackRecovery || checkActiveGameReconnect || checkSpectatorWatch,
-                    verifySpectatorWatch: checkSpectatorWatch,
+                    verifyPeerCallback: checkCallbackRecovery || checkActiveGameReconnect || checkSpectatorWatch || checkSpectatorChat,
+                    verifySpectatorWatch: checkSpectatorWatch || checkSpectatorChat,
+                    verifySpectatorChat: checkSpectatorChat,
                     keepGameActiveForReconnect: checkActiveGameReconnect,
                     startGameCapture: startGameCapture
                 )
@@ -546,6 +548,7 @@ struct XMageLiveAcceptance {
         runID: String,
         verifyPeerCallback: Bool,
         verifySpectatorWatch: Bool,
+        verifySpectatorChat: Bool,
         keepGameActiveForReconnect: Bool,
         startGameCapture: StartGameCapture
     ) async throws -> LiveActiveGame? {
@@ -795,7 +798,9 @@ struct XMageLiveAcceptance {
                             gameID: startedGameID,
                             ownerOptions: options,
                             peerName: peerOptions.username,
-                            runID: runID
+                            runID: runID,
+                            verifyChat: verifySpectatorChat,
+                            chatSenderSession: peerSession
                         )
                     }
 
@@ -929,7 +934,9 @@ struct XMageLiveAcceptance {
         gameID: String,
         ownerOptions: XMageNativeConnectionOptions,
         peerName: String,
-        runID: String
+        runID: String,
+        verifyChat: Bool,
+        chatSenderSession: XMageNativeSession
     ) async throws {
         var watcherOptions = ownerOptions
         let suffix = String(runID.filter { $0.isNumber || $0.isLetter }.suffix(8))
@@ -1053,6 +1060,79 @@ struct XMageLiveAcceptance {
             )
         }
         print("XMAGE_LIVE_SPECTATOR_WATCH_ACCEPTANCE_PASSED=true")
+
+        if verifyChat {
+            let watcherChatID = try await watcherSession.gameChatID(gameID: gameID)
+            let senderChatID = try await chatSenderSession.gameChatID(gameID: gameID)
+            guard watcherChatID == senderChatID else {
+                throw AcceptanceFailure(
+                    message: "The spectator and seated player resolved different game chat UUIDs."
+                )
+            }
+            print("XMAGE_LIVE_SPECTATOR_GAME_CHAT_LOOKUP_OK=true")
+
+            try await watcherSession.joinChat(chatID: watcherChatID)
+            print("XMAGE_LIVE_SPECTATOR_CHAT_JOIN_ACCEPTED=true")
+            // chatJoin is dispatched on the server call executor. Give that
+            // independent task a brief head start before the sender broadcasts.
+            try await Task.sleep(nanoseconds: 250_000_000)
+
+            let marker = "XMAGE_SPECTATOR_CHAT_" + identifier
+            try await chatSenderSession.sendChatMessage(chatID: senderChatID, message: marker)
+            print("XMAGE_LIVE_SPECTATOR_CHAT_MESSAGE_SENT=true")
+
+            let chatDeadline = ProcessInfo.processInfo.systemUptime + 20
+            var receivedChat = false
+            while !receivedChat, ProcessInfo.processInfo.systemUptime < chatDeadline {
+                if let event = try watcherSession.nextEvent() {
+                    guard !event.methodName.isEmpty,
+                          !event.eventKind.isEmpty,
+                          !event.rawWireBytes.isEmpty else {
+                        throw AcceptanceFailure(message: "Spectator chat delivered an incomplete callback.")
+                    }
+                    if let previousMessageID, event.messageID <= previousMessageID {
+                        throw AcceptanceFailure(message: "Spectator callback message IDs were not strictly increasing during chat acceptance.")
+                    }
+                    previousMessageID = event.messageID
+                    if observedCallbacks.count < 16 {
+                        observedCallbacks.append("\(event.methodName)#\(event.messageID) object=\(event.objectID ?? "nil")")
+                    }
+                    guard event.methodName == "CHATMESSAGE",
+                          event.eventKind == "message.chat" else {
+                        continue
+                    }
+                    guard let payload = try JSONSerialization.jsonObject(
+                        with: Data(event.payloadJSON.utf8)
+                    ) as? [String: Any],
+                          payload["type"] as? String == "chat_message" else {
+                        throw AcceptanceFailure(message: "CHATMESSAGE did not contain the typed chat-message projection.")
+                    }
+                    guard payload["message"] as? String == marker else {
+                        continue
+                    }
+                    let sender = (payload["username"] as? String ?? "").lowercased()
+                    guard sender == peerName.lowercased() else {
+                        throw AcceptanceFailure(
+                            message: "Spectator received the marker from unexpected chat user \(sender)."
+                        )
+                    }
+                    receivedChat = true
+                    print("XMAGE_LIVE_SPECTATOR_CHAT_MESSAGE_RECEIVED=true")
+                } else {
+                    try await Task.sleep(nanoseconds: 10_000_000)
+                }
+            }
+
+            guard receivedChat else {
+                throw AcceptanceFailure(
+                    message: "The spectator joined the game chat, but did not receive the seated player's marker message within 20 seconds. Callbacks: \(observedCallbacks)."
+                )
+            }
+            try await watcherSession.leaveChat(chatID: watcherChatID)
+            print("XMAGE_LIVE_SPECTATOR_CHAT_LEAVE_ACCEPTED=true")
+            print("XMAGE_LIVE_SPECTATOR_CHAT_ACCEPTANCE_PASSED=true")
+        }
+
         try await watcherSession.shutdownAsync()
         watcherShutdown = true
         print("XMAGE_LIVE_SPECTATOR_LOGOUT_OK=true")
