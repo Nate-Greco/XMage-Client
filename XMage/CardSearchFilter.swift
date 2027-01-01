@@ -631,8 +631,12 @@ struct CardSearchFilter {
             return "Rare"
         case "mythic", "mythic rare", "mythicrare":
             return "Mythic Rare"
-        case "special", "bonus", "timeshifted":
+        case "special":
             return "Special"
+        case "bonus":
+            return "Bonus"
+        case "timeshifted":
+            return "Timeshifted"
         default:
             return rawRarity.trimmingCharacters(in: .whitespacesAndNewlines).capitalized
         }
