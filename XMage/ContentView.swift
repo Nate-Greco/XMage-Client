@@ -2333,8 +2333,27 @@ final class DeckAppModel: ObservableObject {
 
             searchTask = Task { [weak self] in
                 do {
-                    let page = try await ScryfallCardSearchAPI.firstPage(query: query)
-                    let cards = page.data.map { $0.makeCard() }
+                    var page = try await ScryfallCardSearchAPI.firstPage(query: query)
+                    var cards = page.data.map { $0.makeCard() }
+                    var scannedCount = cards.count
+                    var pagesScanned = 1
+                    let initialPageLimit = self?.selectedCollectionFilterID == nil ? 1 : 5
+
+                    // Collection filtering is client-side, so scan several Scryfall
+                    // pages up front instead of showing an empty first page when the
+                    // collection's cards occur later in the result ordering.
+                    while page.hasMore && pagesScanned < initialPageLimit {
+                        try Task.checkCancellation()
+                        guard let nextPageURL = page.nextPage else { break }
+                        page = try await ScryfallCardSearchAPI.nextPage(nextPageURL)
+                        let nextCards = page.data.map { $0.makeCard() }
+                        cards.append(contentsOf: nextCards)
+                        scannedCount += nextCards.count
+                        pagesScanned += 1
+                        if let self, self.filterSearchResults(cards).count >= 12 {
+                            break
+                        }
+                    }
 
                     guard let self,
                           generation == self.searchGeneration,
@@ -2342,7 +2361,7 @@ final class DeckAppModel: ObservableObject {
 
                     self.fullSearchResults = cards
                     self.fullSearchResultCount = page.totalCards
-                    self.fullSearchScannedCount = cards.count
+                    self.fullSearchScannedCount = scannedCount
                     self.nextFullSearchPageURL = page.hasMore ? page.nextPage : nil
                     self.isSearching = false
                 } catch {
@@ -2375,12 +2394,42 @@ final class DeckAppModel: ObservableObject {
         }
 
         let databaseFilter = CardDatabaseSearch(filter: CardSearchFilter(query: query))
-        let searchLimit = selectedCollectionFilterID == nil ? 8 : 500
+        let isFilteringCollection = selectedCollectionFilterID != nil
+        let searchLimit = isFilteringCollection ? 300 : 8
         searchTask = Task { [weak self] in
             do {
-                let records = try await database.search(databaseFilter, limit: searchLimit)
-                let cards = try records.map {
-                    try CardDatabaseLoader.makeCard(from: $0)
+                let cards: [Card]
+                if isFilteringCollection {
+                    // The database applies LIMIT before collection membership is checked.
+                    // Walk matching database rows in batches so collection cards later in
+                    // the alphabet are not hidden behind the first 300 unrelated results.
+                    let totalMatches = try await database.countMatches(databaseFilter)
+                    var offset = 0
+                    var matchingCards: [Card] = []
+                    while offset < totalMatches && matchingCards.count < 12 {
+                        try Task.checkCancellation()
+                        let records = try await database.search(
+                            databaseFilter,
+                            limit: searchLimit,
+                            offset: offset
+                        )
+                        guard !records.isEmpty else { break }
+                        let batch = try records.map {
+                            try CardDatabaseLoader.makeCard(from: $0)
+                        }
+                        if let self, let collection = self.selectedCollectionFilter {
+                            matchingCards.append(contentsOf: batch.filter {
+                                collection.contains(cardNamed: $0.name)
+                            })
+                        }
+                        offset += records.count
+                    }
+                    cards = matchingCards
+                } else {
+                    let records = try await database.search(databaseFilter, limit: searchLimit)
+                    cards = try records.map {
+                        try CardDatabaseLoader.makeCard(from: $0)
+                    }
                 }
 
                 guard let self,
@@ -2457,7 +2506,7 @@ struct ContentView: View {
                         .frame(maxWidth: .infinity)
                         .frame(height: 46)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.bordered)
                 .controlSize(.large)
                 .disabled(model.isLoadingCards || model.cardCount == 0)
                 .help(model.loadError ?? (model.isLoadingCards
@@ -2576,6 +2625,13 @@ struct CollectionsWindow: View {
         .onAppear {
             if selectedCollectionID == nil {
                 selectedCollectionID = model.collections.first?.id
+            }
+            // Collections is a dedicated workspace. Enter macOS full-screen when
+            // the window is first opened, without repeatedly toggling on selection.
+            DispatchQueue.main.async {
+                guard let window = NSApp.windows.first(where: { $0.title == "Collections" }),
+                      !window.styleMask.contains(.fullScreen) else { return }
+                window.toggleFullScreen(nil)
             }
         }
         .onChange(of: selectedCollectionID) { _, _ in
@@ -2959,7 +3015,8 @@ private struct XMageConnectionStatusButton: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: 46)
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(.borderedProminent)
+        .tint(.blue)
         .help(status.lastError ?? (status.isConnected
             ? "XMage session is connected"
             : "Open the XMage connection window"))
@@ -3392,6 +3449,9 @@ struct CardSearchWindowView: View {
                 Image(systemName: "plus")
                     .font(.system(size: 9, weight: .bold))
                     .frame(width: 15, height: 17)
+                    .padding(7)
+                    .contentShape(Rectangle())
+                    .padding(-7)
             }
             .buttonStyle(.plain)
         }
