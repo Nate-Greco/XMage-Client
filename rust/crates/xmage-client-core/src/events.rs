@@ -5455,6 +5455,7 @@ mod tests {
                             fields: vec![
                                 FieldValue::Primitive(PrimitiveValue::Boolean(true)),
                                 FieldValue::Primitive(PrimitiveValue::Int(3)),
+                                FieldValue::Reference(Some(mutate_view_node)),
                             ],
                             custom_data: vec![],
                         },
