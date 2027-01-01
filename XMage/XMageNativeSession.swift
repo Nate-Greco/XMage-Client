@@ -229,7 +229,19 @@ public final class XMageNativeSession: XMageSessionDriving, @unchecked Sendable 
         try runLiveAcceptanceHook(xmageSessionTestDropPrimaryConnection)
     }
 
-    func liveAcceptancePlayerSessionValid(playerSessionID: String) throws -> Bool {
+    func liveAcceptancePlayerSessionValid(playerSessionID: String) async throws -> Bool {
+        // The C hook waits for one primary-RPC reply. Keep that diagnostic wait
+        // off the user-initiated callback/event-polling task.
+        try await Task.detached(priority: .utility) {
+            try self.liveAcceptancePlayerSessionValidSynchronously(
+                playerSessionID: playerSessionID
+            )
+        }.value
+    }
+
+    private func liveAcceptancePlayerSessionValidSynchronously(
+        playerSessionID: String
+    ) throws -> Bool {
         lock.lock()
         defer { lock.unlock() }
         guard let handle else {
