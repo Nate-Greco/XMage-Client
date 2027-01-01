@@ -10,6 +10,38 @@ final class XMageSessionControllerIntegrationTests: XCTestCase {
         XCTAssertEqual(driver.shutdownCount, 1)
     }
 
+    func testSpectatorStartsGameWatchOnceAfterWatchGameCallback() async throws {
+        let gameID = "12345678-1234-5678-9abc-def012345678"
+        let callback = XMageNativeEvent(
+            messageID: 1,
+            methodName: "WATCH_GAME",
+            eventKind: "table.watch_game",
+            objectID: gameID,
+            payloadJSON: #"{"type":"table_message"}"#,
+            rawWireBytes: Data([0x01])
+        )
+        let driver = FakeSessionDriver(steps: [
+            .callback(callback),
+            .callback(callback),
+            .empty
+        ])
+        let controller = XMageSessionController(sessionFactory: { _ in driver })
+        let options = makeConnectionOptions(username: "spectator")
+        try await controller.connect(options: options)
+
+        let watchStarted = await waitUntil {
+            driver.gameWatchCount == 1
+        }
+        XCTAssertTrue(watchStarted)
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(driver.gameWatchCount, 1)
+        XCTAssertEqual(driver.lastGameWatchID, gameID)
+        XCTAssertEqual(driver.lastGameWatchPlayerSessionID, options.playerSessionID)
+
+        await controller.disconnect()
+        XCTAssertEqual(driver.shutdownCount, 1)
+    }
+
     func testOldPromptCannotRespondAfterReconnectReusesCallbackID() async throws {
         let callback = XMageNativeEvent(
             messageID: 73,
@@ -1818,6 +1850,9 @@ private final class FakeSessionDriver: XMageSessionDriving, @unchecked Sendable 
     private var shutdownQualityOfServiceStorage: QualityOfService?
     private var currentLifecycle = XMageNativeSessionLifecycle.active
     private var catalogInvokeCalls: [(method: String, arguments: [XMageRPCArgument])] = []
+    private var gameWatchCalls = 0
+    private var lastGameWatchIDStorage: String?
+    private var lastGameWatchPlayerSessionIDStorage: String?
     private var booleanResponseCalls = 0
     private var lastBooleanGameID: String?
     private var stringResponseCalls = 0
@@ -1865,6 +1900,24 @@ private final class FakeSessionDriver: XMageSessionDriving, @unchecked Sendable 
         lock.lock()
         defer { lock.unlock() }
         return catalogInvokeCalls.last?.arguments
+    }
+
+    var gameWatchCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return gameWatchCalls
+    }
+
+    var lastGameWatchID: String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return lastGameWatchIDStorage
+    }
+
+    var lastGameWatchPlayerSessionID: String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return lastGameWatchPlayerSessionIDStorage
     }
 
     var booleanResponseCount: Int {
@@ -1948,6 +2001,14 @@ private final class FakeSessionDriver: XMageSessionDriving, @unchecked Sendable 
     func invoke(method: String, arguments: [XMageRPCArgument]) async throws {
         lock.lock()
         catalogInvokeCalls.append((method: method, arguments: arguments))
+        lock.unlock()
+    }
+
+    func watchGame(gameID: String, playerSessionID: String) async throws {
+        lock.lock()
+        gameWatchCalls += 1
+        lastGameWatchIDStorage = gameID
+        lastGameWatchPlayerSessionIDStorage = playerSessionID
         lock.unlock()
     }
 
