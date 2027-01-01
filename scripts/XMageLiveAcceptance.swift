@@ -35,12 +35,17 @@ private actor GameJoinResponses {
 private actor PlayableCardCastResponses {
     private var cardsByPlayer: [String: String] = [:]
     private var namesByPlayer: [String: String] = [:]
+    private var manaSourcesByPlayer: [String: String] = [:]
 
     func record(_ username: String, cardID: String, cardName: String) {
         let key = username.lowercased()
         guard cardsByPlayer[key] == nil else { return }
         cardsByPlayer[key] = cardID
         namesByPlayer[key] = cardName
+    }
+
+    func recordManaSource(_ username: String, sourceID: String) {
+        manaSourcesByPlayer[username.lowercased()] = sourceID
     }
 
     func cardID(for username: String) -> String? {
@@ -52,8 +57,11 @@ private actor PlayableCardCastResponses {
     }
 
     func diagnostics() -> String {
-        cardsByPlayer.keys.sorted().map { key in
-            "\(key)=\(namesByPlayer[key] ?? "unknown") [\(cardsByPlayer[key] ?? "missing")]"
+        let players = Set(cardsByPlayer.keys).union(manaSourcesByPlayer.keys).sorted()
+        return players.map { key in
+            let cast = cardsByPlayer[key].map { "\(namesByPlayer[key] ?? "unknown") [\($0)]" } ?? "no cast"
+            let mana = manaSourcesByPlayer[key] ?? "no mana source"
+            return "\(key)=\(cast), mana source [\(mana)]"
         }.joined(separator: ", ")
     }
 }
@@ -523,6 +531,23 @@ struct XMageLiveAcceptance {
                                         value: false
                                     )
                                 }
+                            }
+                            if checkPlayableCardCast,
+                               event.methodName == "GAME_PLAY_MANA",
+                               event.eventKind == "prompt.play_mana",
+                               answeredPromptIDs.insert(event.messageID).inserted {
+                                guard let gameID = event.objectID, !gameID.isEmpty else {
+                                    return (count, startGameCount, previous, "Playable-card GAME_PLAY_MANA omitted its game UUID.")
+                                }
+                                guard let sourceID = Self.nextPlayableManaSource(event) else {
+                                    return (count, startGameCount, previous, "GAME_PLAY_MANA did not expose exactly one valid mana-source UUID in game_view.can_play_objects.")
+                                }
+                                try await session.sendPlayerUUID(
+                                    gameID: gameID,
+                                    playerSessionID: options.playerSessionID,
+                                    valueUUID: sourceID
+                                )
+                                await playableCardCastResponses.recordManaSource(options.username, sourceID: sourceID)
                             }
                             if checkGameSelectProgression,
                                Self.isStockGameSelectPrompt(event),
@@ -1885,6 +1910,39 @@ struct XMageLiveAcceptance {
         return selectionCount == 1
     }
 
+    private static func nextPlayableManaSource(_ event: XMageNativeEvent) -> String? {
+        guard event.methodName == "GAME_PLAY_MANA",
+              event.eventKind == "prompt.play_mana",
+              let data = event.payloadJSON.data(using: .utf8),
+              let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              payload["type"] as? String == "game_message",
+              let gameView = payload["game_view"] as? [String: Any],
+              gameView["phase"] as? String == "PRECOMBAT_MAIN",
+              let playable = gameView["can_play_objects"] as? [String: Any],
+              let entries = playable["entries"] as? [[String: Any]] else {
+            return nil
+        }
+
+        let sources = entries.compactMap { entry -> String? in
+            guard let id = entry["key_uuid"] as? String,
+                  UUID(uuidString: id) != nil,
+                  let stats = entry["stats"] as? [String: Any],
+                  let abilities = stats["basic_mana_abilities"] as? [Any],
+                  abilities.contains(where: { ability in
+                      guard let record = ability as? [String: Any],
+                            let abilityID = record["id"] as? String else {
+                          return false
+                      }
+                      return UUID(uuidString: abilityID) != nil
+                  }) else {
+                return nil
+            }
+            return id
+        }
+        guard sources.count == 1 else { return nil }
+        return sources[0]
+    }
+
     private static func nextPlayableCardAction(
         _ event: XMageNativeEvent,
         hasAlreadyCastCreature: Bool
@@ -2035,6 +2093,15 @@ struct XMageLiveAcceptance {
         let gameView = payload?["game_view"] as? [String: Any]
         let handEntries = (gameView?["my_hand"] as? [String: Any])?["entries"] as? [[String: Any]]
         let playableEntries = (gameView?["can_play_objects"] as? [String: Any])?["entries"] as? [[String: Any]]
+        let manaSourceIDs = playableEntries?.compactMap { entry -> String? in
+            guard let id = entry["key_uuid"] as? String,
+                  let stats = entry["stats"] as? [String: Any],
+                  let abilities = stats["basic_mana_abilities"] as? [Any],
+                  abilities.contains(where: { $0 is [String: Any] }) else {
+                return nil
+            }
+            return id
+        }.prefix(4).joined(separator: ",") ?? ""
         let optionKeys = (payload?["options_entries"] as? [[String: Any]])?
             .compactMap { $0["key_text"] as? String }
             .prefix(8)
@@ -2047,7 +2114,7 @@ struct XMageLiveAcceptance {
             .map { String(describing: $0) }
             .joined(separator: ",") ?? ""
         let compactMessage = String(message.prefix(100))
-        return "id=\(event.messageID) \(event.methodName)/\(event.eventKind) object=\(event.objectID ?? "nil") type=\(payload?["type"] as? String ?? "nil") phase=\(gameView?["phase"] as? String ?? "nil") hand=\(handEntries?.count ?? -1) playable=\(playableEntries?.count ?? -1) options=[\(optionKeys)] message=\(compactMessage) targets=[\(targets)]"
+        return "id=\(event.messageID) \(event.methodName)/\(event.eventKind) object=\(event.objectID ?? "nil") type=\(payload?["type"] as? String ?? "nil") phase=\(gameView?["phase"] as? String ?? "nil") hand=\(handEntries?.count ?? -1) playable=\(playableEntries?.count ?? -1) manaSources=[\(manaSourceIDs)] options=[\(optionKeys)] message=\(compactMessage) targets=[\(targets)]"
     }
 
     private static func isStartingPlayerPrompt(_ event: XMageNativeEvent) -> Bool {
