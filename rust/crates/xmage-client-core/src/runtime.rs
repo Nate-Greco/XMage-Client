@@ -2340,6 +2340,7 @@ mod tests {
 
     #[test]
     fn callback_recovery_queues_stream_open_without_waiting_for_primary_worker() {
+        use std::io::Write;
         fn empty_response(session_id: &str) -> RpcResponse {
             let builder = InvocationBuilder::new();
             let message = builder
