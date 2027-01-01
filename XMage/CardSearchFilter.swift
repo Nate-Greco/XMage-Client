@@ -1926,8 +1926,13 @@ struct MTGJSONBoosterConfiguration: Decodable, Sendable {
     func isStructurallyOpenable(cardsByUUID: [String: MTGJSONBoosterCard]) -> Bool {
         let viablePacks = boosters.filter { $0.weight > 0 && !$0.contents.isEmpty }
         guard !viablePacks.isEmpty,
+              boosters.allSatisfy({ $0.weight >= 0 }),
               totalBoosterWeight > 0,
-              computedBoosterWeight == totalBoosterWeight else { return false }
+              computedBoosterWeight == totalBoosterWeight,
+              viablePacks.allSatisfy({
+                  $0.contents.values.allSatisfy { $0 >= 0 }
+                      && $0.contents.values.reduce(0, +) > 0
+              }) else { return false }
 
         for pack in viablePacks {
             for (sheetName, rawCount) in pack.contents where rawCount > 0 {
@@ -1937,6 +1942,7 @@ struct MTGJSONBoosterConfiguration: Decodable, Sendable {
                     return false
                 }
 
+                guard sheet.cards.values.allSatisfy({ $0 >= 0 }) else { return false }
                 let positiveSheetWeight = sheet.cards.values.filter { $0 > 0 }.reduce(0, +)
                 guard positiveSheetWeight == sheet.totalWeight else { return false }
 
@@ -2209,8 +2215,9 @@ enum MTGJSONBoosterCollator {
                     }
                     guard sameNameWeight > 0 else { continue }
 
-                    // Weighted cards represent copies on a sheet. Drawing without
-                    // replacement gives a hypergeometric inclusion probability.
+                    // Approximate the no-duplicate sheet draw as weighted sampling
+                    // without replacement across virtual card copies. The exact
+                    // group-removal distribution is flagged as approximate below.
                     let draws = min(drawCount, totalWeight)
                     var absentProbability = 1.0
                     if draws > 0 {
