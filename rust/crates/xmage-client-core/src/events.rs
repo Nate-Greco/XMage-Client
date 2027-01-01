@@ -784,6 +784,8 @@ pub struct OpaqueMapEntryView {
     pub value_string: Option<String>,
     pub value_boolean: Option<bool>,
     pub value_integer: Option<i32>,
+    /// String members for map values that are serialized as Java collections.
+    pub value_strings: Option<Vec<Option<String>>>,
     /// UUID members for prompt option values such as possibleTargets/chosenTargets.
     pub value_uuids: Option<Vec<Option<String>>>,
 }
@@ -794,6 +796,8 @@ pub struct ChoiceViewProjection {
     pub message: Option<String>,
     pub sub_message: Option<String>,
     pub required: Option<bool>,
+    pub chosen_normal: Option<bool>,
+    pub chosen_special: Option<bool>,
     pub choices_node: Option<NodeId>,
     pub choices: Option<Vec<Option<String>>>,
     pub key_choices_node: Option<NodeId>,
@@ -809,7 +813,9 @@ pub struct ChoiceViewProjection {
     pub selected_choice: Option<String>,
     pub selected_choice_key: Option<String>,
     pub sort_data_node: Option<NodeId>,
+    pub sort_data: Option<Vec<OpaqueMapEntryView>>,
     pub hint_data_node: Option<NodeId>,
+    pub hint_data: Option<Vec<OpaqueMapEntryView>>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -2064,6 +2070,8 @@ fn project_choice(graph: &ObjectGraph, node: NodeId) -> Option<ChoiceViewProject
         message: string_field(graph, node, CLASS, "message"),
         sub_message: string_field(graph, node, CLASS, "subMessage"),
         required: bool_field(graph, node, CLASS, "required"),
+        chosen_normal: bool_field(graph, node, CLASS, "chosenNormal"),
+        chosen_special: bool_field(graph, node, CLASS, "chosenSpecial"),
         choices_node,
         choices: choices_node.and_then(|items| project_string_list(graph, items)),
         key_choices_node,
@@ -2079,7 +2087,11 @@ fn project_choice(graph: &ObjectGraph, node: NodeId) -> Option<ChoiceViewProject
         selected_choice: string_field(graph, node, CLASS, "choice"),
         selected_choice_key: string_field(graph, node, CLASS, "choiceKey"),
         sort_data_node: reference_field(graph, node, CLASS, "sortData"),
+        sort_data: reference_field(graph, node, CLASS, "sortData")
+            .and_then(|items| project_opaque_map_entries(graph, items)),
         hint_data_node: reference_field(graph, node, CLASS, "hintData"),
+        hint_data: reference_field(graph, node, CLASS, "hintData")
+            .and_then(|items| project_opaque_map_entries(graph, items)),
     })
 }
 
@@ -2252,6 +2264,7 @@ fn project_opaque_map_entries(
             "java.lang.Integer",
             "value",
         )),
+        value_strings: value_node.and_then(|value| project_string_list(graph, value)),
         value_uuids: value_node.and_then(|value| project_uuid_collection(graph, value)),
         value_node,
     })
