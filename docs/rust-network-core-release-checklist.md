@@ -265,13 +265,18 @@ Do not mark the client release-ready until every required item is checked.
   and the spectator received a later same-game `GAME_UPDATE` with changed
   game cycle, phase, step and active player. Both players quit and the temporary
   table was absent at cleanup.
-- [ ] Verify full turn/combat progression, remaining live `GAME_TARGET` /
-  `GAME_SELECT` transitions, and the remaining prompt families during a real
-  game. The manual `check_game_select_progression` gate now answers stock
-  `GAME_SELECT` priority prompts with Boolean `false` and requires a further
-  changed spectator `GAME_UPDATE` for the same game; leave open until its beta
-  run passes. Initial spectator snapshots, post-Mulligan game updates and chat
-  are verified; full playable-game acceptance remains open.
+- [x] Verify the stock `GAME_SELECT` pass-priority response and subsequent
+  spectator state update against XMage 1.4.64-V1. Run #85 passed on
+  January 1, 2027:
+  [GitHub Actions run #85](https://github.com/Nate-Greco/XMage-Client/actions/runs/53184774598).
+  A seated player answered a real `GAME_SELECT` with Boolean `false`; the
+  spectator received a later same-game `GAME_UPDATE` with changed game cycle,
+  phase, step and priority player. Both players quit and the temporary table
+  was absent at cleanup.
+- [ ] Verify full turn/combat progression, live `GAME_TARGET` target
+  toggles/completion, `GAME_SELECT` attacker/blocker toggles, completion and
+  `All attack`, and the remaining prompt families during a real game. Full
+  playable-game acceptance remains open.
 - [ ] Play a game vs AI and exercise each prompt family, including cancel,
   timeout, multi-choice and variable-amount prompts.
 - [ ] Verify live `GAME_TARGET` target toggles/completion and `GAME_SELECT` attacker/blocker toggles, completion and `All attack` against the pinned
