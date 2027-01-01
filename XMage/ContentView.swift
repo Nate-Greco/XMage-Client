@@ -3927,7 +3927,7 @@ struct CardPackOpenerWindow: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Card Pack Opener")
                     .font(.title2.weight(.semibold))
-                Text("Exact Scryfall printings · live price estimates")
+                Text("MTGJSON products · exact printings and rarities")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -4009,7 +4009,11 @@ struct CardPackOpenerWindow: View {
                             Image(systemName: "sparkles")
                                 .symbolEffect(.pulse, options: .repeating, value: isOpeningPack)
                         }
-                        Text(isOpeningPack ? "Opening…" : "Open Booster")
+                        Text(
+                            isOpeningPack
+                                ? "Opening…"
+                                : (selectedProductOption?.sealedProductUUID == nil ? "Open Booster" : "Open Product")
+                        )
                         Spacer()
                         Image(systemName: "arrow.right")
                     }
@@ -4100,36 +4104,12 @@ struct CardPackOpenerWindow: View {
     private func packSection(_ packNumber: Int, isLatest: Bool) -> some View {
         let packPulls = pulls.filter { $0.packNumber == packNumber }
         let firstPull = packPulls.first
-        let revealedPulls = packPulls.filter { revealedPullIDs.contains($0.id) }
-        let pricedValues = revealedPulls.compactMap { $0.estimatedUSDValue }
-        let unpricedCount = revealedPulls.count - pricedValues.count
-        let totalValueLabel: String? = {
-            guard !revealedPulls.isEmpty else { return nil }
-            guard !pricedValues.isEmpty else {
-                return "Revealed · value unavailable · \(revealedPulls.count)/\(packPulls.count)"
-            }
-            let total = pricedValues.reduce(0, +)
-            let formattedTotal = String(format: "$%.2f USD", total)
-            let progress = "\(revealedPulls.count)/\(packPulls.count) revealed"
-            if revealedPulls.count == packPulls.count {
-                return unpricedCount == 0
-                    ? "Total " + formattedTotal
-                    : "Partial " + formattedTotal + " · " + String(unpricedCount) + " unpriced"
-            }
-            return "Revealed " + formattedTotal + " · " + progress
-                + (unpricedCount > 0 ? " · " + String(unpricedCount) + " unpriced" : "")
-        }()
         let setAndProduct = "\(firstPull?.packSetName ?? "Unknown set") · \(firstPull?.productName ?? "Booster")"
 
         if isLatest {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
                     Text("Pack \(packNumber)").font(.headline)
-                    if let totalValueLabel {
-                        Text(totalValueLabel)
-                            .font(.caption.weight(.semibold).monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
                     Spacer()
                     Text("\(packPulls.count) cards").font(.caption).foregroundStyle(.secondary)
                 }
@@ -4154,11 +4134,6 @@ struct CardPackOpenerWindow: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 8) {
                         Text("Pack \(packNumber)").font(.subheadline.weight(.semibold))
-                        if let totalValueLabel {
-                            Text(totalValueLabel)
-                                .font(.caption.weight(.semibold).monospacedDigit())
-                                .foregroundStyle(.secondary)
-                        }
                         Spacer()
                         Text("\(packPulls.count) cards")
                             .font(.caption)
@@ -4174,23 +4149,72 @@ struct CardPackOpenerWindow: View {
         }
     }
 
+    private func makePullStacks(_ packPulls: [PackPull]) -> [PackPullStack] {
+        var orderedKeys: [String] = []
+        var grouped: [String: [PackPull]] = [:]
+
+        for pull in packPulls {
+            let printingIdentity = pull.printing.scryfallID
+                ?? "\(pull.printing.setCode):\(pull.printing.cardNumber):\(pull.card.name)"
+            let finish = pull.isFoil ? "foil" : "nonfoil"
+            let key = "\(printingIdentity)|\(finish)"
+            if grouped[key] == nil {
+                orderedKeys.append(key)
+                grouped[key] = []
+            }
+            grouped[key, default: []].append(pull)
+        }
+
+        return orderedKeys.compactMap { key in
+            guard let groupedPulls = grouped[key], let first = groupedPulls.first else { return nil }
+            return PackPullStack(
+                id: key,
+                representative: first,
+                pullIDs: groupedPulls.map(\.id)
+            )
+        }
+    }
+
     private func packGrid(_ packPulls: [PackPull]) -> some View {
-        LazyVGrid(
+        let stacks = makePullStacks(packPulls)
+        let grid = LazyVGrid(
             columns: [GridItem(.adaptive(minimum: 160, maximum: 205), spacing: 14)],
             alignment: .leading,
             spacing: 16
         ) {
-            ForEach(packPulls) { pull in
+            ForEach(stacks) { stack in
                 PackPullCard(
-                    pull: pull,
+                    pull: stack.representative,
+                    copyCount: stack.copyCount,
                     isRevealed: Binding(
-                        get: { revealedPullIDs.contains(pull.id) },
+                        get: { stack.pullIDs.allSatisfy { revealedPullIDs.contains($0) } },
                         set: { revealed in
-                            if revealed { revealedPullIDs.insert(pull.id) }
-                            else { revealedPullIDs.remove(pull.id) }
+                            if revealed { revealedPullIDs.formUnion(stack.pullIDs) }
+                            else { revealedPullIDs.subtract(stack.pullIDs) }
                         }
                     )
                 )
+            }
+        }
+
+        return Group {
+            if stacks.count > 15 {
+                ScrollView(.vertical) {
+                    grid
+                        .padding(.trailing, 4)
+                }
+                .frame(height: 1050)
+                .overlay(alignment: .bottom) {
+                    LinearGradient(
+                        colors: [.clear, Color(NSColor.windowBackgroundColor).opacity(0.72)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: 18)
+                    .allowsHitTesting(false)
+                }
+            } else {
+                grid
             }
         }
     }
@@ -4300,8 +4324,17 @@ private struct FoilShineOverlay: View {
             )
     }
 }
+private struct PackPullStack: Identifiable {
+    let id: String
+    let representative: PackPull
+    let pullIDs: [UUID]
+
+    var copyCount: Int { pullIDs.count }
+}
+
 private struct PackPullCard: View {
     let pull: PackPull
+    let copyCount: Int
     @Binding var isRevealed: Bool
 
     private var printingID: PrintingID {
@@ -4341,26 +4374,55 @@ private struct PackPullCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ZStack {
-                if isRevealed {
-                    frontFace
-                } else {
+                if copyCount >= 3 {
                     MTGCardBack()
                         .frame(width: 155, height: 217)
-                        .overlay {
-                            Button {
-                                withAnimation(.spring(response: 0.5, dampingFraction: 0.78)) {
-                                    isRevealed = true
+                        .offset(x: 8, y: -8)
+                        .opacity(0.72)
+                }
+                if copyCount >= 2 {
+                    MTGCardBack()
+                        .frame(width: 155, height: 217)
+                        .offset(x: 4, y: -4)
+                        .opacity(0.88)
+                }
+                Group {
+                    if isRevealed {
+                        frontFace
+                    } else {
+                        MTGCardBack()
+                            .frame(width: 155, height: 217)
+                            .overlay {
+                                Button {
+                                    withAnimation(.spring(response: 0.5, dampingFraction: 0.78)) {
+                                        isRevealed = true
+                                    }
+                                } label: {
+                                    Text("Reveal")
+                                        .font(.headline.weight(.semibold))
+                                        .padding(.horizontal, 17)
+                                        .padding(.vertical, 8)
+                                        .background(.black.opacity(0.72), in: Capsule())
+                                        .foregroundStyle(.white)
                                 }
-                            } label: {
-                                Text("Reveal")
-                                    .font(.headline.weight(.semibold))
-                                    .padding(.horizontal, 17)
-                                    .padding(.vertical, 8)
-                                    .background(.black.opacity(0.72), in: Capsule())
-                                    .foregroundStyle(.white)
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
-                        }
+                    }
+                }
+                .zIndex(1)
+            }
+            .frame(width: 165, height: 225)
+            .overlay(alignment: .topTrailing) {
+                if copyCount > 1 {
+                    Text("×\(copyCount)")
+                        .font(.caption.weight(.bold).monospacedDigit())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(.black.opacity(0.82), in: Capsule())
+                        .overlay(Capsule().stroke(.white.opacity(0.5), lineWidth: 0.8))
+                        .offset(x: -1, y: 1)
+                        .zIndex(2)
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 9))
@@ -4394,6 +4456,10 @@ private struct PackPullCard: View {
                         )
                 }
 
+                Text(pull.rarity.capitalized)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+
                 HStack(spacing: 5) {
                     Text(pull.printing.setCode.uppercased())
                     Text("·")
@@ -4403,19 +4469,15 @@ private struct PackPullCard: View {
                 .foregroundStyle(.secondary)
 
                 if let pullProbability = pull.pullProbability {
-                    Text("\(pull.probabilityIsApproximate ? "Approx. " : "")\(String(format: "%.3g%%", pullProbability * 100)) chance in this pack")
+                    Text("\(pull.probabilityIsApproximate ? "Approx. " : "")\(String(format: "%.3g%%", pullProbability * 100)) \(pull.probabilityContext)")
                         .font(.caption2.weight(.medium).monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
-
-                Text(pull.estimatedPriceLabel)
-                    .font(.caption.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(.secondary)
             } else {
                 Text("Face down")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
-                Text("Reveal to see the exact printing and price.")
+                Text("Reveal to see the exact printing and rarity.")
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
             }
@@ -4473,7 +4535,7 @@ private struct PackCollectionSaveSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Destination") {
+                Section {
                     Picker("Save to", selection: $destination) {
                         Text("Existing collection").tag("existing")
                         Text("New collection").tag("new")
@@ -4498,6 +4560,9 @@ private struct PackCollectionSaveSheet: View {
                     } else {
                         TextField("Collection name", text: $newCollectionName)
                     }
+                } header: {
+                    Text("Destination")
+                        .padding(.top, 12)
                 }
 
                 Section("Select complete packs · \(selectedPackNumbers.count) of \(packNumbers.count)") {
@@ -4551,7 +4616,7 @@ private struct PackCollectionSaveSheet: View {
                 }
             }
         }
-        .frame(width: 560, height: 600)
+        .frame(width: 740, height: 680)
         .onAppear {
             selectedCollectionID = model.collections.first?.id
             if model.collections.isEmpty { destination = "new" }
