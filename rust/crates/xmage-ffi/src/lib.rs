@@ -3025,7 +3025,8 @@ fn attempt_callback_recovery(runtime: &mut SessionRuntime) -> Result<bool, Strin
         .map_err(|error| format!("callback recovery failed: {error}"))?
     {
         xmage_client_core::CallbackRecoveryEvent::Recovered => Ok(true),
-        xmage_client_core::CallbackRecoveryEvent::NotDue { .. }
+        xmage_client_core::CallbackRecoveryEvent::InProgress
+        | xmage_client_core::CallbackRecoveryEvent::NotDue { .. }
         | xmage_client_core::CallbackRecoveryEvent::RetryScheduled { .. } => Ok(false),
         xmage_client_core::CallbackRecoveryEvent::ReconnectRequired { error } => Err(format!(
             "callback recovery requires a fresh authenticated session: {error}"
