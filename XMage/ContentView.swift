@@ -3726,45 +3726,41 @@ struct CardPackOpenerWindow: View {
 
 private struct FoilShineOverlay: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isShining = false
+    @State private var isTwinkling = false
 
     var body: some View {
         GeometryReader { geometry in
             ZStack {
                 LinearGradient(
                     colors: [
-                        Color.pink.opacity(0.18),
+                        Color.pink.opacity(0.16),
+                        Color.purple.opacity(0.12),
                         Color.pink.opacity(0.10),
-                        Color.purple.opacity(0.13),
-                        Color.white.opacity(0.08)
+                        Color.white.opacity(0.06)
                     ],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )
 
-                LinearGradient(
-                    stops: [
-                        .init(color: .clear, location: 0),
-                        .init(color: Color.pink.opacity(0.28), location: 0.30),
-                        .init(color: .white.opacity(0.96), location: 0.48),
-                        .init(color: Color.pink.opacity(0.72), location: 0.56),
-                        .init(color: .clear, location: 1)
-                    ],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
-                .frame(
-                    width: max(geometry.size.width * 0.7, 1),
-                    height: geometry.size.height * 1.45
-                )
-                .rotationEffect(.degrees(-24))
-                .offset(
-                    x: isShining
-                        ? geometry.size.width * 1.15
-                        : -geometry.size.width * 1.15
-                )
-                .opacity(reduceMotion ? 0.25 : 1.0)
-                .blendMode(.screen)
+                // Soft, stationary glints pulse independently so the foil
+                // looks like scattered light catching the card surface.
+                twinkle(size: 34, x: 0.17, y: 0.16, delay: 0.00, duration: 1.05)
+                    .position(x: geometry.size.width * 0.17, y: geometry.size.height * 0.16)
+                twinkle(size: 25, x: 0.78, y: 0.21, delay: 0.32, duration: 0.82)
+                    .position(x: geometry.size.width * 0.78, y: geometry.size.height * 0.21)
+                twinkle(size: 39, x: 0.55, y: 0.49, delay: 0.58, duration: 1.18)
+                    .position(x: geometry.size.width * 0.55, y: geometry.size.height * 0.49)
+                twinkle(size: 28, x: 0.22, y: 0.72, delay: 0.18, duration: 0.92)
+                    .position(x: geometry.size.width * 0.22, y: geometry.size.height * 0.72)
+                twinkle(size: 35, x: 0.84, y: 0.82, delay: 0.46, duration: 1.12)
+                    .position(x: geometry.size.width * 0.84, y: geometry.size.height * 0.82)
+
+                sparkle(size: 13, x: 0.40, y: 0.27, delay: 0.22, duration: 0.88)
+                    .position(x: geometry.size.width * 0.40, y: geometry.size.height * 0.27)
+                sparkle(size: 10, x: 0.69, y: 0.66, delay: 0.67, duration: 1.02)
+                    .position(x: geometry.size.width * 0.69, y: geometry.size.height * 0.66)
+                sparkle(size: 12, x: 0.11, y: 0.48, delay: 0.43, duration: 0.96)
+                    .position(x: geometry.size.width * 0.11, y: geometry.size.height * 0.48)
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
             .clipped()
@@ -3773,10 +3769,65 @@ private struct FoilShineOverlay: View {
         .accessibilityHidden(true)
         .onAppear {
             guard !reduceMotion else { return }
-            withAnimation(.easeOut(duration: 1.15)) {
-                isShining = true
-            }
+            isTwinkling = true
         }
+    }
+
+    private func twinkle(
+        size: CGFloat,
+        x: CGFloat,
+        y: CGFloat,
+        delay: Double,
+        duration: Double
+    ) -> some View {
+        Circle()
+            .fill(
+                RadialGradient(
+                    colors: [
+                        .white.opacity(0.96),
+                        Color.pink.opacity(0.62),
+                        Color.purple.opacity(0.20),
+                        .clear
+                    ],
+                    center: .center,
+                    startRadius: 0,
+                    endRadius: size * 0.5
+                )
+            )
+            .frame(width: size, height: size)
+            .scaleEffect(isTwinkling ? 1.28 : 0.56)
+            .opacity(reduceMotion ? 0.42 : (isTwinkling ? 0.92 : 0.20))
+            .blendMode(.screen)
+            .animation(
+                .easeInOut(duration: duration)
+                    .repeatForever(autoreverses: true)
+                    .delay(delay),
+                value: isTwinkling
+            )
+            .frame(width: size, height: size)
+    }
+
+    private func sparkle(
+        size: CGFloat,
+        x: CGFloat,
+        y: CGFloat,
+        delay: Double,
+        duration: Double
+    ) -> some View {
+        Image(systemName: "sparkle")
+            .font(.system(size: size, weight: .light))
+            .foregroundStyle(.white)
+            .shadow(color: Color.pink.opacity(0.95), radius: 5)
+            .scaleEffect(isTwinkling ? 1.20 : 0.62)
+            .opacity(reduceMotion ? 0.36 : (isTwinkling ? 0.88 : 0.12))
+            .blendMode(.screen)
+            .animation(
+                .easeInOut(duration: duration)
+                    .repeatForever(autoreverses: true)
+                    .delay(delay),
+                value: isTwinkling
+            )
+            .frame(width: size, height: size)
     }
 }
 
