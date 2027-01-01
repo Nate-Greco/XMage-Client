@@ -1907,24 +1907,24 @@ final class TinyLeadersDeckValidatorTests: XCTestCase {
     func test2027BoosterPackCollatorProducesFourteenCardsWithFoilRareBranch() {
         var candidates: [BoosterPackCandidate] = []
         candidates += (1...12).map {
-            BoosterPackCandidate(id: "27C\($0)", rarity: "common", typeLine: "Creature", setCode: "NAU")
+            BoosterPackCandidate(id: "27C\($0)", rarity: "common", typeLine: "Creature", setCode: "TST")
         }
         candidates += (1...8).map {
-            BoosterPackCandidate(id: "27U\($0)", rarity: "uncommon", typeLine: "Instant", setCode: "NAU")
+            BoosterPackCandidate(id: "27U\($0)", rarity: "uncommon", typeLine: "Instant", setCode: "TST")
         }
         candidates += (1...9).map {
-            BoosterPackCandidate(id: "27R\($0)", rarity: "rare", typeLine: "Creature", setCode: "NAU")
+            BoosterPackCandidate(id: "27R\($0)", rarity: "rare", typeLine: "Creature", setCode: "TST")
         }
         candidates += (1...3).map {
-            BoosterPackCandidate(id: "27M\($0)", rarity: "mythic", typeLine: "Planeswalker", setCode: "NAU")
+            BoosterPackCandidate(id: "27M\($0)", rarity: "mythic", typeLine: "Planeswalker", setCode: "TST")
         }
         candidates += (1...4).map {
-            BoosterPackCandidate(id: "27L\($0)", rarity: "common", typeLine: "Basic Land — Island", setCode: "NAU")
+            BoosterPackCandidate(id: "27L\($0)", rarity: "common", typeLine: "Basic Land — Island", setCode: "TST")
         }
 
-        XCTAssertTrue(BoosterPackCollator.canMake2027BoosterPack(from: candidates))
+        XCTAssertTrue(BoosterPackCollator.canMake2027BoosterPack(from: candidates, mainSetCode: "TST"))
         var generator = SystemRandomNumberGenerator()
-        let pack = BoosterPackCollator.make2027BoosterPack(from: candidates, using: &generator)
+        let pack = BoosterPackCollator.make2027BoosterPack(from: candidates, mainSetCode: "TST", using: &generator)
 
         XCTAssertEqual(pack.count, 14)
         XCTAssertEqual(Set(pack.map(\.id)).count, 14)
