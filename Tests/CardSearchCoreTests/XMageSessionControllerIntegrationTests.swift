@@ -103,7 +103,7 @@ final class XMageSessionControllerIntegrationTests: XCTestCase {
         try assertArguments(
             action: "REQUEST_PERMISSION_TO_SEE_HAND_CARDS",
             dataType: "uuid",
-            dataString: UUID(uuidString: playerID)!.uuidString
+            dataString: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEFFFF0001"
         )
 
         try await controller.sendPlayerAction(
@@ -114,7 +114,7 @@ final class XMageSessionControllerIntegrationTests: XCTestCase {
         try assertArguments(
             action: "REQUEST_AUTO_ANSWER_ID_YES",
             dataType: "string",
-            dataString: UUID(uuidString: playerID)!.uuidString + "#May I draw?"
+            dataString: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEFFFF0001" + "#May I draw?"
         )
 
         try await controller.sendPlayerAction(
