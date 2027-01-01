@@ -3948,6 +3948,8 @@ fn choice_json(view: &ChoiceViewProjection) -> Value {
         "message": view.message,
         "sub_message": view.sub_message,
         "required": view.required,
+        "chosen_normal": view.chosen_normal,
+        "chosen_special": view.chosen_special,
         "choices_node": node_id(view.choices_node),
         "key_choices_node": node_id(view.key_choices_node),
         "key_choices": view.key_choices.as_ref().map(|entries| {
@@ -3964,7 +3966,13 @@ fn choice_json(view: &ChoiceViewProjection) -> Value {
         "selected_choice": view.selected_choice,
         "selected_choice_key": view.selected_choice_key,
         "sort_data_node": node_id(view.sort_data_node),
+        "sort_data": view.sort_data.as_ref().map(|entries| {
+            entries.iter().map(opaque_map_entry_json).collect::<Vec<_>>()
+        }),
         "hint_data_node": node_id(view.hint_data_node),
+        "hint_data": view.hint_data.as_ref().map(|entries| {
+            entries.iter().map(opaque_map_entry_json).collect::<Vec<_>>()
+        }),
     });
     merge_json_object(
         &mut value,
@@ -3984,6 +3992,8 @@ fn opaque_map_entry_json(view: &OpaqueMapEntryView) -> Value {
         "value_string": view.value_string,
         "value_boolean": view.value_boolean,
         "value_integer": view.value_integer,
+        "value_strings": view.value_strings,
+        "value_uuids": view.value_uuids,
     })
 }
 
