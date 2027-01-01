@@ -36,19 +36,28 @@ private final class DeferredSessionShutdowns: @unchecked Sendable {
 
     func schedule(_ session: XMageNativeSession) {
         let task = Task.detached(priority: .utility) {
-            try? await session.shutdownAsync()
+            do {
+                try await session.shutdownAsync()
+            } catch {
+                // The runner drains this task before exiting; cleanup failure
+                // is already surfaced by explicit shutdown paths where required.
+            }
         }
         lock.lock()
         tasks.append(task)
         lock.unlock()
     }
 
-    func waitForAll() async {
+    private func takePendingTasks() -> [Task<Void, Never>] {
         lock.lock()
+        defer { lock.unlock() }
         let pending = tasks
         tasks.removeAll(keepingCapacity: false)
-        lock.unlock()
-        for task in pending {
+        return pending
+    }
+
+    func waitForAll() async {
+        for task in takePendingTasks() {
             await task.value
         }
     }
