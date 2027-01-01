@@ -1032,31 +1032,6 @@ public final class XMageSessionController: ObservableObject {
         clientState.dismissPrompt(prompt)
     }
 
-    /// Submit a stock PlayerAction with only the payload type XMage assigns to that action.
-    /// This intentionally does not expose the wire method's arbitrary Java Object parameter.
-    public func sendPlayerAction(
-        _ action: XMagePlayerAction,
-        gameID: String,
-        playerSessionID: String
-    ) async throws {
-        guard UUID(uuidString: gameID) != nil,
-              !playerSessionID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw XMageNativeSessionError.rpc("player action requires a valid game UUID and player session ID")
-        }
-        let (name, data) = try action.rpcFields()
-        try await sendPrompt {
-            try await $0.invoke(
-                method: "sendPlayerAction",
-                arguments: [
-                    .javaEnum(className: "mage.constants.PlayerAction", value: name),
-                    .uuid(gameID),
-                    .string(playerSessionID),
-                    data
-                ]
-            )
-        }
-    }
-
     public func sendPlayerBoolean(
         gameID: String,
         playerSessionID: String,
