@@ -1429,10 +1429,12 @@ struct XMageLiveAcceptance {
         guard isStartingPlayerPrompt(event),
               let data = event.payloadJSON.data(using: .utf8),
               let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let targetIDs = payload["target_ids"] as? [String] else {
+              let targetIDs = payload["target_ids"] as? [Any] else {
             return nil
         }
-        return targetIDs.first { UUID(uuidString: $0) != nil }
+        return targetIDs
+            .compactMap { $0 as? String }
+            .first { UUID(uuidString: $0) != nil }
     }
 
     private static func isMulliganPrompt(_ event: XMageNativeEvent) -> Bool {
