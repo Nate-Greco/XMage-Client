@@ -631,7 +631,7 @@ pub struct UserDataProjection {
     pub user_skip_priority_steps_typed: Option<UserSkipPriorityStepsProjection>,
 }
 
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CommandObjectProjection {
     /// Original object node remains addressable for unsupported fields/types.
     pub node: NodeId,
@@ -1802,7 +1802,19 @@ fn project_command_object(
         return Some(CommandObjectProjection {
             node,
             class_name: Some(class_name),
-            ..CommandObjectProjection::default()
+            id: None,
+            id_uuid: None,
+            name: None,
+            expansion_set_code: None,
+            image_file_name: None,
+            image_number: None,
+            card_number: None,
+            uses_various_art: None,
+            rules_node: None,
+            rules: None,
+            playable_stats_node: None,
+            playable_stats: None,
+            card_view: None,
         });
     }
 
