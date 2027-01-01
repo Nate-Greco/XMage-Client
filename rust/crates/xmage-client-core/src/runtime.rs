@@ -2252,6 +2252,9 @@ mod tests {
         let callback_address = callback_listener.local_addr().unwrap();
         let callback_server = thread::spawn(move || {
             let (mut control, _) = callback_listener.accept().unwrap();
+            control
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
             assert_eq!(read_action(&mut control), (2, "runtime-listener".into()));
             let mut byte = [0u8; 1];
             assert_eq!(control.read(&mut byte).unwrap(), 0);
@@ -2658,6 +2661,12 @@ mod tests {
         );
         runtime.finish_callback_recovery();
         assert_eq!(runtime.lifecycle(), SessionRuntimeLifecycle::Active);
+        runtime
+            .connected
+            .as_mut()
+            .unwrap()
+            .callback_transport
+            .shutdown();
 
         drop(runtime);
         callback_server.join().unwrap();
