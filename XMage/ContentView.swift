@@ -3388,16 +3388,15 @@ struct CardPackOpenerWindow: View {
         let firstPull = packPulls.first
         let pricedValues = packPulls.compactMap { $0.estimatedUSDValue }
         let unpricedCount = packPulls.count - pricedValues.count
-        let totalValueLabel: String
-        if pricedValues.isEmpty {
-            totalValueLabel = "Value unavailable"
-        } else {
+        let totalValueLabel: String = {
+            guard !pricedValues.isEmpty else { return "Value unavailable" }
             let total = pricedValues.reduce(0, +)
             let formattedTotal = String(format: "$%.2f USD", total)
-            totalValueLabel = unpricedCount == 0
-                ? "Total \(formattedTotal)"
-                : "Partial \(formattedTotal) · \(unpricedCount) unpriced"
-        }
+            if unpricedCount == 0 {
+                return "Total " + formattedTotal
+            }
+            return "Partial " + formattedTotal + " · " + String(unpricedCount) + " unpriced"
+        }()
         let setAndProduct = "\(firstPull?.packSetName ?? "Unknown set") · \(firstPull?.productName ?? "Booster")"
 
         if isLatest {
