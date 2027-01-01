@@ -1068,6 +1068,110 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertEqual(state.latestPrompt?.selectionOptions.map(\.id), [validID])
     }
 
+    func testTargetAndAttackerSelectionStateTracksServerToggleCallbacks() {
+        let targetID = "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001"
+        let attackerID = "bbbbbbbb-cccc-dddd-eeee-ffff00000002"
+        let gameID = "12345678-1234-5678-9abc-def012345678"
+        var state = XMageSessionClientState()
+
+        state.consume(event(
+            id: 91,
+            method: "GAME_TARGET",
+            kind: "prompt.target",
+            objectID: gameID,
+            payload: """
+            {
+              "type": "game_message",
+              "flag": true,
+              "cards_view1_typed": {
+                "entries": [
+                  {"key_uuid": "\\(targetID)", "card": {"display_name": "Grizzly Bears"}}
+                ]
+              },
+              "options_entries": [
+                {"key_text": "possibleTargets", "value_uuids": ["\\(targetID)"]},
+                {"key_text": "chosenTargets", "value_uuids": []}
+              ]
+            }
+            """
+        ))
+        XCTAssertEqual(state.latestPrompt?.targetOptions.map(\\.id), [targetID])
+        XCTAssertEqual(state.latestPrompt?.targetOptions.map(\\.isSelected), [false])
+
+        state.consume(event(
+            id: 92,
+            method: "GAME_TARGET",
+            kind: "prompt.target",
+            objectID: gameID,
+            payload: """
+            {
+              "type": "game_message",
+              "flag": false,
+              "cards_view1_typed": {
+                "entries": [
+                  {"key_uuid": "\\(targetID)", "card": {"display_name": "Grizzly Bears", "is_selected": true}}
+                ]
+              },
+              "options_entries": [
+                {"key_text": "possibleTargets", "value_uuids": ["\\(targetID)"]},
+                {"key_text": "chosenTargets", "value_uuids": ["\\(targetID)"]},
+                {"key_text": "UI.right.btn.text", "value_string": "Done"}
+              ]
+            }
+            """
+        ))
+        XCTAssertTrue(state.latestPrompt?.targetCanFinishSelection == true)
+        XCTAssertEqual(state.latestPrompt?.targetOptions.map(\\.isSelected), [true])
+
+        state.consume(event(
+            id: 93,
+            method: "GAME_SELECT",
+            kind: "prompt.select",
+            objectID: gameID,
+            payload: """
+            {
+              "type": "game_message",
+              "game_view_typed": {
+                "player_views": [
+                  {"battlefield_permanents": [
+                    {"key_uuid": "\\(attackerID)", "card": {"display_name": "Grizzly Bears"}}
+                  ]}
+                ]
+              },
+              "options_entries": [
+                {"key_text": "possibleAttackers", "value_uuids": ["\\(attackerID)"]}
+              ]
+            }
+            """
+        ))
+        XCTAssertEqual(state.latestPrompt?.selectionKind, .attackers)
+        XCTAssertEqual(state.latestPrompt?.selectionOptions.map(\\.isSelected), [false])
+
+        state.consume(event(
+            id: 94,
+            method: "GAME_SELECT",
+            kind: "prompt.select",
+            objectID: gameID,
+            payload: """
+            {
+              "type": "game_message",
+              "game_view_typed": {
+                "player_views": [
+                  {"battlefield_permanents": [
+                    {"key_uuid": "\\(attackerID)", "card": {"display_name": "Grizzly Bears", "is_selected": true}}
+                  ]}
+                ]
+              },
+              "options_entries": [
+                {"key_text": "possibleAttackers", "value_uuids": ["\\(attackerID)"]}
+              ]
+            }
+            """
+        ))
+        XCTAssertEqual(state.latestPrompt?.selectionKind, .attackers)
+        XCTAssertEqual(state.latestPrompt?.selectionOptions.map(\\.isSelected), [true])
+    }
+
     func testTargetPromptDecodesAdvertisedAndAlreadySelectedCardTargets() {
         let firstID = "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001"
         let selectedID = "bbbbbbbb-cccc-dddd-eeee-ffff00000002"
