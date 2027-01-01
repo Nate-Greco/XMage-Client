@@ -179,18 +179,34 @@ advertised UUIDs, both kept their initial hands, and the spectator received a
 later same-game snapshot with changed game cycle, phase, step and active
 player. Both players quit and the temporary table was absent at cleanup.
 
+## Optional live GAME_SELECT progression acceptance
+
+The `check_game_select_progression` dispatch input reuses the two-player
+match and third-client spectator setup, including both seated `gameJoin`
+calls, the starting-player selection and the initial Mulligan responses. After
+the first changed spectator `GAME_UPDATE`, it responds to each stock
+`GAME_SELECT` / `prompt.select` callback with Boolean `false`, matching
+XMage's own load-test client's "end priority step" behavior. It requires a
+seated player to have answered at least one such prompt and then requires the
+spectator to receive a further `GAME_UPDATE` for the same game UUID with a
+changed typed state field. This verifies the pass/end-priority response path;
+it does not verify attacker/blocker target toggles, `All attack`, or a full
+turn/combat sequence.
+
 ## Scope and limitations
 
 The default live run remains a transport/session acceptance test. It does not
 create a table unless `check_table_join` is explicitly enabled, send chat
 unless `check_spectator_chat` is enabled, or advance a game beyond the initial
-Mulligan prompts unless `check_spectator_game_updates` is enabled. The
-opt-in create/join, spectator-watch, spectator-chat and initial spectator
-game-update checks have passed on the pinned beta. AI gameplay, remaining
-prompt families, full turn/combat transitions, and forced-failure recovery
-remain unverified. Do not mark full live compatibility complete until those
-remaining scenarios have run successfully against the pinned server and the
-server/JDK build details and run URLs are recorded in the release checklist.
+Mulligan prompts unless `check_spectator_game_updates` or
+`check_game_select_progression` is enabled. The opt-in create/join,
+spectator-watch, spectator-chat and initial spectator game-update checks have
+passed on the pinned beta. The `GAME_SELECT` progression check still needs its
+own live run. AI gameplay, remaining prompt families, full turn/combat
+transitions, and forced-failure recovery remain unverified. Do not mark full
+live compatibility complete until those remaining scenarios have run
+successfully against the pinned server and the server/JDK build details and
+run URLs are recorded in the release checklist.
 
 ## Live beta locator compatibility
 
