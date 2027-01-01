@@ -288,7 +288,7 @@ public struct XMageChoicePromptSnapshot: Equatable, Sendable {
 
     public var canCancel: Bool { required == false }
     public var supportsResponse: Bool {
-        !options.isEmpty || (specialEnabled && specialCanBeEmpty)
+        !options.isEmpty || canCancel || (specialEnabled && specialCanBeEmpty)
     }
 }
 
