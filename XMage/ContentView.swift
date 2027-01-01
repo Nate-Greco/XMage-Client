@@ -4295,7 +4295,7 @@ struct CardPackOpenerWindow: View {
                     grid
                         .padding(.trailing, 4)
                 }
-                .frame(height: 1050)
+                .frame(height: 1180)
                 .overlay(alignment: .bottom) {
                     LinearGradient(
                         colors: [.clear, Color(NSColor.windowBackgroundColor).opacity(0.72)],
