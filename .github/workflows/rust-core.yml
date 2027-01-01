@@ -2,7 +2,7 @@ name: Rust core
 
 on:
   push:
-    branches: [main, "feat/rust-network-core", "gibbity-changes"]
+    branches: [main, "feat/rust-network-core"]
     paths:
       - "rust/**"
       - "tools/schema-extract/**"
