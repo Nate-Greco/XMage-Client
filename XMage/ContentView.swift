@@ -4456,7 +4456,7 @@ private struct PackPullCard: View {
             }
         }
         .overlay {
-            if pull.isFoil {
+            if pull.isFoil && !pull.isEtched {
                 FoilShineOverlay()
             }
         }
