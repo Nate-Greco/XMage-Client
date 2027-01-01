@@ -83,6 +83,10 @@ Do not mark the client release-ready until every required item is checked.
 - [x] Preserve prompt choice runtime class and node, target UUIDs and
   runtime classes, and arbitrary prompt option map entries (string keys,
   value node IDs and concrete class names) without coercing unknown DTOs.
+- [x] Forward `GAME_INFORM_PERSONAL`'s nested typed `GameView` through
+  FFI JSON and retain the callback message, game UUID and game snapshot in
+  Swift; display the personal message in the Network window. Covered by FFI
+  JSON and Swift reducer tests.
 - [ ] Complete deeper typed DTO coverage for every lobby/table/player/game
   collection and server-defined choice/pile implementation, plus personal-info
   payloads. Unknown DTO nodes remain accessible in the retained object graph.
