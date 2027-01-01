@@ -89,6 +89,69 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertTrue(pick.picks?.entries?.isEmpty ?? false)
     }
 
+    func testDecodesBoxedJavaBooleanRPCResults() throws {
+        let accepted = XMageRPCResult(json: """
+        {
+          "sessionId": "server-session",
+          "result": {
+            "$id": 1,
+            "kind": "object",
+            "classes": [
+              {
+                "class": "java.lang.Boolean",
+                "fields": [
+                  {
+                    "name": "value",
+                    "type": "Z",
+                    "value": {"type": "boolean", "value": true}
+                  }
+                ],
+                "customData": []
+              }
+            ]
+          },
+          "payload": null
+        }
+        """)
+        XCTAssertEqual(try accepted.decodeBooleanResult(), true)
+
+        let rejected = XMageRPCResult(json: """
+        {
+          "sessionId": "server-session",
+          "result": {
+            "$id": 2,
+            "kind": "object",
+            "classes": [
+              {
+                "class": "java.lang.Boolean",
+                "fields": [
+                  {
+                    "name": "value",
+                    "type": "Z",
+                    "value": {"type": "boolean", "value": false}
+                  }
+                ],
+                "customData": []
+              }
+            ]
+          },
+          "payload": null
+        }
+        """)
+        XCTAssertEqual(try rejected.decodeBooleanResult(), false)
+    }
+
+    func testDecodesProjectedBooleanPrimitiveResult() throws {
+        let response = XMageRPCResult(json: """
+        {
+          "sessionId": "server-session",
+          "result": {"type": "boolean", "value": true},
+          "payload": null
+        }
+        """)
+        XCTAssertEqual(try response.decodeBooleanResult(), true)
+    }
+
     func testDecodesTypedFinishedMatchListWithUUIDsAndNodeReferences() throws {
         let response = XMageRPCResult(json: """
         {
