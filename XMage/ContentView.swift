@@ -3365,14 +3365,6 @@ struct CardPackOpenerWindow: View {
         Set(pulls.map(\.packNumber)).sorted(by: >)
     }
 
-    private var featuredPull: PackPull? {
-        guard let latestPack = packNumbers.first else { return nil }
-        return pulls.first {
-            $0.packNumber == latestPack
-                && ["rare", "mythic", "mythic rare"].contains($0.rarity.lowercased())
-        }
-    }
-
     var body: some View {
         VStack(spacing: 0) {
             header
@@ -3568,12 +3560,6 @@ struct CardPackOpenerWindow: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                if let featuredPull {
-                    Label("Chase hit: \(featuredPull.card.name)",
-                          systemImage: featuredPull.rarity.lowercased().contains("mythic") ? "crown.fill" : "star.fill")
-                        .font(.caption.weight(.semibold))
-                        .lineLimit(1)
-                }
                 Button {
                     withAnimation(.spring(response: 0.48, dampingFraction: 0.78)) {
                         revealedPullIDs.formUnion(pulls.map(\.id))
