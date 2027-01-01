@@ -471,7 +471,7 @@ struct XMageLiveAcceptance {
                                 await mulliganResponses.record(options.username)
                             }
                             if checkPlayableCardCast,
-                               Self.isStockGameSelectPrompt(event),
+                               Self.isPlayableCardPriorityPrompt(event),
                                answeredPromptIDs.insert(event.messageID).inserted {
                                 guard let gameID = event.objectID, !gameID.isEmpty else {
                                     return (count, startGameCount, previous, "Playable-card GAME_SELECT omitted its game UUID.")
@@ -1080,7 +1080,7 @@ struct XMageLiveAcceptance {
                                     await mulliganResponses.record(peerUsername)
                                 }
                                 if verifyPlayableCardCasts,
-                                   Self.isStockGameSelectPrompt(event),
+                                   Self.isPlayableCardPriorityPrompt(event),
                                    answeredPromptIDs.insert(event.messageID).inserted {
                                     guard let promptGameID = event.objectID, !promptGameID.isEmpty else {
                                         return "The peer playable-card GAME_SELECT omitted its game UUID."
@@ -1824,6 +1824,23 @@ struct XMageLiveAcceptance {
             return false
         }
         return payload["type"] as? String == "game_message"
+    }
+
+    private static func isPlayableCardPriorityPrompt(_ event: XMageNativeEvent) -> Bool {
+        guard event.methodName == "GAME_SELECT",
+              event.eventKind == "prompt.select",
+              let data = event.payloadJSON.data(using: .utf8),
+              let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              payload["type"] as? String == "game_message",
+              let gameView = payload["game_view_typed"] as? [String: Any],
+              gameView["phase"] as? String == "PRECOMBAT_MAIN" else {
+            return false
+        }
+        let options = payload["options_entries"] as? [[String: Any]] ?? []
+        return !options.contains { entry in
+            let key = entry["key_text"] as? String
+            return key == "possibleAttackers" || key == "possibleBlockers"
+        }
     }
 
     private static func nextPlayableCardAction(
