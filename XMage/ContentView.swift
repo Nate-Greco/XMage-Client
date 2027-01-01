@@ -2868,7 +2868,7 @@ private struct CollectionDeckBuilderEditor: View {
                 if let collectionSaveMessage {
                     Text(collectionSaveMessage)
                         .font(.caption)
-                        .foregroundStyle(collectionSaveMessage == "Saved" ? .secondary : .red)
+                        .foregroundStyle(collectionSaveMessage == "Saved" ? Color.secondary : Color.red)
                 }
             }
             ToolbarItem(placement: .automatic) {
