@@ -2219,15 +2219,26 @@ final class TinyLeadersDeckValidatorTests: XCTestCase {
 
         XCTAssertTrue(configuration.isStructurallyOpenable(cardsByUUID: cards))
         let probabilityA = try XCTUnwrap(
-            MTGJSONBoosterCollator.pullProbability(for: "A", in: configuration, cardsByUUID: cards)
+            MTGJSONBoosterCollator.pullProbability(
+                for: "A", finish: "nonfoil", in: configuration, cardsByUUID: cards
+            )
         )
-        let probabilityB = try XCTUnwrap(
-            MTGJSONBoosterCollator.pullProbability(for: "B", in: configuration, cardsByUUID: cards)
+        let probabilityBNonfoil = try XCTUnwrap(
+            MTGJSONBoosterCollator.pullProbability(
+                for: "B", finish: "nonfoil", in: configuration, cardsByUUID: cards
+            )
+        )
+        let probabilityBFoil = try XCTUnwrap(
+            MTGJSONBoosterCollator.pullProbability(
+                for: "B", finish: "foil", in: configuration, cardsByUUID: cards
+            )
         )
         XCTAssertEqual(probabilityA.value, 0.1875, accuracy: 0.000001)
-        XCTAssertEqual(probabilityB.value, 0.8125, accuracy: 0.000001)
+        XCTAssertEqual(probabilityBNonfoil.value, 0.5625, accuracy: 0.000001)
+        XCTAssertEqual(probabilityBFoil.value, 0.25, accuracy: 0.000001)
         XCTAssertFalse(probabilityA.isApproximate)
-        XCTAssertFalse(probabilityB.isApproximate)
+        XCTAssertFalse(probabilityBNonfoil.isApproximate)
+        XCTAssertFalse(probabilityBFoil.isApproximate)
 
         var generator = SeededBoosterTestGenerator(state: 0xB0057E2)
         let pack = MTGJSONBoosterCollator.makePack(
@@ -2239,7 +2250,7 @@ final class TinyLeadersDeckValidatorTests: XCTestCase {
         let pull = try XCTUnwrap(pack.first)
         XCTAssertEqual(
             try XCTUnwrap(pull.pullProbability),
-            pull.id == "A" ? 0.1875 : 0.8125,
+            pull.id == "A" ? 0.1875 : (pull.isFoil ? 0.25 : 0.5625),
             accuracy: 0.000001
         )
         XCTAssertFalse(pull.probabilityIsApproximate)
@@ -2285,6 +2296,7 @@ final class TinyLeadersDeckValidatorTests: XCTestCase {
         let probability = try XCTUnwrap(
             MTGJSONBoosterCollator.pullProbability(
                 for: "A",
+                finish: "nonfoil",
                 in: configuration,
                 cardsByUUID: ["A": card]
             )
