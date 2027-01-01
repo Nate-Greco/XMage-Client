@@ -732,6 +732,112 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertFalse(state.latestPrompt?.supportsPileResponse ?? true)
     }
 
+    func testTargetPromptDecodesAdvertisedAndAlreadySelectedCardTargets() {
+        let firstID = "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001"
+        let selectedID = "bbbbbbbb-cccc-dddd-eeee-ffff00000002"
+        let unadvertisedID = "cccccccc-dddd-eeee-ffff-000000000003"
+        var state = XMageSessionClientState()
+        state.consume(event(
+            id: 81,
+            method: "GAME_TARGET",
+            kind: "prompt.target",
+            objectID: "12345678-1234-5678-9abc-def012345678",
+            payload: """
+            {
+              "type": "game_message",
+              "message": "Choose targets",
+              "flag": false,
+              "cards_view1_typed": {
+                "entries": [
+                  {"key_uuid": "\(firstID)", "card": {"display_name": "Forest"}},
+                  {"key_uuid": "\(selectedID)", "card": {"display_name": "Mountain", "is_selected": true}},
+                  {"key_uuid": "\(unadvertisedID)", "card": {"display_name": "Island"}}
+                ]
+              },
+              "options_entries": [
+                {"key_text": "possibleTargets", "value_uuids": ["\(firstID)"]},
+                {"key_text": "chosenTargets", "value_uuids": ["\(selectedID)"]},
+                {"key_text": "UI.right.btn.text", "value_string": "Done"}
+              ]
+            }
+            """
+        ))
+
+        let prompt = state.latestPrompt
+        XCTAssertTrue(prompt?.supportsTargetResponse == true)
+        XCTAssertTrue(prompt?.targetOptionsComplete == true)
+        XCTAssertTrue(prompt?.targetCanFinishSelection == true)
+        XCTAssertEqual(prompt?.targetFinishLabel, "Done")
+        XCTAssertEqual(prompt?.targetOptions.map(\.id), [firstID, selectedID])
+        XCTAssertEqual(prompt?.targetOptions.map(\.label), ["Forest", "Mountain"])
+        XCTAssertEqual(prompt?.targetOptions.map(\.isSelected), [false, true])
+    }
+
+    func testTargetPromptResolvesPlayerTargetsFromTypedGameSnapshot() {
+        let playerID = "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001"
+        var state = XMageSessionClientState()
+        state.consume(event(
+            id: 82,
+            method: "GAME_TARGET",
+            kind: "prompt.target",
+            objectID: "12345678-1234-5678-9abc-def012345678",
+            payload: """
+            {
+              "type": "game_message",
+              "flag": true,
+              "target_ids": ["\(playerID)"],
+              "game_view_typed": {
+                "player_views": [
+                  {"player_id_uuid": "\(playerID)", "name": "Opponent"}
+                ]
+              }
+            }
+            """
+        ))
+
+        let prompt = state.latestPrompt
+        XCTAssertTrue(prompt?.supportsTargetResponse == true)
+        XCTAssertTrue(prompt?.targetOptionsComplete == true)
+        XCTAssertFalse(prompt?.targetCanFinishSelection ?? true)
+        XCTAssertEqual(prompt?.targetOptions.map(\.id), [playerID])
+        XCTAssertEqual(prompt?.targetOptions.first?.label, "Player: Opponent")
+    }
+
+    func testTargetPromptRejectsUnidentifiedCandidatesAndInvalidGameIDs() {
+        let unknownID = "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001"
+        var state = XMageSessionClientState()
+        state.consume(event(
+            id: 83,
+            method: "GAME_TARGET",
+            kind: "prompt.target",
+            objectID: "12345678-1234-5678-9abc-def012345678",
+            payload: """
+            {
+              "type": "game_message",
+              "flag": true,
+              "target_ids": ["\(unknownID)"]
+            }
+            """
+        ))
+        XCTAssertFalse(state.latestPrompt?.targetOptionsComplete ?? true)
+        XCTAssertFalse(state.latestPrompt?.supportsTargetResponse ?? true)
+
+        state.consume(event(
+            id: 84,
+            method: "GAME_TARGET",
+            kind: "prompt.target",
+            objectID: "not-a-game-uuid",
+            payload: """
+            {
+              "type": "game_message",
+              "flag": false
+            }
+            """
+        ))
+        XCTAssertTrue(state.latestPrompt?.targetCanFinishSelection == true)
+        XCTAssertFalse(state.latestPrompt?.supportsTargetResponse ?? true)
+    }
+
     func testGeneralChoicePromptDecodesSimpleAndKeyedChoicesAndSpecialRules() {
         var state = XMageSessionClientState()
         state.consume(event(

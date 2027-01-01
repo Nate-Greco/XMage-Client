@@ -787,6 +787,51 @@ public final class XMageSessionController: ObservableObject {
         clientState.dismissPrompt(prompt)
     }
 
+    /// Select only a UUID advertised by the current GAME_TARGET callback.
+    /// XMage treats repeated selections as toggles, so the server sends the next
+    /// prompt after each UUID response.
+    public func chooseTargetPrompt(
+        _ prompt: XMageGamePromptSnapshot,
+        targetID: String
+    ) async throws {
+        guard prompt.sessionGeneration == connectionGeneration,
+              clientState.latestPrompt == prompt,
+              prompt.supportsTargetResponse,
+              prompt.targetOptionsComplete,
+              let target = prompt.targetOptions.first(where: {
+                  $0.id.caseInsensitiveCompare(targetID) == .orderedSame
+              }),
+              UUID(uuidString: target.id) != nil,
+              let gameID = prompt.gameID,
+              let playerSessionID else {
+            throw XMageNativeSessionError.rpc("target is not advertised by the active prompt or the prompt is stale")
+        }
+        try await sendPlayerUUID(
+            gameID: gameID,
+            playerSessionID: playerSessionID,
+            valueUUID: target.id
+        )
+        clientState.dismissPrompt(prompt)
+    }
+
+    /// Finish an optional GAME_TARGET prompt using XMage's Boolean-false response.
+    public func finishTargetSelectionPrompt(_ prompt: XMageGamePromptSnapshot) async throws {
+        guard prompt.sessionGeneration == connectionGeneration,
+              clientState.latestPrompt == prompt,
+              prompt.supportsTargetResponse,
+              prompt.targetCanFinishSelection,
+              let gameID = prompt.gameID,
+              let playerSessionID else {
+            throw XMageNativeSessionError.rpc("target selection cannot finish yet or the prompt is stale")
+        }
+        try await sendPlayerBoolean(
+            gameID: gameID,
+            playerSessionID: playerSessionID,
+            value: false
+        )
+        clientState.dismissPrompt(prompt)
+    }
+
     /// Submit one of the UUID-keyed choices advertised by GAME_CHOOSE_ABILITY.
     public func chooseAbilityPrompt(
         _ prompt: XMageGamePromptSnapshot,

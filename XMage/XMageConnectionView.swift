@@ -778,6 +778,48 @@ struct XMageGamePromptResponseView: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
+                    } else if prompt.kind == "prompt.target" {
+                        if prompt.supportsTargetResponse {
+                            VStack(alignment: .leading, spacing: 6) {
+                                if prompt.targetOptionsComplete {
+                                    ForEach(prompt.targetOptions) { option in
+                                        Button {
+                                            Task { await chooseTarget(prompt, targetID: option.id) }
+                                        } label: {
+                                            HStack {
+                                                Text(option.label)
+                                                Spacer()
+                                                if option.isSelected {
+                                                    Label("Selected", systemImage: "checkmark.circle.fill")
+                                                        .font(.caption)
+                                                        .foregroundStyle(.secondary)
+                                                }
+                                            }
+                                        }
+                                        .buttonStyle(.bordered)
+                                        .disabled(isSubmitting)
+                                    }
+                                } else if !prompt.targetCanFinishSelection {
+                                    Text("The server's candidate targets could not all be identified safely.")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                if prompt.targetCanFinishSelection {
+                                    Button(
+                                        prompt.targetFinishLabel
+                                            ?? (prompt.targetOptions.contains(where: \.isSelected) ? "Done" : "Cancel")
+                                    ) {
+                                        Task { await finishTargetSelection(prompt) }
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                    .disabled(isSubmitting)
+                                }
+                            }
+                        } else {
+                            Text("This target prompt is missing a valid game ID or fully identified server-approved targets.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     } else {
                         Text("This prompt type is visible, but its legal response choices are not yet modeled.")
                             .font(.caption)
@@ -1003,6 +1045,32 @@ struct XMageGamePromptResponseView: View {
         defer { isSubmitting = false }
         do {
             try await controller.chooseAbilityPrompt(prompt, choiceID: choiceID)
+            responseMessage = nil
+        } catch {
+            responseMessage = error.localizedDescription
+        }
+    }
+
+    @MainActor
+    private func chooseTarget(_ prompt: XMageGamePromptSnapshot, targetID: String) async {
+        guard prompt.supportsTargetResponse, prompt.targetOptionsComplete, !isSubmitting else { return }
+        isSubmitting = true
+        defer { isSubmitting = false }
+        do {
+            try await controller.chooseTargetPrompt(prompt, targetID: targetID)
+            responseMessage = nil
+        } catch {
+            responseMessage = error.localizedDescription
+        }
+    }
+
+    @MainActor
+    private func finishTargetSelection(_ prompt: XMageGamePromptSnapshot) async {
+        guard prompt.supportsTargetResponse, prompt.targetCanFinishSelection, !isSubmitting else { return }
+        isSubmitting = true
+        defer { isSubmitting = false }
+        do {
+            try await controller.finishTargetSelectionPrompt(prompt)
             responseMessage = nil
         } catch {
             responseMessage = error.localizedDescription

@@ -292,6 +292,13 @@ public struct XMageChoicePromptSnapshot: Equatable, Sendable {
     }
 }
 
+public struct XMageTargetOptionSnapshot: Equatable, Sendable, Identifiable {
+    /// UUID advertised by the current GAME_TARGET callback.
+    public let id: String
+    public let label: String
+    public let isSelected: Bool
+}
+
 public struct XMageGamePromptSnapshot: Equatable, Sendable {
     public let messageID: Int32
     /// Local connection epoch; callback message IDs restart after reconnect.
@@ -311,6 +318,10 @@ public struct XMageGamePromptSnapshot: Equatable, Sendable {
     public let pile1: [XMagePileCardSnapshot]?
     public let pile2: [XMagePileCardSnapshot]?
     public let choice: XMageChoicePromptSnapshot?
+    public let targetOptions: [XMageTargetOptionSnapshot]
+    public let targetOptionsComplete: Bool
+    public let targetCanFinishSelection: Bool
+    public let targetFinishLabel: String?
 
     public var supportsAmountResponse: Bool {
         guard kind == "prompt.get_amount",
@@ -359,6 +370,15 @@ public struct XMageGamePromptSnapshot: Equatable, Sendable {
         return choice.supportsResponse
     }
 
+    public var supportsTargetResponse: Bool {
+        guard kind == "prompt.target",
+              let gameID,
+              UUID(uuidString: gameID) != nil else {
+            return false
+        }
+        return (targetOptionsComplete && !targetOptions.isEmpty) || targetCanFinishSelection
+    }
+
     public var supportsBooleanResponse: Bool {
         kind == "prompt.ask" && gameID != nil
     }
@@ -399,6 +419,13 @@ public struct XMageGamePromptSnapshot: Equatable, Sendable {
         pile1 = Self.parsePile(root["cards_view1"], idPrefix: "pile1")
         pile2 = Self.parsePile(root["cards_view2"], idPrefix: "pile2")
         choice = (root["choice"] as? [String: Any]).flatMap(XMageChoicePromptSnapshot.init(json:))
+        let targetData = Self.parseTargetOptions(root: root, optionEntries: optionEntries)
+        targetOptions = targetData.options
+        targetOptionsComplete = targetData.complete
+        targetCanFinishSelection = root["flag"] as? Bool == false
+        targetFinishLabel = optionEntries.first(where: {
+            $0["key_text"] as? String == "UI.right.btn.text"
+        })?["value_string"] as? String
     }
 
     private static func parsePile(_ value: Any?, idPrefix: String) -> [XMagePileCardSnapshot]? {
@@ -474,6 +501,74 @@ public struct XMageGamePromptSnapshot: Equatable, Sendable {
             ))
         }
         return choices
+    }
+
+    private static func parseTargetOptions(
+        root: [String: Any],
+        optionEntries: [[String: Any]]
+    ) -> (options: [XMageTargetOptionSnapshot], complete: Bool) {
+        let possible = optionEntries.first(where: {
+            $0["key_text"] as? String == "possibleTargets"
+        })?["value_uuids"] as? [Any] ?? []
+        let chosen = optionEntries.first(where: {
+            $0["key_text"] as? String == "chosenTargets"
+        })?["value_uuids"] as? [Any] ?? []
+
+        var ids: [String] = []
+        var seen = Set<String>()
+        for raw in (root["target_ids"] as? [Any] ?? []) + possible + chosen {
+            guard let id = raw as? String,
+                  UUID(uuidString: id) != nil,
+                  seen.insert(id.lowercased()).inserted else {
+                continue
+            }
+            ids.append(id)
+        }
+        guard !ids.isEmpty else { return ([], false) }
+
+        var labels: [String: String] = [:]
+        let cardsView = root["cards_view1_typed"] as? [String: Any]
+        for entry in cardsView?["entries"] as? [[String: Any]] ?? [] {
+            guard let id = entry["key_uuid"] as? String,
+                  let card = entry["card"] as? [String: Any] else {
+                continue
+            }
+            let label: String?
+            if card["hide_info"] as? Bool == true {
+                label = "Hidden card"
+            } else if card["face_down"] as? Bool == true {
+                label = "Face-down card"
+            } else {
+                label = (card["display_name"] as? String)
+                    ?? (card["display_full_name"] as? String)
+                    ?? (card["name"] as? String)
+            }
+            if let label, !label.isEmpty {
+                labels[id.lowercased()] = label
+            }
+        }
+
+        let players = (root["game_view_typed"] as? [String: Any])?["player_views"] as? [Any] ?? []
+        for rawPlayer in players {
+            guard let player = rawPlayer as? [String: Any],
+                  let id = player["player_id_uuid"] as? String,
+                  let name = player["name"] as? String,
+                  !name.isEmpty else {
+                continue
+            }
+            labels[id.lowercased()] = "Player: \(name)"
+        }
+
+        let selected = Set(chosen.compactMap { ($0 as? String)?.lowercased() })
+        let options = ids.compactMap { id -> XMageTargetOptionSnapshot? in
+            guard let label = labels[id.lowercased()] else { return nil }
+            return XMageTargetOptionSnapshot(
+                id: id,
+                label: label,
+                isSelected: selected.contains(id.lowercased())
+            )
+        }
+        return (options, options.count == ids.count)
     }
 }
 
