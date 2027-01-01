@@ -3577,7 +3577,7 @@ fn command_object_json(view: &xmage_client_core::events::CommandObjectProjection
 }
 
 fn player_json(view: &PlayerView) -> Value {
-    json!({
+    let mut value = json!({
         "name": view.name,
         "buffer_time_left": view.buffer_time_left,
         "controlled": view.controlled,
@@ -3602,6 +3602,8 @@ fn player_json(view: &PlayerView) -> Value {
         "wins": view.wins,
         "wins_needed": view.wins_needed,
         "timer_active": view.timer_active,
+    });
+    merge_json_object(&mut value, json!({
         "player_id_node": node_id(view.player_id),
         "player_id": view.player_id_uuid,
         "attachments_node": node_id(view.attachments),
@@ -3621,6 +3623,8 @@ fn player_json(view: &PlayerView) -> Value {
         }),
         "designation_names_node": node_id(view.designation_names),
         "designation_names": view.designation_names_typed,
+    }));
+    merge_json_object(&mut value, json!({
         "exile_node": node_id(view.exile),
         "exile_cards": view.exile_cards.as_ref().map(cards_view_json),
         "graveyard_node": node_id(view.graveyard),
@@ -3635,7 +3639,8 @@ fn player_json(view: &PlayerView) -> Value {
         "top_card": view.top_card_typed.as_ref().map(card_json),
         "user_data_node": node_id(view.user_data),
         "user_data": view.user_data_typed.as_ref().map(user_data_json),
-    })
+    }));
+    value
 }
 
 fn counter_json(view: &xmage_client_core::CounterView) -> Value {
