@@ -4116,6 +4116,7 @@ fn ability_picker_json(view: &AbilityPickerView) -> Value {
             "label": item.label,
         })).collect::<Vec<_>>()),
         "game_view_node": node_id(view.game_view),
+        "game_view": view.game_view_typed.as_ref().map(game_snapshot_json),
     })
 }
 
@@ -4846,6 +4847,34 @@ mod tests {
         assert_eq!(value["requested_hand_players"][0]["requested_player_ids"][0], "aaaabbbb-cccc-dddd-eeee-ffff00001111");
         assert_eq!(value["tourney_history"], "Joined 4 drafts");
         assert_eq!(value["user_id_str"], "alice");
+    }
+
+    #[test]
+    fn ability_picker_json_includes_typed_game_view_and_original_node() {
+        let view = AbilityPickerView {
+            game_view: Some(xmage_client_core::java_serialization::NodeId(12)),
+            game_view_typed: Some(GameSnapshotView {
+                turn: Some(17),
+                phase: Some("COMBAT".into()),
+                step: Some("DECLARE_ATTACKERS".into()),
+                active_player_name: Some("Alice".into()),
+                priority_player_name: Some("Bob".into()),
+                ..GameSnapshotView::default()
+            }),
+            message: Some("Choose a mode".into()),
+            ..AbilityPickerView::default()
+        };
+
+        let payload = ability_picker_json(&view);
+        assert_eq!(payload["type"], "ability_picker");
+        assert_eq!(payload["message"], "Choose a mode");
+        assert_eq!(payload["game_view_node"], "NodeId(12)");
+        assert_eq!(payload["game_view"]["type"], "game_snapshot");
+        assert_eq!(payload["game_view"]["turn"], 17);
+        assert_eq!(payload["game_view"]["phase"], "COMBAT");
+        assert_eq!(payload["game_view"]["step"], "DECLARE_ATTACKERS");
+        assert_eq!(payload["game_view"]["active_player_name"], "Alice");
+        assert_eq!(payload["game_view"]["priority_player_name"], "Bob");
     }
 
     #[test]
