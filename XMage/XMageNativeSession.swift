@@ -440,15 +440,6 @@ public final class XMageNativeSession: XMageSessionDriving, @unchecked Sendable 
         }
     }
 
-    /// Join the server-started game before expecting gameplay prompts or updates.
-    /// XMage's stock client invokes MageServer.gameJoin after START_GAME.
-    public func joinGame(gameID: String, playerSessionID: String) async throws {
-        try await invoke(
-            method: "gameJoin",
-            arguments: [.uuid(gameID), .string(playerSessionID)]
-        )
-    }
-
     /// Resolve the dedicated game-chat UUID used by XMage's stock GamePanel.
     public func gameChatID(gameID: String) async throws -> String {
         let result = try await invokeResult(
