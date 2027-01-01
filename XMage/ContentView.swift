@@ -179,7 +179,7 @@ private enum ScryfallPrintingVerifier {
     let name: String
     let set: String
     let collectorNumber: String
-    let rarity: String?
+    let rarity: String
     let imageURIs: ImageURIs?
     let cardFaces: [CardFace]?
 
@@ -296,7 +296,7 @@ private enum ScryfallPrintingVerifier {
           let resolvedPrinting = CardPrinting(
             setCode: resolvedRecord.set.uppercased(),
             cardNumber: resolvedRecord.collectorNumber,
-            rarity: resolvedRecord.rarity ?? existingPrinting?.rarity ?? "rare",
+            rarity: resolvedRecord.rarity,
             isNightCard: existingPrinting?.isNightCard ?? false
           )
 
@@ -1926,7 +1926,7 @@ private struct ScryfallSearchCard: Decodable, Sendable {
     let colors: [String]?
     let set: String
     let collectorNumber: String
-    let rarity: String?
+    let rarity: String
     let layout: String?
     let power: String?
     let toughness: String?
@@ -2025,7 +2025,7 @@ private struct ScryfallSearchCard: Decodable, Sendable {
         let printing = CardPrinting(
             setCode: set.uppercased(),
             cardNumber: collectorNumber,
-            rarity: rarity ?? "common",
+            rarity: rarity,
             isNightCard: false,
             imageURLOverride: imageURIs?.normal ?? cardFaces?.first?.imageURIs?.normal,
             scryfallID: id,
@@ -3563,16 +3563,24 @@ private struct PackPullCard: View {
                     .lineLimit(2)
                     .frame(maxWidth: .infinity, alignment: .leading)
 
-                HStack(spacing: 5) {
-                    Text(pull.printing.setCode.uppercased())
-                    Text("·")
-                    Text("#\(pull.printing.cardNumber)")
-                    Spacer()
+                HStack(spacing: 6) {
+                    Text(CardRarity.displayName(for: pull.rarity))
+                        .font(.system(size: 9, weight: .semibold))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Color.secondary.opacity(0.13), in: Capsule())
+                    Spacer(minLength: 4)
                     if pull.isFoil {
                         Text("FOIL")
                             .font(.system(size: 8, weight: .bold))
                             .foregroundStyle(.secondary)
                     }
+                }
+
+                HStack(spacing: 5) {
+                    Text(pull.printing.setCode.uppercased())
+                    Text("·")
+                    Text("#\(pull.printing.cardNumber)")
                 }
                 .font(.system(size: 9, weight: .medium, design: .monospaced))
                 .foregroundStyle(.secondary)
