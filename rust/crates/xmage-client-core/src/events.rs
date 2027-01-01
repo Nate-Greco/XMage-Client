@@ -3679,6 +3679,140 @@ mod tests {
     }
 
     #[test]
+    fn projects_choice_impl_simple_and_keyed_options_and_special_flags() {
+        let mut builder = GraphBuilder::new();
+        let string_array_class = builder
+            .add_class(descriptor("[Ljava.lang.String;", &[]))
+            .unwrap();
+        let map_class = builder
+            .add_class(descriptor("java.util.HashMap", &[]))
+            .unwrap();
+        let choice_class = builder
+            .add_class(descriptor(
+                "mage.choices.ChoiceImpl",
+                &[
+                    ClassField { name: "message".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "subMessage".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "required".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "choices".into(), type_code: b'L', signature: Some("Ljava/util/Set;".into()) },
+                    ClassField { name: "keyChoices".into(), type_code: b'L', signature: Some("Ljava/util/Map;".into()) },
+                    ClassField { name: "searchEnabled".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "searchText".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "hintType".into(), type_code: b'L', signature: Some("Lmage/choices/ChoiceHintType;".into()) },
+                    ClassField { name: "specialEnabled".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "specialCanBeEmpty".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "specialText".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "specialHint".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "manaColorChoice".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "choice".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "choiceKey".into(), type_code: b'L', signature: Some("Ljava/lang/String;".into()) },
+                    ClassField { name: "sortData".into(), type_code: b'L', signature: Some("Ljava/util/Map;".into()) },
+                    ClassField { name: "hintData".into(), type_code: b'L', signature: Some("Ljava/util/Map;".into()) },
+                ],
+            ))
+            .unwrap();
+
+        let message = add_string(&mut builder, "Choose a mode");
+        let sub_message = add_string(&mut builder, "Optional action");
+        let draw = add_string(&mut builder, "Draw");
+        let discard = add_string(&mut builder, "Discard");
+        let search_text = add_string(&mut builder, "Search");
+        let special_text = add_string(&mut builder, "Special");
+        let special_hint = add_string(&mut builder, "Choose a special action");
+        let selected = add_string(&mut builder, "Draw");
+        let selected_key = add_string(&mut builder, "left");
+        let choices = add_reference_array(
+            &mut builder,
+            string_array_class,
+            vec![Some(draw), Some(discard)],
+        );
+        let key = add_string(&mut builder, "left");
+        let label = add_string(&mut builder, "Left option");
+        let key_choices = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                key_choices,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: map_class,
+                        fields: vec![],
+                        custom_data: vec![
+                            CustomData::Block(vec![0, 0, 0, 1]),
+                            CustomData::Value(key),
+                            CustomData::Value(label),
+                        ],
+                    }],
+                },
+            )
+            .unwrap();
+        let empty_map = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                empty_map,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: map_class,
+                        fields: vec![],
+                        custom_data: vec![CustomData::Block(vec![0, 0, 0, 0])],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let choice_node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                choice_node,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: choice_class,
+                        fields: vec![
+                            FieldValue::Reference(Some(message)),
+                            FieldValue::Reference(Some(sub_message)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                            FieldValue::Reference(Some(choices)),
+                            FieldValue::Reference(Some(key_choices)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Reference(Some(search_text)),
+                            FieldValue::Reference(None),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Reference(Some(special_text)),
+                            FieldValue::Reference(Some(special_hint)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                            FieldValue::Reference(Some(selected)),
+                            FieldValue::Reference(Some(selected_key)),
+                            FieldValue::Reference(Some(empty_map)),
+                            FieldValue::Reference(Some(empty_map)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let graph = builder.finish().unwrap();
+        let choice = project_choice(&graph, choice_node).unwrap();
+        assert_eq!(choice.class_name.as_deref(), Some("mage.choices.ChoiceImpl"));
+        assert_eq!(choice.message.as_deref(), Some("Choose a mode"));
+        assert_eq!(choice.sub_message.as_deref(), Some("Optional action"));
+        assert_eq!(choice.required, Some(false));
+        assert_eq!(choice.choices.as_ref().unwrap()[0].as_deref(), Some("Draw"));
+        assert_eq!(choice.choices.as_ref().unwrap()[1].as_deref(), Some("Discard"));
+        assert_eq!(choice.key_choices.as_ref().unwrap()[0].key_text.as_deref(), Some("left"));
+        assert_eq!(choice.key_choices.as_ref().unwrap()[0].value_string.as_deref(), Some("Left option"));
+        assert_eq!(choice.search_enabled, Some(true));
+        assert_eq!(choice.search_text.as_deref(), Some("Search"));
+        assert_eq!(choice.special_enabled, Some(true));
+        assert_eq!(choice.special_can_be_empty, Some(true));
+        assert_eq!(choice.special_text.as_deref(), Some("Special"));
+        assert_eq!(choice.special_hint.as_deref(), Some("Choose a special action"));
+        assert_eq!(choice.mana_color_choice, Some(false));
+        assert_eq!(choice.selected_choice.as_deref(), Some("Draw"));
+        assert_eq!(choice.selected_choice_key.as_deref(), Some("left"));
+    }
+
+    #[test]
     fn projects_cards_view_map_entries_in_linked_hash_map_order() {
         let mut builder = GraphBuilder::new();
         let base_class = builder.reserve_class().unwrap();
