@@ -411,6 +411,50 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertEqual(state.recentEvents.count, 1)
     }
 
+    func testSubsequentGameUpdateReplacesInitialWatchedGameSnapshot() {
+        var state = XMageSessionClientState()
+        state.consume(event(
+            id: 40,
+            method: "GAME_INIT",
+            kind: "table.game_init",
+            payload: """
+            {
+              "type": "game_snapshot",
+              "turn": 1,
+              "phase": "MULLIGAN",
+              "step": "BEGINNING",
+              "active_player_name": "Alice",
+              "priority_player_name": "Alice",
+              "player_views": [{"name": "Alice", "life": 20}, {"name": "Bob", "life": 20}]
+            }
+            """
+        ))
+        XCTAssertEqual(state.gameSnapshot?.phase, "MULLIGAN")
+
+        state.consume(event(
+            id: 41,
+            method: "GAME_UPDATE",
+            kind: "update.game_snapshot",
+            payload: """
+            {
+              "type": "game_snapshot",
+              "turn": 1,
+              "phase": "PRECOMBAT_MAIN",
+              "step": "UNTAP",
+              "active_player_name": "Alice",
+              "priority_player_name": "Bob",
+              "player_views": [{"name": "Alice", "life": 20}, {"name": "Bob", "life": 20}]
+            }
+            """
+        ))
+
+        XCTAssertEqual(state.phase, .game)
+        XCTAssertEqual(state.gameSnapshot?.phase, "PRECOMBAT_MAIN")
+        XCTAssertEqual(state.gameSnapshot?.step, "UNTAP")
+        XCTAssertEqual(state.gameSnapshot?.priorityPlayerName, "Bob")
+        XCTAssertEqual(state.recentEvents.map(\.methodName), ["GAME_INIT", "GAME_UPDATE"])
+    }
+
     func testDraftMessageProjectsBoosterProgressAndPlayers() {
         var state = XMageSessionClientState()
         state.consume(event(
