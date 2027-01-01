@@ -1403,7 +1403,6 @@ private final class FakeSessionDriver: XMageSessionDriving, @unchecked Sendable 
     private var shutdownCalls = 0
     private var currentLifecycle = XMageNativeSessionLifecycle.active
     private var catalogInvokeCalls: [(method: String, arguments: [XMageRPCArgument])] = []
-    private var catalogInvokeCalls: [(String, [XMageRPCArgument])] = []
     private var booleanResponseCalls = 0
     private var lastBooleanGameID: String?
     private var stringResponseCalls = 0
@@ -1438,13 +1437,13 @@ private final class FakeSessionDriver: XMageSessionDriving, @unchecked Sendable 
     var lastCatalogInvokeMethod: String? {
         lock.lock()
         defer { lock.unlock() }
-        return catalogInvokeCalls.last?.0
+        return catalogInvokeCalls.last?.method
     }
 
     var lastCatalogInvokeArguments: [XMageRPCArgument]? {
         lock.lock()
         defer { lock.unlock() }
-        return catalogInvokeCalls.last?.1
+        return catalogInvokeCalls.last?.arguments
     }
 
     var booleanResponseCount: Int {
@@ -1537,12 +1536,6 @@ private final class FakeSessionDriver: XMageSessionDriving, @unchecked Sendable 
         lastBooleanGameID = gameID
         lastBooleanPlayerSessionID = playerSessionID
         lastBooleanValue = value
-        lock.unlock()
-    }
-
-    func invoke(method: String, arguments: [XMageRPCArgument]) async throws {
-        lock.lock()
-        catalogInvokeCalls.append((method, arguments))
         lock.unlock()
     }
 
