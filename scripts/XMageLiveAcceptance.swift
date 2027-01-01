@@ -272,6 +272,9 @@ struct XMageLiveAcceptance {
         guard !checkCallbackRecovery || callbackTimeout >= 12 else {
             throw AcceptanceFailure(message: "XMAGE_LIVE_CALLBACK_TIMEOUT_SECONDS must be at least 12 for two Bisocket keepalive intervals.")
         }
+        guard !(checkGameSelectProgression && checkPlayableCardCast) else {
+            throw AcceptanceFailure(message: "Choose either GAME_SELECT pass-priority progression or playable-card casting; both modes consume the same prompt and cannot run together.")
+        }
 
         let options = XMageNativeConnectionOptions(
             primaryHost: primaryHost,
