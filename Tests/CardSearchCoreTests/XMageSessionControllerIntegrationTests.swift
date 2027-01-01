@@ -131,6 +131,135 @@ final class XMageSessionControllerIntegrationTests: XCTestCase {
         XCTAssertEqual(driver.shutdownCount, 1)
     }
 
+    func testGameSelectSubmitsOnlyAdvertisedAttackerUUIDs() async throws {
+        let gameID = "12345678-1234-5678-9abc-def012345678"
+        let attackerID = "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001"
+        let callback = XMageNativeEvent(
+            messageID: 85,
+            methodName: "GAME_SELECT",
+            eventKind: "prompt.select",
+            objectID: gameID,
+            payloadJSON: """
+            {
+              "type": "game_message",
+              "game_view_typed": {
+                "player_views": [
+                  {
+                    "battlefield_permanents": [
+                      {"key_uuid": "\(attackerID)", "card": {"display_name": "Grizzly Bears"}}
+                    ]
+                  }
+                ]
+              },
+              "options_entries": [
+                {"key_text": "possibleAttackers", "value_uuids": ["\(attackerID)"]}
+              ]
+            }
+            """,
+            rawWireBytes: Data([0x01])
+        )
+        let driver = FakeSessionDriver(steps: [.callback(callback)])
+        let controller = XMageSessionController(sessionFactory: { _ in driver })
+        let options = makeConnectionOptions(username: "select-attacker")
+        try await controller.connect(options: options)
+
+        let ready = await waitUntil {
+            controller.clientState.latestPrompt?.supportsSelectionResponse == true
+        }
+        XCTAssertTrue(ready)
+        let prompt = try XCTUnwrap(controller.clientState.latestPrompt)
+
+        do {
+            try await controller.chooseSelectionPrompt(
+                prompt,
+                optionID: "bbbbbbbb-cccc-dddd-eeee-ffff00000002"
+            )
+            XCTFail("An unadvertised permanent must not be submitted")
+        } catch {
+            XCTAssertEqual(driver.uuidResponseCount, 0)
+        }
+
+        try await controller.chooseSelectionPrompt(prompt, optionID: attackerID)
+        XCTAssertEqual(driver.uuidResponseCount, 1)
+        XCTAssertEqual(driver.lastUUIDResponseGameID, gameID)
+        XCTAssertEqual(driver.lastUUIDResponsePlayerSessionID, options.playerSessionID)
+        XCTAssertEqual(driver.lastUUIDResponseValue, attackerID)
+        XCTAssertNil(controller.clientState.latestPrompt)
+        await controller.disconnect()
+    }
+
+    func testGameSelectFinishesWithStockBooleanTrueResponse() async throws {
+        let gameID = "12345678-1234-5678-9abc-def012345678"
+        let callback = XMageNativeEvent(
+            messageID: 86,
+            methodName: "GAME_SELECT",
+            eventKind: "prompt.select",
+            objectID: gameID,
+            payloadJSON: """
+            {
+              "type": "game_message",
+              "options_entries": [
+                {"key_text": "possibleBlockers", "value_uuids": []}
+              ]
+            }
+            """,
+            rawWireBytes: Data([0x01])
+        )
+        let driver = FakeSessionDriver(steps: [.callback(callback)])
+        let controller = XMageSessionController(sessionFactory: { _ in driver })
+        try await controller.connect(options: makeConnectionOptions(username: "select-finish"))
+
+        let ready = await waitUntil {
+            controller.clientState.latestPrompt?.supportsSelectionResponse == true
+        }
+        XCTAssertTrue(ready)
+        let prompt = try XCTUnwrap(controller.clientState.latestPrompt)
+        XCTAssertTrue(prompt.selectionOptionsComplete)
+        try await controller.finishSelectionPrompt(prompt)
+
+        XCTAssertEqual(driver.booleanResponseCount, 1)
+        XCTAssertEqual(driver.lastBooleanResponseGameID, gameID)
+        XCTAssertEqual(driver.lastBooleanResponseValue, true)
+        XCTAssertNil(controller.clientState.latestPrompt)
+        await controller.disconnect()
+    }
+
+    func testGameSelectInvokesAllAttackOnlyWhenAdvertised() async throws {
+        let gameID = "12345678-1234-5678-9abc-def012345678"
+        let callback = XMageNativeEvent(
+            messageID: 87,
+            methodName: "GAME_SELECT",
+            eventKind: "prompt.select",
+            objectID: gameID,
+            payloadJSON: """
+            {
+              "type": "game_message",
+              "options_entries": [
+                {"key_text": "possibleAttackers", "value_uuids": []},
+                {"key_text": "specialButton", "value_string": "All attack"}
+              ]
+            }
+            """,
+            rawWireBytes: Data([0x01])
+        )
+        let driver = FakeSessionDriver(steps: [.callback(callback)])
+        let controller = XMageSessionController(sessionFactory: { _ in driver })
+        try await controller.connect(options: makeConnectionOptions(username: "select-special"))
+
+        let ready = await waitUntil {
+            controller.clientState.latestPrompt?.supportsSelectionResponse == true
+        }
+        XCTAssertTrue(ready)
+        let prompt = try XCTUnwrap(controller.clientState.latestPrompt)
+        try await controller.useSpecialSelectionPrompt(prompt)
+
+        XCTAssertEqual(driver.stringResponseCount, 1)
+        XCTAssertEqual(driver.lastStringResponseGameID, gameID)
+        XCTAssertEqual(driver.lastStringResponseValue, "special")
+        XCTAssertNil(controller.clientState.latestPrompt)
+        await controller.disconnect()
+    }
+
     func testTargetPromptSubmitsOnlyAdvertisedUUIDs() async throws {
         let gameID = "12345678-1234-5678-9abc-def012345678"
         let targetID = "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001"
