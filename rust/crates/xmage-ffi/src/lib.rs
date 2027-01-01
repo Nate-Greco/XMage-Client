@@ -5591,7 +5591,8 @@ mod tests {
         assert_eq!(payload["sideboard_cards"]["entries"].as_array().unwrap().len(), 0);
         assert_eq!(payload["top_card"]["display_name"], "Mountain");
         assert_eq!(payload["counters"][0]["count"], 2);
-        assert_eq!(payload["user_data"], Value::Null);
+        assert!(payload["user_data"].is_object());
+        assert!(payload["user_data"]["flag_name"].is_null());
         assert_eq!(payload["battlefield_node"], "NodeId(2)");
         assert_eq!(payload["command_list_node"], "NodeId(5)");
         assert_eq!(payload["exile_node"], "NodeId(11)");
