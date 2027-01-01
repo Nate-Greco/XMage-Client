@@ -128,6 +128,59 @@ final class XMageSessionControllerIntegrationTests: XCTestCase {
         XCTAssertEqual(driver.shutdownCount, 1)
     }
 
+    func testPlayerActionMappingsMatchStockPayloadContracts() throws {
+        let playerID = "AAAAAAAA-BBBB-CCCC-DDDD-EEEEFFFF0001"
+        let cases: [(XMagePlayerAction, String, String)] = [
+            (.passPriority(.untilMyNextTurn), "PASS_PRIORITY_UNTIL_MY_NEXT_TURN", "null"),
+            (.passPriority(.untilTurnEndStep), "PASS_PRIORITY_UNTIL_TURN_END_STEP", "null"),
+            (.passPriority(.untilNextMainPhase), "PASS_PRIORITY_UNTIL_NEXT_MAIN_PHASE", "null"),
+            (.passPriority(.untilNextTurn), "PASS_PRIORITY_UNTIL_NEXT_TURN", "null"),
+            (.passPriority(.untilNextTurnSkipStack), "PASS_PRIORITY_UNTIL_NEXT_TURN_SKIP_STACK", "null"),
+            (.passPriority(.untilStackResolved), "PASS_PRIORITY_UNTIL_STACK_RESOLVED", "null"),
+            (.passPriority(.untilEndStepBeforeMyNextTurn), "PASS_PRIORITY_UNTIL_END_STEP_BEFORE_MY_NEXT_TURN", "null"),
+            (.passPriority(.cancelAllActions), "PASS_PRIORITY_CANCEL_ALL_ACTIONS", "null"),
+            (.undo, "UNDO", "null"),
+            (.rollbackTurns(1), "ROLLBACK_TURNS", "integer"),
+            (.approveRollback, "ADD_PERMISSION_TO_ROLLBACK_TURN", "null"),
+            (.denyRollback, "DENY_PERMISSION_TO_ROLLBACK_TURN", "null"),
+            (.concede, "CONCEDE", "null"),
+            (.manaAutoPayment(enabled: true), "MANA_AUTO_PAYMENT_ON", "null"),
+            (.manaAutoPayment(enabled: false), "MANA_AUTO_PAYMENT_OFF", "null"),
+            (.restrictedManaAutoPayment(enabled: true), "MANA_AUTO_PAYMENT_RESTRICTED_ON", "null"),
+            (.restrictedManaAutoPayment(enabled: false), "MANA_AUTO_PAYMENT_RESTRICTED_OFF", "null"),
+            (.useFirstManaAbility(enabled: true), "USE_FIRST_MANA_ABILITY_ON", "null"),
+            (.useFirstManaAbility(enabled: false), "USE_FIRST_MANA_ABILITY_OFF", "null"),
+            (.holdPriority(enabled: true), "HOLD_PRIORITY", "null"),
+            (.holdPriority(enabled: false), "UNHOLD_PRIORITY", "null"),
+            (.permissionRequestsAllowed(enabled: true), "PERMISSION_REQUESTS_ALLOWED_ON", "null"),
+            (.permissionRequestsAllowed(enabled: false), "PERMISSION_REQUESTS_ALLOWED_OFF", "null"),
+            (.grantHandVisibility(toPlayerID: playerID), "ADD_PERMISSION_TO_SEE_HAND_CARDS", "uuid"),
+            (.revokeHandVisibility, "REVOKE_PERMISSIONS_TO_SEE_HAND_CARDS", "null"),
+            (.requestHandVisibility(ofPlayerID: playerID), "REQUEST_PERMISSION_TO_SEE_HAND_CARDS", "uuid"),
+            (.viewLimitedDeck(ofPlayerID: playerID), "VIEW_LIMITED_DECK", "uuid"),
+            (.viewSideboard(ofPlayerID: playerID), "VIEW_SIDEBOARD", "uuid"),
+            (.resetAutoSelectReplacementEffects, "RESET_AUTO_SELECT_REPLACEMENT_EFFECTS", "null"),
+            (.resetTriggerOrder, "TRIGGER_AUTO_ORDER_RESET_ALL", "null"),
+            (.triggerOrderByAbility(abilityID: playerID, first: true), "TRIGGER_AUTO_ORDER_ABILITY_FIRST", "uuid"),
+            (.triggerOrderByAbility(abilityID: playerID, first: false), "TRIGGER_AUTO_ORDER_ABILITY_LAST", "uuid"),
+            (.triggerOrderByName(name: "Grizzly Bears", first: true), "TRIGGER_AUTO_ORDER_NAME_FIRST", "string"),
+            (.triggerOrderByName(name: "Grizzly Bears", first: false), "TRIGGER_AUTO_ORDER_NAME_LAST", "string"),
+            (.resetAutoAnswers, "REQUEST_AUTO_ANSWER_RESET_ALL", "null"),
+            (.autoAnswerByAbility(abilityID: playerID, message: "May I draw?", yes: true), "REQUEST_AUTO_ANSWER_ID_YES", "string"),
+            (.autoAnswerByAbility(abilityID: playerID, message: "May I draw?", yes: false), "REQUEST_AUTO_ANSWER_ID_NO", "string"),
+            (.autoAnswerByText(message: "May I draw?", yes: true), "REQUEST_AUTO_ANSWER_TEXT_YES", "string"),
+            (.autoAnswerByText(message: "May I draw?", yes: false), "REQUEST_AUTO_ANSWER_TEXT_NO", "string")
+        ]
+
+        for (action, expectedName, expectedDataType) in cases {
+            let (name, data) = try action.rpcFields()
+            XCTAssertEqual(name, expectedName)
+            let encoded = try JSONEncoder().encode(data)
+            let value = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+            XCTAssertEqual(value["type"] as? String, expectedDataType, expectedName)
+        }
+    }
+
     func testTypedPlayerActionsRejectInvalidValuesBeforeRPC() async throws {
         let driver = FakeSessionDriver(steps: [.empty])
         let controller = XMageSessionController(sessionFactory: { _ in driver })
@@ -163,6 +216,17 @@ final class XMageSessionControllerIntegrationTests: XCTestCase {
                 playerSessionID: options.playerSessionID
             )
             XCTFail("game ID must be a valid UUID")
+        } catch {
+            XCTAssertTrue(error is XMageNativeSessionError)
+        }
+
+        do {
+            try await controller.sendPlayerAction(
+                .triggerOrderByName(name: "Card {this}", first: true),
+                gameID: "12345678-1234-5678-9abc-def012345678",
+                playerSessionID: options.playerSessionID
+            )
+            XCTFail("trigger names must not contain the stock placeholder")
         } catch {
             XCTAssertTrue(error is XMageNativeSessionError)
         }
