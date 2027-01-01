@@ -1570,7 +1570,8 @@ enum BoosterPackCollator {
     static func canMakePlayBooster(from candidates: [BoosterPackCandidate]) -> Bool {
         let pool = uniqueCandidates(candidates)
         return pool.contains { foilCandidate in
-            guard foilCandidate.availableFinishes.contains("foil") else { return false }
+            guard !foilCandidate.isBasicLand,
+                  foilCandidate.availableFinishes.contains("foil") else { return false }
             let remaining = pool.filter { $0.id != foilCandidate.id }
             let commons = remaining.filter {
                 $0.normalizedRarity == "common" && !$0.isBasicLand && $0.availableFinishes.contains("nonfoil")
@@ -1650,7 +1651,8 @@ enum BoosterPackCollator {
         guard canMakePlayBooster(from: candidates) else { return [] }
         let pool = uniqueCandidates(candidates)
         let foilCandidates = pool.filter { foilCandidate in
-            guard foilCandidate.availableFinishes.contains("foil") else { return false }
+            guard !foilCandidate.isBasicLand,
+                  foilCandidate.availableFinishes.contains("foil") else { return false }
             let remaining = pool.filter { $0.id != foilCandidate.id }
             return remaining.filter {
                 $0.normalizedRarity == "common" && !$0.isBasicLand && $0.availableFinishes.contains("nonfoil")
