@@ -208,12 +208,19 @@ public struct XMageSkipPriorityStepsSnapshot: Decodable, Equatable, Sendable {
 }
 
 public struct XMageGamePlayerSnapshot: Decodable, Equatable, Sendable, Identifiable {
+    public let playerId: String?
     public let name: String?
     public let life: Int?
     public let isActive: Bool?
     public let isHuman: Bool?
     public let hasPriority: Bool?
     public let hasLeft: Bool?
+    public let controlled: Bool?
+    public let initiative: Bool?
+    public let monarch: Bool?
+    public let bufferTimeLeft: Int?
+    public let priorityTimeLeftSecs: Int?
+    public let timerActive: Bool?
     public let handCount: Int?
     public let libraryCount: Int?
     public let wins: Int?
@@ -227,7 +234,7 @@ public struct XMageGamePlayerSnapshot: Decodable, Equatable, Sendable, Identifia
     public let userData: XMagePlayerUserDataSnapshot?
 
     public var id: String {
-        name ?? "unknown-player"
+        playerId ?? name ?? "unknown-player"
     }
 }
 
