@@ -317,9 +317,17 @@ Do not mark the client release-ready until every required item is checked.
   remaining AI and prompt families.
 - [ ] Play a game vs AI and exercise each prompt family, including cancel,
   timeout, multi-choice and variable-amount prompts.
-- [ ] Verify representative typed `sendPlayerAction` payloads (null,
-  Integer, UUID and String) against a disposable game and confirm their server
-  behavior. Mocked RPC encoding and CI do not substitute for live acceptance.
+- [x] Verify live typed `sendPlayerAction` payloads against XMage
+  1.4.64-V1:
+  [beta acceptance run 53233106857](https://github.com/Nate-Greco/XMage-Client/actions/runs/53233106857).
+  Both players sent all four wire shapes: null
+  (`MANA_AUTO_PAYMENT_ON`), Integer (`ROLLBACK_TURNS(1)`), UUID
+  (`VIEW_LIMITED_DECK` for their own player UUID) and String
+  (`REQUEST_AUTO_ANSWER_TEXT_NO` for Taj-Nar Swordsmith's optional ETB
+  prompt). The server rejected rollback as unavailable on the first turn,
+  returned each player's limited-deck callback, and auto-answered the optional
+  prompt: both Swordsmiths resolved without a `GAME_ASK` reaching the client.
+  Both matches were quit and the temporary table was absent during cleanup.
 - [x] Verify callback lease renewal during a 30-second live polling session;
   run #30 completed the window without callback/lease maintenance errors.
 - [x] Add opt-in manual-only fault-injection inputs to the live acceptance
