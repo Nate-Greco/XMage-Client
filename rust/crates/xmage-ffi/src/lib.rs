@@ -7,7 +7,7 @@
 
 mod result_projection;
 
-use result_projection::project_rpc_response;
+use result_projection::{project_graph_node, project_rpc_response};
 use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char};
 use std::io::ErrorKind;
@@ -18,6 +18,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
+use xmage_client_core::java_serialization::ObjectGraph;
 use xmage_client_core::jboss_remoting::{
     ConnectionError, DeckCardEntry, InvocationBuilder, LimitedOptionsConfig, MatchOptionsConfig,
     RemotingConnection, RpcArgument, TournamentOptionsConfig,
@@ -3263,7 +3264,7 @@ fn optional_c_string(value: Option<String>) -> *mut c_char {
 
 fn owned_event(event: ClientEvent) -> XmageOwnedEvent {
     let envelope = event.envelope();
-    let payload = payload_json(event.payload());
+    let payload = payload_json(event.payload(), &event.callback().payload_graph);
     let payload_json = CString::new(payload.to_string()).unwrap_or_default();
     let method_name = CString::new(envelope.method_name()).unwrap_or_default();
     let event_kind = CString::new(event_kind_name(event.kind())).unwrap_or_default();
@@ -3286,7 +3287,7 @@ fn owned_event(event: ClientEvent) -> XmageOwnedEvent {
     }
 }
 
-fn payload_json(payload: &TypedCallbackPayload) -> Value {
+fn payload_json(payload: &TypedCallbackPayload, graph: &ObjectGraph) -> Value {
     match payload {
         TypedCallbackPayload::None => json!({ "type": "none" }),
         TypedCallbackPayload::Text(text) => json!({ "type": "text", "value": text }),
@@ -3302,7 +3303,8 @@ fn payload_json(payload: &TypedCallbackPayload) -> Value {
         TypedCallbackPayload::Opaque { class_name, node } => json!({
             "type": "opaque",
             "class_name": class_name,
-            "node": format!("{node:?}")
+            "node": format!("{node:?}"),
+            "value": project_graph_node(graph, *node),
         }),
     }
 }
@@ -6102,6 +6104,29 @@ mod tests {
         assert_eq!(json["permanent"]["attachment_uuids"][0], "bbbbbbbb-cccc-dddd-eeee-ffff00000002");
         assert_eq!(json["permanent"]["mutate_view_node"], "NodeId(12)");
         assert_eq!(json["permanent"]["original_node"], "NodeId(13)");
+    }
+
+    #[test]
+    fn opaque_callback_payloads_include_bounded_structured_values() {
+        use xmage_client_core::java_serialization::{GraphBuilder, JavaString, ValueNode};
+
+        let mut builder = GraphBuilder::new();
+        let node = builder.reserve_node().unwrap();
+        builder
+            .define_node(node, ValueNode::String(JavaString::from("future callback payload")))
+            .unwrap();
+        builder.add_root(node).unwrap();
+        let graph = builder.finish().unwrap();
+        let payload = TypedCallbackPayload::Opaque {
+            class_name: Some("mage.view.FutureCallbackView".into()),
+            node,
+        };
+
+        let value = payload_json(&payload, &graph);
+        assert_eq!(value["type"], "opaque");
+        assert_eq!(value["class_name"], "mage.view.FutureCallbackView");
+        assert_eq!(value["value"]["kind"], "string");
+        assert_eq!(value["value"]["value"], "future callback payload");
     }
 
     #[test]
