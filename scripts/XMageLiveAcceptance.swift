@@ -35,7 +35,7 @@ private actor GameJoinResponses {
 private actor AIGameProgress {
     private var callbackCount = 0
     private var highestTurn = 0
-    private var sawAIActivePlayer = false
+    private var sawAIActivePlayerAtLaterTurn = false
     private var promptKinds = Set<String>()
 
     func record(eventKind: String, payloadJSON: String, aiPlayerName: String) {
@@ -54,18 +54,19 @@ private actor AIGameProgress {
             highestTurn = max(highestTurn, turn)
         }
         if let activePlayer = gameView["active_player_name"] as? String,
+           turn >= 2,
            activePlayer.caseInsensitiveCompare(aiPlayerName) == .orderedSame {
-            sawAIActivePlayer = true
+            sawAIActivePlayerAtLaterTurn = true
         }
     }
 
     func snapshot() -> (
         callbackCount: Int,
         highestTurn: Int,
-        sawAIActivePlayer: Bool,
+        sawAIActivePlayerAtLaterTurn: Bool,
         promptKinds: [String]
     ) {
-        (callbackCount, highestTurn, sawAIActivePlayer, promptKinds.sorted())
+        (callbackCount, highestTurn, sawAIActivePlayerAtLaterTurn, promptKinds.sorted())
     }
 }
 
@@ -1881,18 +1882,18 @@ struct XMageLiveAcceptance {
 
                 let progressDeadline = ProcessInfo.processInfo.systemUptime + 120
                 var progress = await aiGameProgress.snapshot()
-                while !(progress.sawAIActivePlayer && progress.highestTurn >= 2)
+                while !(progress.sawAIActivePlayerAtLaterTurn && progress.highestTurn >= 2)
                     && ProcessInfo.processInfo.systemUptime < progressDeadline {
                     try await Task.sleep(nanoseconds: 250_000_000)
                     progress = await aiGameProgress.snapshot()
                 }
                 print("XMAGE_LIVE_AI_CALLBACK_COUNT=\(progress.callbackCount)")
                 print("XMAGE_LIVE_AI_HIGHEST_TURN=\(progress.highestTurn)")
-                print("XMAGE_LIVE_AI_ACTIVE_PLAYER_OBSERVED=\(progress.sawAIActivePlayer)")
+                print("XMAGE_LIVE_AI_ACTIVE_PLAYER_OBSERVED=\(progress.sawAIActivePlayerAtLaterTurn)")
                 print("XMAGE_LIVE_AI_PROMPT_KINDS=\(progress.promptKinds.joined(separator: ","))")
                 guard progress.sawAIActivePlayer && progress.highestTurn >= 2 else {
                     throw AcceptanceFailure(
-                        message: "The AI match did not reach turn 2 with \(selectedAIPlayerType) observed as active player within 120 seconds (callbacks=\(progress.callbackCount), turn=\(progress.highestTurn), ai_active=\(progress.sawAIActivePlayer), prompts=\(progress.promptKinds.joined(separator: ",")))."
+                        message: "The AI match did not reach turn 2 with \(selectedAIPlayerType) observed as active player within 120 seconds (callbacks=\(progress.callbackCount), turn=\(progress.highestTurn), ai_active_at_later_turn=\(progress.sawAIActivePlayerAtLaterTurn), prompts=\(progress.promptKinds.joined(separator: ",")))."
                     )
                 }
                 print("XMAGE_LIVE_AI_TURN_PROGRESS_PASSED=true")
