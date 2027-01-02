@@ -893,7 +893,28 @@ final class XMageSessionClientStateTests: XCTestCase {
                 "set_codes": ["MKM"],
                 "set_names": ["Murders at Karlov Manor"]
               },
-              "draft_pick_view": {"picking": true, "timeout": 30}
+              "draft_pick_view": {
+                "picking": true,
+                "timeout": 30,
+                "booster": {"entries": [
+                  {"key_uuid": "aaaaaaaa-1111-2222-3333-444444444444",
+                   "card": {"id": "bbbbbbbb-1111-2222-3333-444444444444",
+                            "card_number": "123",
+                            "expansion_set_code": "MKM",
+                            "is_choosable": true}}
+                ]},
+                "pick_suggests": [
+                  {"rank": 1,
+                   "card_id": "bbbbbbbb-1111-2222-3333-444444444444",
+                   "info": "Best pick",
+                   "source": "ranker"}
+                ],
+                "picks": {"entries": [
+                  {"key_uuid": "cccccccc-1111-2222-3333-444444444444",
+                   "card": {"id": "dddddddd-1111-2222-3333-444444444444",
+                            "is_selected": true}}
+                ]}
+              }
             }
             """
         ))
@@ -904,6 +925,20 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertEqual(state.draftSnapshot?.draftView?.players?.compactMap { $0 }, ["Alice", "Bob"])
         XCTAssertEqual(state.draftSnapshot?.draftPickView?.picking, true)
         XCTAssertEqual(state.draftSnapshot?.draftPickView?.timeout, 30)
+        let draftPick = try! XCTUnwrap(state.draftSnapshot?.draftPickView)
+        let boosterEntry = try! XCTUnwrap(draftPick.booster?.entries?.first ?? nil)
+        let pickedEntry = try! XCTUnwrap(draftPick.picks?.entries?.first ?? nil)
+        XCTAssertEqual(boosterEntry.keyUUID, "aaaaaaaa-1111-2222-3333-444444444444")
+        XCTAssertEqual(boosterEntry.card?.id, "bbbbbbbb-1111-2222-3333-444444444444")
+        XCTAssertEqual(boosterEntry.card?.cardNumber, "123")
+        XCTAssertEqual(boosterEntry.card?.expansionSetCode, "MKM")
+        XCTAssertEqual(boosterEntry.card?.isChoosable, true)
+        let suggestion = try! XCTUnwrap(draftPick.pickSuggests?.first ?? nil)
+        XCTAssertEqual(suggestion.rank, 1)
+        XCTAssertEqual(suggestion.cardId, "bbbbbbbb-1111-2222-3333-444444444444")
+        XCTAssertEqual(suggestion.info, "Best pick")
+        XCTAssertEqual(suggestion.source, "ranker")
+        XCTAssertEqual(pickedEntry.card?.isSelected, true)
     }
 
     func testTableLifecycleMovesThroughLobbyDraftGameAndResults() {

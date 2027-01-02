@@ -381,9 +381,19 @@ public struct XMageDraftViewSnapshot: Decodable, Equatable, Sendable {
     public let setNames: [String?]?
 }
 
+public struct XMageDraftPickSuggestionSnapshot: Decodable, Equatable, Sendable {
+    public let rank: Int?
+    public let cardId: String?
+    public let info: String?
+    public let source: String?
+}
+
 public struct XMageDraftPickSnapshot: Decodable, Equatable, Sendable {
     public let picking: Bool?
     public let timeout: Int?
+    public let booster: XMageSimpleCardsViewSnapshot?
+    public let pickSuggests: [XMageDraftPickSuggestionSnapshot?]?
+    public let picks: XMageSimpleCardsViewSnapshot?
 }
 
 public struct XMageDraftSnapshot: Decodable, Equatable, Sendable {
