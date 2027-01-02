@@ -1,6 +1,10 @@
 name: XMage live acceptance
 
+# A single dedicated branch is the non-interactive entry point for one live fixture capture.
 on:
+  push:
+    branches:
+      - test/live-wire-capture-run
   workflow_dispatch:
     inputs:
       require_callback:
@@ -122,14 +126,14 @@ jobs:
       XMAGE_CALLBACK_PORT: ${{ vars.XMAGE_LIVE_CALLBACK_PORT || '0' }}
       XMAGE_USERNAME: ${{ secrets.XMAGE_LIVE_USERNAME || format('ci{0}', github.run_id) }}
       XMAGE_PASSWORD: ${{ secrets.XMAGE_LIVE_PASSWORD || '' }}
-      XMAGE_LIVE_CAPTURE_CALLBACKS: ${{ inputs.capture_callbacks }}
-      XMAGE_LIVE_REQUIRE_CALLBACK: ${{ inputs.require_callback }}
+      XMAGE_LIVE_CAPTURE_CALLBACKS: ${{ inputs.capture_callbacks || (github.event_name == 'push' && github.ref == 'refs/heads/test/live-wire-capture-run') }}
+      XMAGE_LIVE_REQUIRE_CALLBACK: ${{ inputs.require_callback || (github.event_name == 'push' && github.ref == 'refs/heads/test/live-wire-capture-run') }}
       XMAGE_LIVE_CHECK_VERSION_MISMATCH: ${{ inputs.check_version_mismatch }}
       XMAGE_LIVE_CHECK_INVALID_CREDENTIALS: ${{ inputs.check_invalid_credentials }}
       XMAGE_LIVE_CHECK_TABLE_JOIN: ${{ inputs.check_table_join }}
       XMAGE_LIVE_CHECK_CALLBACK_RECOVERY: ${{ inputs.check_callback_recovery }}
       XMAGE_LIVE_CHECK_PRIMARY_RECONNECT: ${{ inputs.check_primary_reconnect }}
-      XMAGE_LIVE_CHECK_ACTIVE_GAME_RECONNECT: ${{ inputs.check_active_game_reconnect }}
+      XMAGE_LIVE_CHECK_ACTIVE_GAME_RECONNECT: ${{ inputs.check_active_game_reconnect || (github.event_name == 'push' && github.ref == 'refs/heads/test/live-wire-capture-run') }}
       XMAGE_LIVE_CHECK_SPECTATOR_WATCH: ${{ inputs.check_spectator_watch }}
       XMAGE_LIVE_CHECK_SPECTATOR_CHAT: ${{ inputs.check_spectator_chat }}
       XMAGE_LIVE_CHECK_SPECTATOR_GAME_UPDATES: ${{ inputs.check_spectator_game_updates }}
@@ -146,6 +150,15 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
+      - name: Isolate raw-capture test credentials
+        if: ${{ inputs.capture_callbacks || (github.event_name == 'push' && github.ref == 'refs/heads/test/live-wire-capture-run') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected_username="ci${GITHUB_RUN_ID}"
+          echo "XMAGE_USERNAME=$expected_username" >> "$GITHUB_ENV"
+          echo "XMAGE_PASSWORD=" >> "$GITHUB_ENV"
+
       - name: Validate live server credentials and endpoint
         shell: bash
         run: |
@@ -160,6 +173,10 @@ jobs:
             expected_username="ci${GITHUB_RUN_ID}"
             if [ "$XMAGE_USERNAME" != "$expected_username" ]; then
               echo "::error::Raw callback capture is restricted to the generated ephemeral username $expected_username."
+              exit 1
+            fi
+            if [ -n "$XMAGE_PASSWORD" ]; then
+              echo "::error::Raw callback capture must not use a repository-stored password."
               exit 1
             fi
             capture_dir="$RUNNER_TEMP/xmage-live-capture"
@@ -189,7 +206,7 @@ jobs:
         run: rust/target/release/xmage-live-acceptance
 
       - name: Upload raw callback capture
-        if: ${{ always() && inputs.capture_callbacks }}
+        if: ${{ always() && (inputs.capture_callbacks || (github.event_name == 'push' && github.ref == 'refs/heads/test/live-wire-capture-run')) }}
         uses: actions/upload-artifact@v4
         with:
           name: xmage-live-raw-callback-capture-${{ github.run_id }}
