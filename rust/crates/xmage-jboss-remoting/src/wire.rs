@@ -2690,6 +2690,139 @@ mod tests {
         }
     }
 
+    fn catalogued_argument(java_type: &str) -> RpcArgument {
+        use xmage_protocol::generated::JAVA_CLASSES;
+
+        match java_type {
+            "java.lang.String" => RpcArgument::String("fixture".into()),
+            "boolean" | "java.lang.Boolean" => RpcArgument::Boolean(false),
+            "int" | "java.lang.Integer" => RpcArgument::Integer(1),
+            "long" => RpcArgument::Long(1),
+            "java.util.UUID" => RpcArgument::Uuid(1),
+            "java.util.Set" => RpcArgument::UuidSet(Vec::new()),
+            "java.lang.Object" => RpcArgument::Null,
+            "mage.utils.MageVersion" => RpcArgument::MageVersion {
+                major: 1,
+                minor: 4,
+                release: 64,
+                build_time: "fixture".into(),
+                release_info: "1.4.64-V1".into(),
+            },
+            "mage.players.net.UserData" => RpcArgument::UserData(Box::default()),
+            "mage.cards.decks.DeckCardLists" => RpcArgument::DeckCardLists {
+                name: "fixture".into(),
+                author: "fixture".into(),
+                cards: Vec::new(),
+                sideboard: Vec::new(),
+            },
+            "mage.game.match.MatchOptions" => RpcArgument::MatchOptions(Box::new(
+                MatchOptionsConfig {
+                    name: "fixture".into(),
+                    password: None,
+                    game_type: "Two Player Duel".into(),
+                    deck_type: "Constructed - Freeform".into(),
+                    player_types: vec!["HUMAN".into(), "HUMAN".into()],
+                    skill_level: "CASUAL".into(),
+                    match_time_limit: "MIN__25".into(),
+                    match_buffer_time: "NONE".into(),
+                    mulligan_type: "GAME_DEFAULT".into(),
+                    rated: false,
+                    spectators_allowed: true,
+                    limited: false,
+                    multi_player: false,
+                    wins_needed: 2,
+                },
+            )),
+            "mage.game.tournament.TournamentOptions" => {
+                RpcArgument::TournamentOptions(Box::new(TournamentOptionsConfig {
+                    minimum_rating: 0,
+                    number_rounds: 1,
+                    plane_chase: false,
+                    quit_ratio: 100,
+                    watching_allowed: true,
+                    limited_options: None,
+                    match_options: MatchOptionsConfig {
+                        name: "fixture".into(),
+                        password: None,
+                        game_type: "Two Player Duel".into(),
+                        deck_type: "Constructed - Freeform".into(),
+                        player_types: vec!["HUMAN".into(), "HUMAN".into()],
+                        skill_level: "CASUAL".into(),
+                        match_time_limit: "MIN__25".into(),
+                        match_buffer_time: "NONE".into(),
+                        mulligan_type: "GAME_DEFAULT".into(),
+                        rated: false,
+                        spectators_allowed: true,
+                        limited: false,
+                        multi_player: false,
+                        wins_needed: 2,
+                    },
+                    name: "fixture".into(),
+                    password: None,
+                    player_types: vec!["HUMAN".into(), "HUMAN".into()],
+                    tournament_type: "SWISS".into(),
+                }))
+            }
+            enum_type => {
+                let descriptor = JAVA_CLASSES
+                    .iter()
+                    .find(|class| class.name == enum_type && class.is_enum)
+                    .unwrap_or_else(|| panic!("unsupported MageServer parameter type {enum_type}"));
+                let constant = descriptor
+                    .enum_constants
+                    .first()
+                    .unwrap_or_else(|| panic!("Java enum {enum_type} has no constants"));
+                RpcArgument::Enum {
+                    class_name: enum_type.to_owned(),
+                    constant: (*constant).to_owned(),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_catalogued_mageserver_method_builds_with_its_exact_wire_signature() {
+        use xmage_protocol::generated::MAGE_SERVER_METHODS;
+
+        assert_eq!(MAGE_SERVER_METHODS.len(), 70);
+        for method in MAGE_SERVER_METHODS {
+            let arguments = method
+                .params
+                .iter()
+                .map(|parameter| catalogued_argument(parameter.java_type))
+                .collect::<Vec<_>>();
+            let message = InvocationBuilder::new()
+                .build_mage_server_call_from_catalog(
+                    method.name,
+                    &arguments,
+                    "route-coverage-session",
+                    &[],
+                )
+                .unwrap_or_else(|error| {
+                    panic!("{} should build from its schema signature: {error}", method.name)
+                });
+
+            let encoded = message.encode(DecodeLimits::default()).unwrap();
+            let decoded = xmage_java_ser::decode_stream(&encoded, DecodeLimits::default()).unwrap();
+            let root = *decoded.graph.roots().first().expect("one invocation root");
+            let request = decode_invocation_request(&decoded.graph, root).unwrap();
+            let invocation = decode_name_based_invocation(
+                &decoded.graph,
+                request.argument.expect("MageServer invocation argument"),
+            )
+            .unwrap();
+
+            assert_eq!(invocation.method_name, method.name);
+            assert_eq!(
+                invocation.signature,
+                method.params.iter().map(|parameter| parameter.java_type).collect::<Vec<_>>(),
+                "wire signature drift for {}",
+                method.name
+            );
+            assert_eq!(invocation.parameters.len(), method.params.len());
+        }
+    }
+
     #[test]
     fn builds_catalogued_room_create_tournament_with_typed_options() {
         let match_options = MatchOptionsConfig {
