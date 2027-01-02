@@ -428,6 +428,38 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertEqual(state.recentEvents.count, 1)
     }
 
+    func testGameSnapshotDecodesServerTimingAndRollbackState() {
+        var state = XMageSessionClientState()
+        state.consume(event(
+            id: 39,
+            method: "GAME_INIT",
+            kind: "update.game_snapshot",
+            payload: """
+            {
+              "type": "game_snapshot",
+              "buffer_time": 30,
+              "game_cycle": 4,
+              "priority_time": 45,
+              "rollback_turns_allowed": true,
+              "special": false,
+              "total_effects_count": 7,
+              "total_errors_count": 2,
+              "turn": 12
+            }
+            """
+        ))
+
+        let snapshot = try! XCTUnwrap(state.gameSnapshot)
+        XCTAssertEqual(snapshot.bufferTime, 30)
+        XCTAssertEqual(snapshot.gameCycle, 4)
+        XCTAssertEqual(snapshot.priorityTime, 45)
+        XCTAssertEqual(snapshot.rollbackTurnsAllowed, true)
+        XCTAssertEqual(snapshot.special, false)
+        XCTAssertEqual(snapshot.totalEffectsCount, 7)
+        XCTAssertEqual(snapshot.totalErrorsCount, 2)
+        XCTAssertEqual(snapshot.turn, 12)
+    }
+
     func testSubsequentGameUpdateReplacesInitialWatchedGameSnapshot() {
         var state = XMageSessionClientState()
         state.consume(event(
