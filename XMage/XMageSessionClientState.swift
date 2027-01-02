@@ -272,6 +272,56 @@ public struct XMagePlayableObjectsSnapshot: Decodable, Equatable, Sendable {
     public let entries: [XMagePlayableObjectEntrySnapshot?]?
 }
 
+public struct XMageSimpleCardSnapshot: Decodable, Equatable, Sendable {
+    public let id: String?
+    public let gameObject: Bool?
+    public let isChoosable: Bool?
+    public let isSelected: Bool?
+    public let usesVariousArt: Bool?
+    public let cardNumber: String?
+    public let expansionSetCode: String?
+    public let playableStats: XMagePlayableObjectStatsSnapshot?
+}
+
+public struct XMageSimpleCardMapEntrySnapshot: Decodable, Equatable, Sendable {
+    public let keyUUID: String?
+    public let card: XMageSimpleCardSnapshot?
+
+    private enum CodingKeys: String, CodingKey {
+        case keyUUID = "keyUuid"
+        case card
+    }
+}
+
+public struct XMageSimpleCardsViewSnapshot: Decodable, Equatable, Sendable {
+    public let entries: [XMageSimpleCardMapEntrySnapshot?]?
+}
+
+public struct XMageRevealedCardsSnapshot: Decodable, Equatable, Sendable {
+    public let name: String?
+    public let cards: XMageCardsViewSnapshot?
+}
+
+public struct XMageExileSnapshot: Decodable, Equatable, Sendable {
+    public let id: String?
+    public let name: String?
+    public let cards: XMageCardsViewSnapshot?
+}
+
+public struct XMageLookedAtCardsSnapshot: Decodable, Equatable, Sendable {
+    public let name: String?
+    public let cards: XMageSimpleCardsViewSnapshot?
+}
+
+public struct XMageNamedSimpleCardsEntrySnapshot: Decodable, Equatable, Sendable {
+    public let playerName: String?
+    public let cards: XMageSimpleCardsViewSnapshot?
+}
+
+public struct XMageNamedSimpleCardsMapSnapshot: Decodable, Equatable, Sendable {
+    public let entries: [XMageNamedSimpleCardsEntrySnapshot?]?
+}
+
 public struct XMageGameSnapshot: Decodable, Equatable, Sendable {
     public let turn: Int?
     public let phase: String?
@@ -282,6 +332,14 @@ public struct XMageGameSnapshot: Decodable, Equatable, Sendable {
     public let myHand: XMageCardsViewSnapshot?
     public let canPlayObjects: XMagePlayableObjectsSnapshot?
     public let stack: XMageCardsViewSnapshot?
+    public let revealedCards: XMageCardsViewSnapshot?
+    public let revealedViews: [XMageRevealedCardsSnapshot?]?
+    public let companionViews: [XMageRevealedCardsSnapshot?]?
+    public let exileViews: [XMageExileSnapshot?]?
+    public let lookedAtViews: [XMageLookedAtCardsSnapshot?]?
+    public let myHelperEmblems: XMageCardsViewSnapshot?
+    public let opponentHands: XMageNamedSimpleCardsMapSnapshot?
+    public let watchedHands: XMageNamedSimpleCardsMapSnapshot?
     public let combatGroups: [XMageCombatGroupSnapshot?]?
 }
 
