@@ -187,6 +187,14 @@ Do not mark the client release-ready until every required item is checked.
   Implemented in [PR #114](https://github.com/Nate-Greco/XMage-Client/pull/114).
 - [ ] Add server-captured golden fixtures for every callback family and complex
   prompt payload, including compressed and uncompressed variants.
+  The January 2, 2027 public-beta capture
+  [run #53332033409](https://github.com/Nate-Greco/XMage-Client/actions/runs/53332033409)
+  recorded 40 callbacks across nine methods, including target, ask, select,
+  and player-update payloads. All 40 live records used `ZippedObjectImpl`
+  compression; uncompressed decoding currently has a separate synthetic
+  unit test. The checked-in corpus now asserts the captured prompt fields, but
+  coverage of the remaining callback families and live uncompressed variants
+  is still outstanding.
 
 ### Swift boundary
 
