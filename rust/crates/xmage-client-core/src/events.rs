@@ -178,10 +178,20 @@ pub struct TableClientMessageView {
     pub time: Option<i32>,
     pub current_table_id: Option<NodeId>,
     pub deck: Option<NodeId>,
+    pub deck_typed: Option<DeckViewProjection>,
     pub game_id: Option<NodeId>,
     pub parent_table_id: Option<NodeId>,
     pub player_id: Option<NodeId>,
     pub room_id: Option<NodeId>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct DeckViewProjection {
+    pub name: Option<String>,
+    pub cards_node: Option<NodeId>,
+    pub cards: Option<SimpleCardsViewProjection>,
+    pub sideboard_node: Option<NodeId>,
+    pub sideboard: Option<SimpleCardsViewProjection>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -1147,15 +1157,33 @@ fn project_table_message(graph: &ObjectGraph, node: NodeId) -> Option<TableClien
     if !is_class(graph, node, CLASS) {
         return None;
     }
+    let deck = reference_field(graph, node, CLASS, "deck");
     Some(TableClientMessageView {
         flag: bool_field(graph, node, CLASS, "flag"),
         time: int_field(graph, node, CLASS, "time"),
         current_table_id: reference_field(graph, node, CLASS, "currentTableId"),
-        deck: reference_field(graph, node, CLASS, "deck"),
+        deck,
+        deck_typed: deck.and_then(|deck| project_deck_view(graph, deck)),
         game_id: reference_field(graph, node, CLASS, "gameId"),
         parent_table_id: reference_field(graph, node, CLASS, "parentTableId"),
         player_id: reference_field(graph, node, CLASS, "playerId"),
         room_id: reference_field(graph, node, CLASS, "roomId"),
+    })
+}
+
+fn project_deck_view(graph: &ObjectGraph, node: NodeId) -> Option<DeckViewProjection> {
+    const CLASS: &str = "mage.view.DeckView";
+    if !is_class(graph, node, CLASS) {
+        return None;
+    }
+    let cards = reference_field(graph, node, CLASS, "cards");
+    let sideboard = reference_field(graph, node, CLASS, "sideboard");
+    Some(DeckViewProjection {
+        name: string_field(graph, node, CLASS, "name"),
+        cards_node: cards,
+        cards: cards.and_then(|cards| project_simple_cards_view(graph, cards)),
+        sideboard_node: sideboard,
+        sideboard: sideboard.and_then(|sideboard| project_simple_cards_view(graph, sideboard)),
     })
 }
 
@@ -8230,6 +8258,143 @@ mod tests {
                 .and_then(|item| item.name.as_deref()),
             Some("Alice")
         );
+    }
+
+    #[test]
+    fn view_limited_deck_callback_projects_schema_pinned_deck_and_simple_cards() {
+        let mut builder = GraphBuilder::new();
+
+        let mut hash_map_descriptor = descriptor("java.util.HashMap", &[]);
+        hash_map_descriptor.flags = 0x03;
+        let hash_map_class = builder.add_class(hash_map_descriptor).unwrap();
+        let mut linked_map_descriptor = descriptor("java.util.LinkedHashMap", &[]);
+        linked_map_descriptor.superclass = Some(hash_map_class);
+        let linked_map_class = builder.add_class(linked_map_descriptor).unwrap();
+        let mut simple_cards_descriptor = descriptor("mage.view.SimpleCardsView", &[]);
+        simple_cards_descriptor.superclass = Some(linked_map_class);
+        let simple_cards_class = builder.add_class(simple_cards_descriptor).unwrap();
+
+        let empty_simple_cards = |builder: &mut GraphBuilder| {
+            let node = builder.reserve_node().unwrap();
+            builder
+                .define_node(
+                    node,
+                    ValueNode::Object {
+                        class_data: vec![
+                            ClassData {
+                                class: hash_map_class,
+                                fields: vec![],
+                                custom_data: vec![CustomData::Block(vec![0, 0, 0, 0])],
+                            },
+                            ClassData {
+                                class: linked_map_class,
+                                fields: vec![],
+                                custom_data: vec![],
+                            },
+                            ClassData {
+                                class: simple_cards_class,
+                                fields: vec![],
+                                custom_data: vec![],
+                            },
+                        ],
+                    },
+                )
+                .unwrap();
+            node
+        };
+        let cards = empty_simple_cards(&mut builder);
+        let sideboard = empty_simple_cards(&mut builder);
+        let deck_name = add_string(&mut builder, "Limited test deck");
+        let deck_class = builder
+            .add_class(descriptor(
+                "mage.view.DeckView",
+                &[
+                    ClassField {
+                        name: "cards".into(),
+                        type_code: b'L',
+                        signature: Some("Lmage/view/SimpleCardsView;".into()),
+                    },
+                    ClassField {
+                        name: "name".into(),
+                        type_code: b'L',
+                        signature: Some("Ljava/lang/String;".into()),
+                    },
+                    ClassField {
+                        name: "sideboard".into(),
+                        type_code: b'L',
+                        signature: Some("Lmage/view/SimpleCardsView;".into()),
+                    },
+                ],
+            ))
+            .unwrap();
+        let deck = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                deck,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: deck_class,
+                        fields: vec![
+                            FieldValue::Reference(Some(cards)),
+                            FieldValue::Reference(Some(deck_name)),
+                            FieldValue::Reference(Some(sideboard)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let table_class = builder
+            .add_class(descriptor(
+                "mage.view.TableClientMessage",
+                &[
+                    ClassField { name: "flag".into(), type_code: b'Z', signature: None },
+                    ClassField { name: "time".into(), type_code: b'I', signature: None },
+                    ClassField { name: "currentTableId".into(), type_code: b'L', signature: Some("Ljava/util/UUID;".into()) },
+                    ClassField { name: "deck".into(), type_code: b'L', signature: Some("Lmage/view/DeckView;".into()) },
+                    ClassField { name: "gameId".into(), type_code: b'L', signature: Some("Ljava/util/UUID;".into()) },
+                    ClassField { name: "parentTableId".into(), type_code: b'L', signature: Some("Ljava/util/UUID;".into()) },
+                    ClassField { name: "playerId".into(), type_code: b'L', signature: Some("Ljava/util/UUID;".into()) },
+                    ClassField { name: "roomId".into(), type_code: b'L', signature: Some("Ljava/util/UUID;".into()) },
+                ],
+            ))
+            .unwrap();
+        let table_message = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                table_message,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: table_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                            FieldValue::Primitive(PrimitiveValue::Int(12)),
+                            FieldValue::Reference(None),
+                            FieldValue::Reference(Some(deck)),
+                            FieldValue::Reference(None),
+                            FieldValue::Reference(None),
+                            FieldValue::Reference(None),
+                            FieldValue::Reference(None),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let graph = builder.finish().unwrap();
+        let event = ClientEvent::from_callback(callback(graph, table_message, "VIEW_LIMITED_DECK"));
+        let TypedCallbackPayload::TableMessage(message) = event.payload() else {
+            panic!("VIEW_LIMITED_DECK must retain its TableClientMessage projection");
+        };
+        let projected_deck = message.deck_typed.as_ref().expect("typed DeckView");
+        assert_eq!(projected_deck.name.as_deref(), Some("Limited test deck"));
+        assert_eq!(projected_deck.cards_node, Some(cards));
+        assert_eq!(projected_deck.cards.as_ref().map(|view| view.entries.len()), Some(0));
+        assert_eq!(projected_deck.sideboard_node, Some(sideboard));
+        assert_eq!(projected_deck.sideboard.as_ref().map(|view| view.entries.len()), Some(0));
+        assert_eq!(message.deck, Some(deck));
     }
 
     #[test]

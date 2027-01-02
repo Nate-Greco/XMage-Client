@@ -30,7 +30,7 @@ pub use callback_transport::{
 pub use events::{
     AbilityChoiceView, AbilityPickerView, CardMapEntryView, CardViewProjection, ChoiceViewProjection,
     CardsViewProjection, ChatMessageView, ClientEvent, ClientEventKind, ClientLocalEventKind,
-    CombatGroupView, CounterView, DraftClientMessageView, DraftPickSuggestView, DraftPickView,
+    CombatGroupView, CounterView, DeckViewProjection, DraftClientMessageView, DraftPickSuggestView, DraftPickView,
     DraftView, ExileView, GameClientMessageView, GameEndView, GameSnapshotView, LobbySeatSummary,
     LobbyTableSummary, LookedAtView, ManaPoolView, MatchViewProjection, MessageEventKind,
     MultiAmountMessageView, MutateViewProjection, NamedSimpleCardsEntryView, OpaqueMapEntryView,
