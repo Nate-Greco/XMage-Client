@@ -1892,7 +1892,7 @@ struct XMageLiveAcceptance {
                 print("XMAGE_LIVE_AI_PROMPT_KINDS=\(progress.promptKinds.joined(separator: ","))")
                 guard progress.sawAIActivePlayer && progress.highestTurn >= 2 else {
                     throw AcceptanceFailure(
-                        message: "The AI match did not reach turn 2 with COMPUTER_MAD observed as active player within 120 seconds (callbacks=\(progress.callbackCount), turn=\(progress.highestTurn), ai_active=\(progress.sawAIActivePlayer), prompts=\(progress.promptKinds.joined(separator: ",")))."
+                        message: "The AI match did not reach turn 2 with \(selectedAIPlayerType) observed as active player within 120 seconds (callbacks=\(progress.callbackCount), turn=\(progress.highestTurn), ai_active=\(progress.sawAIActivePlayer), prompts=\(progress.promptKinds.joined(separator: ",")))."
                     )
                 }
                 print("XMAGE_LIVE_AI_TURN_PROGRESS_PASSED=true")
