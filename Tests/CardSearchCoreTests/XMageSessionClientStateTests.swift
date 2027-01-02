@@ -786,9 +786,10 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertEqual(player.graveyard?.entries?.count, 1)
         XCTAssertEqual(player.exile?.entries?.count, 0)
         XCTAssertEqual(player.commandList?.entries?.count, 1)
-        XCTAssertEqual(player.commandList?.entries?.first??.name, "Commander")
-        XCTAssertEqual(player.commandList?.entries?.first??.cardView?.displayName, "Commander")
-        XCTAssertEqual(player.commandList?.entries?.first??.rules?.first??, "You can cast your commander from the command zone.")
+        let commandObject = try! XCTUnwrap(player.commandList?.entries?.first ?? nil)
+        XCTAssertEqual(commandObject.name, "Commander")
+        XCTAssertEqual(commandObject.cardView?.displayName, "Commander")
+        XCTAssertEqual(commandObject.rules?.first ?? nil, "You can cast your commander from the command zone.")
         XCTAssertEqual(player.manaPool?.blue, 2)
         XCTAssertEqual(player.manaPool?.green, 1)
     }
