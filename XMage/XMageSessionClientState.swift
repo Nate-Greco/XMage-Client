@@ -325,9 +325,9 @@ public struct XMageManaPoolSnapshot: Decodable, Equatable, Sendable {
 
 public struct XMageRequestedHandPlayersSnapshot: Decodable, Equatable, Sendable {
     public let playerId: String?
-    public let playerIdNode: String?
+
     public let requestedPlayerIds: [String?]?
-    public let requestedPlayerIdsNode: String?
+
 }
 
 public struct XMagePlayerUserDataSnapshot: Decodable, Equatable, Sendable {
@@ -345,7 +345,7 @@ public struct XMagePlayerUserDataSnapshot: Decodable, Equatable, Sendable {
     public let tourneyQuitRatio: Int?
     public let flagName: String?
     public let matchHistory: String?
-    public let requestedHandPlayersNode: String?
+
     public let requestedHandPlayers: [XMageRequestedHandPlayersSnapshot]?
     public let tourneyHistory: String?
     public let userIdStr: String?
@@ -355,7 +355,7 @@ public struct XMagePlayerUserDataSnapshot: Decodable, Equatable, Sendable {
     public let passPriorityCast: Bool?
     public let useFirstManaAbility: Bool?
     public let useSameSettingsForReplacementEffects: Bool?
-    public let userSkipPriorityStepsNode: String?
+
     public let userSkipPrioritySteps: XMageUserSkipPriorityStepsSnapshot?
 }
 
@@ -381,9 +381,9 @@ public struct XMageSkipPriorityStepsSnapshot: Decodable, Equatable, Sendable {
 }
 
 public struct XMageCommandObjectSnapshot: Decodable, Equatable, Sendable {
-    public let node: String?
+
     public let className: String?
-    public let idNode: String?
+
     public let id: String?
     public let name: String?
     public let expansionSetCode: String?
@@ -391,9 +391,9 @@ public struct XMageCommandObjectSnapshot: Decodable, Equatable, Sendable {
     public let imageNumber: Int?
     public let cardNumber: String?
     public let usesVariousArt: Bool?
-    public let rulesNode: String?
+
     public let rules: [String?]?
-    public let playableStatsNode: String?
+
     public let playableStats: XMagePlayableObjectStatsSnapshot?
     public let cardView: XMageGameCardSnapshot?
 }
@@ -636,7 +636,7 @@ public struct XMageAbilityChoiceSnapshot: Equatable, Sendable, Identifiable {
     /// The UUID key from AbilityPickerView.choices and the response sent to XMage.
     public let id: String
     public let label: String
-    public let idNode: String?
+
 }
 
 public struct XMageMultiAmountMessageSnapshot: Equatable, Sendable, Identifiable {
@@ -1079,8 +1079,7 @@ public struct XMageGamePromptSnapshot: Equatable, Sendable {
             guard seen.insert(id.lowercased()).inserted else { return [] }
             choices.append(XMageAbilityChoiceSnapshot(
                 id: id,
-                label: label,
-                idNode: entry["id_node"] as? String
+                label: label
             ))
         }
         return choices
