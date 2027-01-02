@@ -108,6 +108,11 @@ public struct XMageGameCardSnapshot: Decodable, Equatable, Sendable {
 public struct XMageCardMapEntrySnapshot: Decodable, Equatable, Sendable {
     public let keyUUID: String?
     public let card: XMageGameCardSnapshot?
+
+    private enum CodingKeys: String, CodingKey {
+        case keyUUID = "keyUuid"
+        case card
+    }
 }
 
 public struct XMageCardsViewSnapshot: Decodable, Equatable, Sendable {
@@ -226,6 +231,14 @@ public struct XMageGamePlayerSnapshot: Decodable, Equatable, Sendable, Identifia
     }
 }
 
+public struct XMageCombatGroupSnapshot: Decodable, Equatable, Sendable {
+    public let isBlocked: Bool?
+    public let attackers: XMageCardsViewSnapshot?
+    public let blockers: XMageCardsViewSnapshot?
+    public let defenderId: String?
+    public let defenderName: String?
+}
+
 public struct XMageGameSnapshot: Decodable, Equatable, Sendable {
     public let turn: Int?
     public let phase: String?
@@ -234,6 +247,7 @@ public struct XMageGameSnapshot: Decodable, Equatable, Sendable {
     public let priorityPlayerName: String?
     public let playerViews: [XMageGamePlayerSnapshot?]?
     public let stack: XMageCardsViewSnapshot?
+    public let combatGroups: [XMageCombatGroupSnapshot?]?
 }
 
 public struct XMageDraftViewSnapshot: Decodable, Equatable, Sendable {
