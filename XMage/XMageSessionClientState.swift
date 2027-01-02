@@ -345,6 +345,13 @@ public struct XMageNamedSimpleCardsMapSnapshot: Decodable, Equatable, Sendable {
 }
 
 public struct XMageGameSnapshot: Decodable, Equatable, Sendable {
+    public let bufferTime: Int?
+    public let gameCycle: Int?
+    public let priorityTime: Int?
+    public let rollbackTurnsAllowed: Bool?
+    public let special: Bool?
+    public let totalEffectsCount: Int?
+    public let totalErrorsCount: Int?
     public let turn: Int?
     public let phase: String?
     public let step: String?
