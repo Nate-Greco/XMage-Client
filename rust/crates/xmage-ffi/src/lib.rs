@@ -4548,6 +4548,7 @@ mod tests {
     #[test]
     fn permanent_json_includes_typed_mutate_view() {
         let view = PermanentViewProjection {
+            attached_to_uuid: Some("aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001".into()),
             mutate_view_typed: Some(MutateViewProjection {
                 id: None,
                 id_uuid: Some("12345678-9abc-def0-0fed-cba987654321".into()),
@@ -4563,6 +4564,7 @@ mod tests {
         );
         assert_eq!(value["mutate_view"]["name"], "Mutated creature");
         assert!(value["mutate_view_node"].is_null());
+        assert_eq!(value["attached_to_uuid"], "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001");
     }
 
 
