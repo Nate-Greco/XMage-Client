@@ -50,11 +50,10 @@ private actor AIGameProgress {
             return
         }
         let gameView = payload["game_view"] as? [String: Any] ?? payload
-        if let turn = gameView["turn"] as? Int {
-            highestTurn = max(highestTurn, turn)
-        }
-        if let activePlayer = gameView["active_player_name"] as? String,
-           turn >= 2,
+        let turn = gameView["turn"] as? Int ?? 0
+        highestTurn = max(highestTurn, turn)
+        if turn >= 2,
+           let activePlayer = gameView["active_player_name"] as? String,
            activePlayer.caseInsensitiveCompare(aiPlayerName) == .orderedSame {
             sawAIActivePlayerAtLaterTurn = true
         }
