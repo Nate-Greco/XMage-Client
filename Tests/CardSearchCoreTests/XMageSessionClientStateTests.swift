@@ -573,8 +573,28 @@ final class XMageSessionClientStateTests: XCTestCase {
                   "controlled": true,
                   "initiative": true,
                   "monarch": false,
+                  "passed_all_turns": true,
+                  "passed_turn": false,
+                  "passed_until_end_of_turn": true,
+                  "passed_until_end_step_before_my_turn": false,
+                  "passed_until_next_main": true,
+                  "passed_until_stack_resolved": false,
                   "buffer_time_left": 12,
                   "priority_time_left_secs": 47,
+                  "priority_time_saved_time_ms": 123456,
+                  "states_saved_size": 7,
+                  "attachments": ["11111111-aaaa-aaaa-aaaa-aaaaaaaaaaaa"],
+                  "designation_names": ["MONARCH"],
+                  "battlefield_cards": {"entries": [
+                    {"key_uuid": "22222222-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+                     "card": {"name": "Forest"}}
+                  ]},
+                  "helper_cards": {"entries": []},
+                  "sideboard_cards": {"entries": [
+                    {"key_uuid": "33333333-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+                     "card": {"name": "Negate"}}
+                  ]},
+                  "top_card": {"name": "Top card"},
                   "timer_active": true
                 }
               ]
@@ -589,8 +609,24 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertEqual(player.controlled, true)
         XCTAssertEqual(player.initiative, true)
         XCTAssertEqual(player.monarch, false)
+        XCTAssertEqual(player.passedAllTurns, true)
+        XCTAssertEqual(player.passedTurn, false)
+        XCTAssertEqual(player.passedUntilEndOfTurn, true)
+        XCTAssertEqual(player.passedUntilEndStepBeforeMyTurn, false)
+        XCTAssertEqual(player.passedUntilNextMain, true)
+        XCTAssertEqual(player.passedUntilStackResolved, false)
         XCTAssertEqual(player.bufferTimeLeft, 12)
         XCTAssertEqual(player.priorityTimeLeftSecs, 47)
+        XCTAssertEqual(player.priorityTimeSavedTimeMs, 123456)
+        XCTAssertEqual(player.statesSavedSize, 7)
+        XCTAssertEqual(player.attachments?.first ?? nil, "11111111-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+        XCTAssertEqual(player.designationNames?.first ?? nil, "MONARCH")
+        let battlefieldEntry = try! XCTUnwrap(player.battlefieldCards?.entries?.first ?? nil)
+        XCTAssertEqual(battlefieldEntry.card?.name, "Forest")
+        XCTAssertEqual(player.helperCards?.entries?.count, 0)
+        let sideboardEntry = try! XCTUnwrap(player.sideboardCards?.entries?.first ?? nil)
+        XCTAssertEqual(sideboardEntry.card?.name, "Negate")
+        XCTAssertEqual(player.topCard?.name, "Top card")
         XCTAssertEqual(player.timerActive, true)
     }
 
