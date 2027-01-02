@@ -619,6 +619,10 @@ public struct XMagePersonalGameInformationSnapshot: Equatable, Sendable {
     }
 }
 
+public struct XMageReplayGameReferenceSnapshot: Equatable, Sendable {
+    public let gameID: String
+}
+
 public struct XMageGameEndSnapshot: Decodable, Equatable, Sendable {
     public let loses: Int?
     public let wins: Int?
@@ -1282,6 +1286,7 @@ public struct XMageSessionClientState: Equatable, Sendable {
     private var activeGameID: String?
     public private(set) var draftSnapshot: XMageDraftSnapshot?
     public private(set) var gameResult: XMageGameEndSnapshot?
+    public private(set) var replayGameReference: XMageReplayGameReferenceSnapshot?
     public private(set) var latestPrompt: XMageGamePromptSnapshot?
     public private(set) var latestChat: XMageChatSnapshot?
     public private(set) var recentChats: [XMageChatSnapshot] = []
@@ -1295,6 +1300,7 @@ public struct XMageSessionClientState: Equatable, Sendable {
         gameSnapshot = nil
         draftSnapshot = nil
         gameResult = nil
+        replayGameReference = nil
         latestPrompt = nil
         latestChat = nil
         recentChats = []
@@ -1357,6 +1363,11 @@ public struct XMageSessionClientState: Equatable, Sendable {
                 event: event,
                 sessionGeneration: sessionGeneration
             )
+        }
+
+        if event.eventKind == "table.replay_game",
+           let gameID = event.objectID {
+            replayGameReference = XMageReplayGameReferenceSnapshot(gameID: gameID)
         }
 
         if payloadType == "draft_message",
@@ -1461,6 +1472,7 @@ public struct XMageSessionClientState: Equatable, Sendable {
         case "table.replay_done":
             gameSnapshot = nil
             activeGameID = nil
+            replayGameReference = nil
             draftSnapshot = nil
             gameResult = nil
             latestPrompt = nil

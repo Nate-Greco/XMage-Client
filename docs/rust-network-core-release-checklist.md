@@ -102,6 +102,9 @@ Do not mark the client release-ready until every required item is checked.
 - [x] Project stock `TOURNAMENT_INIT` / `TOURNAMENT_UPDATE`
   callbacks as typed `TournamentView` payloads and `TOURNAMENT_OVER` as
   message text through Rust and FFI JSON; retain the source object graph.
+- [x] Surface the stock `REPLAY_GAME` objectId UUID through the existing
+  native event boundary and Swift session-state reducer; retain the original
+  serialized callback and clear the replay reference on `REPLAY_DONE`.
 - [ ] Complete deeper typed DTO coverage for every lobby/table/player/game
   collection and server-defined choice/pile implementation, plus personal-info
   payloads. Unknown DTO nodes remain accessible in the retained object graph.
