@@ -32,6 +32,110 @@ private actor GameJoinResponses {
     }
 }
 
+private actor PlayerActionPayloadResponses {
+    static let swordsmithPrompt = "Do you want to pay {X} to search and put Equipment?"
+
+    private var nullActionPlayers = Set<String>()
+    private var stringActionPlayers = Set<String>()
+    private var initialActionPlayers = Set<String>()
+    private var integerActionPlayers = Set<String>()
+    private var uuidActionPlayers = Set<String>()
+    private var deckViewCallbackPlayers = Set<String>()
+    private var rollbackUnavailablePlayers = Set<String>()
+    private var swordsmithIDsByPlayer: [String: String] = [:]
+    private var unexpectedPromptPlayers = Set<String>()
+    private var postResolutionPriorityPlayers = Set<String>()
+
+    func recordGameActions(_ username: String) {
+        let key = username.lowercased()
+        nullActionPlayers.insert(key)
+        stringActionPlayers.insert(key)
+    }
+
+    func claimInitialPayloadActions(_ username: String) -> Bool {
+        initialActionPlayers.insert(username.lowercased()).inserted
+    }
+
+    func recordIntegerAction(_ username: String) {
+        integerActionPlayers.insert(username.lowercased())
+    }
+
+    func recordUUIDAction(_ username: String) {
+        uuidActionPlayers.insert(username.lowercased())
+    }
+
+    func recordDeckViewCallback(_ username: String) {
+        deckViewCallbackPlayers.insert(username.lowercased())
+    }
+
+    func recordRollbackUnavailable(_ username: String) {
+        rollbackUnavailablePlayers.insert(username.lowercased())
+    }
+
+    func recordSwordsmithCast(_ username: String, cardID: String) {
+        swordsmithIDsByPlayer[username.lowercased()] = cardID
+    }
+
+    func hasSwordsmithCast(_ username: String) -> Bool {
+        swordsmithIDsByPlayer[username.lowercased()] != nil
+    }
+
+    func recordUnexpectedSwordsmithPrompt(_ username: String) {
+        unexpectedPromptPlayers.insert(username.lowercased())
+    }
+
+    func recordPostResolutionPriority(_ username: String) -> Bool {
+        let key = username.lowercased()
+        guard swordsmithIDsByPlayer[key] != nil else { return false }
+        return postResolutionPriorityPlayers.insert(key).inserted
+    }
+
+    func hasUnexpectedPrompt() -> Bool {
+        !unexpectedPromptPlayers.isEmpty
+    }
+
+    func isComplete(for usernames: [String]) -> Bool {
+        let keys = usernames.map { $0.lowercased() }
+        return keys.allSatisfy {
+            nullActionPlayers.contains($0)
+                && stringActionPlayers.contains($0)
+                && integerActionPlayers.contains($0)
+                && uuidActionPlayers.contains($0)
+                && deckViewCallbackPlayers.contains($0)
+                && rollbackUnavailablePlayers.contains($0)
+                && swordsmithIDsByPlayer[$0] != nil
+                && postResolutionPriorityPlayers.contains($0)
+        } && unexpectedPromptPlayers.isEmpty
+    }
+
+    func diagnostics() -> String {
+        let players = Set(nullActionPlayers)
+            .union(stringActionPlayers)
+            .union(initialActionPlayers)
+            .union(integerActionPlayers)
+            .union(uuidActionPlayers)
+            .union(deckViewCallbackPlayers)
+            .union(rollbackUnavailablePlayers)
+            .union(swordsmithIDsByPlayer.keys)
+            .union(unexpectedPromptPlayers)
+            .union(postResolutionPriorityPlayers)
+        return players.sorted().map { key in
+            let flags = [
+                "null=\(nullActionPlayers.contains(key))",
+                "string=\(stringActionPlayers.contains(key))",
+                "integer=\(integerActionPlayers.contains(key))",
+                "uuid=\(uuidActionPlayers.contains(key))",
+                "deck_callback=\(deckViewCallbackPlayers.contains(key))",
+                "rollback_rejected=\(rollbackUnavailablePlayers.contains(key))",
+                "swordsmith=\(swordsmithIDsByPlayer[key] ?? "none")",
+                "post_resolution_priority=\(postResolutionPriorityPlayers.contains(key))",
+                "unexpected_ask=\(unexpectedPromptPlayers.contains(key))"
+            ]
+            return key + "{" + flags.joined(separator: ",") + "}"
+        }.joined(separator: "; ")
+    }
+}
+
 private actor PlayableCardCastResponses {
     private var cardsByPlayer: [String: [String]] = [:]
     private var namesByPlayer: [String: [String]] = [:]
@@ -413,10 +517,14 @@ struct XMageLiveAcceptance {
         let checkCombatSelection = flag("XMAGE_LIVE_CHECK_COMBAT_SELECTION", in: environment)
         let checkSpellTargetSelection = flag("XMAGE_LIVE_CHECK_SPELL_TARGET_SELECTION", in: environment)
         let checkFullTurnCombatProgression = flag("XMAGE_LIVE_CHECK_FULL_TURN_COMBAT_PROGRESSION", in: environment)
+        let checkPlayerActionPayloads = flag("XMAGE_LIVE_CHECK_PLAYER_ACTION_PAYLOADS", in: environment)
         let verifyCombatSelection = checkCombatSelection || checkFullTurnCombatProgression
-        let verifyPlayableCardCasts = checkPlayableCardCast || verifyCombatSelection || checkSpellTargetSelection
+        let verifyPlayableCardCasts = checkPlayableCardCast || verifyCombatSelection || checkSpellTargetSelection || checkPlayerActionPayloads
         if checkFullTurnCombatProgression {
             print("XMAGE_LIVE_FULL_TURN_COMBAT_MODE=true")
+        }
+        if checkPlayerActionPayloads {
+            print("XMAGE_LIVE_PLAYER_ACTION_PAYLOAD_MODE=true")
         }
 
         guard idleSeconds >= 6 else {
@@ -433,10 +541,11 @@ struct XMageLiveAcceptance {
             checkPlayableCardCast,
             checkCombatSelection,
             checkSpellTargetSelection,
-            checkFullTurnCombatProgression
+            checkFullTurnCombatProgression,
+            checkPlayerActionPayloads
         ].filter { $0 }.count
         guard selectionModeCount <= 1 else {
-            throw AcceptanceFailure(message: "Choose one GAME_SELECT acceptance mode; combat, spell-target and full-turn modes include playable-card casting.")
+            throw AcceptanceFailure(message: "Choose one GAME_SELECT acceptance mode; combat, spell-target, full-turn and player-action modes include playable-card casting.")
         }
 
         let options = XMageNativeConnectionOptions(
@@ -543,6 +652,7 @@ struct XMageLiveAcceptance {
             let playableCardCastResponses = PlayableCardCastResponses()
             let combatSelectionResponses = CombatSelectionResponses()
             let spellTargetResponses = SpellTargetResponses()
+            let playerActionPayloadResponses = PlayerActionPayloadResponses()
             let autoKeepInitialHand = checkSpectatorGameUpdates || checkGameSelectProgression || verifyPlayableCardCasts
             let eventPump = Task.detached(priority: .userInitiated) {
                 () -> (count: Int, startGameCount: Int, lastMessageID: Int32?, failure: String?) in
@@ -574,6 +684,34 @@ struct XMageLiveAcceptance {
                                     summary: Self.promptDebugSummary(event)
                                 )
                             }
+                            if checkPlayerActionPayloads,
+                               event.methodName == "VIEW_LIMITED_DECK" {
+                                await playerActionPayloadResponses.recordDeckViewCallback(options.username)
+                                print("XMAGE_LIVE_UUID_ACTION_DECK_VIEW_CALLBACK=true")
+                            }
+                            if checkPlayerActionPayloads,
+                               event.methodName == "GAME_INFORM_PERSONAL",
+                               let payload = try? JSONSerialization.jsonObject(
+                                   with: Data(event.payloadJSON.utf8)
+                               ) as? [String: Any],
+                               payload["message"] as? String == "That turn is not available for rollback." {
+                                await playerActionPayloadResponses.recordRollbackUnavailable(options.username)
+                                print("XMAGE_LIVE_INTEGER_ACTION_ROLLBACK_REJECTED=true")
+                            }
+                            if checkPlayerActionPayloads,
+                               Self.isTajNarSwordsmithPrompt(event),
+                               await playerActionPayloadResponses.hasSwordsmithCast(options.username) {
+                                await playerActionPayloadResponses.recordUnexpectedSwordsmithPrompt(options.username)
+                                guard let gameID = event.objectID, !gameID.isEmpty else {
+                                    return (count, startGameCount, previous, "Unexpected Taj-Nar GAME_ASK omitted its game UUID.")
+                                }
+                                try await session.sendPlayerBoolean(
+                                    gameID: gameID,
+                                    playerSessionID: options.playerSessionID,
+                                    value: false
+                                )
+                                print("XMAGE_LIVE_STRING_ACTION_PROMPT_WAS_NOT_AUTO_ANSWERED=true")
+                            }
                             if event.methodName == "START_GAME" {
                                 startGameCount += 1
                                 if let gameID = event.objectID, !gameID.isEmpty {
@@ -589,6 +727,18 @@ struct XMageLiveAcceptance {
                                                 gameID: gameID,
                                                 playerSessionID: options.playerSessionID
                                             )
+                                            if checkPlayerActionPayloads {
+                                                try await session.sendPlayerAction(
+                                                    .autoAnswerByText(
+                                                        message: PlayerActionPayloadResponses.swordsmithPrompt,
+                                                        yes: false
+                                                    ),
+                                                    gameID: gameID,
+                                                    playerSessionID: options.playerSessionID
+                                                )
+                                                await playerActionPayloadResponses.recordGameActions(options.username)
+                                                print("XMAGE_LIVE_NULL_AND_STRING_ACTIONS_SENT=true")
+                                            }
                                         }
                                     }
                                     await startGameCapture.record(gameID)
@@ -791,6 +941,35 @@ struct XMageLiveAcceptance {
                                 guard !Task.isCancelled else {
                                     return (count, startGameCount, previous, nil)
                                 }
+                                if checkPlayerActionPayloads,
+                                   let promptData = event.payloadJSON.data(using: .utf8),
+                                   let prompt = try? JSONSerialization.jsonObject(with: promptData) as? [String: Any],
+                                   let gameView = prompt["game_view"] as? [String: Any],
+                                   gameView["turn"] as? Int == 1,
+                                   await playerActionPayloadResponses.claimInitialPayloadActions(options.username) {
+                                    guard let ownPlayerID = Self.playerIDForPrompt(event, username: options.username) else {
+                                        return (count, startGameCount, previous, "Owner first-turn GAME_SELECT omitted the current player's UUID.")
+                                    }
+                                    try await session.sendPlayerAction(
+                                        .rollbackTurns(1),
+                                        gameID: gameID,
+                                        playerSessionID: options.playerSessionID
+                                    )
+                                    await playerActionPayloadResponses.recordIntegerAction(options.username)
+                                    try await session.sendPlayerAction(
+                                        .viewLimitedDeck(ofPlayerID: ownPlayerID),
+                                        gameID: gameID,
+                                        playerSessionID: options.playerSessionID
+                                    )
+                                    await playerActionPayloadResponses.recordUUIDAction(options.username)
+                                    print("XMAGE_LIVE_INTEGER_AND_UUID_ACTIONS_SENT=true")
+                                }
+                                if checkPlayerActionPayloads,
+                                   await playerActionPayloadResponses.hasSwordsmithCast(options.username),
+                                   Self.gameStackIsEmpty(event),
+                                   await playerActionPayloadResponses.recordPostResolutionPriority(options.username) {
+                                    print("XMAGE_LIVE_STRING_ACTION_POST_RESOLUTION_PRIORITY=true")
+                                }
                                 let creatureIDs = await playableCardCastResponses.cardIDs(for: options.username)
                                 let creaturesOnBattlefield = creatureIDs.filter {
                                     Self.gameViewHasPermanent(event, cardID: $0)
@@ -822,6 +1001,11 @@ struct XMageLiveAcceptance {
                                             cardID: cardID,
                                             cardName: cardName
                                         )
+                                        if checkPlayerActionPayloads,
+                                           cardName.caseInsensitiveCompare("Taj-Nar Swordsmith") == .orderedSame {
+                                            await playerActionPayloadResponses.recordSwordsmithCast(options.username, cardID: cardID)
+                                            print("XMAGE_LIVE_TAJ_NAR_SWORDSMITH_CAST_REQUESTED=true")
+                                        }
                                     case .aura(let auraID, _):
                                         if await spellTargetResponses.claimCast(options.username, auraID: auraID) {
                                             try await session.sendPlayerUUID(
@@ -909,6 +1093,7 @@ struct XMageLiveAcceptance {
                     verifyCombatSelection: verifyCombatSelection,
                     verifySpellTargetSelection: checkSpellTargetSelection,
                     verifyFullTurnCombatProgression: checkFullTurnCombatProgression,
+                    verifyPlayerActionPayloads: checkPlayerActionPayloads,
                     autoKeepInitialHand: autoKeepInitialHand,
                     gameJoinResponses: gameJoinResponses,
                     mulliganResponses: mulliganResponses,
@@ -916,6 +1101,7 @@ struct XMageLiveAcceptance {
                     playableCardCastResponses: playableCardCastResponses,
                     combatSelectionResponses: combatSelectionResponses,
                     spellTargetResponses: spellTargetResponses,
+                    playerActionPayloadResponses: playerActionPayloadResponses,
                     keepGameActiveForReconnect: checkActiveGameReconnect,
                     startGameCapture: startGameCapture
                 )
@@ -1213,6 +1399,7 @@ struct XMageLiveAcceptance {
         verifyCombatSelection: Bool,
         verifySpellTargetSelection: Bool,
         verifyFullTurnCombatProgression: Bool,
+        verifyPlayerActionPayloads: Bool,
         autoKeepInitialHand: Bool,
         gameJoinResponses: GameJoinResponses,
         mulliganResponses: MulliganPromptResponses,
@@ -1220,6 +1407,7 @@ struct XMageLiveAcceptance {
         playableCardCastResponses: PlayableCardCastResponses,
         combatSelectionResponses: CombatSelectionResponses,
         spellTargetResponses: SpellTargetResponses,
+        playerActionPayloadResponses: PlayerActionPayloadResponses,
         keepGameActiveForReconnect: Bool,
         startGameCapture: StartGameCapture
     ) async throws -> LiveActiveGame? {
@@ -1264,7 +1452,14 @@ struct XMageLiveAcceptance {
         let tableName = "CI Join " + suffix
         let deckName = "XMage Live Acceptance"
         let deck: [XMageDeckCardEntry]
-        if verifyFullTurnCombatProgression {
+        if verifyPlayerActionPayloads {
+            // Taj-Nar Swordsmith's optional ETB prompt exercises String
+            // auto-answer; Plains provide its four-mana {3}{W} casting cost.
+            deck = [
+                XMageDeckCardEntry(amount: 28, cardName: "Plains", setCode: "MBS", cardNumber: "146"),
+                XMageDeckCardEntry(amount: 12, cardName: "Taj-Nar Swordsmith", setCode: "MRD", cardNumber: "27")
+            ]
+        } else if verifyFullTurnCombatProgression {
             // Memnite is a zero-cost 1/1. A dense 40-card Freeform list makes
             // two creatures available to each player without mana or targets.
             deck = [
@@ -1396,6 +1591,34 @@ struct XMageLiveAcceptance {
                                 return failure
                             }
                             if let event = try peerSession.nextEvent() {
+                                if verifyPlayerActionPayloads,
+                                   event.methodName == "VIEW_LIMITED_DECK" {
+                                    await playerActionPayloadResponses.recordDeckViewCallback(peerUsername)
+                                    print("XMAGE_LIVE_UUID_ACTION_DECK_VIEW_CALLBACK=true")
+                                }
+                                if verifyPlayerActionPayloads,
+                                   event.methodName == "GAME_INFORM_PERSONAL",
+                                   let payload = try? JSONSerialization.jsonObject(
+                                       with: Data(event.payloadJSON.utf8)
+                                   ) as? [String: Any],
+                                   payload["message"] as? String == "That turn is not available for rollback." {
+                                    await playerActionPayloadResponses.recordRollbackUnavailable(peerUsername)
+                                    print("XMAGE_LIVE_INTEGER_ACTION_ROLLBACK_REJECTED=true")
+                                }
+                                if verifyPlayerActionPayloads,
+                                   Self.isTajNarSwordsmithPrompt(event),
+                                   await playerActionPayloadResponses.hasSwordsmithCast(peerUsername) {
+                                    await playerActionPayloadResponses.recordUnexpectedSwordsmithPrompt(peerUsername)
+                                    guard let promptGameID = event.objectID, !promptGameID.isEmpty else {
+                                        return "Unexpected peer Taj-Nar GAME_ASK omitted its game UUID."
+                                    }
+                                    try await peerSession.sendPlayerBoolean(
+                                        gameID: promptGameID,
+                                        playerSessionID: peerPlayerSessionID,
+                                        value: false
+                                    )
+                                    print("XMAGE_LIVE_STRING_ACTION_PROMPT_WAS_NOT_AUTO_ANSWERED=true")
+                                }
                                 if event.methodName == "START_GAME",
                                    let gameID = event.objectID,
                                    !gameID.isEmpty,
@@ -1411,6 +1634,18 @@ struct XMageLiveAcceptance {
                                             gameID: gameID,
                                             playerSessionID: peerPlayerSessionID
                                         )
+                                        if verifyPlayerActionPayloads {
+                                            try await peerSession.sendPlayerAction(
+                                                .autoAnswerByText(
+                                                    message: PlayerActionPayloadResponses.swordsmithPrompt,
+                                                    yes: false
+                                                ),
+                                                gameID: gameID,
+                                                playerSessionID: peerPlayerSessionID
+                                            )
+                                            await playerActionPayloadResponses.recordGameActions(peerUsername)
+                                            print("XMAGE_LIVE_NULL_AND_STRING_ACTIONS_SENT=true")
+                                        }
                                     }
                                 }
                                 if autoKeepInitialHand {
@@ -1608,6 +1843,35 @@ struct XMageLiveAcceptance {
                                         try? await Task.sleep(nanoseconds: 10_000_000)
                                     }
                                     guard !Task.isCancelled else { return nil }
+                                    if verifyPlayerActionPayloads,
+                                       let promptData = event.payloadJSON.data(using: .utf8),
+                                       let payload = try? JSONSerialization.jsonObject(with: promptData) as? [String: Any],
+                                       let gameView = payload["game_view"] as? [String: Any],
+                                       gameView["turn"] as? Int == 1,
+                                       await playerActionPayloadResponses.claimInitialPayloadActions(peerUsername) {
+                                        guard let ownPlayerID = Self.playerIDForPrompt(event, username: peerUsername) else {
+                                            return "The peer first-turn GAME_SELECT omitted the current player's UUID."
+                                        }
+                                        try await peerSession.sendPlayerAction(
+                                            .rollbackTurns(1),
+                                            gameID: promptGameID,
+                                            playerSessionID: peerPlayerSessionID
+                                        )
+                                        await playerActionPayloadResponses.recordIntegerAction(peerUsername)
+                                        try await peerSession.sendPlayerAction(
+                                            .viewLimitedDeck(ofPlayerID: ownPlayerID),
+                                            gameID: promptGameID,
+                                            playerSessionID: peerPlayerSessionID
+                                        )
+                                        await playerActionPayloadResponses.recordUUIDAction(peerUsername)
+                                        print("XMAGE_LIVE_INTEGER_AND_UUID_ACTIONS_SENT=true")
+                                    }
+                                    if verifyPlayerActionPayloads,
+                                       await playerActionPayloadResponses.hasSwordsmithCast(peerUsername),
+                                       Self.gameStackIsEmpty(event),
+                                       await playerActionPayloadResponses.recordPostResolutionPriority(peerUsername) {
+                                        print("XMAGE_LIVE_STRING_ACTION_POST_RESOLUTION_PRIORITY=true")
+                                    }
                                     let creatureIDs = await playableCardCastResponses.cardIDs(for: peerUsername)
                                     let creaturesOnBattlefield = creatureIDs.filter {
                                         Self.gameViewHasPermanent(event, cardID: $0)
@@ -1639,6 +1903,11 @@ struct XMageLiveAcceptance {
                                                 cardID: cardID,
                                                 cardName: cardName
                                             )
+                                            if verifyPlayerActionPayloads,
+                                               cardName.caseInsensitiveCompare("Taj-Nar Swordsmith") == .orderedSame {
+                                                await playerActionPayloadResponses.recordSwordsmithCast(peerUsername, cardID: cardID)
+                                                print("XMAGE_LIVE_TAJ_NAR_SWORDSMITH_CAST_REQUESTED=true")
+                                            }
                                         case .aura(let auraID, _):
                                             if await spellTargetResponses.claimCast(peerUsername, auraID: auraID) {
                                                 try await peerSession.sendPlayerUUID(
@@ -1843,6 +2112,13 @@ struct XMageLiveAcceptance {
                             combatSelectionResponses: combatSelectionResponses,
                             spellTargetResponses: spellTargetResponses,
                             chatSenderSession: peerSession
+                        )
+                    }
+                    if verifyPlayerActionPayloads {
+                        try await verifyLivePlayerActionPayloads(
+                            playerActionPayloadResponses,
+                            ownerName: options.username,
+                            peerName: peerOptions.username
                         )
                     }
 
@@ -2471,6 +2747,46 @@ struct XMageLiveAcceptance {
         }
     }
 
+    private static func playerIDForPrompt(
+        _ event: XMageNativeEvent,
+        username: String
+    ) -> String? {
+        guard event.methodName == "GAME_SELECT",
+              let data = event.payloadJSON.data(using: .utf8),
+              let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let gameView = payload["game_view"] as? [String: Any],
+              let players = gameView["player_views"] as? [[String: Any]],
+              let player = players.first(where: {
+                  ($0["name"] as? String)?.caseInsensitiveCompare(username) == .orderedSame
+              }),
+              let id = player["player_id"] as? String,
+              UUID(uuidString: id) != nil else {
+            return nil
+        }
+        return id
+    }
+
+    private static func isTajNarSwordsmithPrompt(_ event: XMageNativeEvent) -> Bool {
+        guard event.methodName == "GAME_ASK",
+              event.eventKind == "prompt.ask",
+              let data = event.payloadJSON.data(using: .utf8),
+              let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return false
+        }
+        return payload["message"] as? String == PlayerActionPayloadResponses.swordsmithPrompt
+    }
+
+    private static func gameStackIsEmpty(_ event: XMageNativeEvent) -> Bool {
+        guard let data = event.payloadJSON.data(using: .utf8),
+              let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let gameView = payload["game_view"] as? [String: Any],
+              let stack = gameView["stack_cards"] as? [String: Any],
+              let entries = stack["entries"] as? [[String: Any]] else {
+            return false
+        }
+        return entries.isEmpty
+    }
+
     private static func nextCombatSelection(
         _ event: XMageNativeEvent,
         alreadySelected: Set<LiveCombatSelectionKind>
@@ -2796,6 +3112,62 @@ struct XMageLiveAcceptance {
         }
     }
 
+    private static func verifyPlayerActionPayloads(
+        _ responses: PlayerActionPayloadResponses,
+        ownerName: String,
+        peerName: String
+    ) async throws {
+        let names = [ownerName, peerName]
+        let deadline = ProcessInfo.processInfo.systemUptime + 180
+        while ProcessInfo.processInfo.systemUptime < deadline {
+            if await responses.hasUnexpectedPrompt() {
+                throw AcceptanceFailure(
+                    message: "Taj-Nar Swordsmith's optional ETB prompt reached GAME_ASK despite the configured String auto-answer. Actions: \(await responses.diagnostics())."
+                )
+            }
+            if await responses.isComplete(for: names) {
+                print("XMAGE_LIVE_NULL_PLAYER_ACTION_ACCEPTANCE_PASSED=true")
+                print("XMAGE_LIVE_INTEGER_PLAYER_ACTION_ACCEPTANCE_PASSED=true")
+                print("XMAGE_LIVE_UUID_PLAYER_ACTION_ACCEPTANCE_PASSED=true")
+                print("XMAGE_LIVE_STRING_PLAYER_ACTION_ACCEPTANCE_PASSED=true")
+                print("XMAGE_LIVE_PLAYER_ACTION_PAYLOAD_ACCEPTANCE_PASSED=true")
+                return
+            }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        throw AcceptanceFailure(
+            message: "Live sendPlayerAction payloads did not all complete within 180 seconds. Actions: \(await responses.diagnostics())."
+        )
+    }
+
+    private static func verifyLivePlayerActionPayloads(
+        _ responses: PlayerActionPayloadResponses,
+        ownerName: String,
+        peerName: String
+    ) async throws {
+        let names = [ownerName, peerName]
+        let deadline = ProcessInfo.processInfo.systemUptime + 180
+        while ProcessInfo.processInfo.systemUptime < deadline {
+            if await responses.hasUnexpectedPrompt() {
+                throw AcceptanceFailure(
+                    message: "Taj-Nar Swordsmith's optional ETB prompt reached GAME_ASK despite the configured String auto-answer. Actions: \(await responses.diagnostics())."
+                )
+            }
+            if await responses.isComplete(for: names) {
+                print("XMAGE_LIVE_NULL_PLAYER_ACTION_ACCEPTANCE_PASSED=true")
+                print("XMAGE_LIVE_INTEGER_PLAYER_ACTION_ACCEPTANCE_PASSED=true")
+                print("XMAGE_LIVE_UUID_PLAYER_ACTION_ACCEPTANCE_PASSED=true")
+                print("XMAGE_LIVE_STRING_PLAYER_ACTION_ACCEPTANCE_PASSED=true")
+                print("XMAGE_LIVE_PLAYER_ACTION_PAYLOAD_ACCEPTANCE_PASSED=true")
+                return
+            }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        throw AcceptanceFailure(
+            message: "Live sendPlayerAction payloads did not all complete within 180 seconds. Actions: \(await responses.diagnostics())."
+        )
+    }
+
     private static func verifySpectatorFullTurnCombat(
         watcherSession: XMageNativeSession,
         gameID: String,
@@ -2963,7 +3335,7 @@ struct XMageLiveAcceptance {
     ) async throws -> SpectatorGameUpdateResult {
         var observedCallbacks = initialCallbacks
         var previousMessageID = initialPreviousMessageID
-        let deadline = ProcessInfo.processInfo.systemUptime + (verifyFullTurnCombatProgression ? 180 : (verifySpellTargetSelection ? 150 : 75))
+        let deadline = ProcessInfo.processInfo.systemUptime + (verifyFullTurnCombatProgression ? 180 : (verifySpellTargetSelection ? 150 : 180))
         let requiredCreatureCount = verifyFullTurnCombatProgression ? 2 : 1
         var ownerCardIDs = await playableCardCastResponses.cardIDs(for: ownerName)
         var peerCardIDs = await playableCardCastResponses.cardIDs(for: peerName)
