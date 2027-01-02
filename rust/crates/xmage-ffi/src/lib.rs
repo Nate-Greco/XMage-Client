@@ -3303,7 +3303,6 @@ fn payload_json(payload: &TypedCallbackPayload, graph: &ObjectGraph) -> Value {
         TypedCallbackPayload::Opaque { class_name, node } => json!({
             "type": "opaque",
             "class_name": class_name,
-            "node": format!("{node:?}"),
             "value": project_graph_node(graph, *node),
         }),
     }
@@ -6125,6 +6124,7 @@ mod tests {
         let value = payload_json(&payload, &graph);
         assert_eq!(value["type"], "opaque");
         assert_eq!(value["class_name"], "mage.view.FutureCallbackView");
+        assert!(!value.as_object().unwrap().contains_key("node"));
         assert_eq!(value["value"]["kind"], "string");
         assert_eq!(value["value"]["value"], "future callback payload");
     }
