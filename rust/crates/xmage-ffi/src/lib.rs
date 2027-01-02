@@ -30,7 +30,7 @@ use xmage_client_core::{
     GameSnapshotView, GameTypeOption, LobbyTableSummary, MageServerConnectionConfig,
     MageServerRpcSession, MageUserData, ManaType, MutateViewProjection, SkipPriorityStepsSettings,
     UserSkipPriorityStepsSettings, MatchViewProjection, MultiAmountMessageView, OpaqueMapEntryView, ChoiceViewProjection,
-    PermanentViewProjection, PlayerView, RpcCallHandle, ServerStateView, SubTypesProjection,
+    PermanentViewProjection, PlayerView, RpcCallHandle, ServerStateView,
     SessionRuntime, SessionRuntimeConfig, SessionRuntimeError, SessionRuntimeLifecycle,
     RoomUserSummary, RoomUsersSummary, TournamentGameSummary, TournamentPlayerSummary,
     TournamentRoundSummary, TournamentViewSummary, TableClientMessageView, TypedCallbackPayload,
@@ -6053,7 +6053,7 @@ mod tests {
             target_uuids: Some(vec![Some("aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001".into())]),
             targets: node(9),
             sub_types: node(14),
-            sub_types_typed: Some(SubTypesProjection {
+            sub_types_typed: Some(xmage_client_core::SubTypesProjection {
                 is_all_creature_types: Some(true),
                 is_all_nonbasic_land_types: Some(false),
             }),
