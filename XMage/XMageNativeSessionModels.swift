@@ -707,6 +707,8 @@ public enum XMagePlayerAction: Sendable {
     case resetAutoAnswers
     case autoAnswerByAbility(abilityID: String, message: String, yes: Bool)
     case autoAnswerByText(message: String, yes: Bool)
+    case requestRollbackPermission
+    case toggleRecordMacro
 }
 
 public enum XMageRPCArgument: Encodable, Sendable {
@@ -866,6 +868,12 @@ extension XMagePlayerAction {
             return (yes ? "REQUEST_AUTO_ANSWER_ID_YES" : "REQUEST_AUTO_ANSWER_ID_NO", .string(key))
         case .autoAnswerByText(let message, let yes):
             return (yes ? "REQUEST_AUTO_ANSWER_TEXT_YES" : "REQUEST_AUTO_ANSWER_TEXT_NO", .string(message))
+        case .requestRollbackPermission:
+            // Preserved from the pinned enum; the pinned 1.4.64-V1 server has no handler.
+            return ("REQUEST_PERMISSION_TO_ROLLBACK_TURN", .null)
+        case .toggleRecordMacro:
+            // The stock client sends this action; the pinned HumanPlayer implementation no-ops it.
+            return ("TOGGLE_RECORD_MACRO", .null)
         }
     }
 

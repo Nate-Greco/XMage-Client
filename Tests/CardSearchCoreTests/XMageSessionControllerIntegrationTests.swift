@@ -240,7 +240,9 @@ final class XMageSessionControllerIntegrationTests: XCTestCase {
             (.autoAnswerByAbility(abilityID: playerID, message: "May I draw?", yes: true), "REQUEST_AUTO_ANSWER_ID_YES", "string"),
             (.autoAnswerByAbility(abilityID: playerID, message: "May I draw?", yes: false), "REQUEST_AUTO_ANSWER_ID_NO", "string"),
             (.autoAnswerByText(message: "May I draw?", yes: true), "REQUEST_AUTO_ANSWER_TEXT_YES", "string"),
-            (.autoAnswerByText(message: "May I draw?", yes: false), "REQUEST_AUTO_ANSWER_TEXT_NO", "string")
+            (.autoAnswerByText(message: "May I draw?", yes: false), "REQUEST_AUTO_ANSWER_TEXT_NO", "string"),
+            (.requestRollbackPermission, "REQUEST_PERMISSION_TO_ROLLBACK_TURN", "null"),
+            (.toggleRecordMacro, "TOGGLE_RECORD_MACRO", "null")
         ]
 
         for (action, expectedName, expectedDataType) in cases {

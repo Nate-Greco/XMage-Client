@@ -761,8 +761,8 @@ public final class XMageNativeSession: XMageSessionDriving, @unchecked Sendable 
         }
     }
 
-    /// Invoke any pinned-catalog MageServer RPC with scalar or enum arguments.
-    /// Complex DTOs remain on the dedicated typed operations below.
+    /// Invoke any of the 70 pinned MageServer RPCs with schema-checked tagged arguments.
+    /// Rust validates the exact signature and serializes supported DTOs; arbitrary Java maps are rejected.
     public func invoke(method: String, arguments: [XMageRPCArgument]) async throws {
         let encodedArguments = try JSONEncoder().encode(arguments)
         guard let argumentsJSON = String(data: encodedArguments, encoding: .utf8) else {

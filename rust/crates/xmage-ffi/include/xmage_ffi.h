@@ -144,7 +144,9 @@ int32_t xmage_session_send_player_mana_type(
 );
 
 /*
- * Queue a schema-catalogued MageServer RPC with scalar, enum, UUID Set, MageVersion, DeckCardLists, UserData, MatchOptions or TournamentOptions arguments.
+ * Queue any pinned MageServer RPC using the supported tagged argument forms below.
+ * Rust validates the selected method's exact signature against the 70-method catalog;
+ * arbitrary Java objects and untyped JSON maps are rejected.
  * arguments_json is a JSON array of tagged objects: {"type":"string","value":"..."},
  * {"type":"boolean","value":true}, {"type":"integer","value":1},
  * {"type":"long","value":1}, {"type":"uuid","value":"..."},
@@ -159,7 +161,8 @@ int32_t xmage_session_send_player_mana_type(
  * {"type":"tournamentOptions","value":{"name":"...","tournamentType":"SWISS",
  *  "playerTypes":["HUMAN","HUMAN"],"matchOptions":{"name":"..."}}},
  * {"type":"enum","class":"mage.players.PlayerType","value":"HUMAN"},
- * or {"type":"null"}. Complex DTOs use dedicated typed builders.
+ * or {"type":"null"}. These are the complete tagged argument forms; use dedicated
+ * typed convenience methods where available.
  * Poll call_id_out through xmage_session_poll_catalog_rpc_json to receive the
  * bounded Java result projection; use xmage_session_poll_catalog_rpc for
  * completion-only polling.
