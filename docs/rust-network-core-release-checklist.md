@@ -362,8 +362,17 @@ Do not mark the client release-ready until every required item is checked.
   Reconnect callback message IDs were strictly increasing; both players quit
   and cleanup/logout completed. The server was XMage 1.4.64-V1 at
   `beta.xmage.today:17171`.
-- [ ] Exercise live prompt responses after active-game reconnect, including
-  verifying that no stale or duplicated prompt is surfaced to either player.
+- [x] Verify live prompt handling after active-game reconnect against
+  XMage 1.4.64-V1:
+  [beta acceptance run 53240628647](https://github.com/Nate-Greco/XMage-Client/actions/runs/53240628647).
+  Both players accepted `gameJoin`, the starting-player selection and both
+  initial Mulligan responses succeeded before disconnect, and the replacement
+  session restored the same game UUID with both player views. The reconnect
+  window monitored the replacement owner and still-connected peer, observed
+  one prompt, and recorded zero stale answered prompts or duplicate prompt
+  identities. Both players quit, the temporary table was absent and logout
+  completed. This verifies the initial prompt families and reconnect callback
+  window; it does not complete the separate AI/full-prompt-family acceptance.
 - [ ] Capture and check in sanitized wire fixtures for any protocol shape not
   already represented in the JDK-only corpus.
 

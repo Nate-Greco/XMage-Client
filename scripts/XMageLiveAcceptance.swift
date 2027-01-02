@@ -382,6 +382,61 @@ private actor MulliganPromptResponses {
     }
 }
 
+private actor ReconnectPromptMonitor {
+    private var active = false
+    private var signaturesByPlayer: [String: Set<String>] = [:]
+    private var promptCount = 0
+    private var staleAnsweredPromptCount = 0
+    private var duplicatePromptCount = 0
+    private var failure: String?
+
+    func begin() {
+        active = true
+    }
+
+    func record(
+        username: String,
+        gameID: String,
+        eventGameID: String?,
+        methodName: String,
+        eventKind: String,
+        fingerprint: String,
+        isAnsweredInitialPrompt: Bool
+    ) -> String? {
+        guard active, eventGameID == gameID, eventKind.hasPrefix("prompt.") else {
+            return nil
+        }
+
+        let player = username.lowercased()
+        if isAnsweredInitialPrompt {
+            staleAnsweredPromptCount += 1
+            let message = "Reconnect replayed an answered starting-player or Mulligan prompt to \(username) (\(methodName))."
+            failure = failure ?? message
+            return message
+        }
+
+        var signatures = signaturesByPlayer[player] ?? []
+        guard signatures.insert(fingerprint).inserted else {
+            duplicatePromptCount += 1
+            let message = "Reconnect delivered a duplicate prompt to \(username) (\(methodName))."
+            failure = failure ?? message
+            return message
+        }
+        signaturesByPlayer[player] = signatures
+        promptCount += 1
+        return nil
+    }
+
+    func result() -> (
+        promptCount: Int,
+        staleAnsweredPromptCount: Int,
+        duplicatePromptCount: Int,
+        failure: String?
+    ) {
+        (promptCount, staleAnsweredPromptCount, duplicatePromptCount, failure)
+    }
+}
+
 private struct SpectatorGameUpdateResult {
     let previousMessageID: Int32?
     let observedCallbacks: [String]
@@ -641,6 +696,7 @@ struct XMageLiveAcceptance {
                 throw AcceptanceFailure(message: "Action-2 callback recovery completed, but MageServer.ping no longer recognizes the authenticated player session.")
             }
         }
+        let reconnectPromptMonitor = ReconnectPromptMonitor()
         if checkTableJoin || checkCallbackRecovery || checkActiveGameReconnect || checkSpectatorWatch || checkSpectatorChat || checkSpectatorGameUpdates || checkGameSelectProgression || verifyPlayableCardCasts {
             // Keep the runtime's callback/control polling alive while the
             // asynchronous table-create and join RPCs are waiting for replies.
@@ -653,7 +709,7 @@ struct XMageLiveAcceptance {
             let combatSelectionResponses = CombatSelectionResponses()
             let spellTargetResponses = SpellTargetResponses()
             let playerActionPayloadResponses = PlayerActionPayloadResponses()
-            let autoKeepInitialHand = checkSpectatorGameUpdates || checkGameSelectProgression || verifyPlayableCardCasts
+            let autoKeepInitialHand = checkActiveGameReconnect || checkSpectatorGameUpdates || checkGameSelectProgression || verifyPlayableCardCasts
             let eventPump = Task.detached(priority: .userInitiated) {
                 () -> (count: Int, startGameCount: Int, lastMessageID: Int32?, failure: String?) in
                 var selectedCombatKinds = Set<LiveCombatSelectionKind>()
@@ -1097,6 +1153,7 @@ struct XMageLiveAcceptance {
                     autoKeepInitialHand: autoKeepInitialHand,
                     gameJoinResponses: gameJoinResponses,
                     mulliganResponses: mulliganResponses,
+                    reconnectPromptMonitor: reconnectPromptMonitor,
                     gameSelectResponses: gameSelectResponses,
                     playableCardCastResponses: playableCardCastResponses,
                     combatSelectionResponses: combatSelectionResponses,
@@ -1182,6 +1239,9 @@ struct XMageLiveAcceptance {
         print("XMAGE_LIVE_POLL_SECONDS=\(pollSeconds)")
 
         if checkPrimaryReconnect || checkActiveGameReconnect {
+            if checkActiveGameReconnect {
+                await reconnectPromptMonitor.begin()
+            }
             try session.dropPrimaryConnectionForLiveAcceptance()
             print("XMAGE_LIVE_PRIMARY_RPC_DISCONNECTED=true")
             let reconnectDeadline = ProcessInfo.processInfo.systemUptime + 15
@@ -1253,13 +1313,18 @@ struct XMageLiveAcceptance {
                 var restoredStartReplay = false
                 var restoredInit = false
                 var previousMessageID: Int32?
+                var promptDrainDeadline: TimeInterval?
                 let restoreDeadline = ProcessInfo.processInfo.systemUptime + 30
 
                 // The original START_GAME was required before the primary
                 // disconnect to produce activeGame. XMage restores that game
                 // with GAME_INIT; it does not promise to replay START_GAME.
-                while !restoredInit,
-                      ProcessInfo.processInfo.systemUptime < restoreDeadline {
+                while ProcessInfo.processInfo.systemUptime < restoreDeadline {
+                    if restoredInit,
+                       let promptDrainDeadline,
+                       ProcessInfo.processInfo.systemUptime >= promptDrainDeadline {
+                        break
+                    }
                     if let event = try replacement.nextEvent() {
                         guard !event.methodName.isEmpty,
                               !event.eventKind.isEmpty,
@@ -1273,6 +1338,20 @@ struct XMageLiveAcceptance {
                         print(
                             "XMAGE_LIVE_RECONNECT_CALLBACK method=\(event.methodName) kind=\(event.eventKind) object=\(event.objectID ?? "nil") id=\(event.messageID)"
                         )
+
+                        if event.eventKind.hasPrefix("prompt."),
+                           let failure = await reconnectPromptMonitor.record(
+                               username: activeGame.ownerName,
+                               gameID: activeGame.gameID,
+                               eventGameID: event.objectID,
+                               methodName: event.methodName,
+                               eventKind: event.eventKind,
+                               fingerprint: Self.promptFingerprint(event),
+                               isAnsweredInitialPrompt: Self.isStartingPlayerPrompt(event)
+                                   || Self.isMulliganPrompt(event)
+                           ) {
+                            throw AcceptanceFailure(message: failure)
+                        }
 
                         guard event.objectID == activeGame.gameID else {
                             continue
@@ -1311,6 +1390,9 @@ struct XMageLiveAcceptance {
                                 throw AcceptanceFailure(message: "Restored GameView did not contain both expected players: \(restoredPlayerNames.sorted()).")
                             }
                             restoredInit = true
+                            if promptDrainDeadline == nil {
+                                promptDrainDeadline = ProcessInfo.processInfo.systemUptime + 3
+                            }
                             print("XMAGE_LIVE_ACTIVE_GAME_SNAPSHOT_RESTORED=true")
                             print("XMAGE_LIVE_ACTIVE_GAME_PLAYER_COUNT=\(players.count)")
                         }
@@ -1335,6 +1417,19 @@ struct XMageLiveAcceptance {
                 if let failure = await activeGame.peerEventPump.value {
                     throw AcceptanceFailure(message: "Peer callback polling failed during active-game reconnect: \(failure)")
                 }
+                let reconnectPrompts = await reconnectPromptMonitor.result()
+                guard reconnectPrompts.failure == nil,
+                      reconnectPrompts.staleAnsweredPromptCount == 0,
+                      reconnectPrompts.duplicatePromptCount == 0 else {
+                    throw AcceptanceFailure(
+                        message: reconnectPrompts.failure
+                            ?? "Reconnect prompt monitor found stale or duplicate prompt callbacks."
+                    )
+                }
+                print("XMAGE_LIVE_RECONNECT_PROMPT_COUNT=\(reconnectPrompts.promptCount)")
+                print("XMAGE_LIVE_RECONNECT_STALE_ANSWERED_PROMPTS=0")
+                print("XMAGE_LIVE_RECONNECT_DUPLICATE_PROMPTS=0")
+                print("XMAGE_LIVE_RECONNECT_PROMPT_ACCEPTANCE_PASSED=true")
                 print("XMAGE_LIVE_ACTIVE_GAME_PEER_QUIT_OK=true")
                 try await replacement.quitMatch(
                     gameID: activeGame.gameID,
@@ -1403,6 +1498,7 @@ struct XMageLiveAcceptance {
         autoKeepInitialHand: Bool,
         gameJoinResponses: GameJoinResponses,
         mulliganResponses: MulliganPromptResponses,
+        reconnectPromptMonitor: ReconnectPromptMonitor,
         gameSelectResponses: GameSelectPromptResponses,
         playableCardCastResponses: PlayableCardCastResponses,
         combatSelectionResponses: CombatSelectionResponses,
@@ -1591,6 +1687,20 @@ struct XMageLiveAcceptance {
                                 return failure
                             }
                             if let event = try peerSession.nextEvent() {
+                                if event.eventKind.hasPrefix("prompt."),
+                                   let promptGameID = await startGameCapture.value(),
+                                   let failure = await reconnectPromptMonitor.record(
+                                       username: peerUsername,
+                                       gameID: promptGameID,
+                                       eventGameID: event.objectID,
+                                       methodName: event.methodName,
+                                       eventKind: event.eventKind,
+                                       fingerprint: Self.promptFingerprint(event),
+                                       isAnsweredInitialPrompt: Self.isStartingPlayerPrompt(event)
+                                           || Self.isMulliganPrompt(event)
+                                   ) {
+                                    return failure
+                                }
                                 if verifyPlayerActionPayloads,
                                    event.methodName == "VIEW_LIMITED_DECK" {
                                     await playerActionPayloadResponses.recordDeckViewCallback(peerUsername)
@@ -2092,6 +2202,10 @@ struct XMageLiveAcceptance {
                         print("XMAGE_LIVE_PEER_GAME_JOIN_ACCEPTED=true")
                     }
 
+                    if autoKeepInitialHand && !verifySpectatorWatch {
+                        await mulliganResponses.markSpectatorReady()
+                    }
+
                     if verifySpectatorWatch {
                         try await verifyLiveSpectatorWatch(
                             tableID: tableID,
@@ -2123,6 +2237,29 @@ struct XMageLiveAcceptance {
                     }
 
                     if keepGameActiveForReconnect {
+                        let promptDeadline = ProcessInfo.processInfo.systemUptime + 25
+                        var startingPlayerSelected = false
+                        var ownerMulliganKept = false
+                        var peerMulliganKept = false
+                        while ProcessInfo.processInfo.systemUptime < promptDeadline {
+                            startingPlayerSelected = await mulliganResponses.didSelectStartingPlayer()
+                            ownerMulliganKept = await mulliganResponses.contains(options.username)
+                            peerMulliganKept = await mulliganResponses.contains(peerOptions.username)
+                            if startingPlayerSelected && ownerMulliganKept && peerMulliganKept {
+                                break
+                            }
+                            try await Task.sleep(nanoseconds: 10_000_000)
+                        }
+                        guard startingPlayerSelected && ownerMulliganKept && peerMulliganKept else {
+                            let diagnostics = await mulliganResponses.callbackDiagnostics()
+                            throw AcceptanceFailure(
+                                message: "Active-game reconnect setup did not resolve initial prompts before disconnect (starting_player=\(startingPlayerSelected), owner_mulligan=\(ownerMulliganKept), peer_mulligan=\(peerMulliganKept)). Player callbacks: \(diagnostics)"
+                            )
+                        }
+                        print("XMAGE_LIVE_RECONNECT_INITIAL_PROMPTS_ANSWERED=true")
+                        print("XMAGE_LIVE_STARTING_PLAYER_SELECTION_ACCEPTED=true")
+                        print("XMAGE_LIVE_OWNER_MULLIGAN_KEPT=true")
+                        print("XMAGE_LIVE_PEER_MULLIGAN_KEPT=true")
                         keepPeerSessionAlive = true
                         print("XMAGE_LIVE_ACTIVE_GAME_READY_FOR_RECONNECT=true")
                         return LiveActiveGame(
@@ -3532,6 +3669,35 @@ struct XMageLiveAcceptance {
             .joined(separator: ",") ?? ""
         let compactMessage = String(message.prefix(100))
         return "id=\(event.messageID) \(event.methodName)/\(event.eventKind) object=\(event.objectID ?? "nil") type=\(payload?["type"] as? String ?? "nil") phase=\(gameView?["phase"] as? String ?? "nil") hand=\(handEntries?.count ?? -1) playable=\(playableEntries?.count ?? -1) manaSources=[\(manaSourceIDs)] options=[\(optionKeys)] message=\(compactMessage) targets=[\(targets)]"
+    }
+
+    private static func promptFingerprint(_ event: XMageNativeEvent) -> String {
+        let payload = event.payloadJSON.data(using: .utf8)
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+        let gameView = payload["game_view"] as? [String: Any]
+        let message = (payload["message"] as? String)
+            ?? (payload["title"] as? String)
+            ?? ""
+        let phase = gameView?["phase"] as? String ?? ""
+        let step = gameView?["step"] as? String ?? ""
+        let optionKeys = (payload["options_entries"] as? [[String: Any]])?
+            .compactMap { $0["key_text"] as? String }
+            .sorted()
+            .joined(separator: ",") ?? ""
+        let targetIDs = (payload["target_ids"] as? [Any])?
+            .compactMap { $0 as? String }
+            .sorted()
+            .joined(separator: ",") ?? ""
+        return [
+            event.methodName,
+            event.eventKind,
+            event.objectID ?? "",
+            message,
+            phase,
+            step,
+            optionKeys,
+            targetIDs
+        ].joined(separator: "|")
     }
 
     private static func nextCastAbilityID(_ event: XMageNativeEvent) -> String? {
