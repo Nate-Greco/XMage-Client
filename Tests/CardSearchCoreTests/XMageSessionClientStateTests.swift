@@ -523,6 +523,45 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertEqual(blocker.card?.name, "Wall of Omens")
     }
 
+    func testGameSnapshotDecodesStablePlayerIdentityAndStatus() {
+        let playerID = "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee"
+        var state = XMageSessionClientState()
+        state.consume(event(
+            id: 92,
+            method: "GAME_UPDATE",
+            kind: "update.game_snapshot",
+            payload: """
+            {
+              "type": "game_snapshot",
+              "player_views": [
+                {
+                  "player_id": "\(playerID)",
+                  "name": "Alice",
+                  "life": 32,
+                  "controlled": true,
+                  "initiative": true,
+                  "monarch": false,
+                  "buffer_time_left": 12,
+                  "priority_time_left_secs": 47,
+                  "timer_active": true
+                }
+              ]
+            }
+            """
+        ))
+
+        let player = try! XCTUnwrap(state.gameSnapshot?.playerViews?.first ?? nil)
+        XCTAssertEqual(player.playerId, playerID)
+        XCTAssertEqual(player.id, playerID)
+        XCTAssertEqual(player.name, "Alice")
+        XCTAssertEqual(player.controlled, true)
+        XCTAssertEqual(player.initiative, true)
+        XCTAssertEqual(player.monarch, false)
+        XCTAssertEqual(player.bufferTimeLeft, 12)
+        XCTAssertEqual(player.priorityTimeLeftSecs, 47)
+        XCTAssertEqual(player.timerActive, true)
+    }
+
     func testGameSnapshotDecodesBattlefieldZonesStackManaAndHiddenCardFlags() {
         var state = XMageSessionClientState()
         state.consume(event(
