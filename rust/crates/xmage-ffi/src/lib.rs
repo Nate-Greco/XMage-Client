@@ -3323,6 +3323,7 @@ fn payload_json(payload: &TypedCallbackPayload, graph: &ObjectGraph) -> Value {
         TypedCallbackPayload::ChatMessage(view) => chat_json(view),
         TypedCallbackPayload::TableMessage(view) => table_json(view),
         TypedCallbackPayload::DraftMessage(view) => draft_json(view),
+        TypedCallbackPayload::TournamentView(view) => tournament_callback_json(view),
         TypedCallbackPayload::GameSnapshot(view) => game_snapshot_json(view),
         TypedCallbackPayload::GameMessage(view) => game_message_json(view),
         TypedCallbackPayload::UserRequest(view) => user_request_json(view),
@@ -3787,6 +3788,14 @@ fn tournament_player_json(player: &TournamentPlayerSummary) -> Value {
         "results": player.results,
         "state": player.state,
     })
+}
+
+fn tournament_callback_json(view: &TournamentViewSummary) -> Value {
+    let mut value = tournament_view_json(view);
+    if let Value::Object(fields) = &mut value {
+        fields.insert("type".into(), Value::String("tournament_view".into()));
+    }
+    value
 }
 
 fn tournament_view_json(view: &TournamentViewSummary) -> Value {
@@ -4844,6 +4853,22 @@ mod tests {
         assert_eq!(json[0]["games"][0], "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001");
         assert_eq!(match_view_list_json(Some(&[])), json!([]));
         assert_eq!(match_view_list_json(None), Value::Null);
+    }
+
+    #[test]
+    fn tournament_callback_payload_is_exposed_as_typed_json() {
+        let payload = TypedCallbackPayload::TournamentView(Box::new(TournamentViewSummary {
+            tournament_name: Some("Friday Draft".into()),
+            tournament_state: Some("IN_PROGRESS".into()),
+            ..TournamentViewSummary::default()
+        }));
+        let json = payload_json(
+            &payload,
+            &xmage_client_core::java_serialization::ObjectGraph::default(),
+        );
+        assert_eq!(json["type"], "tournament_view");
+        assert_eq!(json["tournament_name"], "Friday Draft");
+        assert_eq!(json["tournament_state"], "IN_PROGRESS");
     }
 
     #[test]

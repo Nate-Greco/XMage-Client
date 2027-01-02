@@ -99,6 +99,9 @@ Do not mark the client release-ready until every required item is checked.
 - [x] Project the schema-pinned `mage.view.MutateView` nested in a
   `PermanentView` as typed UUID/name fields through Rust and FFI JSON while
   retaining its source node; cover graph projection and FFI serialization.
+- [x] Project stock `TOURNAMENT_INIT` / `TOURNAMENT_UPDATE`
+  callbacks as typed `TournamentView` payloads and `TOURNAMENT_OVER` as
+  message text through Rust and FFI JSON; retain the source object graph.
 - [ ] Complete deeper typed DTO coverage for every lobby/table/player/game
   collection and server-defined choice/pile implementation, plus personal-info
   payloads. Unknown DTO nodes remain accessible in the retained object graph.
