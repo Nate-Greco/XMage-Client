@@ -207,6 +207,28 @@ public struct XMageSkipPriorityStepsSnapshot: Decodable, Equatable, Sendable {
     public let upkeep: Bool?
 }
 
+public struct XMageCommandObjectSnapshot: Decodable, Equatable, Sendable {
+    public let node: String?
+    public let className: String?
+    public let idNode: String?
+    public let id: String?
+    public let name: String?
+    public let expansionSetCode: String?
+    public let imageFileName: String?
+    public let imageNumber: Int?
+    public let cardNumber: String?
+    public let usesVariousArt: Bool?
+    public let rulesNode: String?
+    public let rules: [String?]?
+    public let playableStatsNode: String?
+    public let playableStats: XMagePlayableObjectStatsSnapshot?
+    public let cardView: XMageGameCardSnapshot?
+}
+
+public struct XMageCommandListSnapshot: Decodable, Equatable, Sendable {
+    public let entries: [XMageCommandObjectSnapshot?]?
+}
+
 public struct XMageGamePlayerSnapshot: Decodable, Equatable, Sendable, Identifiable {
     public let playerId: String?
     public let name: String?
@@ -228,7 +250,7 @@ public struct XMageGamePlayerSnapshot: Decodable, Equatable, Sendable, Identifia
     public let battlefieldPermanents: [XMageCardMapEntrySnapshot?]?
     public let graveyard: XMageCardsViewSnapshot?
     public let exile: XMageCardsViewSnapshot?
-    public let commandList: XMageCardsViewSnapshot?
+    public let commandList: XMageCommandListSnapshot?
     public let manaPool: XMageManaPoolSnapshot?
     public let counters: [XMageCardCounterSnapshot?]?
     public let userData: XMagePlayerUserDataSnapshot?

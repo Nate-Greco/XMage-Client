@@ -751,7 +751,14 @@ final class XMageSessionClientStateTests: XCTestCase {
                   ],
                   "graveyard": {"entries": [{"key_uuid": "cccccccc-cccc-cccc-cccc-cccccccccccc", "card": {"name": "Grizzly Bears"}}]},
                   "exile": {"entries": []},
-                  "command_list": {"entries": [{"key_uuid": "dddddddd-dddd-dddd-dddd-dddddddddddd", "card": {"name": "Commander"}}]},
+                  "command_list": {"entries": [{
+                    "node": "NodeId(20)",
+                    "class_name": "mage.view.CommanderView",
+                    "id": "dddddddd-dddd-dddd-dddd-dddddddddddd",
+                    "name": "Commander",
+                    "card_view": {"name": "Commander", "display_name": "Commander"},
+                    "rules": ["You can cast your commander from the command zone."]
+                  }]},
                   "mana_pool": {"white": 1, "blue": 2, "black": 0, "red": 0, "green": 1, "colorless": 1}
                 }
               ]
@@ -777,6 +784,10 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertEqual(player.graveyard?.entries?.count, 1)
         XCTAssertEqual(player.exile?.entries?.count, 0)
         XCTAssertEqual(player.commandList?.entries?.count, 1)
+        let commandObject = try! XCTUnwrap(player.commandList?.entries?.first ?? nil)
+        XCTAssertEqual(commandObject.name, "Commander")
+        XCTAssertEqual(commandObject.cardView?.displayName, "Commander")
+        XCTAssertEqual(commandObject.rules?.first ?? nil, "You can cast your commander from the command zone.")
         XCTAssertEqual(player.manaPool?.blue, 2)
         XCTAssertEqual(player.manaPool?.green, 1)
     }
