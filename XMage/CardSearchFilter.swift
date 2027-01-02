@@ -2494,7 +2494,7 @@ enum MTGJSONBoosterCollator {
         var pulls: [BoosterPackCandidate] = []
         for _ in 0..<count {
             guard let selectedIndex = weightedIndex(
-                weights: remaining.map(\\.1),
+                weights: remaining.map { $0.1 },
                 using: &generator
             ) else {
                 return []
