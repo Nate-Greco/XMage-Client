@@ -456,8 +456,8 @@ struct XMageLiveAcceptance {
             callbackGapTimeoutMilliseconds: 2_000
         )
 
-        guard XMageNativeSession.apiVersion == 2 else {
-            throw AcceptanceFailure(message: "Unexpected native ABI version \(XMageNativeSession.apiVersion); expected 2.")
+        guard XMageNativeSession.apiVersion == 3 else {
+            throw AcceptanceFailure(message: "Unexpected native ABI version \(XMageNativeSession.apiVersion); expected 3.")
         }
 
         print("XMAGE_LIVE_SERVER=\(primaryHost):\(primaryPort)")

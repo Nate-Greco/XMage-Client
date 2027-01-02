@@ -613,6 +613,7 @@ public final class XMageSessionController: ObservableObject {
               let playerSessionID else {
             throw XMageNativeSessionError.rpc("not connected")
         }
+        clientState.beginWatchingGame()
         let generation = connectionGeneration
         do {
             try await performSessionOperation(generation: generation) {

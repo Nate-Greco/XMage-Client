@@ -1,7 +1,7 @@
 #if os(macOS)
 import AppKit
+import Foundation
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// Minimal native session window. The deck-builder remains the app's main
 /// experience; this window makes the verified networking bridge reachable
@@ -14,12 +14,9 @@ public struct XMageConnectionView: View {
 
     @State private var primaryHost = "beta.xmage.today"
     @State private var primaryPort = "17171"
-    @State private var callbackHost = ""
-    @State private var callbackPort = ""
-    @State private var username = ""
+    @AppStorage("xmage.connection.username") private var username = ""
+    @AppStorage("xmage.connection.userFlag") private var userFlag = "world"
     @State private var password = ""
-    @State private var restoreSessionID = ""
-    @State private var diagnosticsExportMessage: String?
 
     public init(
         controller: XMageSessionController,
@@ -31,108 +28,28 @@ public struct XMageConnectionView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            connectionForm
+        ScrollView(.vertical) {
+            VStack(alignment: .leading, spacing: 18) {
+                windowHeader
+                connectionForm
+                connectionActions
 
-            HStack(spacing: 12) {
-                Button {
-                    connect()
-                } label: {
-                    if status.isConnecting {
-                        ProgressView()
-                            .controlSize(.small)
-                    } else {
-                        Label("Connect", systemImage: "network")
-                    }
-                }
-                .disabled(status.isConnecting || status.isConnected || !canConnect)
+                XMageSessionOverviewView(state: controller.clientState)
+                XMageGamePromptResponseView(controller: controller)
+                XMageLobbyTablesView(
+                    controller: controller,
+                    status: status,
+                    deckSubmission: deckSubmission
+                )
 
-                Button(role: .destructive) {
-                    Task { await controller.disconnect() }
-                } label: {
-                    Label("Disconnect", systemImage: "xmark.circle")
-                }
-                .disabled(!status.isConnected && !status.isConnecting)
-
-                Spacer()
-
-                Text(status.isConnected ? "Connected" : (status.isConnecting ? "Connecting" : "Disconnected"))
-                    .foregroundStyle(status.isConnected ? .green : .secondary)
             }
-
-            if let error = status.lastError {
-                Text(error)
-                    .font(.callout)
-                    .foregroundStyle(.red)
-                    .textSelection(.enabled)
-            }
-
-            XMageSessionOverviewView(state: controller.clientState)
-
-            XMageGamePromptResponseView(controller: controller)
-
-            XMageLobbyTablesView(controller: controller, status: status, deckSubmission: deckSubmission)
-
-            Divider()
-
-            HStack {
-                Text("Session events")
-                    .font(.headline)
-                Spacer()
-                Button {
-                    exportDiagnostics()
-                } label: {
-                    Label("Export diagnostics", systemImage: "square.and.arrow.up")
-                }
-                .disabled(controller.events.isEmpty)
-                Text("\(controller.events.count)")
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-            }
-
-            Text("Export includes callback payloads, chat content, and original raw wire bytes.")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-            if let diagnosticsExportMessage {
-                Text(diagnosticsExportMessage)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-            }
-
-            List(controller.events.reversed(), id: \.messageID) { event in
-                DisclosureGroup {
-                    Text(event.payloadJSON)
-                        .font(.system(.caption, design: .monospaced))
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    if !event.rawWireBytes.isEmpty {
-                        Text("Raw callback: \(event.rawWireBytes.count) bytes")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                } label: {
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack {
-                            Text(event.methodName)
-                                .font(.system(.body, design: .monospaced).weight(.semibold))
-                            Spacer()
-                            Text("#\(event.messageID)")
-                                .font(.caption)
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                        }
-                        Text(event.eventKind)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-            .listStyle(.inset)
+            .padding(24)
+            .frame(maxWidth: 1160, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .center)
         }
-        .padding(20)
-        .frame(minWidth: 660, minHeight: 620)
-        .navigationTitle("XMage Connection")
+        .frame(minWidth: 820, minHeight: 760)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .navigationTitle("XMage Server")
         .onDisappear {
             // Closing the dedicated connection window is equivalent to an
             // explicit disconnect; do not leave the listener or lease running.
@@ -161,60 +78,254 @@ public struct XMageConnectionView: View {
         }
     }
 
-    private var connectionForm: some View {
-        Form {
-            Section("Server") {
-                TextField("Primary host", text: $primaryHost)
-                TextField("Primary port", text: $primaryPort)
-                TextField("Callback host override (optional)", text: $callbackHost)
-                TextField("Callback locator port override (optional)", text: $callbackPort)
-            }
-
-            Section("Account") {
-                TextField("Username", text: $username)
-                SecureField("Password (leave blank for public beta)", text: $password)
-                TextField("Restore session ID (optional)", text: $restoreSessionID)
-            }
-
-            Section("Protocol") {
-                LabeledContent("Pinned XMage version", value: "1.4.64-V1")
-                LabeledContent("Native ABI", value: "v\(XMageNativeSession.apiVersion)")
-                Text("Session, lease, pinger and listener IDs are generated for each connection.")
-                    .font(.caption)
+    private var windowHeader: some View {
+        HStack(alignment: .center, spacing: 16) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("XMage Server")
+                    .font(.title2.weight(.semibold))
+                Text("Choose your player name, configure the server, and manage your session.")
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
+
+            Spacer(minLength: 12)
+
+            connectionStatusBadge
         }
-        .formStyle(.grouped)
+        .padding(.bottom, 2)
+    }
+
+    private var connectionStatusBadge: some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(
+                    status.isConnected
+                        ? Color.green
+                        : (status.isConnecting ? Color.orange : Color.secondary)
+                )
+                .frame(width: 9, height: 9)
+
+            Text(
+                status.isConnected
+                    ? "Connected"
+                    : (status.isConnecting ? "Connecting" : "Disconnected")
+            )
+            .font(.subheadline.weight(.semibold))
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 9)
+        .background(
+            (status.isConnected ? Color.green : (status.isConnecting ? Color.orange : Color.secondary))
+                .opacity(0.12),
+            in: Capsule()
+        )
+    }
+
+    private var connectionForm: some View {
+        LazyVGrid(
+            columns: [
+                GridItem(.flexible(minimum: 360), spacing: 16),
+                GridItem(.flexible(minimum: 300), spacing: 16)
+            ],
+            alignment: .leading,
+            spacing: 16
+        ) {
+            accountSettingsCard
+            serverSettingsCard
+        }
+    }
+
+    private var accountSettingsCard: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 15) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Player username")
+                        .font(.subheadline.weight(.semibold))
+
+                    TextField("Enter your player name", text: $username)
+                        .font(.body.weight(.medium))
+                        .textFieldStyle(.roundedBorder)
+                        .disabled(connectionSettingsLocked)
+                        .accessibilityLabel("XMage username")
+
+                    Text("This is the name other players will see.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Password")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.secondary)
+
+                    SecureField("Leave blank for the public beta", text: $password)
+                        .font(.body)
+                        .textFieldStyle(.roundedBorder)
+                        .disabled(connectionSettingsLocked)
+                }
+
+                Picker("User's flag", selection: $userFlag) {
+                    ForEach(availableUserFlags) { flag in
+                        Text("\(flag.symbol)  \(flag.name)")
+                            .tag(flag.code)
+                    }
+                }
+                .pickerStyle(.menu)
+                .disabled(connectionSettingsLocked)
+
+                Text(connectionSettingsLocked
+                    ? "Disconnect to edit your account details."
+                    : "Your player name is saved on this Mac.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+            }
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } label: {
+            Label("Player account", systemImage: "person.crop.circle")
+                .font(.headline)
+        }
+        .frame(maxWidth: .infinity, minHeight: 250, alignment: .topLeading)
+    }
+
+    private var serverSettingsCard: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 13) {
+                Text("Primary server")
+                    .font(.subheadline.weight(.semibold))
+
+                HStack(alignment: .bottom, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Host")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        TextField("beta.xmage.today", text: $primaryHost)
+                            .textFieldStyle(.roundedBorder)
+                            .disabled(connectionSettingsLocked)
+                    }
+                    .frame(maxWidth: .infinity)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Port")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        TextField("17171", text: $primaryPort)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 92)
+                            .disabled(connectionSettingsLocked)
+                    }
+                }
+
+                Text("Default: beta.xmage.today on port 17171.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+            }
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } label: {
+            Label("Server settings", systemImage: "server.rack")
+                .font(.headline)
+        }
+        .frame(maxWidth: .infinity, minHeight: 250, alignment: .topLeading)
+    }
+
+    private var connectionActions: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(status.isConnected ? "Session is active" : "Ready to connect")
+                            .font(.subheadline.weight(.semibold))
+                        Text(status.isConnected
+                            ? "Disconnect before changing the player account or server."
+                            : "Check the username and server address, then connect.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Spacer(minLength: 12)
+
+                    Button(role: .destructive) {
+                        Task { await controller.disconnect() }
+                    } label: {
+                        Label("Disconnect", systemImage: "xmark.circle")
+                    }
+                    .controlSize(.large)
+                    .disabled(!status.isConnected && !status.isConnecting)
+
+                    Button {
+                        connect()
+                    } label: {
+                        if status.isConnecting {
+                            ProgressView()
+                                .controlSize(.small)
+                                .frame(minWidth: 78)
+                        } else {
+                            Label("Connect", systemImage: "network")
+                                .frame(minWidth: 78)
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .disabled(status.isConnecting || status.isConnected || !canConnect)
+                }
+
+                if let error = status.lastError {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .font(.callout)
+                        .foregroundStyle(.red)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(10)
+                        .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                }
+            }
+            .padding(.vertical, 4)
+        } label: {
+            Label("Connection", systemImage: "point.3.connected.trianglepath.dotted")
+                .font(.headline)
+        }
+    }
+
+    private var connectionSettingsLocked: Bool {
+        status.isConnected || status.isConnecting
     }
 
     private var endpointSettings: XMageConnectionEndpointSettings? {
         try? XMageConnectionEndpointSettings(
             primaryHost: primaryHost,
             primaryPort: primaryPort,
-            callbackHost: callbackHost,
-            callbackPort: callbackPort
+            callbackHost: "",
+            callbackPort: ""
         )
     }
 
     private var canConnect: Bool {
-        endpointSettings != nil && !username.isEmpty
+        endpointSettings != nil && !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var availableUserFlags: [XMageConnectionUserFlag] {
+        XMageConnectionUserFlag.all
     }
 
     private func connectionOptions() throws -> XMageNativeConnectionOptions {
         let endpoints = try XMageConnectionEndpointSettings(
             primaryHost: primaryHost,
             primaryPort: primaryPort,
-            callbackHost: callbackHost,
-            callbackPort: callbackPort
+            callbackHost: "",
+            callbackPort: ""
         )
         return XMageNativeConnectionOptions(
             primaryHost: endpoints.primaryHost,
             primaryPort: endpoints.primaryPort,
             callbackHost: endpoints.callbackHost,
             callbackPort: endpoints.callbackPort,
-            username: username,
+            username: username.trimmingCharacters(in: .whitespacesAndNewlines),
             password: password,
-            restoreSessionID: restoreSessionID.isEmpty ? nil : restoreSessionID,
+            userFlag: userFlag,
+            restoreSessionID: nil,
             clientMajor: 1,
             clientMinor: 4,
             clientRelease: 64,
@@ -236,35 +347,297 @@ public struct XMageConnectionView: View {
         }
     }
 
-    private func exportDiagnostics() {
-        let records = controller.events.map { event in
-            XMageDiagnosticEventRecord(
-                messageID: event.messageID,
-                methodName: event.methodName,
-                eventKind: event.eventKind,
-                objectID: event.objectID,
-                payloadJSON: event.payloadJSON,
-                rawWireBytes: event.rawWireBytes
-            )
-        }
-        let archive = XMageDiagnosticsArchive(
-            sessionPhase: controller.clientState.phase.rawValue,
-            events: records
-        )
+}
 
-        do {
-            let data = try archive.encodedJSON()
-            let panel = NSSavePanel()
-            panel.title = "Export XMage diagnostics"
-            panel.nameFieldStringValue = "xmage-diagnostics.json"
-            panel.allowedContentTypes = [.json]
-            panel.canCreateDirectories = true
+private struct XMageConnectionUserFlag: Identifiable {
+    let name: String
+    let code: String
 
-            guard panel.runModal() == .OK, let url = panel.url else { return }
-            try data.write(to: url, options: .atomic)
-            diagnosticsExportMessage = "Exported \(records.count) events to \(url.lastPathComponent)."
-        } catch {
-            diagnosticsExportMessage = "Could not export diagnostics: \(error.localizedDescription)"
+    var id: String { code }
+
+    static let all: [XMageConnectionUserFlag] = [
+        XMageConnectionUserFlag(name: "Afghanistan", code: "af"),
+        XMageConnectionUserFlag(name: "Åland Islands", code: "ax"),
+        XMageConnectionUserFlag(name: "Albania", code: "al"),
+        XMageConnectionUserFlag(name: "Algeria", code: "dz"),
+        XMageConnectionUserFlag(name: "American Samoa", code: "as"),
+        XMageConnectionUserFlag(name: "Andorra", code: "ad"),
+        XMageConnectionUserFlag(name: "Angola", code: "ao"),
+        XMageConnectionUserFlag(name: "Anguilla", code: "ai"),
+        XMageConnectionUserFlag(name: "Antarctica", code: "aq"),
+        XMageConnectionUserFlag(name: "Antigua and Barbuda", code: "ag"),
+        XMageConnectionUserFlag(name: "Argentina", code: "ar"),
+        XMageConnectionUserFlag(name: "Armenia", code: "am"),
+        XMageConnectionUserFlag(name: "Aruba", code: "aw"),
+        XMageConnectionUserFlag(name: "Australia", code: "au"),
+        XMageConnectionUserFlag(name: "Austria", code: "at"),
+        XMageConnectionUserFlag(name: "Azerbaijan", code: "az"),
+        XMageConnectionUserFlag(name: "Bahamas", code: "bs"),
+        XMageConnectionUserFlag(name: "Bahrain", code: "bh"),
+        XMageConnectionUserFlag(name: "Bangladesh", code: "bd"),
+        XMageConnectionUserFlag(name: "Barbados", code: "bb"),
+        XMageConnectionUserFlag(name: "Basque", code: "bq"),
+        XMageConnectionUserFlag(name: "Belarus", code: "by"),
+        XMageConnectionUserFlag(name: "Belgium", code: "be"),
+        XMageConnectionUserFlag(name: "Belize", code: "bz"),
+        XMageConnectionUserFlag(name: "Benin", code: "bj"),
+        XMageConnectionUserFlag(name: "Bermuda", code: "bm"),
+        XMageConnectionUserFlag(name: "Bhutan", code: "bt"),
+        XMageConnectionUserFlag(name: "Bolivia, Plurinational State of", code: "bo"),
+        XMageConnectionUserFlag(name: "Bosnia and Herzegovina", code: "ba"),
+        XMageConnectionUserFlag(name: "Botswana", code: "bw"),
+        XMageConnectionUserFlag(name: "Bouvet Island", code: "bv"),
+        XMageConnectionUserFlag(name: "Brazil", code: "br"),
+        XMageConnectionUserFlag(name: "British Indian Ocean Territory", code: "io"),
+        XMageConnectionUserFlag(name: "Brunei Darussalam", code: "bn"),
+        XMageConnectionUserFlag(name: "Bulgaria", code: "bg"),
+        XMageConnectionUserFlag(name: "Burkina Faso", code: "bf"),
+        XMageConnectionUserFlag(name: "Burundi", code: "bi"),
+        XMageConnectionUserFlag(name: "Cabo Verde", code: "cv"),
+        XMageConnectionUserFlag(name: "Cambodia", code: "kh"),
+        XMageConnectionUserFlag(name: "Cameroon", code: "cm"),
+        XMageConnectionUserFlag(name: "Canada", code: "ca"),
+        XMageConnectionUserFlag(name: "Catalonia", code: "catalonia"),
+        XMageConnectionUserFlag(name: "Cayman Islands", code: "ky"),
+        XMageConnectionUserFlag(name: "Central African Republic", code: "cf"),
+        XMageConnectionUserFlag(name: "Chad", code: "td"),
+        XMageConnectionUserFlag(name: "Chile", code: "cl"),
+        XMageConnectionUserFlag(name: "China", code: "cn"),
+        XMageConnectionUserFlag(name: "Christmas Island", code: "cx"),
+        XMageConnectionUserFlag(name: "Cocos (Keeling) Islands", code: "cc"),
+        XMageConnectionUserFlag(name: "Colombia", code: "co"),
+        XMageConnectionUserFlag(name: "Comoros", code: "km"),
+        XMageConnectionUserFlag(name: "Congo", code: "cg"),
+        XMageConnectionUserFlag(name: "Congo, the Democratic Republic of the", code: "cd"),
+        XMageConnectionUserFlag(name: "Cook Islands", code: "ck"),
+        XMageConnectionUserFlag(name: "Costa Rica", code: "cr"),
+        XMageConnectionUserFlag(name: "Côte d'Ivoire", code: "ci"),
+        XMageConnectionUserFlag(name: "Croatia", code: "hr"),
+        XMageConnectionUserFlag(name: "Cuba", code: "cu"),
+        XMageConnectionUserFlag(name: "Cyprus", code: "cy"),
+        XMageConnectionUserFlag(name: "Czechia", code: "cz"),
+        XMageConnectionUserFlag(name: "Denmark", code: "dk"),
+        XMageConnectionUserFlag(name: "Djibouti", code: "dj"),
+        XMageConnectionUserFlag(name: "Dominica", code: "dm"),
+        XMageConnectionUserFlag(name: "Dominican Republic", code: "do"),
+        XMageConnectionUserFlag(name: "Ecuador", code: "ec"),
+        XMageConnectionUserFlag(name: "Egypt", code: "eg"),
+        XMageConnectionUserFlag(name: "El Salvador", code: "sv"),
+        XMageConnectionUserFlag(name: "England", code: "england"),
+        XMageConnectionUserFlag(name: "Equatorial Guinea", code: "gq"),
+        XMageConnectionUserFlag(name: "Eritrea", code: "er"),
+        XMageConnectionUserFlag(name: "Estonia", code: "ee"),
+        XMageConnectionUserFlag(name: "Ethiopia", code: "et"),
+        XMageConnectionUserFlag(name: "European Union", code: "europeanunion"),
+        XMageConnectionUserFlag(name: "Falkland Islands (Malvinas)", code: "fk"),
+        XMageConnectionUserFlag(name: "Faroe Islands", code: "fo"),
+        XMageConnectionUserFlag(name: "Fiji", code: "fj"),
+        XMageConnectionUserFlag(name: "Finland", code: "fi"),
+        XMageConnectionUserFlag(name: "France", code: "fr"),
+        XMageConnectionUserFlag(name: "French Guiana", code: "gf"),
+        XMageConnectionUserFlag(name: "French Polynesia", code: "pf"),
+        XMageConnectionUserFlag(name: "French Southern Territories", code: "tf"),
+        XMageConnectionUserFlag(name: "Gabon", code: "ga"),
+        XMageConnectionUserFlag(name: "Gambia", code: "gm"),
+        XMageConnectionUserFlag(name: "Georgia", code: "ge"),
+        XMageConnectionUserFlag(name: "Germany", code: "de"),
+        XMageConnectionUserFlag(name: "Ghana", code: "gh"),
+        XMageConnectionUserFlag(name: "Gibraltar", code: "gi"),
+        XMageConnectionUserFlag(name: "Greece", code: "gr"),
+        XMageConnectionUserFlag(name: "Greenland", code: "gl"),
+        XMageConnectionUserFlag(name: "Grenada", code: "gd"),
+        XMageConnectionUserFlag(name: "Guadeloupe", code: "gp"),
+        XMageConnectionUserFlag(name: "Guam", code: "gu"),
+        XMageConnectionUserFlag(name: "Guatemala", code: "gt"),
+        XMageConnectionUserFlag(name: "Guinea", code: "gn"),
+        XMageConnectionUserFlag(name: "Guinea-Bissau", code: "gw"),
+        XMageConnectionUserFlag(name: "Guyana", code: "gy"),
+        XMageConnectionUserFlag(name: "Haiti", code: "ht"),
+        XMageConnectionUserFlag(name: "Heard Island and McDonald Islands", code: "hm"),
+        XMageConnectionUserFlag(name: "Holy See", code: "va"),
+        XMageConnectionUserFlag(name: "Honduras", code: "hn"),
+        XMageConnectionUserFlag(name: "Hong Kong", code: "hk"),
+        XMageConnectionUserFlag(name: "Hungary", code: "hu"),
+        XMageConnectionUserFlag(name: "Iceland", code: "is"),
+        XMageConnectionUserFlag(name: "India", code: "in"),
+        XMageConnectionUserFlag(name: "Indonesia", code: "id"),
+        XMageConnectionUserFlag(name: "Iran, Islamic Republic of", code: "ir"),
+        XMageConnectionUserFlag(name: "Iraq", code: "iq"),
+        XMageConnectionUserFlag(name: "Ireland", code: "ie"),
+        XMageConnectionUserFlag(name: "Israel", code: "il"),
+        XMageConnectionUserFlag(name: "Italy", code: "it"),
+        XMageConnectionUserFlag(name: "Jamaica", code: "jm"),
+        XMageConnectionUserFlag(name: "Japan", code: "jp"),
+        XMageConnectionUserFlag(name: "Jordan", code: "jo"),
+        XMageConnectionUserFlag(name: "Kazakhstan", code: "kz"),
+        XMageConnectionUserFlag(name: "Kenya", code: "ke"),
+        XMageConnectionUserFlag(name: "Kiribati", code: "ki"),
+        XMageConnectionUserFlag(name: "Korea, Democratic People's Republic of", code: "kp"),
+        XMageConnectionUserFlag(name: "Korea, Republic of", code: "kr"),
+        XMageConnectionUserFlag(name: "Kuwait", code: "kw"),
+        XMageConnectionUserFlag(name: "Kyrgyzstan", code: "kg"),
+        XMageConnectionUserFlag(name: "Lao People's Democratic Republic", code: "la"),
+        XMageConnectionUserFlag(name: "Latvia", code: "lv"),
+        XMageConnectionUserFlag(name: "Lebanon", code: "lb"),
+        XMageConnectionUserFlag(name: "Lesotho", code: "ls"),
+        XMageConnectionUserFlag(name: "Liberia", code: "lr"),
+        XMageConnectionUserFlag(name: "Libya", code: "ly"),
+        XMageConnectionUserFlag(name: "Liechtenstein", code: "li"),
+        XMageConnectionUserFlag(name: "Lithuania", code: "lt"),
+        XMageConnectionUserFlag(name: "Luxembourg", code: "lu"),
+        XMageConnectionUserFlag(name: "Macao", code: "mo"),
+        XMageConnectionUserFlag(name: "Macedonia, the former Yugoslav Republic of", code: "mk"),
+        XMageConnectionUserFlag(name: "Madagascar", code: "mg"),
+        XMageConnectionUserFlag(name: "Malawi", code: "mw"),
+        XMageConnectionUserFlag(name: "Malaysia", code: "my"),
+        XMageConnectionUserFlag(name: "Maldives", code: "mv"),
+        XMageConnectionUserFlag(name: "Mali", code: "ml"),
+        XMageConnectionUserFlag(name: "Malta", code: "mt"),
+        XMageConnectionUserFlag(name: "Marshall Islands", code: "mh"),
+        XMageConnectionUserFlag(name: "Martinique", code: "mq"),
+        XMageConnectionUserFlag(name: "Mauritania", code: "mr"),
+        XMageConnectionUserFlag(name: "Mauritius", code: "mu"),
+        XMageConnectionUserFlag(name: "Mayotte", code: "yt"),
+        XMageConnectionUserFlag(name: "Mexico", code: "mx"),
+        XMageConnectionUserFlag(name: "Micronesia, Federated States of", code: "fm"),
+        XMageConnectionUserFlag(name: "Moldova, Republic of", code: "md"),
+        XMageConnectionUserFlag(name: "Monaco", code: "mc"),
+        XMageConnectionUserFlag(name: "Mongolia", code: "mn"),
+        XMageConnectionUserFlag(name: "Montenegro", code: "me"),
+        XMageConnectionUserFlag(name: "Montserrat", code: "ms"),
+        XMageConnectionUserFlag(name: "Morocco", code: "ma"),
+        XMageConnectionUserFlag(name: "Mozambique", code: "mz"),
+        XMageConnectionUserFlag(name: "Myanmar", code: "mm"),
+        XMageConnectionUserFlag(name: "Namibia", code: "na"),
+        XMageConnectionUserFlag(name: "Nauru", code: "nr"),
+        XMageConnectionUserFlag(name: "Nepal", code: "np"),
+        XMageConnectionUserFlag(name: "Netherlands", code: "nl"),
+        XMageConnectionUserFlag(name: "New Caledonia", code: "nc"),
+        XMageConnectionUserFlag(name: "New Zealand", code: "nz"),
+        XMageConnectionUserFlag(name: "Nicaragua", code: "ni"),
+        XMageConnectionUserFlag(name: "Niger", code: "ne"),
+        XMageConnectionUserFlag(name: "Nigeria", code: "ng"),
+        XMageConnectionUserFlag(name: "Niue", code: "nu"),
+        XMageConnectionUserFlag(name: "Norfolk Island", code: "nf"),
+        XMageConnectionUserFlag(name: "Northern Mariana Islands", code: "mp"),
+        XMageConnectionUserFlag(name: "Norway", code: "no"),
+        XMageConnectionUserFlag(name: "Oman", code: "om"),
+        XMageConnectionUserFlag(name: "Pakistan", code: "pk"),
+        XMageConnectionUserFlag(name: "Palau", code: "pw"),
+        XMageConnectionUserFlag(name: "Palestine, State of", code: "ps"),
+        XMageConnectionUserFlag(name: "Panama", code: "pa"),
+        XMageConnectionUserFlag(name: "Papua New Guinea", code: "pg"),
+        XMageConnectionUserFlag(name: "Paraguay", code: "py"),
+        XMageConnectionUserFlag(name: "Peru", code: "pe"),
+        XMageConnectionUserFlag(name: "Philippines", code: "ph"),
+        XMageConnectionUserFlag(name: "Pitcairn", code: "pn"),
+        XMageConnectionUserFlag(name: "Poland", code: "pl"),
+        XMageConnectionUserFlag(name: "Portugal", code: "pt"),
+        XMageConnectionUserFlag(name: "Puerto Rico", code: "pr"),
+        XMageConnectionUserFlag(name: "Qatar", code: "qa"),
+        XMageConnectionUserFlag(name: "Reunion", code: "re"),
+        XMageConnectionUserFlag(name: "Romania", code: "ro"),
+        XMageConnectionUserFlag(name: "Russian Federation", code: "ru"),
+        XMageConnectionUserFlag(name: "Rwanda", code: "rw"),
+        XMageConnectionUserFlag(name: "Saint Helena, Ascension and Tristan da Cunha", code: "sh"),
+        XMageConnectionUserFlag(name: "Saint Kitts and Nevis", code: "kn"),
+        XMageConnectionUserFlag(name: "Saint Lucia", code: "lc"),
+        XMageConnectionUserFlag(name: "Saint Pierre and Miquelon", code: "pm"),
+        XMageConnectionUserFlag(name: "Saint Vincent and the Grenadines", code: "vc"),
+        XMageConnectionUserFlag(name: "Samoa", code: "ws"),
+        XMageConnectionUserFlag(name: "San Marino", code: "sm"),
+        XMageConnectionUserFlag(name: "Sao Tome and Principe", code: "st"),
+        XMageConnectionUserFlag(name: "Saudi Arabia", code: "sa"),
+        XMageConnectionUserFlag(name: "Scotland", code: "scotland"),
+        XMageConnectionUserFlag(name: "Senegal", code: "sn"),
+        XMageConnectionUserFlag(name: "Serbia", code: "rs"),
+        XMageConnectionUserFlag(name: "Seychelles", code: "sc"),
+        XMageConnectionUserFlag(name: "Sierra Leone", code: "sl"),
+        XMageConnectionUserFlag(name: "Singapore", code: "sg"),
+        XMageConnectionUserFlag(name: "Slovakia", code: "sk"),
+        XMageConnectionUserFlag(name: "Slovenia", code: "si"),
+        XMageConnectionUserFlag(name: "Solomon Islands", code: "sb"),
+        XMageConnectionUserFlag(name: "Somalia", code: "so"),
+        XMageConnectionUserFlag(name: "South Africa", code: "za"),
+        XMageConnectionUserFlag(name: "South Georgia and the South Sandwich Islands", code: "gs"),
+        XMageConnectionUserFlag(name: "Spain", code: "es"),
+        XMageConnectionUserFlag(name: "Sri Lanka", code: "lk"),
+        XMageConnectionUserFlag(name: "Sudan", code: "sd"),
+        XMageConnectionUserFlag(name: "Suriname", code: "sr"),
+        XMageConnectionUserFlag(name: "Svalbard and Jan Mayen", code: "sj"),
+        XMageConnectionUserFlag(name: "Swaziland", code: "sz"),
+        XMageConnectionUserFlag(name: "Sweden", code: "se"),
+        XMageConnectionUserFlag(name: "Switzerland", code: "ch"),
+        XMageConnectionUserFlag(name: "Syrian Arab Republic", code: "sy"),
+        XMageConnectionUserFlag(name: "Taiwan", code: "tw"),
+        XMageConnectionUserFlag(name: "Tajikistan", code: "tj"),
+        XMageConnectionUserFlag(name: "Tanzania, United Republic of", code: "tz"),
+        XMageConnectionUserFlag(name: "Thailand", code: "th"),
+        XMageConnectionUserFlag(name: "Timor-Leste", code: "tl"),
+        XMageConnectionUserFlag(name: "Togo", code: "tg"),
+        XMageConnectionUserFlag(name: "Tokelau", code: "tk"),
+        XMageConnectionUserFlag(name: "Tonga", code: "to"),
+        XMageConnectionUserFlag(name: "Trinidad and Tobago", code: "tt"),
+        XMageConnectionUserFlag(name: "Tunisia", code: "tn"),
+        XMageConnectionUserFlag(name: "Turkey", code: "tr"),
+        XMageConnectionUserFlag(name: "Turkmenistan", code: "tm"),
+        XMageConnectionUserFlag(name: "Turks and Caicos Islands", code: "tc"),
+        XMageConnectionUserFlag(name: "Tuvalu", code: "tv"),
+        XMageConnectionUserFlag(name: "Uganda", code: "ug"),
+        XMageConnectionUserFlag(name: "Ukraine", code: "ua"),
+        XMageConnectionUserFlag(name: "United Arab Emirates", code: "ae"),
+        XMageConnectionUserFlag(name: "United Kingdom of Great Britain and Northern Ireland", code: "gb"),
+        XMageConnectionUserFlag(name: "United States Minor Outlying Islands", code: "um"),
+        XMageConnectionUserFlag(name: "United States of America", code: "us"),
+        XMageConnectionUserFlag(name: "Uruguay", code: "uy"),
+        XMageConnectionUserFlag(name: "Uzbekistan", code: "uz"),
+        XMageConnectionUserFlag(name: "Vanuatu", code: "vu"),
+        XMageConnectionUserFlag(name: "Venezuela, Bolivarian Republic of", code: "ve"),
+        XMageConnectionUserFlag(name: "Viet Nam", code: "vn"),
+        XMageConnectionUserFlag(name: "Virgin Islands, British", code: "vg"),
+        XMageConnectionUserFlag(name: "Virgin Islands, U.S.", code: "vi"),
+        XMageConnectionUserFlag(name: "Wales", code: "wales"),
+        XMageConnectionUserFlag(name: "Wallis and Futuna", code: "wf"),
+        XMageConnectionUserFlag(name: "World", code: "world"),
+        XMageConnectionUserFlag(name: "Western Sahara", code: "eh"),
+        XMageConnectionUserFlag(name: "Yemen", code: "ye"),
+        XMageConnectionUserFlag(name: "Zambia", code: "zm"),
+        XMageConnectionUserFlag(name: "Zimbabwe", code: "zw"),
+        XMageConnectionUserFlag(name: "Agender", code: "agender"),
+        XMageConnectionUserFlag(name: "Aromantic", code: "aro"),
+        XMageConnectionUserFlag(name: "Asexual", code: "asexual"),
+        XMageConnectionUserFlag(name: "Bisexual", code: "bisexual"),
+        XMageConnectionUserFlag(name: "Catgender", code: "catgender"),
+        XMageConnectionUserFlag(name: "Demisexual", code: "demi"),
+        XMageConnectionUserFlag(name: "Gay", code: "gay"),
+        XMageConnectionUserFlag(name: "Genderfluid", code: "genderfluid"),
+        XMageConnectionUserFlag(name: "Genderqueer", code: "genderqueer"),
+        XMageConnectionUserFlag(name: "Intersex", code: "intersex"),
+        XMageConnectionUserFlag(name: "Lesbian", code: "lesbian"),
+        XMageConnectionUserFlag(name: "LGBT", code: "lgbt"),
+        XMageConnectionUserFlag(name: "Nonbinary", code: "nb"),
+        XMageConnectionUserFlag(name: "Pansexual", code: "pan"),
+        XMageConnectionUserFlag(name: "Transgender", code: "trans")
+    ]
+
+    var symbol: String {
+        switch code {
+        case "world":
+            return "🌐"
+        case "europeanunion":
+            return "🇪🇺"
+        case "england", "scotland", "wales":
+            return "🇬🇧"
+        case "catalonia", "bq":
+            return "🏴"
+        default:
+            guard Locale.isoRegionCodes.contains(code.uppercased()) else {
+                return "🏳️‍🌈"
+            }
+            let indicators = code.uppercased().unicodeScalars.map {
+                UnicodeScalar(0x1F1E6 + ($0.value - 0x41))!
+            }
+            return String(String.UnicodeScalarView(indicators))
         }
     }
 }
@@ -1222,6 +1595,8 @@ struct XMageGamePromptResponseView: View {
 }
 
 struct XMageLobbyTablesView: View {
+    @Environment(\.openWindow) private var openWindow
+
     let controller: XMageSessionController
     @ObservedObject var status: XMageSessionStatus
     @ObservedObject var deckSubmission: XMageDeckSubmissionModel
@@ -1637,7 +2012,8 @@ struct XMageLobbyTablesView: View {
         defer { watchingTableID = nil }
         do {
             try await controller.watchTable(tableID: table.id)
-            watchStatusMessage = "Watch request sent for \(table.tableName ?? "table"). Waiting for game callbacks."
+            watchStatusMessage = "Watch request accepted for \(table.tableName ?? "table"). Opening the Battlefield window."
+            openWindow(id: "battlefield-preview")
         } catch {
             watchStatusMessage = error.localizedDescription
         }

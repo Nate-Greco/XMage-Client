@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import UniformTypeIdentifiers
 import Combine
 
@@ -87,24 +88,45 @@ struct CardPrinting: Identifiable, Hashable, Sendable {
   let cardNumber: String
   let rarity: String
   let isNightCard: Bool
+  let imageURLOverride: URL?
+  let scryfallID: String?
+  let finishes: [String]
+  let usdPrice: String?
+  let usdFoilPrice: String?
+  let usdEtchedPrice: String?
+  let isBoosterFun: Bool
+
+  init(
+    setCode: String,
+    cardNumber: String,
+    rarity: String,
+    isNightCard: Bool,
+    imageURLOverride: URL? = nil,
+    scryfallID: String? = nil,
+    finishes: [String] = ["nonfoil", "foil"],
+    usdPrice: String? = nil,
+    usdFoilPrice: String? = nil,
+    usdEtchedPrice: String? = nil,
+    isBoosterFun: Bool = false
+  ) {
+    self.setCode = setCode
+    self.cardNumber = cardNumber
+    self.rarity = rarity
+    self.isNightCard = isNightCard
+    self.imageURLOverride = imageURLOverride
+    self.scryfallID = scryfallID
+    self.finishes = finishes
+    self.usdPrice = usdPrice
+    self.usdFoilPrice = usdFoilPrice
+    self.usdEtchedPrice = usdEtchedPrice
+    self.isBoosterFun = isBoosterFun
+  }
 
   var scryfallImageURL: URL? {
-    // XMage uses an ASCII asterisk for Scryfall's star collector-number
-    // suffix. Preserve that identity instead of collapsing it to another
-    // printing with the same numeric prefix.
-    let collectorNumber = cardNumber
-      .replacingOccurrences(of: "*", with: "★")
-      .replacingOccurrences(of: "†", with: "")
-      .lowercased()
-    guard let encodedNumber = collectorNumber.addingPercentEncoding(
-      withAllowedCharacters: .urlPathAllowed
-    ) else {
-      return nil
-    }
-
-    let face = isNightCard ? "&face=back" : ""
-    return URL(
-      string: "https://scryfall.com/card/\(setCode.lowercased())/\(encodedNumber)?format=image&version=normal\(face)"
+    imageURLOverride ?? ScryfallCardImageURLBuilder.imageURL(
+      setCode: setCode,
+      collectorNumber: cardNumber,
+      isBackFace: isNightCard
     )
   }
 }
@@ -157,7 +179,7 @@ private enum ScryfallPrintingVerifier {
     let name: String
     let set: String
     let collectorNumber: String
-    let rarity: String?
+    let rarity: String
     let imageURIs: ImageURIs?
     let cardFaces: [CardFace]?
 
@@ -274,7 +296,7 @@ private enum ScryfallPrintingVerifier {
           let resolvedPrinting = CardPrinting(
             setCode: resolvedRecord.set.uppercased(),
             cardNumber: resolvedRecord.collectorNumber,
-            rarity: resolvedRecord.rarity ?? existingPrinting?.rarity ?? "rare",
+            rarity: resolvedRecord.rarity,
             isNightCard: existingPrinting?.isNightCard ?? false
           )
 
@@ -1407,11 +1429,15 @@ private enum AppCardImageStorage {
   static func preload(for cards: [SelectedCard]) async {
     var seen = Set<String>()
     let requests: [(PrintingID, URL)] = cards.compactMap { selectedCard in
+      let selectedPrinting = selectedCard.card.printings.first {
+        $0.setCode.caseInsensitiveCompare(selectedCard.selectedSet) == .orderedSame
+          && $0.cardNumber.caseInsensitiveCompare(selectedCard.selectedCardNumber) == .orderedSame
+      }
       let printing = CardPrinting(
         setCode: selectedCard.selectedSet,
         cardNumber: selectedCard.selectedCardNumber,
-        rarity: "rare",
-        isNightCard: false
+        rarity: selectedPrinting?.rarity ?? "unknown",
+        isNightCard: selectedPrinting?.isNightCard ?? false
       )
       guard let url = CardPrintingVisibility.preferredImageURL(
         cardName: selectedCard.card.name,
@@ -1632,6 +1658,8 @@ private struct RemoteCardArtwork: View {
         .aspectRatio(5.0 / 7.0, contentMode: .fit)
       }
     }
+    // Reserve a stable card footprint in loading, success, and failure states.
+    .aspectRatio(5.0 / 7.0, contentMode: .fit)
     .frame(width: width, height: height)
     .task(id: "\(printingID.rawValue)|\(url.absoluteString)|\(targetWidth)x\(targetHeight)") {
       image = nil
@@ -1876,26 +1904,483 @@ struct DeckDocument: FileDocument {
 }
 // MARK: - Shared App Data
 
+private struct ScryfallSearchPage: Decodable, Sendable {
+    let data: [ScryfallSearchCard]
+    let totalCards: Int
+    let hasMore: Bool
+    let nextPage: URL?
+
+    enum CodingKeys: String, CodingKey {
+        case data
+        case totalCards = "total_cards"
+        case hasMore = "has_more"
+        case nextPage = "next_page"
+    }
+}
+
+private struct ScryfallSearchCard: Decodable, Sendable {
+    let id: String
+    let name: String
+    let manaCost: String?
+    let manaValue: Double?
+    let typeLine: String?
+    let oracleText: String?
+    let cardFaces: [ScryfallSearchCardFace]?
+    let imageURIs: ScryfallSearchImageURIs?
+    let colors: [String]?
+    let set: String
+    let collectorNumber: String
+    let rarity: String
+    let layout: String?
+    let power: String?
+    let toughness: String?
+    let loyalty: String?
+    let defense: String?
+    let booster: Bool?
+    let oversized: Bool?
+    let finishes: [String]?
+    let prices: ScryfallSearchCardPrices?
+    let frameEffects: [String]?
+    let promoTypes: [String]?
+
+    var isBoosterFun: Bool {
+        let explicit = (promoTypes ?? []).contains { $0.caseInsensitiveCompare("boosterfun") == .orderedSame }
+        let effects: Set<String> = ["showcase", "extendedart", "borderless", "textured", "inverted", "etched"]
+        return explicit || (frameEffects ?? []).contains { effects.contains($0.lowercased()) }
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case manaCost = "mana_cost"
+        case manaValue = "cmc"
+        case typeLine = "type_line"
+        case oracleText = "oracle_text"
+        case cardFaces = "card_faces"
+        case imageURIs = "image_uris"
+        case colors
+        case set
+        case collectorNumber = "collector_number"
+        case rarity
+        case layout
+        case power
+        case toughness
+        case loyalty
+        case defense
+        case booster
+        case oversized
+        case finishes
+        case prices
+        case frameEffects = "frame_effects"
+        case promoTypes = "promo_types"
+    }
+
+    func makeCard() -> Card {
+        let resolvedTypeLine = typeLine ?? ""
+        let typeHeader = resolvedTypeLine.components(separatedBy: "—").first ?? resolvedTypeLine
+        let typeNames = [
+            "Artifact", "Battle", "Creature", "Enchantment", "Instant",
+            "Land", "Planeswalker", "Sorcery", "Kindred", "Tribal"
+        ]
+        let resolvedTypes = typeNames.filter {
+            typeHeader.localizedCaseInsensitiveContains($0)
+        }
+
+        let rulesFromFaces = cardFaces?
+            .compactMap(\.oracleText)
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n//\n") ?? ""
+        let resolvedRules = oracleText ?? rulesFromFaces
+        let resolvedManaCost = manaCost ?? cardFaces?.first?.manaCost ?? ""
+        let normalizedLayout = (layout ?? "").lowercased()
+        let requiresFaceValueCheck = [
+            "split", "adventure", "transform", "modal_dfc", "meld", "flip"
+        ].contains(normalizedLayout)
+
+        let integerManaValue: Int?
+        if let manaValue,
+           manaValue.isFinite,
+           manaValue.rounded(.towardZero) == manaValue,
+           manaValue >= 0,
+           manaValue <= Double(Int.max) {
+            integerManaValue = Int(manaValue)
+        } else {
+            integerManaValue = nil
+        }
+
+        let normalizedTypeLine = resolvedTypeLine.lowercased()
+        let statsLine: String?
+        if normalizedTypeLine.contains("creature"),
+           let power,
+           let toughness {
+            statsLine = "\(power)/\(toughness)"
+        } else if let loyalty {
+            statsLine = "Loyalty \(loyalty)"
+        } else if let defense {
+            statsLine = "Defense \(defense)"
+        } else {
+            statsLine = nil
+        }
+
+        let colorNames: [String: String] = [
+            "W": "White", "U": "Blue", "B": "Black", "R": "Red", "G": "Green"
+        ]
+        let resolvedColors = (colors ?? []).compactMap { colorNames[$0] }
+        let printing = CardPrinting(
+            setCode: set.uppercased(),
+            cardNumber: collectorNumber,
+            rarity: rarity,
+            isNightCard: false,
+            imageURLOverride: imageURIs?.normal ?? cardFaces?.first?.imageURIs?.normal,
+            scryfallID: id,
+            finishes: finishes ?? ["nonfoil"],
+            usdPrice: prices?.usd,
+            usdFoilPrice: prices?.usdFoil,
+            usdEtchedPrice: prices?.usdEtched,
+            isBoosterFun: isBoosterFun
+        )
+
+        return Card(
+            id: name,
+            name: name,
+            manaCost: resolvedManaCost,
+            manaValue: integerManaValue,
+            requiresFaceManaValueCheck: requiresFaceValueCheck,
+            typeLine: resolvedTypeLine,
+            rulesText: resolvedRules,
+            statsLine: statsLine,
+            types: resolvedTypes,
+            colors: resolvedColors,
+            printings: [printing]
+        )
+    }
+}
+
+private struct ScryfallSearchCardFace: Decodable, Sendable {
+    let oracleText: String?
+    let manaCost: String?
+    let imageURIs: ScryfallSearchImageURIs?
+
+    enum CodingKeys: String, CodingKey {
+        case oracleText = "oracle_text"
+        case manaCost = "mana_cost"
+        case imageURIs = "image_uris"
+    }
+}
+
+private struct ScryfallSearchImageURIs: Decodable, Sendable {
+    let normal: URL?
+}
+
+private struct ScryfallSearchCardPrices: Decodable, Sendable {
+    let usd: String?
+    let usdFoil: String?
+    let usdEtched: String?
+
+    enum CodingKeys: String, CodingKey {
+        case usd
+        case usdFoil = "usd_foil"
+        case usdEtched = "usd_etched"
+    }
+}
+
+private extension MTGJSONCardRecord {
+    var normalizedFinishes: Set<String> {
+        Set((finishes ?? []).map { $0.lowercased() })
+    }
+
+    var boosterCandidate: MTGJSONBoosterCard {
+        let printing = CardPrinting(
+            setCode: setCode.uppercased(),
+            cardNumber: number,
+            rarity: rarity,
+            isNightCard: false,
+            scryfallID: identifiers?.scryfallId,
+            finishes: Array(normalizedFinishes),
+            isBoosterFun: (promoTypes ?? []).contains { $0.caseInsensitiveCompare("boosterfun") == .orderedSame }
+                || (frameEffects ?? []).contains {
+                    ["showcase", "extendedart", "borderless", "textured", "inverted", "etched"].contains($0.lowercased())
+                }
+        )
+        let candidate = BoosterPackCandidate(
+            id: uuid,
+            rarity: rarity,
+            typeLine: type ?? "",
+            setCode: setCode,
+            availableFinishes: normalizedFinishes,
+            isBoosterFun: printing.isBoosterFun
+        )
+        return MTGJSONBoosterCard(
+            uuid: uuid,
+            name: name,
+            candidate: candidate,
+            colors: Set((colors ?? []).map { $0.uppercased() })
+        )
+    }
+
+    func makeCard() -> Card {
+        let resolvedTypeLine = type ?? ""
+        let typeHeader = resolvedTypeLine.components(separatedBy: "—").first ?? resolvedTypeLine
+        let resolvedTypes = types ?? [
+            "Artifact", "Battle", "Creature", "Enchantment", "Instant",
+            "Land", "Planeswalker", "Sorcery", "Kindred", "Tribal"
+        ].filter { typeHeader.localizedCaseInsensitiveContains($0) }
+        let integerManaValue: Int?
+        let rawManaValue = manaValue ?? convertedManaCost
+        if let rawManaValue,
+           rawManaValue.isFinite,
+           rawManaValue.rounded(.towardZero) == rawManaValue,
+           rawManaValue >= 0,
+           rawManaValue <= Double(Int.max) {
+            integerManaValue = Int(rawManaValue)
+        } else {
+            integerManaValue = nil
+        }
+
+        let normalizedLayout = (layout ?? "").lowercased()
+        let requiresFaceValueCheck = [
+            "split", "adventure", "transform", "modal_dfc", "meld", "flip"
+        ].contains(normalizedLayout)
+        let statsLine: String?
+        if resolvedTypeLine.localizedCaseInsensitiveContains("creature"),
+           let power,
+           let toughness {
+            statsLine = "\(power)/\(toughness)"
+        } else if let loyalty {
+            statsLine = "Loyalty \(loyalty)"
+        } else if let defense {
+            statsLine = "Defense \(defense)"
+        } else {
+            statsLine = nil
+        }
+
+        let colorNames: [String: String] = [
+            "W": "White", "U": "Blue", "B": "Black", "R": "Red", "G": "Green"
+        ]
+        let printing = CardPrinting(
+            setCode: setCode.uppercased(),
+            cardNumber: number,
+            rarity: rarity,
+            isNightCard: false,
+            scryfallID: identifiers?.scryfallId,
+            finishes: Array(normalizedFinishes),
+            isBoosterFun: (promoTypes ?? []).contains { $0.caseInsensitiveCompare("boosterfun") == .orderedSame }
+                || (frameEffects ?? []).contains {
+                    ["showcase", "extendedart", "borderless", "textured", "inverted", "etched"].contains($0.lowercased())
+                }
+        )
+
+        return Card(
+            id: name,
+            name: name,
+            manaCost: manaCost ?? "",
+            manaValue: integerManaValue,
+            requiresFaceManaValueCheck: requiresFaceValueCheck,
+            typeLine: resolvedTypeLine,
+            rulesText: text ?? "",
+            statsLine: statsLine,
+            types: resolvedTypes,
+            colors: (colors ?? []).compactMap { colorNames[$0] },
+            printings: [printing]
+        )
+    }
+}
+
+private struct ScryfallAPIError: Decodable, Sendable {
+    let details: String?
+}
+
+private enum ScryfallCardSearchAPI {
+    static func firstPage(query: String) async throws -> ScryfallSearchPage {
+        guard var components = URLComponents(string: "https://api.scryfall.com/cards/search") else {
+            throw searchError("Could not construct the Scryfall search URL.")
+        }
+        components.queryItems = [
+            URLQueryItem(name: "q", value: query),
+            URLQueryItem(name: "unique", value: "cards")
+        ]
+        guard let url = components.url else {
+            throw searchError("Could not construct the Scryfall search URL.")
+        }
+        return try await fetch(url)
+    }
+
+    static func nextPage(_ url: URL) async throws -> ScryfallSearchPage {
+        try await fetch(url)
+    }
+
+    static func allPrintings(from searchURL: URL) async throws -> [ScryfallSearchCard] {
+        var page = try await fetch(searchURL)
+        var cards = page.data
+        while page.hasMore, let nextPageURL = page.nextPage {
+            try Task.checkCancellation()
+            page = try await fetch(nextPageURL)
+            cards.append(contentsOf: page.data)
+        }
+        return cards
+    }
+
+    static func allPrintings(query: String) async throws -> [ScryfallSearchCard] {
+        guard var components = URLComponents(string: "https://api.scryfall.com/cards/search") else {
+            throw searchError("Could not construct the Scryfall set query.")
+        }
+        components.queryItems = [
+            URLQueryItem(name: "q", value: query),
+            URLQueryItem(name: "unique", value: "prints")
+        ]
+        guard let url = components.url else {
+            throw searchError("Could not construct the Scryfall set query.")
+        }
+        return try await allPrintings(from: url)
+    }
+
+    private static func fetch(_ url: URL) async throws -> ScryfallSearchPage {
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 25
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("XMage-Client/1.0", forHTTPHeaderField: "User-Agent")
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw searchError("Scryfall returned an invalid response.")
+        }
+        guard (200..<300).contains(httpResponse.statusCode) else {
+            let apiError = try? JSONDecoder().decode(ScryfallAPIError.self, from: data)
+            throw searchError(
+                apiError?.details ?? "Scryfall search failed with HTTP \(httpResponse.statusCode)."
+            )
+        }
+        return try JSONDecoder().decode(ScryfallSearchPage.self, from: data)
+    }
+
+    private static func searchError(_ message: String) -> NSError {
+        NSError(
+            domain: "XMageScryfallSearch",
+            code: 1,
+            userInfo: [NSLocalizedDescriptionKey: message]
+        )
+    }
+}
+
+private enum MTGJSONBoosterAPI {
+    static func fetchSetList() async throws -> [MTGJSONSetListEntry] {
+        guard let url = URL(string: "https://mtgjson.com/api/v5/SetList.json") else {
+            throw packDataError("Could not construct the MTGJSON set catalog URL.")
+        }
+
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 45
+        request.cachePolicy = .returnCacheDataElseLoad
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("XMage-Client/1.0", forHTTPHeaderField: "User-Agent")
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw packDataError("MTGJSON returned an invalid set catalog response.")
+        }
+        guard (200..<300).contains(httpResponse.statusCode) else {
+            throw packDataError("MTGJSON could not load its set catalog (HTTP \(httpResponse.statusCode)).")
+        }
+        return try JSONDecoder().decode(MTGJSONSetListFile.self, from: data).data
+    }
+
+    static func fetchSetFile(for setCode: String) async throws -> MTGJSONSetFile {
+        let normalizedCode = setCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard !normalizedCode.isEmpty,
+              let url = URL(string: "https://mtgjson.com/api/v5/\(normalizedCode).json") else {
+            throw packDataError("MTGJSON set code is invalid.")
+        }
+
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 45
+        request.cachePolicy = .returnCacheDataElseLoad
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("XMage-Client/1.0", forHTTPHeaderField: "User-Agent")
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw packDataError("MTGJSON returned an invalid response for \(normalizedCode).")
+        }
+        guard (200..<300).contains(httpResponse.statusCode) else {
+            throw packDataError("MTGJSON does not have a usable set file for \(normalizedCode) (HTTP \(httpResponse.statusCode)).")
+        }
+        return try JSONDecoder().decode(MTGJSONSetFile.self, from: data)
+    }
+
+    private static func packDataError(_ message: String) -> NSError {
+        NSError(
+            domain: "XMageMTGJSONBooster",
+            code: 1,
+            userInfo: [NSLocalizedDescriptionKey: message]
+        )
+    }
+}
+
+
+struct PackPull: Identifiable {
+    let id: UUID
+    let card: Card
+    let printing: CardPrinting
+    let packNumber: Int
+    let packSetCode: String
+    let packSetName: String
+    let productName: String
+    let isFoil: Bool
+    let isEtched: Bool
+    let pullProbability: Double?
+    let probabilityIsApproximate: Bool
+    let probabilityContext: String
+
+    init(
+        card: Card,
+        printing: CardPrinting,
+        packNumber: Int,
+        packSetCode: String = "",
+        packSetName: String = "",
+        productName: String = "Booster",
+        isFoil: Bool = false,
+        isEtched: Bool = false,
+        pullProbability: Double? = nil,
+        probabilityIsApproximate: Bool = false,
+        probabilityContext: String = "chance in this pack"
+    ) {
+        self.id = UUID()
+        self.card = card
+        self.printing = printing
+        self.packNumber = packNumber
+        self.packSetCode = packSetCode.isEmpty ? printing.setCode : packSetCode
+        self.packSetName = packSetName.isEmpty ? printing.setCode : packSetName
+        self.productName = productName
+        self.isFoil = isFoil
+        self.isEtched = isEtched
+        self.pullProbability = pullProbability
+        self.probabilityIsApproximate = probabilityIsApproximate
+        self.probabilityContext = probabilityContext
+    }
+
+    var rarity: String { printing.rarity }
+}
+
+private struct MTGJSONProductCardPull {
+    let uuid: String
+    let isFoil: Bool
+    let isEtched: Bool
+    let pullProbability: Double?
+    let probabilityIsApproximate: Bool
+    let probabilityContext: String
+}
+
 @MainActor
 final class DeckAppModel: ObservableObject {
     @Published var selectedCards: [SelectedCard] = []
-    @Published var isAddingToSideboard = false
     @Published var cardCount = 0
     @Published var isLoadingCards = true
     @Published var loadError: String?
     @Published var deckName = "Untitled"
     @Published var quantityDrafts: [UUID: String] = [:]
     @Published var searchText = ""
-    @Published var selectedSetFilter = "All Sets"
-    @Published var selectedCardTypes: Set<String> = []
-    @Published var selectedRarities: Set<String> = []
-    @Published var selectedColors: Set<String> = []
-    @Published var selectedColorIdentity: Set<String> = []
     @Published var selectedFormat: MTGFormatOption = .standard
-    @Published var selectedCompatibilityFormats: Set<MTGFormatOption> = []
-    @Published var compatibilityFilterEnabled = false
     @Published var isFullSearchMode = false
-    @Published var setCodes: [String] = []
     @Published var quickSearchResults: [Card] = []
     @Published var fullSearchResults: [Card] = []
     @Published var fullSearchResultCount = 0
@@ -1903,37 +2388,1294 @@ final class DeckAppModel: ObservableObject {
     @Published var isSearching = false
     @Published var isLoadingMoreSearchResults = false
     @Published var searchError: String?
+    @Published private(set) var collections: [CardCollection] = []
+    @Published var selectedCollectionFilterID: UUID?
+    @Published var collectionSearchQuery = ""
+    @Published var collectionSearchResults: [Card] = []
+    @Published var isSearchingCollectionCards = false
+    @Published var collectionPersistenceError: String?
+    @Published var collectionSaveNotification: String?
+    @Published var collectionSearchError: String?
+    @Published private(set) var packSets: [MTGJSONSetListEntry] = []
+    @Published private(set) var packProductOptionsBySet: [String: [MTGJSONBoosterProductOption]] = [:]
+    @Published var isLoadingPackSets = false
+    @Published var packSetLoadError: String?
+    @Published private(set) var packSetLoadProgress = ""
+    @Published private(set) var packSetCatalogFailures: [String: String] = [:]
+    @Published private(set) var packPoolNotices: [String: String] = [:]
+
+    var packSetCatalogFailureSummary: String? {
+        guard !packSetCatalogFailures.isEmpty else { return nil }
+        let failedCodes = packSetCatalogFailures.keys.sorted()
+        let examples = failedCodes.prefix(6).joined(separator: ", ")
+        let remaining = failedCodes.count - min(6, failedCodes.count)
+        return "MTGJSON could not load \(failedCodes.count) set file(s): \(examples)"
+            + (remaining > 0 ? " and \(remaining) more." : ".")
+    }
+
+    private var mtgjsonSetDataByCode: [String: MTGJSONSetData] = [:]
+    private var packBoosterConfigurationsBySet: [String: [String: MTGJSONBoosterConfiguration]] = [:]
+    private var sealedProductsBySet: [String: [String: MTGJSONSealedProduct]] = [:]
+    private var sealedProductsByUUID: [String: (setCode: String, product: MTGJSONSealedProduct)] = [:]
+    private var resolvedBoosterCardsByProduct: [String: [String: (Card, CardPrinting)]] = [:]
+    private var packSetCatalogLoaded = false
+    private var packSetCatalogTask: Task<Void, Never>?
+    private var collectionSaveNotificationID = UUID()
+
+    var selectedCollectionFilter: CardCollection? {
+        guard let selectedCollectionFilterID else { return nil }
+        return collections.first { $0.id == selectedCollectionFilterID }
+    }
+
+    var filteredQuickSearchResults: [Card] {
+        filterSearchResults(quickSearchResults)
+    }
+
+    var filteredFullSearchResults: [Card] {
+        filterSearchResults(fullSearchResults)
+    }
+
+    private func filterSearchResults(_ cards: [Card]) -> [Card] {
+        guard let collection = selectedCollectionFilter else { return cards }
+        return cards.filter { collection.contains(cardNamed: $0.name) }
+    }
 
     var hasMoreFullSearchResults: Bool {
-        fullSearchScannedCount < fullSearchResultCount
+        nextFullSearchPageURL != nil || nextFullSearchDatabaseOffset != nil
     }
 
     private var database: CardDatabase?
     private var cancellables = Set<AnyCancellable>()
     private var searchTask: Task<Void, Never>?
     private var searchGeneration = 0
+    private var nextFullSearchPageURL: URL?
+    private var nextFullSearchDatabaseOffset: Int?
+    private var fullSearchDatabaseFilter: CardDatabaseSearch?
+    private var collectionSearchTask: Task<Void, Never>?
 
     init() {
-        Publishers.CombineLatest3(
-            Publishers.CombineLatest(
-                Publishers.CombineLatest4(
-                    $searchText,
-                    $selectedSetFilter,
-                    $selectedCardTypes,
-                    $selectedRarities
-                ),
-                Publishers.CombineLatest($selectedColors, $selectedColorIdentity)
-            ),
-            $selectedCompatibilityFormats,
-            $compatibilityFilterEnabled
-        )
-        .debounce(for: .milliseconds(120), scheduler: DispatchQueue.main)
-        .sink { [weak self] _ in
+        loadCollections()
+        $searchText
+            .debounce(for: .milliseconds(350), scheduler: DispatchQueue.main)
+            .sink { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self, !self.isFullSearchMode else { return }
+                    self.refreshSearchResults()
+                }
+            }
+            .store(in: &cancellables)
+    }
+
+    private var collectionsFileURL: URL {
+        let applicationSupport = FileManager.default.urls(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask
+        ).first ?? FileManager.default.temporaryDirectory
+        return applicationSupport
+            .appendingPathComponent("XMage", isDirectory: true)
+            .appendingPathComponent("collections.json", isDirectory: false)
+    }
+
+    private func loadCollections() {
+        let url = collectionsFileURL
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+
+        do {
+            let data = try Data(contentsOf: url)
+            collections = try JSONDecoder().decode([CardCollection].self, from: data)
+        } catch {
+            collectionPersistenceError = "Could not load saved collections: \(error.localizedDescription)"
+        }
+    }
+
+    private func saveCollections() {
+        do {
+            let directory = collectionsFileURL.deletingLastPathComponent()
+            try FileManager.default.createDirectory(
+                at: directory,
+                withIntermediateDirectories: true
+            )
+            let data = try JSONEncoder().encode(collections)
+            try data.write(to: collectionsFileURL, options: .atomic)
+            collectionPersistenceError = nil
+            let notificationID = UUID()
+            collectionSaveNotificationID = notificationID
+            withAnimation(.easeInOut(duration: 0.2)) {
+                collectionSaveNotification = "Saved"
+            }
             Task { @MainActor [weak self] in
-                self?.refreshSearchResults()
+                try? await Task.sleep(for: .seconds(1.8))
+                guard let self, self.collectionSaveNotificationID == notificationID else { return }
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    self.collectionSaveNotification = nil
+                }
+            }
+        } catch {
+            collectionPersistenceError = "Could not save collections: \(error.localizedDescription)"
+        }
+    }
+
+    func collection(id: UUID?) -> CardCollection? {
+        guard let id else { return nil }
+        return collections.first { $0.id == id }
+    }
+
+    @discardableResult
+    func createCollection() -> UUID {
+        let id = UUID()
+        let baseName = "New Collection"
+        let existingNames = Set(collections.map { $0.name.localizedLowercase })
+        var name = baseName
+        var suffix = 2
+        while existingNames.contains(name.localizedLowercase) {
+            name = "\(baseName) \(suffix)"
+            suffix += 1
+        }
+        collections.append(CardCollection(id: id, name: name))
+        saveCollections()
+        return id
+    }
+
+    @discardableResult
+    func renameCollection(id: UUID, to name: String) -> Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let index = collections.firstIndex(where: { $0.id == id }) else {
+            collectionPersistenceError = "Collection names cannot be empty."
+            return false
+        }
+
+        let normalizedName = trimmed.folding(
+            options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
+            locale: Locale(identifier: "en_US_POSIX")
+        )
+        let duplicateExists = collections.enumerated().contains { otherIndex, collection in
+            guard otherIndex != index else { return false }
+            let otherName = collection.name.folding(
+                options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
+                locale: Locale(identifier: "en_US_POSIX")
+            )
+            return otherName == normalizedName
+        }
+        guard !duplicateExists else {
+            collectionPersistenceError = "A collection with that name already exists."
+            return false
+        }
+
+        collections[index].name = trimmed
+        saveCollections()
+        return collectionPersistenceError == nil
+    }
+
+    @discardableResult
+    func saveCollection(
+        id: UUID,
+        name: String,
+        selectedCards: [SelectedCard],
+        preservingCardNames: [String]
+    ) -> Bool {
+        guard renameCollection(id: id, to: name) else { return false }
+        updateCollectionCards(
+            id: id,
+            selectedCards: selectedCards,
+            preservingCardNames: preservingCardNames
+        )
+        saveCollections()
+        return collectionPersistenceError == nil
+    }
+
+    func deleteCollection(id: UUID) {
+        collections.removeAll { $0.id == id }
+        if selectedCollectionFilterID == id {
+            selectedCollectionFilterID = nil
+        }
+        saveCollections()
+    }
+
+    @discardableResult
+    func createCollection(named name: String) -> UUID? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            collectionPersistenceError = "Collection names cannot be empty."
+            return nil
+        }
+
+        let normalizedName = normalizedCollectionName(trimmed)
+        guard !collections.contains(where: { normalizedCollectionName($0.name) == normalizedName }) else {
+            collectionPersistenceError = "A collection with that name already exists."
+            return nil
+        }
+
+        let id = UUID()
+        collections.append(CardCollection(id: id, name: trimmed))
+        saveCollections()
+        return collectionPersistenceError == nil ? id : nil
+    }
+
+    func addPackPulls(_ pulls: [PackPull], toCollectionID id: UUID) {
+        guard !pulls.isEmpty,
+              let index = collections.firstIndex(where: { $0.id == id }) else { return }
+
+        let existing = collections[index]
+        var selections = existing.cardSelections
+        let selectedNames = Set(selections.map {
+            CardCollection.normalizedCardName($0.cardName)
+        })
+        let unresolvedLegacyNames = existing.cardNames.filter {
+            !selectedNames.contains(CardCollection.normalizedCardName($0))
+        }
+
+        for pull in pulls {
+            let newSelection = CollectionCardSelection(
+                cardName: pull.card.name,
+                quantity: 1,
+                setCode: pull.printing.setCode,
+                cardNumber: pull.printing.cardNumber
+            )
+            if let selectionIndex = selections.firstIndex(where: { $0.id == newSelection.id }) {
+                selections[selectionIndex].quantity += 1
+            } else {
+                selections.append(newSelection)
             }
         }
-        .store(in: &cancellables)
+
+        collections[index].setCardSelections(
+            selections,
+            preservingCardNames: unresolvedLegacyNames
+        )
+        saveCollections()
+    }
+
+    private func normalizedCollectionName(_ name: String) -> String {
+        name.trimmingCharacters(in: .whitespacesAndNewlines)
+            .folding(
+                options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
+                locale: Locale(identifier: "en_US_POSIX")
+            )
+    }
+
+    func packProductOptions(for setCode: String) -> [MTGJSONBoosterProductOption] {
+        packProductOptionsBySet[setCode.uppercased()] ?? []
+    }
+
+    func loadPackSets() async {
+        guard !packSetCatalogLoaded else { return }
+
+        // Keep the catalog request alive independently of the opener window's
+        // view task. Closing and reopening the window joins the same load.
+        if let packSetCatalogTask {
+            await packSetCatalogTask.value
+            return
+        }
+
+        let task = Task { [self] in
+            await performPackSetCatalogLoad()
+        }
+        packSetCatalogTask = task
+        await task.value
+    }
+
+    private func performPackSetCatalogLoad() async {
+        isLoadingPackSets = true
+        packSetLoadError = nil
+        packSetCatalogFailures = [:]
+        packSetLoadProgress = "Fetching MTGJSON set catalog…"
+        defer {
+            isLoadingPackSets = false
+            packSetLoadProgress = ""
+            packSetCatalogTask = nil
+        }
+
+        do {
+            // MTGJSON's SetList is the canonical index of its set files. It
+            // includes supplemental and product-focused sets that do not belong
+            // to a narrow card-set catalogue. Each set is validated from its file.
+            let catalogSets = try await MTGJSONBoosterAPI.fetchSetList()
+                .sorted { $0.releaseDate > $1.releaseDate }
+
+            let batchSize = 16
+            var setData: [String: MTGJSONSetData] = [:]
+            var completedSetFiles = 0
+            packSetLoadProgress = "Checking MTGJSON set products (0/\(catalogSets.count))…"
+            for start in stride(from: 0, to: catalogSets.count, by: batchSize) {
+                let batch = Array(catalogSets[start..<min(start + batchSize, catalogSets.count)])
+                let results = await withTaskGroup(of: (String, MTGJSONSetData?, String?).self) { group in
+                    for set in batch {
+                        group.addTask {
+                            do {
+                                let file = try await MTGJSONBoosterAPI.fetchSetFile(for: set.code)
+                                return (set.code.uppercased(), file.data, nil)
+                            } catch {
+                                return (set.code.uppercased(), nil, error.localizedDescription)
+                            }
+                        }
+                    }
+                    var values: [(String, MTGJSONSetData?, String?)] = []
+                    for await value in group { values.append(value) }
+                    return values
+                }
+                for (code, data, failure) in results {
+                    if let data {
+                        setData[code] = data
+                    } else if let failure {
+                        packSetCatalogFailures[code] = failure
+                    }
+                }
+                completedSetFiles += batch.count
+                packSetLoadProgress = "Checking MTGJSON set products (\(completedSetFiles)/\(catalogSets.count))…"
+            }
+
+            // MTGJSON publishes products and deck lists in SetList and set files.
+            // Merge both feeds before following any of their cross-set references.
+            for entry in catalogSets {
+                let code = entry.code.uppercased()
+                guard let setFile = setData[code] else { continue }
+                setData[code] = setFile.merged(with: entry)
+            }
+
+            var sourceCodes = Set(setData.values.flatMap(\.referencedSetCodes))
+            for entry in catalogSets {
+                for deck in entry.decks ?? [] {
+                    sourceCodes.formUnion(deck.referencedSetCodes)
+                }
+                for product in entry.sealedProduct ?? [] {
+                    sourceCodes.formUnion(product.contents?.referencedSetCodes ?? [])
+                }
+            }
+            var requestedSourceCodes = Set(setData.keys)
+            var completedSourceFiles = 0
+            while true {
+                let missingSourceCodes = sourceCodes
+                    .subtracting(requestedSourceCodes)
+                    .sorted()
+                guard !missingSourceCodes.isEmpty else { break }
+
+                packSetLoadProgress = "Checking referenced card data (\(completedSourceFiles + missingSourceCodes.count))…"
+                for start in stride(from: 0, to: missingSourceCodes.count, by: batchSize) {
+                    let batch = Array(missingSourceCodes[start..<min(start + batchSize, missingSourceCodes.count)])
+                    requestedSourceCodes.formUnion(batch)
+                    let results = await withTaskGroup(of: (String, MTGJSONSetData?, String?).self) { group in
+                        for code in batch {
+                            group.addTask {
+                                do {
+                                    let file = try await MTGJSONBoosterAPI.fetchSetFile(for: code)
+                                    return (code, file.data, nil)
+                                } catch {
+                                    return (code, nil, error.localizedDescription)
+                                }
+                            }
+                        }
+                        var values: [(String, MTGJSONSetData?, String?)] = []
+                        for await value in group { values.append(value) }
+                        return values
+                    }
+                    for (code, data, failure) in results {
+                        if let data {
+                            if let catalogEntry = catalogSets.first(where: {
+                                $0.code.caseInsensitiveCompare(code) == .orderedSame
+                            }) {
+                                setData[code] = data.merged(with: catalogEntry)
+                            } else {
+                                setData[code] = data
+                            }
+                            // Follow the source-set references of newly loaded
+                            // deck/booster/product files until the reference graph is complete.
+                            sourceCodes.formUnion(setData[code]?.referencedSetCodes ?? [])
+                        } else if let failure {
+                            packSetCatalogFailures[code] = failure
+                        }
+                    }
+                    completedSourceFiles += batch.count
+                    packSetLoadProgress = "Checking referenced card data (\(completedSourceFiles))…"
+                }
+            }
+
+            var cardRecords: [String: MTGJSONCardRecord] = [:]
+            for data in setData.values {
+                for card in data.cards + (data.tokens ?? []) {
+                    cardRecords[card.uuid] = card
+                }
+            }
+            let allBoosterCards = cardRecords.mapValues { $0.boosterCandidate }
+
+            let listedProducts = catalogSets.flatMap { entry in
+                (entry.sealedProduct ?? []).map { (entry.code.uppercased(), $0) }
+            }
+            let fileProducts = setData.values.flatMap { sourceSet in
+                (sourceSet.sealedProduct ?? []).map { (sourceSet.code.uppercased(), $0) }
+            }
+            let allProductsByUUID: [String: (setCode: String, product: MTGJSONSealedProduct)] =
+                Dictionary(
+                    (fileProducts + listedProducts).map { code, product in
+                        (product.uuid, (code, product))
+                    },
+                    uniquingKeysWith: { existing, incoming in
+                        existing.product.contents == nil && incoming.product.contents != nil
+                            ? incoming
+                            : existing
+                    }
+                )
+
+            var availableSets: [MTGJSONSetListEntry] = []
+            var optionsBySet: [String: [MTGJSONBoosterProductOption]] = [:]
+            var configurationsBySet: [String: [String: MTGJSONBoosterConfiguration]] = [:]
+            var sealedProductsBySet: [String: [String: MTGJSONSealedProduct]] = [:]
+
+            for set in catalogSets {
+                let setCode = set.code.uppercased()
+                let setFile = setData[setCode]
+                var usableOptions: [MTGJSONBoosterProductOption] = []
+                var usableConfigurations: [String: MTGJSONBoosterConfiguration] = [:]
+                var usableSealedProducts: [String: MTGJSONSealedProduct] = [:]
+
+                if let catalog = setFile?.booster {
+                    for option in catalog.productOptions(defaultProductName: set.playProductName) {
+                        guard let configuration = catalog.configurations[option.key] else { continue }
+                        // MTGJSON UUIDs are globally unique. Validate against all
+                        // loaded source cards so incomplete sourceSetCodes cannot
+                        // suppress a valid insert or supplemental-set recipe.
+                        if configuration.isStructurallyOpenable(cardsByUUID: allBoosterCards) {
+                            usableOptions.append(option)
+                            usableConfigurations[option.key] = configuration
+                        }
+                    }
+                }
+
+                // The merged record combines the SetList and per-set product data.
+                let products = setFile?.sealedProduct ?? set.sealedProduct ?? []
+                for product in products {
+                    guard let contents = product.contents,
+                          isMTGJSONContentsOpenable(
+                            contents,
+                            sourceSetCode: setCode,
+                            setData: setData,
+                            cardRecords: cardRecords,
+                            boosterCards: allBoosterCards,
+                            productsByUUID: allProductsByUUID,
+                            visitedProducts: []
+                          ) else {
+                        continue
+                    }
+                    let key = "sealed:\(product.uuid)"
+                    let cardCountLabel = product.cardCount.map { "\($0) cards" } ?? "Sealed product"
+                    usableOptions.append(
+                        MTGJSONBoosterProductOption(
+                            key: key,
+                            displayName: product.name,
+                            cardCountLabel: cardCountLabel,
+                            sealedProductUUID: product.uuid
+                        )
+                    )
+                    usableSealedProducts[product.uuid] = product
+                }
+
+                usableOptions.sort {
+                    $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending
+                }
+                // Preserve every canonical set even if this particular set has no
+                // complete opening recipe. Only verified recipes become options.
+                availableSets.append(set)
+                optionsBySet[setCode] = usableOptions
+                configurationsBySet[setCode] = usableConfigurations
+                if !usableSealedProducts.isEmpty {
+                    sealedProductsBySet[setCode] = usableSealedProducts
+                }
+            }
+
+            guard !availableSets.isEmpty else {
+                throw NSError(
+                    domain: "XMagePackOpener",
+                    code: 11,
+                    userInfo: [NSLocalizedDescriptionKey: "MTGJSON returned an empty set catalog."]
+                )
+            }
+
+            let retainedSetData = setData
+            let retainedProductsByUUID = allProductsByUUID
+
+            mtgjsonSetDataByCode = retainedSetData
+            packProductOptionsBySet = optionsBySet
+            packBoosterConfigurationsBySet = configurationsBySet
+            self.sealedProductsBySet = sealedProductsBySet
+            sealedProductsByUUID = retainedProductsByUUID
+            packSets = availableSets
+            packSetCatalogLoaded = true
+        } catch {
+            packSetLoadError = error.localizedDescription
+        }
+    }
+
+    private func resolveMTGJSONCardUUID(
+        _ reference: MTGJSONSealedProductCard,
+        in setData: [String: MTGJSONSetData]
+    ) -> String? {
+        guard let sourceSet = setData[reference.set.uppercased()] else { return nil }
+        let cards = sourceSet.cards + (sourceSet.tokens ?? [])
+
+        if let uuid = reference.uuid,
+           cards.contains(where: { $0.uuid == uuid }) {
+            return uuid
+        }
+
+        let normalizedName = reference.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            .folding(
+                options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
+                locale: Locale(identifier: "en_US_POSIX")
+            )
+        return cards.first { card in
+            card.number == reference.number
+                && card.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    .folding(
+                        options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
+                        locale: Locale(identifier: "en_US_POSIX")
+                    ) == normalizedName
+        }?.uuid
+    }
+
+    private func resolveMTGJSONSealedProduct(
+        _ reference: MTGJSONSealedProductSealed,
+        in productsByUUID: [String: (setCode: String, product: MTGJSONSealedProduct)]
+    ) -> (uuid: String, setCode: String, product: MTGJSONSealedProduct)? {
+        if let uuid = reference.uuid,
+           let match = productsByUUID[uuid],
+           match.setCode.caseInsensitiveCompare(reference.set) == .orderedSame,
+           match.product.name.localizedCaseInsensitiveCompare(reference.name) == .orderedSame {
+            return (uuid, match.setCode, match.product)
+        }
+
+        for (uuid, match) in productsByUUID where
+            match.setCode.caseInsensitiveCompare(reference.set) == .orderedSame
+                && match.product.name.localizedCaseInsensitiveCompare(reference.name) == .orderedSame {
+            return (uuid, match.setCode, match.product)
+        }
+        return nil
+    }
+
+    private func isMTGJSONContentsOpenable(
+        _ contents: MTGJSONSealedProductContents,
+        sourceSetCode: String,
+        setData: [String: MTGJSONSetData],
+        cardRecords: [String: MTGJSONCardRecord],
+        boosterCards: [String: MTGJSONBoosterCard],
+        productsByUUID: [String: (setCode: String, product: MTGJSONSealedProduct)],
+        visitedProducts: Set<String>
+    ) -> Bool {
+        guard contents.hasOpenableEntries else { return false }
+        var hasCards = false
+
+        for card in contents.card ?? [] {
+            guard let cardUUID = resolveMTGJSONCardUUID(card, in: setData),
+                  cardRecords[cardUUID] != nil else { return false }
+            hasCards = true
+        }
+
+        for deckReference in contents.deck ?? [] {
+            guard let sourceSet = setData[deckReference.set.uppercased()],
+                  let deck = sourceSet.decks?.first(where: {
+                      $0.name.localizedCaseInsensitiveCompare(deckReference.name) == .orderedSame
+                  }),
+                  !deck.allCards.isEmpty,
+                  deck.allCards.allSatisfy({
+                      $0.count > 0
+                          && $0.uuid.map { cardRecords[$0] != nil } == true
+                  }) else {
+                return false
+            }
+            hasCards = true
+        }
+
+        for pack in contents.pack ?? [] {
+            guard let configuration = setData[pack.set.uppercased()]?
+                .booster?.configurations[pack.code],
+                  configuration.isStructurallyOpenable(cardsByUUID: boosterCards) else {
+                return false
+            }
+            hasCards = true
+        }
+
+        for sealed in contents.sealed ?? [] {
+            guard sealed.count > 0,
+                  let nested = resolveMTGJSONSealedProduct(sealed, in: productsByUUID),
+                  !visitedProducts.contains(nested.uuid),
+                  let nestedContents = nested.product.contents,
+                  isMTGJSONContentsOpenable(
+                      nestedContents,
+                      sourceSetCode: nested.setCode,
+                      setData: setData,
+                      cardRecords: cardRecords,
+                      boosterCards: boosterCards,
+                      productsByUUID: productsByUUID,
+                      visitedProducts: visitedProducts.union([nested.uuid])
+                  ) else {
+                return false
+            }
+            hasCards = true
+        }
+
+        for group in contents.variable ?? [] {
+            guard !group.configs.isEmpty else { return false }
+            for config in group.configs {
+                guard isMTGJSONContentsOpenable(
+                    config,
+                    sourceSetCode: sourceSetCode,
+                    setData: setData,
+                    cardRecords: cardRecords,
+                    boosterCards: boosterCards,
+                    productsByUUID: productsByUUID,
+                    visitedProducts: visitedProducts
+                ) else {
+                    return false
+                }
+            }
+            hasCards = true
+        }
+
+        return hasCards
+    }
+
+    func openBoosterPack(
+        for setCode: String,
+        productKey: String,
+        packNumber: Int
+    ) async throws -> [PackPull] {
+        let normalizedCode = setCode.uppercased()
+        guard let set = packSets.first(where: { $0.code.uppercased() == normalizedCode }),
+              let option = packProductOptions(for: normalizedCode).first(where: { $0.key == productKey }) else {
+            throw NSError(
+                domain: "XMagePackOpener",
+                code: 12,
+                userInfo: [NSLocalizedDescriptionKey: "The selected set and product do not have a validated MTGJSON contents definition."]
+            )
+        }
+
+        if let sealedProductUUID = option.sealedProductUUID {
+            return try await openMTGJSONSealedProduct(
+                uuid: sealedProductUUID,
+                setCode: normalizedCode,
+                setName: set.name,
+                productName: option.displayName,
+                packNumber: packNumber
+            )
+        }
+
+        guard let configuration = packBoosterConfigurationsBySet[normalizedCode]?[productKey] else {
+            throw NSError(
+                domain: "XMagePackOpener",
+                code: 12,
+                userInfo: [NSLocalizedDescriptionKey: "The selected booster product does not have a validated MTGJSON recipe."]
+            )
+        }
+
+        let requiredCardUUIDs = Set(configuration.sheets.values.flatMap { sheet in
+            sheet.cards.compactMap { uuid, weight in weight > 0 ? uuid : nil }
+        })
+        var sourceRecords: [String: MTGJSONCardRecord] = [:]
+        for sourceSet in mtgjsonSetDataByCode.values {
+            for record in sourceSet.cards + (sourceSet.tokens ?? [])
+                where requiredCardUUIDs.contains(record.uuid) {
+                sourceRecords[record.uuid] = record
+            }
+        }
+        let missingCardUUIDs = requiredCardUUIDs.subtracting(sourceRecords.keys)
+        guard missingCardUUIDs.isEmpty else {
+            throw NSError(
+                domain: "XMagePackOpener",
+                code: 13,
+                userInfo: [NSLocalizedDescriptionKey: "MTGJSON card records are missing for \(missingCardUUIDs.count) exact booster-sheet UUIDs. The recipe cannot be opened safely."]
+            )
+        }
+        let sourceCodes = Array(Set(sourceRecords.values.map { $0.setCode.uppercased() })).sorted()
+
+        var boosterCards: [String: MTGJSONBoosterCard] = [:]
+        var resolvedCards: [String: (Card, CardPrinting)] = [:]
+        let productCacheKey = "\(normalizedCode)|\(productKey)"
+
+        for (uuid, record) in sourceRecords {
+            boosterCards[uuid] = record.boosterCandidate
+        }
+
+        if let cachedCards = resolvedBoosterCardsByProduct[productCacheKey] {
+            resolvedCards = cachedCards
+        } else {
+            var scryfallByID: [String: ScryfallSearchCard] = [:]
+
+            // MTGJSON controls sheet membership and weights. Scryfall only enriches
+            // matching printings with current artwork and market-price metadata.
+            let searchQuery = sourceCodes.map { "set:\($0.lowercased())" }.joined(separator: " or ")
+            if !searchQuery.isEmpty {
+                do {
+                    for result in try await ScryfallCardSearchAPI.allPrintings(query: searchQuery) {
+                        scryfallByID[result.id] = result
+                    }
+                } catch {
+                    // Keep exact MTGJSON printings usable when Scryfall is unavailable.
+                }
+            }
+
+            for (uuid, record) in sourceRecords {
+                let card: Card
+                if let scryfallID = record.identifiers?.scryfallId,
+                   let scryfallCard = scryfallByID[scryfallID] {
+                    card = scryfallCard.makeCard()
+                } else {
+                    card = record.makeCard()
+                }
+
+                let expectedScryfallID = record.identifiers?.scryfallId
+                let printing = card.printings.first(where: {
+                    if let expectedScryfallID {
+                        return $0.scryfallID == expectedScryfallID
+                    }
+                    return $0.setCode.caseInsensitiveCompare(record.setCode) == .orderedSame
+                        && ScryfallPrintingMatcher.collectorNumbersMatch($0.cardNumber, requested: record.number)
+                }) ?? record.makeCard().printings[0]
+
+                resolvedCards[uuid] = (card, printing)
+            }
+            resolvedBoosterCardsByProduct[productCacheKey] = resolvedCards
+        }
+
+        guard configuration.isStructurallyOpenable(cardsByUUID: boosterCards) else {
+            throw NSError(
+                domain: "XMagePackOpener",
+                code: 14,
+                userInfo: [NSLocalizedDescriptionKey: "The MTGJSON recipe references printings or finishes that are missing from its source sets."]
+            )
+        }
+
+        var generator = SystemRandomNumberGenerator()
+        let collated = MTGJSONBoosterCollator.makePack(
+            from: configuration,
+            cardsByUUID: boosterCards,
+            using: &generator
+        )
+        guard !collated.isEmpty else {
+            throw NSError(
+                domain: "XMagePackOpener",
+                code: 15,
+                userInfo: [NSLocalizedDescriptionKey: "The selected MTGJSON booster recipe could not produce a complete pack."]
+            )
+        }
+
+        let expectedCount = collated.count
+        let productName = option.displayName
+        let packKey = "\(normalizedCode)|\(productKey)"
+        let approximateSheets = configuration.sheets.values.contains { $0.balanceColors == true }
+        let balancingNotice = approximateSheets
+            ? "Color balancing uses a bounded redraw approximation, not actual print collation; affected card-level chances are marked approximate."
+            : "The probability model uses the published sheet weights and duplicate rules."
+        packPoolNotices[packKey] = "MTGJSON weighted recipe · \(configuration.sheets.count) sheets · \(configuration.boosters.count) weighted pack variants · \(expectedCount) cards. Card pull chances combine pack-variant weights and individual sheet-card weights. \(balancingNotice)"
+
+        let pulls = collated.compactMap { candidate -> PackPull? in
+            guard let (card, printing) = resolvedCards[candidate.id] else { return nil }
+            return PackPull(
+                card: card,
+                printing: printing,
+                packNumber: packNumber,
+                packSetCode: set.code,
+                packSetName: set.name,
+                productName: productName,
+                isFoil: candidate.isFoil,
+                pullProbability: candidate.pullProbability,
+                probabilityIsApproximate: candidate.probabilityIsApproximate
+            )
+        }
+
+        guard pulls.count == expectedCount else {
+            throw NSError(
+                domain: "XMagePackOpener",
+                code: 16,
+                userInfo: [NSLocalizedDescriptionKey: "The MTGJSON pack referenced a printing that could not be resolved. No substitute card was inserted."]
+            )
+        }
+        return pulls
+    }
+
+    private func openMTGJSONSealedProduct(
+        uuid: String,
+        setCode: String,
+        setName: String,
+        productName: String,
+        packNumber: Int
+    ) async throws -> [PackPull] {
+        guard let product = sealedProductsBySet[setCode]?[uuid],
+              let contents = product.contents else {
+            throw packError("The selected MTGJSON sealed product has no validated contents.")
+        }
+
+        let requiredCardUUIDs = mtgjsonCardUUIDs(
+            in: contents,
+            sourceSetCode: setCode,
+            setData: mtgjsonSetDataByCode,
+            productsByUUID: sealedProductsByUUID,
+            visitedProducts: [uuid]
+        )
+        var sourceRecords: [String: MTGJSONCardRecord] = [:]
+        for sourceSet in mtgjsonSetDataByCode.values {
+            for record in sourceSet.cards + (sourceSet.tokens ?? [])
+                where requiredCardUUIDs.contains(record.uuid) {
+                sourceRecords[record.uuid] = record
+            }
+        }
+        let missingCardUUIDs = requiredCardUUIDs.subtracting(sourceRecords.keys)
+        guard missingCardUUIDs.isEmpty, !sourceRecords.isEmpty else {
+            throw packError("MTGJSON did not provide exact card records for \(missingCardUUIDs.count) UUIDs referenced by this sealed product.")
+        }
+        let sourceCodes = Set(sourceRecords.values.map { $0.setCode.uppercased() })
+
+        var boosterCards: [String: MTGJSONBoosterCard] = [:]
+        for (cardUUID, record) in sourceRecords {
+            boosterCards[cardUUID] = record.boosterCandidate
+        }
+
+        let cacheKey = "sealed:\(setCode)|\(uuid)"
+        var resolvedCards: [String: (Card, CardPrinting)]
+        if let cached = resolvedBoosterCardsByProduct[cacheKey] {
+            resolvedCards = cached
+        } else {
+            var scryfallByID: [String: ScryfallSearchCard] = [:]
+            let searchQuery = sourceCodes.sorted()
+                .map { "set:\($0.lowercased())" }
+                .joined(separator: " or ")
+            do {
+                for result in try await ScryfallCardSearchAPI.allPrintings(query: searchQuery) {
+                    scryfallByID[result.id] = result
+                }
+            } catch {
+                // A local MTGJSON record still resolves the exact card and rarity.
+            }
+
+            resolvedCards = [:]
+            for (cardUUID, record) in sourceRecords {
+                let fallbackCard = record.makeCard()
+                let card = record.identifiers?.scryfallId
+                    .flatMap { scryfallByID[$0] }?.makeCard() ?? fallbackCard
+                let expectedScryfallID = record.identifiers?.scryfallId
+                let printing = card.printings.first(where: { printing in
+                    if let expectedScryfallID {
+                        return printing.scryfallID == expectedScryfallID
+                    }
+                    return printing.setCode.caseInsensitiveCompare(record.setCode) == .orderedSame
+                        && ScryfallPrintingMatcher.collectorNumbersMatch(
+                            printing.cardNumber,
+                            requested: record.number
+                        )
+                }) ?? fallbackCard.printings[0]
+                resolvedCards[cardUUID] = (card, printing)
+            }
+            resolvedBoosterCardsByProduct[cacheKey] = resolvedCards
+        }
+
+        let productPulls = try expandMTGJSONContents(
+            contents,
+            sourceSetCode: setCode,
+            boosterCards: boosterCards,
+            setData: mtgjsonSetDataByCode,
+            productsByUUID: sealedProductsByUUID,
+            visitedProducts: [uuid]
+        )
+
+        guard !productPulls.isEmpty else {
+            throw packError("The selected MTGJSON sealed product did not produce any card pulls.")
+        }
+
+        let pulls = productPulls.compactMap { productPull -> PackPull? in
+            guard let (card, printing) = resolvedCards[productPull.uuid] else { return nil }
+            return PackPull(
+                card: card,
+                printing: printing,
+                packNumber: packNumber,
+                packSetCode: setCode,
+                packSetName: setName,
+                productName: productName,
+                isFoil: productPull.isFoil,
+                isEtched: productPull.isEtched,
+                pullProbability: productPull.pullProbability,
+                probabilityIsApproximate: productPull.probabilityIsApproximate,
+                probabilityContext: productPull.probabilityContext
+            )
+        }
+
+        guard pulls.count == productPulls.count else {
+            throw packError("A card in this sealed product could not be resolved to its exact MTGJSON printing. No substitute card was inserted.")
+        }
+
+        let boosterCount = productPulls.filter { $0.probabilityContext == "chance in its booster" }.count
+        let variableCardCount = productPulls.filter { $0.probabilityContext == "chance in this product" }.count
+        packPoolNotices["\(setCode)|sealed:\(uuid)"] =
+            "MTGJSON sealed product · \(pulls.count) cards · exact card rarities and finishes. "
+            + (boosterCount > 0 ? "\(boosterCount) cards came from included booster recipes. " : "")
+            + (variableCardCount > 0 ? "Variable deck contents use the published MTGJSON configuration alternatives to calculate inclusion chances." : "Fixed deck and card contents are shown at their listed quantities.")
+        return pulls
+    }
+
+    private func mtgjsonProductSourceSetCodes(
+        for contents: MTGJSONSealedProductContents,
+        visitedProducts: Set<String>
+    ) -> Set<String> {
+        var sourceCodes = contents.referencedSetCodes
+
+        for deckReference in contents.deck ?? [] {
+            let code = deckReference.set.uppercased()
+            if let deck = mtgjsonSetDataByCode[code]?.decks?.first(where: {
+                $0.name.localizedCaseInsensitiveCompare(deckReference.name) == .orderedSame
+            }) {
+                sourceCodes.formUnion(deck.referencedSetCodes)
+            }
+        }
+
+        for pack in contents.pack ?? [] {
+            let code = pack.set.uppercased()
+            if let configuration = mtgjsonSetDataByCode[code]?.booster?.configurations[pack.code] {
+                sourceCodes.formUnion(configuration.referencedSetCodes)
+            }
+        }
+
+        for sealed in contents.sealed ?? [] {
+            guard let nested = resolveMTGJSONSealedProduct(sealed, in: sealedProductsByUUID),
+                  !visitedProducts.contains(nested.uuid),
+                  let nestedContents = nested.product.contents else { continue }
+            sourceCodes.formUnion(
+                mtgjsonProductSourceSetCodes(
+                    for: nestedContents,
+                    visitedProducts: visitedProducts.union([nested.uuid])
+                )
+            )
+        }
+
+        return sourceCodes
+    }
+
+    private func expandMTGJSONContents(
+        _ contents: MTGJSONSealedProductContents,
+        sourceSetCode: String,
+        boosterCards: [String: MTGJSONBoosterCard],
+        setData: [String: MTGJSONSetData],
+        productsByUUID: [String: (setCode: String, product: MTGJSONSealedProduct)],
+        visitedProducts: Set<String>,
+        probabilityOverrides: [String: Double] = [:]
+    ) throws -> [MTGJSONProductCardPull] {
+        var result: [MTGJSONProductCardPull] = []
+
+        func appendCard(
+            uuid: String,
+            isFoil: Bool,
+            isEtched: Bool = false,
+            probability: Double,
+            context: String
+        ) {
+            result.append(
+                MTGJSONProductCardPull(
+                    uuid: uuid,
+                    isFoil: isFoil,
+                    isEtched: isEtched,
+                    pullProbability: probabilityOverrides[uuid] ?? probability,
+                    probabilityIsApproximate: false,
+                    probabilityContext: context
+                )
+            )
+        }
+
+        for card in contents.card ?? [] {
+            guard let cardUUID = resolveMTGJSONCardUUID(card, in: setData) else {
+                throw packError("An explicit card in this product could not be matched by MTGJSON UUID or exact set/name/collector number.")
+            }
+            appendCard(
+                uuid: cardUUID,
+                isFoil: card.foil == true,
+                isEtched: card.etched == true,
+                probability: 1,
+                context: "chance in this product"
+            )
+        }
+
+        for deckReference in contents.deck ?? [] {
+            let deckSetCode = deckReference.set.uppercased()
+            guard let deckSet = setData[deckSetCode],
+                  let deck = deckSet.decks?.first(where: {
+                      $0.name.localizedCaseInsensitiveCompare(deckReference.name) == .orderedSame
+                  }) else {
+                throw packError("MTGJSON deck \(deckReference.name) from \(deckSetCode) is unavailable.")
+            }
+            for entry in deck.allCards {
+                guard entry.count > 0 else { continue }
+                guard let entryUUID = entry.uuid else {
+                    throw packError("A card in the included deck has no MTGJSON card UUID.")
+                }
+                for _ in 0..<entry.count {
+                    appendCard(
+                        uuid: entryUUID,
+                        isFoil: entry.isFoil == true,
+                        isEtched: entry.isEtched == true,
+                        probability: 1,
+                        context: "chance in this product"
+                    )
+                }
+            }
+        }
+
+        for pack in contents.pack ?? [] {
+            let packSetCode = pack.set.uppercased()
+            guard let configuration = setData[packSetCode]?.booster?.configurations[pack.code],
+                  configuration.isStructurallyOpenable(cardsByUUID: boosterCards) else {
+                throw packError("The included \(pack.code) booster from \(packSetCode) has no complete MTGJSON recipe.")
+            }
+            var generator = SystemRandomNumberGenerator()
+            let candidates = MTGJSONBoosterCollator.makePack(
+                from: configuration,
+                cardsByUUID: boosterCards,
+                using: &generator
+            )
+            guard !candidates.isEmpty else {
+                throw packError("The included \(pack.code) booster from \(packSetCode) could not be collated.")
+            }
+            for candidate in candidates {
+                let productInclusionChance = probabilityOverrides[candidate.id]
+                let combinedProbability: Double?
+                if let productInclusionChance, let boosterChance = candidate.pullProbability {
+                    combinedProbability = min(1, max(0, productInclusionChance * boosterChance))
+                } else {
+                    combinedProbability = candidate.pullProbability
+                }
+
+                result.append(
+                    MTGJSONProductCardPull(
+                        uuid: candidate.id,
+                        isFoil: candidate.isFoil,
+                        isEtched: false,
+                        pullProbability: combinedProbability,
+                        probabilityIsApproximate: candidate.probabilityIsApproximate,
+                        probabilityContext: productInclusionChance == nil
+                            ? "chance in its booster"
+                            : "chance in this product"
+                    )
+                )
+            }
+        }
+
+        for sealed in contents.sealed ?? [] {
+            guard sealed.count > 0,
+                  let nested = resolveMTGJSONSealedProduct(sealed, in: productsByUUID),
+                  !visitedProducts.contains(nested.uuid),
+                  let nestedContents = nested.product.contents else {
+                throw packError("An included sealed product could not be resolved by MTGJSON UUID or exact set/name, or it creates a recursive product reference.")
+            }
+            for _ in 0..<sealed.count {
+                result.append(contentsOf: try expandMTGJSONContents(
+                    nestedContents,
+                    sourceSetCode: nested.setCode,
+                    boosterCards: boosterCards,
+                    setData: setData,
+                    productsByUUID: productsByUUID,
+                    visitedProducts: visitedProducts.union([nested.uuid]),
+                    probabilityOverrides: probabilityOverrides
+                ))
+            }
+        }
+
+        for variableGroup in contents.variable ?? [] {
+            guard !variableGroup.configs.isEmpty else {
+                throw packError("An MTGJSON variable contents group has no configurations.")
+            }
+
+            let configWeights = variableGroup.configs.map(\.variableSelectionWeight).map {
+                $0.isFinite && $0 > 0 ? $0 : 0
+            }
+            let totalWeight = configWeights.reduce(0, +)
+            guard totalWeight.isFinite, totalWeight > 0 else {
+                throw packError("An MTGJSON variable contents group has invalid chance/weight metadata.")
+            }
+
+            var generator = SystemRandomNumberGenerator()
+            let roll = Double.random(in: 0..<totalWeight, using: &generator)
+            var cumulativeWeight = 0.0
+            var selectedIndex = variableGroup.configs.count - 1
+            for (index, weight) in configWeights.enumerated() {
+                cumulativeWeight += weight
+                if roll < cumulativeWeight {
+                    selectedIndex = index
+                    break
+                }
+            }
+            let selectedConfiguration = variableGroup.configs[selectedIndex]
+
+            var inclusionWeights: [String: Double] = [:]
+            for (index, configuration) in variableGroup.configs.enumerated() {
+                let ids = mtgjsonCardUUIDs(
+                    in: configuration,
+                    sourceSetCode: sourceSetCode,
+                    setData: setData,
+                    productsByUUID: productsByUUID,
+                    visitedProducts: visitedProducts
+                )
+                for cardUUID in ids {
+                    inclusionWeights[cardUUID, default: 0] += configWeights[index]
+                }
+            }
+
+            var nestedOverrides = probabilityOverrides
+            for (cardUUID, inclusionWeight) in inclusionWeights {
+                let chance = min(1, max(0, inclusionWeight / totalWeight))
+                let existing = nestedOverrides[cardUUID] ?? 0
+                nestedOverrides[cardUUID] = 1 - (1 - existing) * (1 - chance)
+            }
+
+            result.append(contentsOf: try expandMTGJSONContents(
+                selectedConfiguration,
+                sourceSetCode: sourceSetCode,
+                boosterCards: boosterCards,
+                setData: setData,
+                productsByUUID: productsByUUID,
+                visitedProducts: visitedProducts,
+                probabilityOverrides: nestedOverrides
+            ))
+        }
+
+        return result
+    }
+
+    private func mtgjsonCardUUIDs(
+        in contents: MTGJSONSealedProductContents,
+        sourceSetCode: String,
+        setData: [String: MTGJSONSetData],
+        productsByUUID: [String: (setCode: String, product: MTGJSONSealedProduct)],
+        visitedProducts: Set<String>
+    ) -> Set<String> {
+        var ids = Set((contents.card ?? []).compactMap {
+            resolveMTGJSONCardUUID($0, in: setData)
+        })
+        for deckReference in contents.deck ?? [] {
+            let code = deckReference.set.uppercased()
+            if let deck = setData[code]?.decks?.first(where: {
+                $0.name.localizedCaseInsensitiveCompare(deckReference.name) == .orderedSame
+            }) {
+                ids.formUnion(deck.allCards.compactMap(\.uuid))
+            }
+        }
+        for pack in contents.pack ?? [] {
+            let code = pack.set.uppercased()
+            if let configuration = setData[code]?.booster?.configurations[pack.code] {
+                for sheet in configuration.sheets.values {
+                    ids.formUnion(sheet.cards.compactMap { uuid, weight in
+                        weight > 0 ? uuid : nil
+                    })
+                }
+            }
+        }
+        for sealed in contents.sealed ?? [] {
+            guard let nested = resolveMTGJSONSealedProduct(sealed, in: productsByUUID),
+                  !visitedProducts.contains(nested.uuid),
+                  let nestedContents = nested.product.contents else { continue }
+            ids.formUnion(mtgjsonCardUUIDs(
+                in: nestedContents,
+                sourceSetCode: nested.setCode,
+                setData: setData,
+                productsByUUID: productsByUUID,
+                visitedProducts: visitedProducts.union([nested.uuid])
+            ))
+        }
+        for group in contents.variable ?? [] {
+            for configuration in group.configs {
+                ids.formUnion(mtgjsonCardUUIDs(
+                    in: configuration,
+                    sourceSetCode: sourceSetCode,
+                    setData: setData,
+                    productsByUUID: productsByUUID,
+                    visitedProducts: visitedProducts
+                ))
+            }
+        }
+        return ids
+    }
+
+    private func packError(_ message: String) -> NSError {
+        NSError(
+            domain: "XMagePackOpener",
+            code: 30,
+            userInfo: [NSLocalizedDescriptionKey: message]
+        )
+    }
+
+    func packPoolNotice(for setCode: String, productKey: String) -> String? {
+        packPoolNotices["\(setCode.uppercased())|\(productKey)"]
+    }
+
+    func addCard(named cardName: String, toCollectionID id: UUID) {
+        guard let index = collections.firstIndex(where: { $0.id == id }) else { return }
+        let before = collections[index].cardNames
+        collections[index].add(cardNamed: cardName)
+        guard collections[index].cardNames != before else { return }
+        saveCollections()
+    }
+
+    func removeCard(named cardName: String, fromCollectionID id: UUID) {
+        guard let index = collections.firstIndex(where: { $0.id == id }) else { return }
+        let before = collections[index].cardNames
+        collections[index].remove(cardNamed: cardName)
+        guard collections[index].cardNames != before else { return }
+        saveCollections()
+    }
+
+    func updateCollectionCards(
+        id: UUID,
+        selectedCards: [SelectedCard],
+        preservingCardNames: [String] = []
+    ) {
+        guard let index = collections.firstIndex(where: { $0.id == id }) else { return }
+        let selections = selectedCards
+            .filter { $0.quantity > 0 && !$0.isSideboard && !$0.isCommander }
+            .map {
+                CollectionCardSelection(
+                    cardName: $0.card.name,
+                    quantity: $0.quantity,
+                    setCode: $0.selectedSet,
+                    cardNumber: $0.selectedCardNumber
+                )
+            }
+        collections[index].setCardSelections(
+            selections,
+            preservingCardNames: preservingCardNames
+        )
+        saveCollections()
+    }
+
+    func searchCollectionCards() {
+        let query = collectionSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        collectionSearchTask?.cancel()
+        collectionSearchResults = []
+        collectionSearchError = nil
+
+        guard !query.isEmpty else {
+            isSearchingCollectionCards = false
+            return
+        }
+        guard let database else {
+            isSearchingCollectionCards = false
+            collectionSearchError = "The card database is not ready yet."
+            return
+        }
+
+        isSearchingCollectionCards = true
+        let filter = CardDatabaseSearch(filter: CardSearchFilter(query: query))
+        collectionSearchTask = Task { [weak self] in
+            do {
+                let records = try await database.search(filter, limit: 30)
+                let cards = try records.map {
+                    try CardDatabaseLoader.makeCard(from: $0)
+                }
+                guard let self,
+                      !Task.isCancelled,
+                      self.collectionSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines) == query else {
+                    return
+                }
+                self.collectionSearchResults = cards
+                self.isSearchingCollectionCards = false
+            } catch {
+                guard let self, !Task.isCancelled else { return }
+                self.isSearchingCollectionCards = false
+                self.collectionSearchError = error.localizedDescription
+            }
+        }
     }
 
     func loadDatabase() async throws {
@@ -1942,11 +3684,7 @@ final class DeckAppModel: ObservableObject {
         let loadedDatabase = try CardDatabaseLoader.openFromBundle()
         database = loadedDatabase
 
-        async let loadedCount = loadedDatabase.cardCount()
-        async let loadedSets = loadedDatabase.setCodes()
-
-        cardCount = try await loadedCount
-        setCodes = try await loadedSets
+        cardCount = try await loadedDatabase.cardCount()
         isLoadingCards = false
         refreshSearchResults()
     }
@@ -1956,23 +3694,13 @@ final class DeckAppModel: ObservableObject {
 
         searchGeneration += 1
         let generation = searchGeneration
-        let filter = CardSearchFilter(
-            query: searchText,
-            selectedSet: selectedSetFilter == "All Sets" ? nil : selectedSetFilter,
-            selectedTypes: selectedCardTypes,
-            selectedRarities: selectedRarities,
-            selectedColors: selectedColors,
-            selectedColorIdentity: selectedColorIdentity
-        )
-        let databaseFilter = CardDatabaseSearch(filter: filter)
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         let shouldLoadFullResults = isFullSearchMode
-        let compatibilityFormats = selectedCompatibilityFormats
-        let tinyLeader = selectedCards.first(where: { $0.isCommander && !$0.isSideboard })?.card
-        let shouldFilterForCompatibility =
-            compatibilityFilterEnabled && !compatibilityFormats.isEmpty
+        let collectionNames = selectedCollectionFilter?.cardNames
+        let isCollectionSearch = collectionNames != nil
 
         searchTask?.cancel()
-        isSearching = true
+        isSearching = !query.isEmpty || isCollectionSearch
         isLoadingMoreSearchResults = false
         searchError = nil
         quickSearchResults = []
@@ -1981,57 +3709,148 @@ final class DeckAppModel: ObservableObject {
             fullSearchResults = []
             fullSearchResultCount = 0
             fullSearchScannedCount = 0
+            nextFullSearchPageURL = nil
+            nextFullSearchDatabaseOffset = nil
+            fullSearchDatabaseFilter = nil
+
+            if let collectionNames {
+                let databaseFilter = CardDatabaseSearch(
+                    filter: CardSearchFilter(query: query),
+                    restrictedToCardNames: collectionNames
+                )
+                fullSearchDatabaseFilter = databaseFilter
+
+                searchTask = Task { [weak self] in
+                    do {
+                        let totalMatches = try await database.countMatches(databaseFilter)
+                        let records = try await database.search(
+                            databaseFilter,
+                            limit: 100
+                        )
+                        let cards = try records.map {
+                            try CardDatabaseLoader.makeCard(from: $0)
+                        }
+
+                        guard let self,
+                              generation == self.searchGeneration,
+                              !Task.isCancelled else { return }
+
+                        self.fullSearchResults = cards
+                        self.fullSearchResultCount = totalMatches
+                        self.fullSearchScannedCount = records.count
+                        self.nextFullSearchDatabaseOffset = records.count < totalMatches
+                            ? records.count
+                            : nil
+                        self.isSearching = false
+                    } catch {
+                        guard let self,
+                              generation == self.searchGeneration,
+                              !Task.isCancelled else { return }
+
+                        self.isSearching = false
+                        self.searchError = error.localizedDescription
+                    }
+                }
+                return
+            }
+
+            guard !query.isEmpty else {
+                isSearching = false
+                return
+            }
+
+            searchTask = Task { [weak self] in
+                do {
+                    let page = try await ScryfallCardSearchAPI.firstPage(query: query)
+                    let cards = page.data.map { $0.makeCard() }
+
+                    guard let self,
+                          generation == self.searchGeneration,
+                          !Task.isCancelled else { return }
+
+                    self.fullSearchResults = cards
+                    self.fullSearchResultCount = page.totalCards
+                    self.fullSearchScannedCount = cards.count
+                    self.nextFullSearchPageURL = page.hasMore ? page.nextPage : nil
+                    self.isSearching = false
+                } catch {
+                    guard let self,
+                          generation == self.searchGeneration,
+                          !Task.isCancelled else { return }
+
+                    self.isSearching = false
+                    self.searchError = error.localizedDescription
+                }
+            }
+            return
         }
 
+        if let collectionNames {
+            // Restrict the database query to the selected collection first. The
+            // search expression is then evaluated against those collection cards,
+            // so unrelated early database rows can never hide later collection hits.
+            let databaseFilter = CardDatabaseSearch(
+                filter: CardSearchFilter(query: query),
+                restrictedToCardNames: collectionNames
+            )
+            searchTask = Task { [weak self] in
+                do {
+                    let records = try await database.search(
+                        databaseFilter,
+                        limit: 30
+                    )
+                    let cards = try records.map {
+                        try CardDatabaseLoader.makeCard(from: $0)
+                    }
+
+                    guard let self,
+                          generation == self.searchGeneration,
+                          !Task.isCancelled else { return }
+
+                    self.quickSearchResults = cards
+                    self.isSearching = false
+                } catch {
+                    guard let self,
+                          generation == self.searchGeneration,
+                          !Task.isCancelled else { return }
+
+                    self.isSearching = false
+                    self.searchError = error.localizedDescription
+                }
+            }
+            return
+        }
+
+        guard !query.isEmpty else {
+            isSearching = false
+            return
+        }
+
+        let queryTerms = ScryfallSearchQueryParser.terms(in: query)
+        let requiresScryfallSearch = queryTerms.contains {
+            $0.field != "name" || $0.comparison != ":"
+        } || ScryfallSearchQueryParser.containsDisjunction(in: query)
+            || query.contains("(")
+            || query.contains(")")
+
+        guard !requiresScryfallSearch else {
+            isSearching = false
+            return
+        }
+
+        let databaseFilter = CardDatabaseSearch(filter: CardSearchFilter(query: query))
         searchTask = Task { [weak self] in
             do {
-                let quickRecords = try await database.search(databaseFilter, limit: 8)
-                let quickCards = try quickRecords.map {
+                let records = try await database.search(databaseFilter, limit: 8)
+                let cards = try records.map {
                     try CardDatabaseLoader.makeCard(from: $0)
-                }
-                let visibleQuickCards: [Card]
-                if shouldFilterForCompatibility {
-                    visibleQuickCards = try await Self.compatibleCards(
-                        quickCards,
-                        for: compatibilityFormats,
-                        tinyLeader: tinyLeader
-                    )
-                } else {
-                    visibleQuickCards = quickCards
                 }
 
                 guard let self,
                       generation == self.searchGeneration,
                       !Task.isCancelled else { return }
 
-                self.quickSearchResults = visibleQuickCards
-
-                if shouldLoadFullResults {
-                    async let totalCount = database.countMatches(databaseFilter)
-                    let fullRecords = try await database.search(databaseFilter, limit: 100)
-                    let fullCount = try await totalCount
-                    let fullCards = try fullRecords.map {
-                        try CardDatabaseLoader.makeCard(from: $0)
-                    }
-                    let visibleFullCards: [Card]
-                    if shouldFilterForCompatibility {
-                        visibleFullCards = try await Self.compatibleCards(
-                            fullCards,
-                            for: compatibilityFormats,
-                            tinyLeader: tinyLeader
-                        )
-                    } else {
-                        visibleFullCards = fullCards
-                    }
-
-                    guard generation == self.searchGeneration,
-                          !Task.isCancelled else { return }
-
-                    self.fullSearchResults = visibleFullCards
-                    self.fullSearchResultCount = fullCount
-                    self.fullSearchScannedCount = fullRecords.count
-                }
-
+                self.quickSearchResults = cards
                 self.isSearching = false
             } catch {
                 guard let self,
@@ -2055,54 +3874,54 @@ final class DeckAppModel: ObservableObject {
     }
 
     func loadMoreFullSearchResults() {
-        guard let database,
-              !isLoadingMoreSearchResults,
-              hasMoreFullSearchResults else { return }
+        if let nextOffset = nextFullSearchDatabaseOffset,
+           let databaseFilter = fullSearchDatabaseFilter,
+           let database,
+           !isLoadingMoreSearchResults {
+            let generation = searchGeneration
+            isLoadingMoreSearchResults = true
+            Task { [weak self] in
+                do {
+                    let records = try await database.search(
+                        databaseFilter,
+                        limit: 100,
+                        offset: nextOffset
+                    )
+                    let cards = try records.map {
+                        try CardDatabaseLoader.makeCard(from: $0)
+                    }
+
+                    guard let self, generation == self.searchGeneration else { return }
+                    self.fullSearchResults.append(contentsOf: cards)
+                    self.fullSearchScannedCount += records.count
+                    let followingOffset = nextOffset + records.count
+                    self.nextFullSearchDatabaseOffset = followingOffset < self.fullSearchResultCount
+                        ? followingOffset
+                        : nil
+                    self.isLoadingMoreSearchResults = false
+                } catch {
+                    guard let self, generation == self.searchGeneration else { return }
+                    self.isLoadingMoreSearchResults = false
+                    self.searchError = error.localizedDescription
+                }
+            }
+            return
+        }
+
+        guard let nextPageURL = nextFullSearchPageURL,
+              !isLoadingMoreSearchResults else { return }
 
         let generation = searchGeneration
-        let offset = fullSearchScannedCount
-        let compatibilityFormats = selectedCompatibilityFormats
-        let tinyLeader = selectedCards.first(where: { $0.isCommander && !$0.isSideboard })?.card
-        let shouldFilterForCompatibility =
-            compatibilityFilterEnabled && !compatibilityFormats.isEmpty
-        let filter = CardSearchFilter(
-            query: searchText,
-            selectedSet: selectedSetFilter == "All Sets" ? nil : selectedSetFilter,
-            selectedTypes: selectedCardTypes,
-            selectedRarities: selectedRarities,
-            selectedColors: selectedColors,
-            selectedColorIdentity: selectedColorIdentity
-        )
-        let databaseFilter = CardDatabaseSearch(filter: filter)
-
         isLoadingMoreSearchResults = true
         Task { [weak self] in
             do {
-                let records = try await database.search(
-                    databaseFilter,
-                    limit: 100,
-                    offset: offset
-                )
-                let cards = try records.map {
-                    try CardDatabaseLoader.makeCard(from: $0)
-                }
-                let visibleCards: [Card]
-                if shouldFilterForCompatibility {
-                    visibleCards = try await Self.compatibleCards(
-                        cards,
-                        for: compatibilityFormats,
-                        tinyLeader: tinyLeader
-                    )
-                } else {
-                    visibleCards = cards
-                }
+                let page = try await ScryfallCardSearchAPI.nextPage(nextPageURL)
+                let cards = page.data.map { $0.makeCard() }
 
                 guard let self, generation == self.searchGeneration else { return }
-                self.fullSearchResults.append(contentsOf: visibleCards)
-                self.fullSearchScannedCount += records.count
-                if records.isEmpty {
-                    self.fullSearchScannedCount = self.fullSearchResultCount
-                }
+                self.fullSearchResults.append(contentsOf: cards)
+                self.fullSearchScannedCount += cards.count
+                self.nextFullSearchPageURL = page.hasMore ? page.nextPage : nil
                 self.isLoadingMoreSearchResults = false
             } catch {
                 guard let self, generation == self.searchGeneration else { return }
@@ -2111,64 +3930,904 @@ final class DeckAppModel: ObservableObject {
             }
         }
     }
+}
 
-    private static func compatibleCards(
-        _ cards: [Card],
-        for formats: Set<MTGFormatOption>,
-        tinyLeader: Card?
-    ) async throws -> [Card] {
-        // Freeform has no card restrictions, so it makes every card compatible.
-        if formats.contains(.freeform) {
-            return cards
+// MARK: - Card Pack Opener
+
+struct CardPackOpenerWindow: View {
+    @ObservedObject var model: DeckAppModel
+
+    @State private var selectedSetCode = ""
+    @State private var setSearchText = ""
+    @State private var selectedProductKey = ""
+    @State private var revealedPullIDs: Set<UUID> = []
+    @State private var pulls: [PackPull] = []
+    @State private var packCount = 0
+    @State private var isOpeningPack = false
+    @State private var showingSaveSheet = false
+    @State private var openingError: String?
+    @State private var expandedOlderPacks: Set<Int> = []
+
+    private var visibleSets: [MTGJSONSetListEntry] {
+        let query = setSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return model.packSets }
+        return model.packSets.filter {
+            $0.name.localizedCaseInsensitiveContains(query)
+                || $0.code.localizedCaseInsensitiveContains(query)
+                || $0.setType.localizedCaseInsensitiveContains(query)
+                || String($0.releaseYear ?? 0).contains(query)
         }
+    }
 
-        let formatKeys = Array(
-            Set(formats.compactMap(\.scryfallKey))
-        ).sorted()
-        let checksTinyLeaders = formats.contains(.tinyLeaders)
+    private var selectedSet: MTGJSONSetListEntry? {
+        model.packSets.first { $0.code.caseInsensitiveCompare(selectedSetCode) == .orderedSame }
+    }
 
-        guard !formatKeys.isEmpty || checksTinyLeaders else {
-            // Richman is a draft format and requires a known draft pool.
-            return cards
+    private var selectedProductOption: MTGJSONBoosterProductOption? {
+        model.packProductOptions(for: selectedSetCode).first { $0.key == selectedProductKey }
+    }
+
+    private func defaultProductKey(for setCode: String) -> String {
+        let options = model.packProductOptions(for: setCode)
+        return options.first(where: { $0.key == "default" })?.key
+            ?? options.first(where: { $0.sealedProductUUID == nil })?.key
+            ?? options.first?.key
+            ?? ""
+    }
+
+    private var packNumbers: [Int] {
+        Set(pulls.map(\.packNumber)).sorted(by: >)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+                .padding(.horizontal, 24)
+                .padding(.top, 20)
+                .padding(.bottom, 16)
+
+            Divider()
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    openerStage
+                    if !pulls.isEmpty {
+                        resultsSection
+                    }
+                }
+                .padding(24)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
-
-        let names = cards.map(\.name) + (tinyLeader.map { [$0.name] } ?? [])
-        let cardData = try await ScryfallLegalityService.shared.cardData(for: names)
-        let leaderName = tinyLeader?.name
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
-        let leaderIdentity = leaderName.flatMap { cardData[$0]?.colorIdentity }.map {
-            Set($0)
+        .frame(minWidth: 980, minHeight: 760)
+        .onChange(of: selectedSetCode) { _, newValue in
+            selectedProductKey = defaultProductKey(for: newValue)
         }
+        .onChange(of: model.packSets) { _, sets in
+            guard selectedSetCode.isEmpty,
+                  let firstSet = sets.first(where: { !model.packProductOptions(for: $0.code).isEmpty }) ?? sets.first else {
+                return
+            }
+            selectedSetCode = firstSet.code
+            selectedProductKey = defaultProductKey(for: firstSet.code)
+        }
+        .overlay(alignment: .top) {
+            if model.collectionSaveNotification != nil {
+                CollectionSaveToast(message: model.collectionSaveNotification ?? "Saved")
+                    .padding(.top, 8)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .zIndex(10)
+            }
+        }
+        .task {
+            await model.loadPackSets()
+            if selectedSetCode.isEmpty,
+               let firstSet = model.packSets.first(where: { !model.packProductOptions(for: $0.code).isEmpty }) ?? model.packSets.first {
+                selectedSetCode = firstSet.code
+                selectedProductKey = defaultProductKey(for: firstSet.code)
+            } else if selectedProductKey.isEmpty {
+                selectedProductKey = defaultProductKey(for: selectedSetCode)
+            }
+        }
+        .sheet(isPresented: $showingSaveSheet) {
+            PackCollectionSaveSheet(model: model, pulls: pulls)
+        }
+    }
 
-        return cards.filter { card in
-            let nameKey = card.name
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-                .lowercased()
+    private var header: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "gift.fill")
+                .font(.system(size: 25, weight: .semibold))
+                .frame(width: 46, height: 46)
+                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Card Pack Opener")
+                    .font(.title2.weight(.semibold))
+                Text("MTGJSON products · exact printings and rarities")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            if packCount > 0 {
+                Text("\(packCount) openings")
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
 
-            if checksTinyLeaders {
-                let identity = cardData[nameKey]?.colorIdentity.map { Set($0) }
-                let tinyLeaderCompatible = TinyLeadersDeckValidator.isCardCompatible(
-                    name: card.name,
-                    manaValue: card.manaValue,
-                    colorIdentity: identity,
-                    leaderColorIdentity: leaderIdentity,
-                    requiresFaceManaValueCheck: card.requiresFaceManaValueCheck
-                ) ?? true
-                if tinyLeaderCompatible {
-                    return true
+    private var openerStage: some View {
+        HStack(alignment: .center, spacing: 28) {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Choose a set")
+                    .font(.headline)
+
+                TextField("Search by set, code, product type, or year", text: $setSearchText)
+                    .textFieldStyle(.roundedBorder)
+
+                if model.isLoadingPackSets {
+                    ProgressView(
+                        model.packSetLoadProgress.isEmpty
+                            ? "Checking MTGJSON booster recipes and card sheets…"
+                            : model.packSetLoadProgress
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                } else if let error = model.packSetLoadError {
+                    Label(error, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.orange)
+                    Button("Retry") { Task { await model.loadPackSets() } }
+                } else {
+                    Picker("Set", selection: $selectedSetCode) {
+                        ForEach(visibleSets) { set in
+                            Text("\(set.releaseYear.map(String.init) ?? "Year unknown") · \(set.name) (\(set.code.uppercased()))")
+                                .tag(set.code)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    if let selectedSet {
+                        let productOptions = model.packProductOptions(for: selectedSet.code)
+                        if productOptions.isEmpty {
+                            Text("No verified opening recipe")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.secondary)
+                        } else if productOptions.count > 1 {
+                            Picker("Product", selection: $selectedProductKey) {
+                                ForEach(productOptions) { option in
+                                    Text(option.displayName).tag(option.key)
+                                }
+                            }
+                            .pickerStyle(.menu)
+                            .labelsHidden()
+                        } else if let onlyProduct = productOptions.first {
+                            Text("Product: \(onlyProduct.displayName)")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.secondary)
+                        }
+
+                        HStack(spacing: 8) {
+                            Text(selectedSet.name)
+                                .font(.subheadline.weight(.semibold))
+                            Text(selectedSet.code.uppercased())
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Text(selectedSet.releaseYear.map(String.init) ?? "Year unknown")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+
+                Button(action: openPack) {
+                    HStack {
+                        if isOpeningPack {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "sparkles")
+                                .symbolEffect(.pulse, options: .repeating, value: isOpeningPack)
+                        }
+                        Text(
+                            isOpeningPack
+                                ? "Opening…"
+                                : (selectedProductOption?.sealedProductUUID == nil ? "Open Booster" : "Open Product")
+                        )
+                        Spacer()
+                        Image(systemName: "arrow.right")
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 11)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(selectedSet == nil || selectedProductOption == nil || model.isLoadingPackSets || isOpeningPack)
+
+                if let openingError {
+                    Text(openingError)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+
+                if let selectedSet,
+                   let notice = model.packPoolNotice(for: selectedSet.code, productKey: selectedProductKey) {
+                    Text(notice)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else if selectedSet != nil {
+                    Text("This set is in the MTGJSON catalog, but no complete, verifiable card-opening recipe is currently available.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if let failureSummary = model.packSetCatalogFailureSummary {
+                    Text(failureSummary)
+                        .font(.caption2)
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            .frame(maxWidth: 560)
 
-            guard !formatKeys.isEmpty else {
-                return false
+            Spacer(minLength: 10)
+
+            VStack(spacing: 12) {
+                Image(systemName: "rectangle.stack.fill")
+                    .font(.system(size: 64, weight: .light))
+                    .symbolEffect(.pulse, options: .repeating, value: isOpeningPack)
+                    .foregroundStyle(.secondary)
+                Text(selectedProductOption.map { "\($0.displayName) · \($0.cardCountLabel)" } ?? "Choose a set")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                Text("Every card starts face down.")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .padding(20)
+        .background(Color.secondary.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private var resultsSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Opening history")
+                        .font(.title2.weight(.semibold))
+                    Text("\(packCount) openings · \(pulls.count) cards")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button {
+                    withAnimation(.spring(response: 0.48, dampingFraction: 0.78)) {
+                        revealedPullIDs.formUnion(pulls.map(\.id))
+                    }
+                } label: {
+                    Label("Reveal All", systemImage: "rectangle.stack")
+                }
+                .buttonStyle(.bordered)
+                .disabled(pulls.allSatisfy { revealedPullIDs.contains($0.id) })
+
+                Button {
+                    showingSaveSheet = true
+                } label: {
+                    Label("Add to Collection", systemImage: "rectangle.stack.badge.plus")
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(pulls.isEmpty)
             }
 
-            return CardSearchFilter.isCompatible(
-                legalities: cardData[nameKey]?.legalities ?? [:],
-                formatKeys: formatKeys
+            ForEach(packNumbers, id: \.self) { packNumber in
+                packSection(packNumber, isLatest: packNumber == packNumbers.first)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func packSection(_ packNumber: Int, isLatest: Bool) -> some View {
+        let packPulls = pulls.filter { $0.packNumber == packNumber }
+        let firstPull = packPulls.first
+        let setAndProduct = "\(firstPull?.packSetName ?? "Unknown set") · \(firstPull?.productName ?? "Booster")"
+
+        if isLatest {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    Text("Pull #\(packNumber)").font(.headline)
+                    Spacer()
+                    Text("\(packPulls.count) cards").font(.caption).foregroundStyle(.secondary)
+                }
+                Text(setAndProduct)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                packGrid(packPulls)
+            }
+            .padding(16)
+            .background(Color.accentColor.opacity(0.07), in: RoundedRectangle(cornerRadius: 13))
+        } else {
+            DisclosureGroup(isExpanded: Binding(
+                get: { expandedOlderPacks.contains(packNumber) },
+                set: { expanded in
+                    if expanded { expandedOlderPacks.insert(packNumber) }
+                    else { expandedOlderPacks.remove(packNumber) }
+                }
+            )) {
+                packGrid(packPulls)
+                    .padding(.top, 12)
+            } label: {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 8) {
+                        Text("Pull #\(packNumber)").font(.subheadline.weight(.semibold))
+                        Spacer()
+                        Text("\(packPulls.count) cards")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Text(setAndProduct)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(14)
+            .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 11))
+        }
+    }
+
+    private func makePullStacks(_ packPulls: [PackPull]) -> [PackPullStack] {
+        var orderedKeys: [String] = []
+        var grouped: [String: [PackPull]] = [:]
+
+        for pull in packPulls {
+            let printingIdentity = pull.printing.scryfallID
+                ?? "\(pull.printing.setCode):\(pull.printing.cardNumber):\(pull.card.name)"
+            let finish = pull.isEtched ? "etched" : (pull.isFoil ? "foil" : "nonfoil")
+            let key = "\(printingIdentity)|\(finish)"
+            if grouped[key] == nil {
+                orderedKeys.append(key)
+                grouped[key] = []
+            }
+            grouped[key, default: []].append(pull)
+        }
+
+        return orderedKeys.compactMap { key in
+            guard let groupedPulls = grouped[key], let first = groupedPulls.first else { return nil }
+            return PackPullStack(
+                id: key,
+                representative: first,
+                pullIDs: groupedPulls.map(\.id)
             )
         }
+    }
+
+    private func packGrid(_ packPulls: [PackPull]) -> some View {
+        let stacks = makePullStacks(packPulls)
+        let grid = LazyVGrid(
+            columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: 5),
+            alignment: .leading,
+            spacing: 16
+        ) {
+            ForEach(stacks) { stack in
+                PackPullCard(
+                    pull: stack.representative,
+                    copyCount: stack.copyCount,
+                    isRevealed: Binding(
+                        get: { stack.pullIDs.allSatisfy { revealedPullIDs.contains($0) } },
+                        set: { revealed in
+                            if revealed { revealedPullIDs.formUnion(stack.pullIDs) }
+                            else { revealedPullIDs.subtract(stack.pullIDs) }
+                        }
+                    )
+                )
+            }
+        }
+
+        return Group {
+            if stacks.count > 15 {
+                ScrollView(.vertical) {
+                    grid
+                        .padding(.trailing, 4)
+                }
+                .frame(height: 1180)
+                .overlay(alignment: .bottom) {
+                    LinearGradient(
+                        colors: [.clear, Color(NSColor.windowBackgroundColor).opacity(0.72)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: 18)
+                    .allowsHitTesting(false)
+                }
+            } else {
+                grid
+            }
+        }
+    }
+
+    private func openPack() {
+        guard let selectedSet, !isOpeningPack else { return }
+        isOpeningPack = true
+        openingError = nil
+        Task {
+            do {
+                let nextPackNumber = packCount + 1
+                let newPulls = try await model.openBoosterPack(
+                    for: selectedSet.code,
+                    productKey: selectedProductKey,
+                    packNumber: nextPackNumber
+                )
+                withAnimation(.spring(response: 0.5, dampingFraction: 0.78)) {
+                    pulls.append(contentsOf: newPulls)
+                    packCount = nextPackNumber
+                    isOpeningPack = false
+                    expandedOlderPacks.remove(nextPackNumber)
+                }
+            } catch {
+                openingError = error.localizedDescription
+                isOpeningPack = false
+            }
+        }
+    }
+}
+
+private struct FoilShineOverlay: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isTwinkling = false
+
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack {
+                LinearGradient(
+                    colors: [
+                        Color.pink.opacity(0.16),
+                        Color.purple.opacity(0.12),
+                        Color.pink.opacity(0.10),
+                        Color.white.opacity(0.06)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+
+                // Stationary, diffuse highlights brighten and dim in place.
+                // They change only in color intensity, never shape or position.
+                glint(size: 34, delay: 0.00, duration: 1.05)
+                    .position(x: geometry.size.width * 0.17, y: geometry.size.height * 0.16)
+                glint(size: 29, delay: 0.32, duration: 0.82)
+                    .position(x: geometry.size.width * 0.78, y: geometry.size.height * 0.21)
+                glint(size: 42, delay: 0.58, duration: 1.18)
+                    .position(x: geometry.size.width * 0.55, y: geometry.size.height * 0.49)
+                glint(size: 34, delay: 0.18, duration: 0.92)
+                    .position(x: geometry.size.width * 0.22, y: geometry.size.height * 0.72)
+                glint(size: 39, delay: 0.46, duration: 1.12)
+                    .position(x: geometry.size.width * 0.84, y: geometry.size.height * 0.82)
+                glint(size: 27, delay: 0.22, duration: 0.88)
+                    .position(x: geometry.size.width * 0.40, y: geometry.size.height * 0.27)
+                glint(size: 24, delay: 0.67, duration: 1.02)
+                    .position(x: geometry.size.width * 0.69, y: geometry.size.height * 0.66)
+                glint(size: 29, delay: 0.43, duration: 0.96)
+                    .position(x: geometry.size.width * 0.11, y: geometry.size.height * 0.48)
+            }
+            .frame(width: geometry.size.width, height: geometry.size.height)
+            .clipped()
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .onAppear {
+            guard !reduceMotion else { return }
+            isTwinkling = true
+        }
+    }
+
+    private func glint(
+        size: CGFloat,
+        delay: Double,
+        duration: Double
+    ) -> some View {
+        Circle()
+            .fill(
+                RadialGradient(
+                    colors: [
+                        Color.white.opacity(isTwinkling ? 0.76 : 0.16),
+                        Color.pink.opacity(isTwinkling ? 0.52 : 0.10),
+                        Color.purple.opacity(isTwinkling ? 0.24 : 0.06),
+                        .clear
+                    ],
+                    center: .center,
+                    startRadius: 0,
+                    endRadius: size * 0.5
+                )
+            )
+            .frame(width: size, height: size)
+            .blur(radius: size * 0.12)
+            .opacity(reduceMotion ? 0.45 : 1)
+            .blendMode(.screen)
+            .animation(
+                .easeInOut(duration: duration)
+                    .repeatForever(autoreverses: true)
+                    .delay(delay),
+                value: isTwinkling
+            )
+    }
+}
+private struct PackPullStack: Identifiable {
+    let id: String
+    let representative: PackPull
+    let pullIDs: [UUID]
+
+    var copyCount: Int { pullIDs.count }
+}
+
+private struct PackPullCard: View {
+    let pull: PackPull
+    let copyCount: Int
+    @Binding var isRevealed: Bool
+
+    private var printingID: PrintingID {
+        CardImageIdentity.printingID(
+            cardName: pull.card.name,
+            setCode: pull.printing.setCode,
+            collectorNumber: pull.printing.cardNumber,
+            artworkID: pull.printing.scryfallID ?? pull.printing.imageURLOverride?.absoluteString
+        )
+    }
+
+    private var frontFace: some View {
+        Group {
+            if let url = pull.printing.scryfallImageURL {
+                RemoteCardArtwork(
+                    url: url,
+                    printingID: printingID,
+                    width: 155,
+                    height: 217,
+                    priority: .browserVisible
+                )
+            } else {
+                RoundedRectangle(cornerRadius: 9)
+                    .fill(Color.secondary.opacity(0.12))
+                    .overlay(Text("Artwork unavailable").font(.caption2))
+                    .frame(width: 155, height: 217)
+            }
+        }
+        .overlay {
+            if pull.isFoil && !pull.isEtched {
+                FoilShineOverlay()
+            }
+        }
+        // Counter-rotate the card face so its artwork reads correctly after
+        // the card stack performs its 180-degree reveal animation.
+        .rotation3DEffect(.degrees(180), axis: (x: 0, y: 1, z: 0))
+    }
+
+    private var cardFaces: some View {
+        ZStack {
+            if copyCount >= 3 {
+                MTGCardBack()
+                    .frame(width: 155, height: 217)
+                    .offset(x: 8, y: -8)
+                    .opacity(0.72)
+            }
+            if copyCount >= 2 {
+                MTGCardBack()
+                    .frame(width: 155, height: 217)
+                    .offset(x: 4, y: -4)
+                    .opacity(0.88)
+            }
+
+            Group {
+                if isRevealed {
+                    frontFace
+                } else {
+                    MTGCardBack()
+                        .frame(width: 155, height: 217)
+                        .overlay {
+                            Button {
+                                withAnimation(.spring(response: 0.5, dampingFraction: 0.78)) {
+                                    isRevealed = true
+                                }
+                            } label: {
+                                Text("Reveal")
+                                    .font(.headline.weight(.semibold))
+                                    .padding(.horizontal, 17)
+                                    .padding(.vertical, 8)
+                                    .background(.black.opacity(0.72), in: Capsule())
+                                    .foregroundStyle(.white)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                }
+            }
+            .zIndex(1)
+        }
+        .frame(width: 175, height: 235)
+        .clipShape(RoundedRectangle(cornerRadius: 9))
+        .rotation3DEffect(.degrees(isRevealed ? 180 : 0), axis: (x: 0, y: 1, z: 0))
+        .animation(.easeInOut(duration: 0.42), value: isRevealed)
+    }
+
+    private var copyCountBadge: some View {
+        Text("×\(copyCount)")
+            .font(.caption.weight(.bold).monospacedDigit())
+            .foregroundStyle(.white)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(.black.opacity(0.82), in: Capsule())
+            .overlay(Capsule().stroke(.white.opacity(0.5), lineWidth: 0.8))
+    }
+
+    var body: some View {
+        VStack(alignment: .center, spacing: 8) {
+            // Keep the multiplicity badge outside the rotating face layer.
+            // It remains upright and readable throughout the flip animation.
+            cardFaces
+                .overlay(alignment: .topTrailing) {
+                    if copyCount > 1 {
+                        copyCountBadge
+                            .offset(x: -1, y: 1)
+                            .zIndex(2)
+                    }
+                }
+
+            if isRevealed {
+                Text(pull.card.name)
+                    .font(.system(size: 12, weight: .semibold))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity, alignment: .center)
+
+                if pull.isEtched {
+                    Label("ETCHED", systemImage: "sparkles")
+                        .font(.system(size: 8, weight: .bold))
+                        .tracking(0.6)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(
+                            LinearGradient(
+                                colors: [
+                                    Color.purple.opacity(0.96),
+                                    Color.indigo.opacity(0.84)
+                                ],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            ),
+                            in: Capsule()
+                        )
+                        .frame(maxWidth: .infinity, alignment: .center)
+                } else if pull.isFoil {
+                    Label("FOIL", systemImage: "sparkles")
+                        .font(.system(size: 8, weight: .bold))
+                        .tracking(0.6)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(
+                            LinearGradient(
+                                colors: [
+                                    Color.pink.opacity(0.98),
+                                    Color.pink.opacity(0.78),
+                                    Color.purple.opacity(0.9)
+                                ],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            ),
+                            in: Capsule()
+                        )
+                        .frame(maxWidth: .infinity, alignment: .center)
+                }
+
+                Text(pull.rarity.capitalized)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .center)
+
+                HStack(spacing: 5) {
+                    Text(pull.printing.setCode.uppercased())
+                    Text("·")
+                    Text("#\(pull.printing.cardNumber)")
+                }
+                .font(.system(size: 9, weight: .medium, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .center)
+
+                if let pullProbability = pull.pullProbability {
+                    Text("\(pull.probabilityIsApproximate ? "Approx. " : "")\(String(format: "%.3g%%", pullProbability * 100)) \(pull.probabilityContext)")
+                        .font(.caption2.weight(.medium).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                }
+            } else {
+                Text("Face down")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .center)
+
+                Text("Reveal to see the exact printing and rarity.")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity, alignment: .center)
+            }
+        }
+        .frame(width: 175)
+        .padding(.vertical, 10)
+        .background(Color.secondary.opacity(0.055), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.secondary.opacity(0.14), lineWidth: 1))
+    }
+}
+
+private struct MTGCardBack: View {
+    private let cardBackURL = URL(string: "https://cards.scryfall.io/back.png")!
+    private var printingID: PrintingID {
+        CardImageIdentity.printingID(
+            cardName: "Magic: The Gathering Standard Card Back",
+            setCode: "MTG",
+            collectorNumber: "BACK",
+            artworkID: "scryfall-standard-card-back"
+        )
+    }
+
+    var body: some View {
+        RemoteCardArtwork(
+            url: cardBackURL,
+            printingID: printingID,
+            width: 155,
+            height: 217,
+            priority: .browserVisible
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 9))
+    }
+}
+
+private struct PackCollectionSaveSheet: View {
+    @ObservedObject var model: DeckAppModel
+    let pulls: [PackPull]
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var destination = "existing"
+    @State private var selectedCollectionID: UUID?
+    @State private var newCollectionName = "Booster Pulls"
+    @State private var saveError: String?
+    @State private var selectedPackNumbers: Set<Int>
+
+    private var packNumbers: [Int] {
+        Set(pulls.map(\.packNumber)).sorted()
+    }
+
+    init(model: DeckAppModel, pulls: [PackPull]) {
+        self.model = model
+        self.pulls = pulls
+        _selectedPackNumbers = State(initialValue: Set(pulls.map(\.packNumber)))
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Picker("Save to", selection: $destination) {
+                        Text("Existing collection").tag("existing")
+                        Text("New collection").tag("new")
+                    }
+                    .pickerStyle(.segmented)
+
+                    if destination == "existing" {
+                        if model.collections.isEmpty {
+                            ContentUnavailableView(
+                                "No collections yet",
+                                systemImage: "rectangle.stack",
+                                description: Text("Switch to New Collection to create one for these pulls.")
+                            )
+                            .frame(minHeight: 110)
+                        } else {
+                            Picker("Collection", selection: $selectedCollectionID) {
+                                ForEach(model.collections) { collection in
+                                    Text(collection.name).tag(collection.id as UUID?)
+                                }
+                            }
+                        }
+                    } else {
+                        TextField("Collection name", text: $newCollectionName)
+                    }
+                } header: {
+                    Text("Destination")
+                        .padding(.top, 12)
+                }
+
+                Section("Select complete pulls · \(selectedPackNumbers.count) of \(packNumbers.count)") {
+                    HStack {
+                        Button("Select All") { selectedPackNumbers = Set(packNumbers) }
+                            .buttonStyle(.borderless)
+                        Spacer()
+                        Button("Clear") { selectedPackNumbers.removeAll() }
+                            .buttonStyle(.borderless)
+                    }
+
+                    ScrollView(.vertical) {
+                        LazyVStack(alignment: .leading, spacing: 8) {
+                            ForEach(packNumbers, id: \.self) { packNumber in
+                                let packPulls = pulls.filter { $0.packNumber == packNumber }
+                                let first = packPulls.first
+                                Toggle(isOn: Binding(
+                                    get: { selectedPackNumbers.contains(packNumber) },
+                                    set: { selected in
+                                        if selected { selectedPackNumbers.insert(packNumber) }
+                                        else { selectedPackNumbers.remove(packNumber) }
+                                    }
+                                )) {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("Pull #\(packNumber) · \(first?.packSetName ?? "Unknown set")")
+                                            .font(.subheadline.weight(.semibold))
+                                        Text("\(first?.productName ?? "Booster") · \(packPulls.count) cards · all cards in this pull")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                .padding(.vertical, 3)
+                            }
+                        }
+                    }
+                    .frame(minHeight: 170, maxHeight: 380)
+                }
+
+                if let saveError {
+                    Text(saveError).font(.caption).foregroundStyle(.red)
+                }
+            }
+            .navigationTitle("Add Pulls to Collection")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Add Selected Pulls", action: save)
+                        .disabled(selectedPackNumbers.isEmpty || (destination == "existing" && selectedCollectionID == nil))
+                }
+            }
+        }
+        .frame(width: 740, height: 680)
+        .onAppear {
+            selectedCollectionID = model.collections.first?.id
+            if model.collections.isEmpty { destination = "new" }
+        }
+    }
+
+    private func save() {
+        let selectedPulls = pulls.filter { selectedPackNumbers.contains($0.packNumber) }
+        guard !selectedPulls.isEmpty else { return }
+        let collectionID: UUID
+        if destination == "existing" {
+            guard let selectedCollectionID else { return }
+            collectionID = selectedCollectionID
+        } else {
+            guard let createdID = model.createCollection(named: newCollectionName) else {
+                saveError = model.collectionPersistenceError ?? "Could not create the collection."
+                return
+            }
+            collectionID = createdID
+        }
+
+        model.addPackPulls(selectedPulls, toCollectionID: collectionID)
+        if let error = model.collectionPersistenceError {
+            saveError = error
+            return
+        }
+        dismiss()
+    }
+}
+
+private struct CollectionSaveToast: View {
+    let message: String
+
+    var body: some View {
+        Label(message, systemImage: "checkmark.circle.fill")
+            .font(.caption.weight(.medium))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(.regularMaterial, in: Capsule())
+            .overlay(Capsule().stroke(Color.secondary.opacity(0.18), lineWidth: 1))
+            .shadow(color: .black.opacity(0.10), radius: 5, y: 2)
     }
 }
 
@@ -2180,67 +4839,59 @@ struct ContentView: View {
 
     @Environment(\.openWindow) private var openWindow
 
-    private var totalCards: Int {
-        model.selectedCards.reduce(0) {
-            $0 + $1.quantity
-        }
-    }
-
     var body: some View {
-        VStack(spacing: 24) {
-            HStack(alignment: .center) {
-                Text("My Deck")
-                    .font(.largeTitle)
-                    .fontWeight(.bold)
+        VStack(spacing: 38) {
+            Text("XMage")
+                .font(.system(size: 44, weight: .bold, design: .rounded))
+                .accessibilityAddTraits(.isHeader)
 
-                Spacer()
+            HStack(spacing: 14) {
+                Button {
+                    openWindow(id: "deck-builder")
+                } label: {
+                    Label("Open Deck Builder", systemImage: "square.grid.2x2")
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 46)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+                .disabled(model.isLoadingCards || model.cardCount == 0)
+                .help(model.loadError ?? (model.isLoadingCards
+                    ? "Loading the card database"
+                    : "Open the deck builder"))
+
+                Button {
+                    openWindow(id: "collections")
+                } label: {
+                    Label("Collections", systemImage: "rectangle.stack")
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 46)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+                .help("Create and manage card collections")
+
+                Button {
+                    openWindow(id: "pack-opener")
+                } label: {
+                    Label("Card Pack Opener", systemImage: "gift.fill")
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 46)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+                .help("Open booster packs and save the pulls to a collection")
 
                 XMageConnectionStatusButton(status: sessionController.status) {
                     openWindow(id: "xmage-network")
                 }
+                .controlSize(.large)
+                .frame(maxWidth: .infinity)
             }
-
-            if model.isLoadingCards {
-                ProgressView("Loading XMage card database...")
-            } else if let loadError = model.loadError {
-                Text(loadError)
-                    .foregroundStyle(.red)
-                    .multilineTextAlignment(.center)
-            } else {
-                Text(
-                    "\(totalCards) cards • \(model.cardCount) unique cards loaded"
-                )
-                .font(.title3)
-                .foregroundStyle(.secondary)
-            }
-
-            if model.selectedCards.isEmpty {
-                Text("Your deck is currently empty.")
-                    .foregroundStyle(.secondary)
-            } else {
-                List(model.selectedCards) { selectedCard in
-                    HStack {
-                        Text(selectedCard.card.name)
-                        Spacer()
-                        Text("×\(selectedCard.quantity)")
-                            .foregroundStyle(.secondary)
-                        Text("[\(selectedCard.fileReference)]")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .frame(minHeight: 200)
-            }
-
-            Button("Open Deck Builder") {
-                openWindow(id: "deck-builder")
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(
-                model.isLoadingCards || model.cardCount == 0
-            )
+            .frame(maxWidth: 940)
         }
-        .padding(32)
-        .frame(minWidth: 500, minHeight: 400)
+        .padding(48)
+        .frame(minWidth: 820, minHeight: 420)
         .task {
             guard model.cardCount == 0,
                   model.isLoadingCards else {
@@ -2255,6 +4906,341 @@ struct ContentView: View {
                 model.isLoadingCards = false
             }
         }
+    }
+}
+
+struct CollectionsWindow: View {
+    @ObservedObject var model: DeckAppModel
+    @State private var selectedCollectionID: UUID?
+    @State private var showingDeleteConfirmation = false
+
+    private var selectedCollection: CardCollection? {
+        model.collection(id: selectedCollectionID)
+    }
+
+    var body: some View {
+        NavigationSplitView {
+            VStack(spacing: 0) {
+                HStack {
+                    Text("My Collections")
+                        .font(.headline)
+                    Spacer()
+                    Button {
+                        selectedCollectionID = model.createCollection()
+                    } label: {
+                        Image(systemName: "plus")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Create a collection")
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+
+                List(selection: $selectedCollectionID) {
+                    ForEach(model.collections) { collection in
+                        HStack(spacing: 8) {
+                            Image(systemName: "rectangle.stack")
+                                .foregroundStyle(.secondary)
+                            Text(collection.name)
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            Text("\(collection.cardCount)")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                        .tag(collection.id as UUID?)
+                        .contextMenu {
+                            Button(role: .destructive) {
+                                selectedCollectionID = collection.id
+                                showingDeleteConfirmation = true
+                            } label: {
+                                Label("Delete Collection", systemImage: "trash")
+                            }
+                        }
+                    }
+                }
+                .listStyle(.sidebar)
+            }
+            .navigationSplitViewColumnWidth(min: 190, ideal: 230)
+        } detail: {
+            Group {
+                if let collection = selectedCollection {
+                    CollectionDeckBuilderEditor(
+                        model: model,
+                        collectionID: collection.id,
+                        onDelete: { showingDeleteConfirmation = true }
+                    )
+                } else {
+                    ContentUnavailableView(
+                        "No Collection Selected",
+                        systemImage: "rectangle.stack",
+                        description: Text("Create a collection to organize cards and filter your card searches.")
+                    )
+                }
+            }
+        }
+        .frame(minWidth: 1120, minHeight: 760)
+        .overlay(alignment: .top) {
+            if model.collectionSaveNotification != nil {
+                CollectionSaveToast(message: model.collectionSaveNotification ?? "Saved")
+                    .padding(.top, 8)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .zIndex(10)
+            }
+        }
+        .onAppear {
+            if selectedCollectionID == nil {
+                selectedCollectionID = model.collections.first?.id
+            }
+            // Collections is a dedicated workspace. Enter macOS full-screen when
+            // the window is first opened, without repeatedly toggling on selection.
+            DispatchQueue.main.async {
+                guard let window = NSApp.windows.first(where: { $0.title == "Collections" }),
+                      !window.styleMask.contains(.fullScreen) else { return }
+                window.toggleFullScreen(nil)
+            }
+        }
+        .onChange(of: selectedCollectionID) { _, _ in
+            model.collectionSearchQuery = ""
+            model.collectionSearchResults = []
+            model.collectionSearchError = nil
+            model.searchText = ""
+            model.isFullSearchMode = false
+            model.selectedCollectionFilterID = nil
+            model.refreshSearchResults()
+        }
+        .confirmationDialog(
+            "Delete this collection?",
+            isPresented: $showingDeleteConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("Delete Collection", role: .destructive) {
+                guard let id = selectedCollectionID else { return }
+                model.deleteCollection(id: id)
+                selectedCollectionID = model.collections.first?.id
+            }
+        } message: {
+            Text("Cards in the collection will not be deleted from the card database or from any deck.")
+        }
+    }
+}
+
+private struct CollectionDeckBuilderEditor: View {
+    @ObservedObject var model: DeckAppModel
+    let collectionID: UUID
+    let onDelete: () -> Void
+
+    @State private var selectedCards: [SelectedCard] = []
+    @State private var quantityDrafts: [UUID: String] = [:]
+    @State private var collectionName = ""
+    @State private var hasLoadedCollection = false
+    @State private var loadError: String?
+    @State private var loadWarning: String?
+    @State private var preservedCardNames: [String] = []
+    @State private var collectionSaveMessage: String?
+
+    private var selectedCardsBinding: Binding<[SelectedCard]> {
+        Binding(
+            get: { selectedCards },
+            set: { newCards in
+                selectedCards = newCards
+                guard hasLoadedCollection else { return }
+                model.updateCollectionCards(
+                    id: collectionID,
+                    selectedCards: newCards,
+                    preservingCardNames: preservedCardNames
+                )
+            }
+        )
+    }
+
+    private var collectionNameBinding: Binding<String> {
+        Binding(
+            get: { collectionName },
+            set: { collectionName = $0 }
+        )
+    }
+
+    private func saveCollection() {
+        let saved = model.saveCollection(
+            id: collectionID,
+            name: collectionName,
+            selectedCards: selectedCards,
+            preservingCardNames: preservedCardNames
+        )
+        if saved {
+            collectionName = model.collection(id: collectionID)?.name ?? collectionName
+            collectionSaveMessage = "Saved"
+        } else {
+            collectionName = model.collection(id: collectionID)?.name ?? collectionName
+            collectionSaveMessage = model.collectionPersistenceError ?? "Could not save collection."
+        }
+    }
+
+    var body: some View {
+        Group {
+            if let loadError {
+                ContentUnavailableView(
+                    "Could Not Open Collection",
+                    systemImage: "exclamationmark.triangle",
+                    description: Text(loadError)
+                )
+            } else if !hasLoadedCollection {
+                ProgressView("Loading collection...")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                VStack(spacing: 0) {
+                    if let loadWarning {
+                        Label(loadWarning, systemImage: "exclamationmark.triangle")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 18)
+                            .padding(.top, 10)
+                    }
+
+                    DeckBuilderView(
+                        model: model,
+                        selectedCards: selectedCardsBinding,
+                        deckName: collectionNameBinding,
+                        quantityDrafts: $quantityDrafts,
+                        searchText: $model.searchText,
+                        isFullSearchMode: $model.isFullSearchMode,
+                        quickSearchResults: model.quickSearchResults,
+                        isSearching: model.isSearching,
+                        lookupCard: { name in try await model.card(named: name) },
+                        isCollectionMode: true
+                    )
+                }
+            }
+        }
+        .frame(minWidth: 1120, minHeight: 760)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button(action: saveCollection) {
+                    Label("Save", systemImage: "square.and.arrow.down")
+                }
+                .disabled(!hasLoadedCollection)
+                .help("Save this collection and its current name")
+            }
+            ToolbarItem(placement: .automatic) {
+                if let collectionSaveMessage {
+                    Text(collectionSaveMessage)
+                        .font(.caption)
+                        .foregroundStyle(collectionSaveMessage == "Saved" ? Color.secondary : Color.red)
+                }
+            }
+            ToolbarItem(placement: .automatic) {
+                Button(role: .destructive, action: onDelete) {
+                    Label("Delete Collection", systemImage: "trash")
+                }
+                .help("Delete this collection")
+            }
+        }
+        .task(id: collectionID) {
+            await loadCollection()
+        }
+        .task(id: collectionName) {
+            guard hasLoadedCollection else { return }
+            let requestedName = collectionName
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled, hasLoadedCollection, collectionName == requestedName else { return }
+            guard model.collection(id: collectionID)?.name != requestedName else { return }
+            if model.renameCollection(id: collectionID, to: requestedName) {
+                collectionSaveMessage = "Saved"
+            } else {
+                collectionSaveMessage = model.collectionPersistenceError ?? "Could not save collection."
+            }
+        }
+    }
+
+    @MainActor
+    private func loadCollection() async {
+        hasLoadedCollection = false
+        loadError = nil
+        loadWarning = nil
+        model.selectedCollectionFilterID = nil
+        model.searchText = ""
+        model.isFullSearchMode = false
+
+        do {
+            try await model.loadDatabase()
+        } catch {
+            loadError = error.localizedDescription
+            return
+        }
+
+        guard let collection = model.collection(id: collectionID) else {
+            loadError = "This collection no longer exists."
+            return
+        }
+
+        collectionName = collection.name
+        let selectedNameKeys = Set(
+            collection.cardSelections.map { CardCollection.normalizedCardName($0.cardName) }
+        )
+        let legacySelections = collection.cardNames
+            .filter { !selectedNameKeys.contains(CardCollection.normalizedCardName($0)) }
+            .map { CollectionCardSelection(cardName: $0) }
+        let storedSelections = collection.cardSelections + legacySelections
+
+        var resolvedCards: [SelectedCard] = []
+        var unresolvedNames: [String] = []
+
+        for stored in storedSelections {
+            guard !Task.isCancelled else { return }
+            do {
+                guard let card = try await model.card(named: stored.cardName) else {
+                    unresolvedNames.append(stored.cardName)
+                    continue
+                }
+                let printings = card.selectablePrintings
+                let selectedPrinting = printings.first {
+                    $0.setCode.caseInsensitiveCompare(stored.setCode) == .orderedSame
+                        && $0.cardNumber.caseInsensitiveCompare(stored.cardNumber) == .orderedSame
+                } ?? printings.first {
+                    $0.setCode.caseInsensitiveCompare(stored.setCode) == .orderedSame
+                } ?? printings.first
+
+                resolvedCards.append(
+                    SelectedCard(
+                        card: card,
+                        quantity: stored.quantity,
+                        selectedSet: selectedPrinting?.setCode ?? stored.setCode,
+                        selectedCardNumber: selectedPrinting?.cardNumber ?? stored.cardNumber
+                    )
+                )
+            } catch {
+                unresolvedNames.append(stored.cardName)
+            }
+        }
+
+        guard !Task.isCancelled else { return }
+        selectedCards = resolvedCards
+        quantityDrafts = Dictionary(
+            uniqueKeysWithValues: resolvedCards.map { ($0.id, String($0.quantity)) }
+        )
+        preservedCardNames = unresolvedNames
+        hasLoadedCollection = true
+
+        if !unresolvedNames.isEmpty {
+            loadWarning = "Could not load card data for: \(unresolvedNames.joined(separator: ", ")). Those entries remain saved and can still match the collection filter."
+        }
+        if !resolvedCards.isEmpty && collection.cardSelections.isEmpty {
+            model.updateCollectionCards(
+                id: collectionID,
+                selectedCards: resolvedCards,
+                preservingCardNames: unresolvedNames
+            )
+        } else if !resolvedCards.isEmpty && !legacySelections.isEmpty {
+            model.updateCollectionCards(
+                id: collectionID,
+                selectedCards: resolvedCards,
+                preservingCardNames: unresolvedNames
+            )
+        }
+
+        model.refreshSearchResults()
     }
 }
 
@@ -2346,16 +5332,11 @@ struct DeckBuilderWindowHost: View {
             deckName: $model.deckName,
             quantityDrafts: $model.quantityDrafts,
             searchText: $model.searchText,
-            selectedSetFilter: $model.selectedSetFilter,
-            selectedCardTypes: $model.selectedCardTypes,
-            selectedRarities: $model.selectedRarities,
-            selectedColors: $model.selectedColors,
-            selectedColorIdentity: $model.selectedColorIdentity,
             isFullSearchMode: $model.isFullSearchMode,
-            isAddingToSideboard: $model.isAddingToSideboard,
             quickSearchResults: model.quickSearchResults,
             isSearching: model.isSearching,
-            lookupCard: { name in try await model.card(named: name) }
+            lookupCard: { name in try await model.card(named: name) },
+            isCollectionMode: false
         )
         .background(InitialWindowSizer())
         .onAppear {
@@ -2365,6 +5346,14 @@ struct DeckBuilderWindowHost: View {
             updateDeckSubmission()
         }
         .toolbar {
+            ToolbarItem(placement: .automatic) {
+                Button {
+                    openWindow(id: "battlefield-preview")
+                } label: {
+                    Label("Battlefield Preview", systemImage: "rectangle.on.rectangle")
+                }
+                .help("Open the read-only battlefield view preview")
+            }
             ToolbarItem(placement: .automatic) {
                 Button {
                     showingLobby = true
@@ -2428,8 +5417,11 @@ private struct XMageConnectionStatusButton: View {
         Button(action: action) {
             Label(title, systemImage: symbol)
                 .foregroundStyle(status.isConnected ? Color.green : Color.primary)
+                .frame(maxWidth: .infinity)
+                .frame(height: 46)
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(.borderedProminent)
+        .tint(.blue)
         .help(status.lastError ?? (status.isConnected
             ? "XMage session is connected"
             : "Open the XMage connection window"))
@@ -2437,561 +5429,864 @@ private struct XMageConnectionStatusButton: View {
 }
 
 struct CardSearchWindowView: View {
- @ObservedObject var model: DeckAppModel
- let onDone: () -> Void
- @State private var searchQuantityDrafts: [String: String] = [:]
- private let colors = ["White", "Blue", "Black", "Red", "Green", "Colorless"]
- private let types = ["Creature","Instant","Sorcery","Artifact","Enchantment","Planeswalker","Land","Battle","Tribal","Kindred"]
- private let rarities = ["Common","Uncommon","Rare","Mythic Rare","Special"]
- private let columns = [GridItem(.adaptive(minimum: 175, maximum: 220), spacing: 16)]
- private var sets: [String] {
-  model.setCodes
- }
- private var searchFilter: CardSearchFilter {
-  CardSearchFilter(
-   query: model.searchText,
-   selectedSet: model.selectedSetFilter == "All Sets" ? nil : model.selectedSetFilter,
-   selectedTypes: model.selectedCardTypes,
-   selectedRarities: model.selectedRarities,
-   selectedColors: model.selectedColors,
-   selectedColorIdentity: model.selectedColorIdentity
-  )
- }
- private func printings(_ card: Card) -> [CardPrinting] {
-  let availablePrintings = card.selectablePrintings
-  let matchedIDs = Set(searchFilter.matchingPrintings(availablePrintings.map {
-   CardSearchPrinting(setCode: $0.setCode, cardNumber: $0.cardNumber, rarity: $0.rarity)
-  }).map { "\($0.setCode):\($0.cardNumber)" })
-  return availablePrintings.filter { matchedIDs.contains("\($0.setCode):\($0.cardNumber)") }
- }
- private var results: [Card] {
-  model.isFullSearchMode ? model.fullSearchResults : model.quickSearchResults
- }
- private func typeBinding(_ t: String) -> Binding<Bool> {
-  Binding(get: { model.selectedCardTypes.contains(t) }, set: { v in if v { model.selectedCardTypes.insert(t) } else { model.selectedCardTypes.remove(t) } })
- }
- private func rarityBinding(_ r: String) -> Binding<Bool> {
-  Binding(get: { model.selectedRarities.contains(r) }, set: { v in if v { model.selectedRarities.insert(r) } else { model.selectedRarities.remove(r) } })
- }
- private func colorBinding(_ color: String) -> Binding<Bool> {
-  Binding(get: { model.selectedColors.contains(color) }, set: { v in if v { model.selectedColors.insert(color) } else { model.selectedColors.remove(color) } })
- }
- private func colorIdentityBinding(_ color: String) -> Binding<Bool> {
-  Binding(get: { model.selectedColorIdentity.contains(color) }, set: { v in if v { model.selectedColorIdentity.insert(color) } else { model.selectedColorIdentity.remove(color) } })
- }
- private var filters: some View {
-  Menu {
-   Section("Colours") { ForEach(colors,id:\.self) { Toggle($0,isOn:colorBinding($0)).toggleStyle(.checkbox) } }
-   Section("Colour Identity") { ForEach(colors,id:\.self) { Toggle($0,isOn:colorIdentityBinding($0)).toggleStyle(.checkbox) } }
-   Section("Card Types") { ForEach(types,id:\.self) { Toggle($0,isOn:typeBinding($0)).toggleStyle(.checkbox) } }
-   Section("Rarity") { ForEach(rarities,id:\.self) { Toggle($0,isOn:rarityBinding($0)).toggleStyle(.checkbox) } }
-   Divider()
-   Button("Clear Filters") { model.selectedColors.removeAll(); model.selectedColorIdentity.removeAll(); model.selectedCardTypes.removeAll(); model.selectedRarities.removeAll() }
-  } label: { Label("Filters (\(model.selectedColors.count + model.selectedColorIdentity.count + model.selectedCardTypes.count + model.selectedRarities.count))",systemImage:"line.3.horizontal.decrease.circle") }
- }
- private var compatibilityToggle: Binding<Bool> {
-  Binding(
-   get: { model.compatibilityFilterEnabled },
-   set: { enabled in
-    if enabled && model.selectedCompatibilityFormats.isEmpty {
-     let defaultFormat = model.selectedFormat.supportsCompatibilityFilter
-      ? model.selectedFormat
-      : MTGFormatOption.standard
-     model.selectedCompatibilityFormats.insert(defaultFormat)
-    }
-    model.compatibilityFilterEnabled = enabled
-   }
-  )
- }
- private func compatibilityFormatBinding(_ format: MTGFormatOption) -> Binding<Bool> {
-  Binding(
-   get: { model.selectedCompatibilityFormats.contains(format) },
-   set: { selected in
-    if selected {
-     model.selectedCompatibilityFormats.insert(format)
-     model.compatibilityFilterEnabled = true
-    } else {
-     model.selectedCompatibilityFormats.remove(format)
-     if model.selectedCompatibilityFormats.isEmpty {
-      model.compatibilityFilterEnabled = false
-     }
-    }
-   }
-  )
- }
- private var compatibilityFilter: some View {
-  Menu {
-   Toggle("Only show compatible cards", isOn: compatibilityToggle)
-   Divider()
-   Section("Formats • match any selected") {
-    ForEach(MTGFormatOption.allCases) { format in
-     Toggle(
-      format.title,
-      isOn: compatibilityFormatBinding(format)
-     )
-     .disabled(!format.supportsCompatibilityFilter)
-    }
-   }
-   Text("Legal or compatible in at least one selected format.")
-   Text("Tiny Leaders checks mana value, its ban list, and the selected leader's colour identity. Freeform allows all cards. Richman needs a draft pool, which this app does not track.")
-  } label: {
-   Label(
-    model.compatibilityFilterEnabled
-     ? "Compatibility On (\(model.selectedCompatibilityFormats.count))"
-     : "Compatibility (\(model.selectedCompatibilityFormats.count))",
-    systemImage: "checkmark.shield"
-   )
-  }
- }
- var body: some View {
-  VStack(spacing:0) {
-   HStack(spacing:10) {
-    TextField("Search \(model.cardCount) cards...",text:$model.searchText).textFieldStyle(.roundedBorder).font(.title3).onSubmit { model.isFullSearchMode = true }
-    Picker("Set",selection:$model.selectedSetFilter) { Text("All Sets").tag("All Sets"); ForEach(sets,id:\.self) { Text($0).tag($0) } }.frame(width:145)
-    Picker("Add to",selection:$model.isAddingToSideboard) {
-     Text("Main Deck").tag(false)
-     Text("Sideboard").tag(true)
-    }.frame(width:130)
-    filters
-    compatibilityFilter
-    Button("Back to Deck") { onDone() }.keyboardShortcut(.cancelAction)
-   }.padding(16)
-   Divider()
-   if model.isFullSearchMode { fullResults } else { quickResults }
-  }
-  .frame(minWidth:model.isFullSearchMode ? 1000:620,minHeight:model.isFullSearchMode ? 680:450)
-  .background(Color(nsColor:.windowBackgroundColor))
-  .onAppear { model.refreshSearchResults() }
-  .onChange(of: model.isFullSearchMode) { _, isFullSearch in
-   if isFullSearch { model.refreshSearchResults() }
-  }
- }
- private var quickResults: some View {
-  VStack(alignment:.leading,spacing:10) {
-   HStack { Text("Quick Add").font(.title2.weight(.semibold)); Spacer(); Text("\(model.selectedCards.reduce(0){$0+$1.quantity}) cards in deck").font(.caption).foregroundStyle(.secondary) }.padding(.horizontal,16).padding(.top,12)
-   if model.searchText.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty {
-    ContentUnavailableView("Search for a card",systemImage:"magnifyingglass",description:Text("Type a card name. Press Return to open full search results.")).frame(maxWidth:.infinity,maxHeight:.infinity)
-   } else if model.isSearching && results.isEmpty {
-    ProgressView("Searching card database...")
-     .frame(maxWidth:.infinity,maxHeight:.infinity)
-   } else if let searchError = model.searchError {
-    ContentUnavailableView("Search failed",systemImage:"exclamationmark.triangle",description:Text(searchError))
-     .frame(maxWidth:.infinity,maxHeight:.infinity)
-   } else if results.isEmpty {
-    ContentUnavailableView("No matching cards",systemImage:"magnifyingglass",description:Text("Try another name or adjust your filters.")).frame(maxWidth:.infinity,maxHeight:.infinity)
-   } else {
-    ScrollView { LazyVStack(spacing:6) { ForEach(Array(results.prefix(12))) { c in quickRow(c) } }.padding(.horizontal,12).padding(.bottom,12) }
-   }
-   HStack { Text("Click a result to add one copy.").font(.caption).foregroundStyle(.secondary); Spacer(); Text("Press Return for full artwork").font(.caption).foregroundStyle(.secondary) }.padding(.horizontal,16).padding(.bottom,12)
-  }
- }
- private func quickRow(_ card: Card) -> some View {
-  HStack(spacing: 12) {
-   Button {
-    add(card)
-   } label: {
-    VStack(alignment: .leading, spacing: 4) {
-     HStack(spacing: 8) {
-      Text(card.name)
-       .font(.headline)
-       .foregroundStyle(.primary)
+    @ObservedObject var model: DeckAppModel
+    @Binding var selectedCards: [SelectedCard]
+    @Binding var quantityDrafts: [UUID: String]
+    let isCollectionMode: Bool
+    let onDone: () -> Void
 
-      if !card.manaCost.isEmpty {
-       ManaCostView(manaCost: card.manaCost, symbolSize: 15)
-      }
-     }
+    @Environment(\.openWindow) private var openWindow
+    @State private var searchQuantityDrafts: [String: String] = [:]
 
-     Text(card.typeLine)
-      .font(.caption)
-      .foregroundStyle(.secondary)
-      .lineLimit(1)
+    private let columns = [GridItem(.adaptive(minimum: 175, maximum: 220), spacing: 16)]
 
-     if let printing = printings(card).first {
-      Text("\(printing.setCode) • \(CardSearchFilter.normalizedRarity(printing.rarity))")
-       .font(.caption2)
-       .foregroundStyle(.secondary)
-     }
-    }
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .contentShape(Rectangle())
-   }
-   .buttonStyle(.plain)
-
-   searchQuantityControl(for: card)
-  }
-  .padding(10)
-  .frame(maxWidth: .infinity, alignment: .leading)
-  .background(Color.gray.opacity(0.09))
-  .clipShape(RoundedRectangle(cornerRadius: 8))
- }
-
- private func searchQuantityKey(for card: Card, isSideboard: Bool) -> String {
-  "\(isSideboard ? "sideboard" : "main"):\(card.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())"
- }
-
- private func selectedQuantity(for card: Card, isSideboard: Bool) -> Int {
-  model.selectedCards
-   .filter {
-    $0.card.name.caseInsensitiveCompare(card.name) == .orderedSame
-     && $0.isSideboard == isSideboard
-     && !$0.isCommander
-   }
-   .reduce(0) { $0 + $1.quantity }
- }
-
- private func searchQuantityBinding(
-  for card: Card,
-  isSideboard: Bool
- ) -> Binding<String> {
-  let key = searchQuantityKey(for: card, isSideboard: isSideboard)
-  return Binding(
-   get: {
-    searchQuantityDrafts[key] ?? String(selectedQuantity(for: card, isSideboard: isSideboard))
-   },
-   set: { newValue in
-    searchQuantityDrafts[key] = newValue
-   }
-  )
- }
-
- private func commitSearchQuantity(for card: Card, isSideboard: Bool) {
-  let key = searchQuantityKey(for: card, isSideboard: isSideboard)
-  guard let value = Int(searchQuantityDrafts[key] ?? ""),
-        value >= 0 else {
-   searchQuantityDrafts[key] = String(selectedQuantity(for: card, isSideboard: isSideboard))
-   return
-  }
-
-  setSearchQuantity(value, for: card, isSideboard: isSideboard)
-  searchQuantityDrafts[key] = String(selectedQuantity(for: card, isSideboard: isSideboard))
- }
-
- private func setSearchQuantity(
-  _ quantity: Int,
-  for card: Card,
-  isSideboard: Bool
- ) {
-  guard quantity >= 0 else { return }
-
-  let matchingIDs = model.selectedCards
-   .filter {
-    $0.card.name.caseInsensitiveCompare(card.name) == .orderedSame
-     && $0.isSideboard == isSideboard
-     && !$0.isCommander
-   }
-   .map(\.id)
-  let currentQuantity = matchingIDs.reduce(0) { total, id in
-   total + (model.selectedCards.first(where: { $0.id == id })?.quantity ?? 0)
-  }
-
-  if quantity == 0 {
-   let ids = Set(matchingIDs)
-   model.selectedCards.removeAll { ids.contains($0.id) }
-   for id in matchingIDs {
-    model.quantityDrafts.removeValue(forKey: id)
-   }
-  } else if quantity > currentQuantity {
-   let difference = quantity - currentQuantity
-
-   if let firstID = matchingIDs.first,
-      let firstIndex = model.selectedCards.firstIndex(where: { $0.id == firstID }) {
-    model.selectedCards[firstIndex].quantity += difference
-    model.quantityDrafts[firstID] = String(model.selectedCards[firstIndex].quantity)
-   } else if let printing = printings(card).first {
-    let item = SelectedCard(
-     card: card,
-     quantity: quantity,
-     selectedSet: printing.setCode,
-     selectedCardNumber: printing.cardNumber,
-     isSideboard: isSideboard
-    )
-    model.selectedCards.append(item)
-    model.quantityDrafts[item.id] = String(quantity)
-   }
-  } else if quantity < currentQuantity {
-   var remainingToRemove = currentQuantity - quantity
-
-   for id in matchingIDs.reversed() where remainingToRemove > 0 {
-    guard let index = model.selectedCards.firstIndex(where: { $0.id == id }) else {
-     continue
+    private var searchFilter: CardSearchFilter {
+        CardSearchFilter(query: model.searchText)
     }
 
-    let removed = min(model.selectedCards[index].quantity, remainingToRemove)
-    let updatedQuantity = model.selectedCards[index].quantity - removed
-    remainingToRemove -= removed
-
-    if updatedQuantity == 0 {
-     model.selectedCards.remove(at: index)
-     model.quantityDrafts.removeValue(forKey: id)
-    } else {
-     model.selectedCards[index].quantity = updatedQuantity
-     model.quantityDrafts[id] = String(updatedQuantity)
-    }
-   }
-  }
-
-  searchQuantityDrafts[searchQuantityKey(for: card, isSideboard: isSideboard)] =
-   String(selectedQuantity(for: card, isSideboard: isSideboard))
- }
-
- private func searchQuantityEditor(
-  for card: Card,
-  label: String,
-  isSideboard: Bool
- ) -> some View {
-  let quantity = selectedQuantity(for: card, isSideboard: isSideboard)
-
-  return HStack(spacing: 3) {
-   Text(label)
-    .font(.system(size: 9, weight: .semibold))
-    .frame(width: 23, alignment: .leading)
-
-   Button {
-    setSearchQuantity(quantity - 1, for: card, isSideboard: isSideboard)
-   } label: {
-    Image(systemName: "minus")
-     .font(.system(size: 9, weight: .bold))
-     .frame(width: 15, height: 17)
-   }
-   .buttonStyle(.plain)
-   .disabled(quantity == 0)
-   .opacity(quantity == 0 ? 0.35 : 1)
-
-   TextField(
-    "0",
-    text: searchQuantityBinding(for: card, isSideboard: isSideboard)
-   )
-   .textFieldStyle(.plain)
-   .font(.system(size: 10, weight: .semibold, design: .monospaced))
-   .multilineTextAlignment(.center)
-   .frame(width: 26)
-   .padding(.vertical, 2)
-   .background(Color.primary.opacity(0.08))
-   .clipShape(RoundedRectangle(cornerRadius: 3))
-   .onSubmit {
-    commitSearchQuantity(for: card, isSideboard: isSideboard)
-   }
-
-   Button {
-    setSearchQuantity(quantity + 1, for: card, isSideboard: isSideboard)
-   } label: {
-    Image(systemName: "plus")
-     .font(.system(size: 9, weight: .bold))
-     .frame(width: 15, height: 17)
-   }
-   .buttonStyle(.plain)
-  }
-  .foregroundStyle(.primary)
-  .padding(.horizontal, 5)
-  .padding(.vertical, 4)
-  .background(.regularMaterial)
-  .clipShape(RoundedRectangle(cornerRadius: 5))
- }
-
- private func searchQuantityControl(for card: Card) -> some View {
-  let mainQuantity = selectedQuantity(for: card, isSideboard: false)
-  let sideboardQuantity = selectedQuantity(for: card, isSideboard: true)
-
-  return Group {
-   if mainQuantity == 0 && sideboardQuantity == 0 {
-    Button {
-     add(card)
-    } label: {
-     Image(systemName: "plus.circle.fill")
-      .font(.title2)
-      .foregroundStyle(.green)
-      .padding(3)
-      .background(.regularMaterial, in: Circle())
-    }
-    .buttonStyle(.plain)
-    .help("Add one copy to \(model.isAddingToSideboard ? "Sideboard" : "Main Deck")")
-   } else {
-    VStack(alignment: .trailing, spacing: 3) {
-     if mainQuantity > 0 || !model.isAddingToSideboard {
-      searchQuantityEditor(for: card, label: "Main", isSideboard: false)
-     }
-     if sideboardQuantity > 0 || model.isAddingToSideboard {
-      searchQuantityEditor(for: card, label: "SB", isSideboard: true)
-     }
-    }
-   }
-  }
- }
-
- private var fullResults: some View {
-  VStack(alignment:.leading,spacing:10) {
-   HStack {
-    Text("Search Results").font(.title2.weight(.semibold))
-    Spacer()
-    Text(
-     model.compatibilityFilterEnabled
-      ? "\(model.fullSearchResults.count) compatible • \(model.fullSearchScannedCount) scanned"
-      : "\(model.fullSearchResultCount) cards"
-    ).font(.caption).foregroundStyle(.secondary)
-   }.padding(.horizontal,16).padding(.top,12)
-
-   if model.isSearching && model.fullSearchResults.isEmpty {
-    ProgressView("Searching card database...")
-     .frame(maxWidth:.infinity,maxHeight:.infinity)
-   } else if let searchError = model.searchError {
-    ContentUnavailableView("Search failed",systemImage:"exclamationmark.triangle",description:Text(searchError))
-     .frame(maxWidth:.infinity,maxHeight:.infinity)
-   } else if model.fullSearchResults.isEmpty && !model.hasMoreFullSearchResults {
-    ContentUnavailableView(
-     "No matching cards",
-     systemImage:"magnifyingglass",
-     description:Text("Try another name or adjust your filters.")
-    )
-     .frame(maxWidth:.infinity,maxHeight:.infinity)
-   } else {
-    ScrollView {
-     if model.fullSearchResults.isEmpty {
-      ContentUnavailableView(
-       "No compatible cards in this batch",
-       systemImage:"checkmark.shield",
-       description:Text("Load more results to continue checking cards against the selected formats.")
-      )
-      .frame(maxWidth:.infinity,minHeight:220)
-     } else {
-      LazyVGrid(columns:columns,alignment:.leading,spacing:16) {
-       ForEach(model.fullSearchResults) { c in artworkCard(c) }
-      }.padding(16)
-     }
-
-     if model.hasMoreFullSearchResults {
-      Button {
-       model.loadMoreFullSearchResults()
-      } label: {
-       if model.isLoadingMoreSearchResults {
-        ProgressView()
-       } else {
-        Text("Load More Results")
-       }
-      }
-      .disabled(model.isLoadingMoreSearchResults)
-      .padding(.bottom,16)
-     }
-    }
-   }
-  }
- }
- private func artworkCard(_ card: Card) -> some View {
-  let printing = printings(card).first
-  let imageURL = printing.flatMap {
-   CardPrintingVisibility.imageURL(
-    cardName: card.name,
-    setCode: $0.setCode,
-    cardNumber: $0.cardNumber
-   ) ?? $0.scryfallImageURL
-  }
-  let printingID = printing.map {
-   CardImageIdentity.printingID(
-    cardName: card.name,
-    setCode: $0.setCode,
-    collectorNumber: $0.cardNumber
-   )
-  }
-
-  return VStack(alignment: .leading, spacing: 7) {
-   ZStack(alignment: .topTrailing) {
-    Button {
-     add(card)
-    } label: {
-     Group {
-      if let imageURL, let printingID {
-       RemoteCardArtwork(url: imageURL, printingID: printingID)
-        .frame(maxWidth: .infinity)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-      } else {
-       ZStack {
-        RoundedRectangle(cornerRadius: 8)
-         .fill(Color.gray.opacity(0.15))
-
-        VStack(spacing: 8) {
-         Image(systemName: "rectangle.portrait")
-          .font(.largeTitle)
-
-         Text(card.name)
-          .font(.headline)
-          .multilineTextAlignment(.center)
-
-         Text("Artwork unavailable")
-          .font(.caption)
-          .foregroundStyle(.secondary)
+    private func printings(_ card: Card) -> [CardPrinting] {
+        let availablePrintings = card.selectablePrintings.isEmpty ? card.printings : card.selectablePrintings
+        let matchedIDs = Set(searchFilter.matchingPrintings(availablePrintings.map {
+            CardSearchPrinting(
+                setCode: $0.setCode,
+                cardNumber: $0.cardNumber,
+                rarity: $0.rarity
+            )
+        }).map { "\($0.setCode):\($0.cardNumber)" })
+        return availablePrintings.filter {
+            matchedIDs.contains("\($0.setCode):\($0.cardNumber)")
         }
-        .padding(12)
-       }
-       .aspectRatio(5.0 / 7.0, contentMode: .fit)
-      }
-     }
-     .contentShape(Rectangle())
-    }
-    .buttonStyle(.plain)
-
-    searchQuantityControl(for: card)
-     .padding(6)
-   }
-
-   Text(card.name)
-    .font(.headline)
-    .lineLimit(2)
-    .foregroundStyle(.primary)
-
-   HStack {
-    if !card.manaCost.isEmpty {
-     ManaCostView(manaCost: card.manaCost, symbolSize: 13)
     }
 
-    Spacer()
-
-    if let printing {
-     Text(CardSearchFilter.normalizedRarity(printing.rarity))
-      .font(.caption2)
-      .foregroundStyle(.secondary)
+    private var queryFilterCount: Int {
+        ScryfallSearchQueryParser.terms(in: model.searchText)
+            .filter { $0.field != "name" }
+            .count
     }
-   }
 
-   Text(card.typeLine)
-    .font(.caption2)
-    .foregroundStyle(.secondary)
-    .lineLimit(2)
-  }
-  .padding(9)
-  .frame(maxWidth: .infinity, alignment: .leading)
-  .background(Color.gray.opacity(0.08))
-  .clipShape(RoundedRectangle(cornerRadius: 10))
- }
+    private var quickSearchRequiresFullSearch: Bool {
+        let terms = ScryfallSearchQueryParser.terms(in: model.searchText)
+        return model.selectedCollectionFilter == nil
+            && (terms.contains { $0.field != "name" || $0.comparison != ":" }
+                || ScryfallSearchQueryParser.containsDisjunction(in: model.searchText)
+                || model.searchText.contains("(")
+                || model.searchText.contains(")"))
+    }
 
- private func add(_ c: Card) {
-  add(c, isSideboard: model.isAddingToSideboard)
- }
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                TextField("Search \(model.cardCount) cards using Scryfall syntax...", text: $model.searchText)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.title3)
+                    .onSubmit {
+                        if model.isFullSearchMode {
+                            model.refreshSearchResults()
+                        } else {
+                            model.isFullSearchMode = true
+                        }
+                    }
 
- private func add(_ c: Card, isSideboard: Bool) {
-  guard let p = printings(c).first else { return }
-  if let i = model.selectedCards.firstIndex(where: {
-    $0.card.name.caseInsensitiveCompare(c.name) == .orderedSame
-      && $0.selectedSet == p.setCode
-      && $0.selectedCardNumber == p.cardNumber
-      && $0.isSideboard == isSideboard
-      && !$0.isCommander
-  }) {
-    model.selectedCards[i].quantity += 1
-    model.quantityDrafts[model.selectedCards[i].id] = String(model.selectedCards[i].quantity)
-  } else {
-    let item = SelectedCard(
-      card: c,
-      quantity: 1,
-      selectedSet: p.setCode,
-      selectedCardNumber: p.cardNumber,
-      isSideboard: isSideboard
-    )
-    model.selectedCards.append(item)
-    model.quantityDrafts[item.id] = "1"
-  }
+                Button {
+                    openWindow(id: "scryfall-search-filters")
+                } label: {
+                    Label(
+                        queryFilterCount == 0 ? "Filters" : "Filters (\(queryFilterCount))",
+                        systemImage: "slider.horizontal.3"
+                    )
+                }
+                .buttonStyle(.bordered)
+                .help("Open the Scryfall filter builder")
 
-  searchQuantityDrafts[searchQuantityKey(for: c, isSideboard: isSideboard)] =
-   String(selectedQuantity(for: c, isSideboard: isSideboard))
- }
+                if !isCollectionMode {
+                    Menu {
+                        Button {
+                            model.selectedCollectionFilterID = nil
+                        } label: {
+                            Label(
+                                "All Cards",
+                                systemImage: model.selectedCollectionFilterID == nil ? "checkmark.circle.fill" : "circle"
+                            )
+                        }
+                        if !model.collections.isEmpty {
+                            Divider()
+                            ForEach(model.collections) { collection in
+                                Button {
+                                    model.selectedCollectionFilterID = collection.id
+                                } label: {
+                                    Label(
+                                        collection.name,
+                                        systemImage: model.selectedCollectionFilterID == collection.id
+                                            ? "checkmark.circle.fill"
+                                            : "circle"
+                                    )
+                                }
+                            }
+                        }
+                    } label: {
+                        Label(
+                            model.selectedCollectionFilter?.name ?? "Collection Filter",
+                            systemImage: "line.3.horizontal.decrease.circle"
+                        )
+                    }
+                    .menuStyle(.borderlessButton)
+                    .help("Show only cards that belong to a collection")
+    
+                    }
+
+                Button(isCollectionMode ? "Back to Collection" : "Back to Deck", action: onDone)
+                    .keyboardShortcut(.cancelAction)
+            }
+            .padding(16)
+
+            Divider()
+
+            if model.isFullSearchMode {
+                fullResults
+            } else {
+                quickResults
+            }
+        }
+        .frame(
+            minWidth: isCollectionMode
+                ? (model.isFullSearchMode ? 1120 : 1020)
+                : (model.isFullSearchMode ? 1000 : 620),
+            minHeight: model.isFullSearchMode ? 680 : 450
+        )
+        .background(Color(nsColor: .windowBackgroundColor))
+        .onAppear {
+            model.refreshSearchResults()
+        }
+        .onChange(of: model.isFullSearchMode) { _, _ in
+            model.refreshSearchResults()
+        }
+        .onChange(of: model.selectedCollectionFilterID) { _, _ in
+            model.refreshSearchResults()
+        }
+    }
+
+    private var quickResults: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Quick Add").font(.title2.weight(.semibold))
+                Spacer()
+                Text("\(selectedCards.reduce(0) { $0 + $1.quantity }) cards in \(isCollectionMode ? "collection" : "deck")")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 12)
+
+            if model.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && model.selectedCollectionFilter == nil {
+                ContentUnavailableView(
+                    "Search for a card",
+                    systemImage: "magnifyingglass",
+                    description: Text("Type a card name or add Scryfall filters. Press Return for full search results.")
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if model.isSearching && model.quickSearchResults.isEmpty {
+                ProgressView(model.selectedCollectionFilter == nil
+                    ? "Searching card database..."
+                    : "Searching collection...")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let searchError = model.searchError {
+                ContentUnavailableView(
+                    "Search failed",
+                    systemImage: "exclamationmark.triangle",
+                    description: Text(searchError)
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if quickSearchRequiresFullSearch {
+                ContentUnavailableView(
+                    "Ready for Scryfall search",
+                    systemImage: "arrow.turn.down.left",
+                    description: Text("Press Return to run this query using Scryfall's full search syntax.")
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if model.filteredQuickSearchResults.isEmpty {
+                ContentUnavailableView(
+                    model.selectedCollectionFilter == nil ? "No matching cards" : "No cards in this collection",
+                    systemImage: "magnifyingglass",
+                    description: Text(model.selectedCollectionFilter == nil
+                        ? "Try another card name."
+                        : "Try another search, or choose a different collection.")
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 6) {
+                        ForEach(Array(model.filteredQuickSearchResults.prefix(12))) { card in
+                            quickRow(card)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 12)
+                }
+            }
+
+            HStack {
+                Text(isCollectionMode ? "Click a result to add it to this collection." : "Click a result to add one copy to the Main Deck.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text("Press Return for full artwork")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 12)
+        }
+    }
+
+    private func artworkReference(for card: Card) -> (url: URL, printingID: PrintingID)? {
+        guard let printing = printings(card).first,
+              let imageURL = printing.imageURLOverride
+                ?? CardPrintingVisibility.imageURL(
+                    cardName: card.name,
+                    setCode: printing.setCode,
+                    cardNumber: printing.cardNumber
+                )
+                ?? printing.scryfallImageURL else {
+            return nil
+        }
+
+        return (
+            url: imageURL,
+            printingID: CardImageIdentity.printingID(
+                cardName: card.name,
+                setCode: printing.setCode,
+                collectorNumber: printing.cardNumber
+            )
+        )
+    }
+
+    private func searchArtwork(
+        for card: Card,
+        width: CGFloat,
+        height: CGFloat
+    ) -> some View {
+        Group {
+            if let artwork = artworkReference(for: card) {
+                RemoteCardArtwork(
+                    url: artwork.url,
+                    printingID: artwork.printingID,
+                    width: width,
+                    height: height
+                )
+            } else {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(Color.gray.opacity(0.12))
+                    Image(systemName: "rectangle.portrait")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                }
+                .frame(width: width, height: height)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+    }
+
+    private func quickRow(_ card: Card) -> some View {
+        HStack(spacing: 12) {
+            searchArtwork(for: card, width: 46, height: 64)
+
+            Button {
+                add(card)
+            } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        Text(card.name)
+                            .font(.headline)
+                            .foregroundStyle(.primary)
+                        if !card.manaCost.isEmpty {
+                            ManaCostView(manaCost: card.manaCost, symbolSize: 15)
+                        }
+                    }
+
+                    Text(card.typeLine)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+
+                    if let printing = printings(card).first {
+                        Text("\(printing.setCode) • \(CardSearchFilter.normalizedRarity(printing.rarity))")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            searchQuantityControl(for: card)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.gray.opacity(0.09))
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func searchQuantityKey(for card: Card) -> String {
+        "main:\(card.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())"
+    }
+
+    private func selectedQuantity(for card: Card) -> Int {
+        selectedCards
+            .filter {
+                $0.card.name.caseInsensitiveCompare(card.name) == .orderedSame
+                    && !$0.isSideboard
+                    && !$0.isCommander
+            }
+            .reduce(0) { $0 + $1.quantity }
+    }
+
+    private func searchQuantityBinding(for card: Card) -> Binding<String> {
+        let key = searchQuantityKey(for: card)
+        return Binding(
+            get: {
+                searchQuantityDrafts[key] ?? String(selectedQuantity(for: card))
+            },
+            set: { searchQuantityDrafts[key] = $0 }
+        )
+    }
+
+    private func commitSearchQuantity(for card: Card) {
+        let key = searchQuantityKey(for: card)
+        guard let quantity = Int(searchQuantityDrafts[key] ?? ""), quantity >= 0 else {
+            searchQuantityDrafts[key] = String(selectedQuantity(for: card))
+            return
+        }
+        setSearchQuantity(quantity, for: card)
+        searchQuantityDrafts[key] = String(selectedQuantity(for: card))
+    }
+
+    private func setSearchQuantity(_ quantity: Int, for card: Card) {
+        guard quantity >= 0 else { return }
+
+        let matchingIDs = selectedCards
+            .filter {
+                $0.card.name.caseInsensitiveCompare(card.name) == .orderedSame
+                    && !$0.isSideboard
+                    && !$0.isCommander
+            }
+            .map(\.id)
+
+        let currentQuantity = matchingIDs.reduce(0) { total, id in
+            total + (selectedCards.first(where: { $0.id == id })?.quantity ?? 0)
+        }
+
+        if quantity == 0 {
+            let ids = Set(matchingIDs)
+            selectedCards.removeAll { ids.contains($0.id) }
+            for id in matchingIDs {
+                quantityDrafts.removeValue(forKey: id)
+            }
+        } else if quantity > currentQuantity {
+            let difference = quantity - currentQuantity
+            if let firstID = matchingIDs.first,
+               let firstIndex = selectedCards.firstIndex(where: { $0.id == firstID }) {
+                selectedCards[firstIndex].quantity += difference
+                quantityDrafts[firstID] = String(selectedCards[firstIndex].quantity)
+            } else if let printing = printings(card).first {
+                let item = SelectedCard(
+                    card: card,
+                    quantity: quantity,
+                    selectedSet: printing.setCode,
+                    selectedCardNumber: printing.cardNumber,
+                    isSideboard: false
+                )
+                selectedCards.append(item)
+                quantityDrafts[item.id] = String(quantity)
+            }
+        } else if quantity < currentQuantity {
+            var remainingToRemove = currentQuantity - quantity
+            for id in matchingIDs.reversed() where remainingToRemove > 0 {
+                guard let index = selectedCards.firstIndex(where: { $0.id == id }) else {
+                    continue
+                }
+                let removed = min(selectedCards[index].quantity, remainingToRemove)
+                let updatedQuantity = selectedCards[index].quantity - removed
+                remainingToRemove -= removed
+                if updatedQuantity == 0 {
+                    selectedCards.remove(at: index)
+                    quantityDrafts.removeValue(forKey: id)
+                } else {
+                    selectedCards[index].quantity = updatedQuantity
+                    quantityDrafts[id] = String(updatedQuantity)
+                }
+            }
+        }
+
+        searchQuantityDrafts[searchQuantityKey(for: card)] = String(selectedQuantity(for: card))
+    }
+
+    private func searchQuantityEditor(for card: Card) -> some View {
+        let quantity = selectedQuantity(for: card)
+        return HStack(spacing: 3) {
+            Button {
+                setSearchQuantity(quantity - 1, for: card)
+            } label: {
+                Image(systemName: "minus")
+                    .font(.system(size: 9, weight: .bold))
+                    .frame(width: 15, height: 17)
+                    .padding(7)
+                    .contentShape(Rectangle())
+                    .padding(-7)
+            }
+            .buttonStyle(.plain)
+            .disabled(quantity == 0)
+            .opacity(quantity == 0 ? 0.35 : 1)
+
+            TextField("0", text: searchQuantityBinding(for: card))
+                .textFieldStyle(.plain)
+                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .multilineTextAlignment(.center)
+                .frame(width: 28)
+                .padding(.vertical, 2)
+                .background(Color.primary.opacity(0.08))
+                .clipShape(RoundedRectangle(cornerRadius: 3))
+                .onSubmit {
+                    commitSearchQuantity(for: card)
+                }
+
+            Button {
+                setSearchQuantity(quantity + 1, for: card)
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 9, weight: .bold))
+                    .frame(width: 15, height: 17)
+                    .padding(7)
+                    .contentShape(Rectangle())
+                    .padding(-7)
+            }
+            .buttonStyle(.plain)
+        }
+        .foregroundStyle(.primary)
+        .padding(.horizontal, 5)
+        .padding(.vertical, 4)
+        .background(.regularMaterial)
+        .clipShape(RoundedRectangle(cornerRadius: 5))
+    }
+
+    private func searchQuantityControl(for card: Card) -> some View {
+        let quantity = selectedQuantity(for: card)
+        return Group {
+            if quantity == 0 {
+                Button {
+                    add(card)
+                } label: {
+                    Image(systemName: "plus.circle.fill")
+                        .font(.title2)
+                        .foregroundStyle(.green)
+                        .padding(3)
+                        .background(.regularMaterial, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .help(isCollectionMode ? "Add one copy to this collection" : "Add one copy to the Main Deck")
+            } else {
+                searchQuantityEditor(for: card)
+            }
+        }
+    }
+
+    private var fullResults: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Search Results")
+                    .font(.title2.weight(.semibold))
+                Spacer()
+                Text(model.selectedCollectionFilter == nil
+                    ? "\(model.fullSearchResultCount) Scryfall matches"
+                    : "\(model.fullSearchResultCount) cards in collection • \(model.fullSearchScannedCount) loaded")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 12)
+
+            if model.isSearching && model.fullSearchResults.isEmpty {
+                ProgressView("Searching Scryfall...")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let searchError = model.searchError {
+                ContentUnavailableView(
+                    "Search failed",
+                    systemImage: "exclamationmark.triangle",
+                    description: Text(searchError)
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if model.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && model.selectedCollectionFilter == nil {
+                ContentUnavailableView(
+                    "Enter a Scryfall query",
+                    systemImage: "magnifyingglass",
+                    description: Text("Use a card name or build a query with the Filters window.")
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if model.fullSearchResults.isEmpty && !model.hasMoreFullSearchResults {
+                ContentUnavailableView(
+                    "No matching cards",
+                    systemImage: "magnifyingglass",
+                    description: Text("Try another name or adjust the Scryfall query.")
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    if model.filteredFullSearchResults.isEmpty {
+                        ContentUnavailableView(
+                            model.selectedCollectionFilter == nil ? "No matches in this batch" : "No cards from this collection in this batch",
+                            systemImage: "magnifyingglass",
+                            description: Text(model.hasMoreFullSearchResults
+                                ? "Load more results to continue checking Scryfall matches."
+                                : "Try another Scryfall query or choose a different collection.")
+                        )
+                        .frame(maxWidth: .infinity, minHeight: 220)
+                    } else {
+                        LazyVGrid(columns: columns, alignment: .leading, spacing: 16) {
+                            ForEach(model.filteredFullSearchResults) { card in
+                                artworkCard(card)
+                            }
+                        }
+                        .padding(16)
+                    }
+
+                    if model.hasMoreFullSearchResults {
+                        Button {
+                            model.loadMoreFullSearchResults()
+                        } label: {
+                            if model.isLoadingMoreSearchResults {
+                                ProgressView()
+                            } else {
+                                Text("Load More Results")
+                            }
+                        }
+                        .disabled(model.isLoadingMoreSearchResults)
+                        .padding(.bottom, 16)
+                    }
+                }
+            }
+        }
+    }
+
+    private func artworkCard(_ card: Card) -> some View {
+        let printing = printings(card).first
+        return VStack(alignment: .leading, spacing: 7) {
+            ZStack(alignment: .topTrailing) {
+                Button {
+                    add(card)
+                } label: {
+                    searchArtwork(for: card, width: 176, height: 246)
+                        .frame(maxWidth: .infinity)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                searchQuantityControl(for: card)
+                    .padding(6)
+            }
+
+            Text(card.name)
+                .font(.headline)
+                .lineLimit(2)
+                .foregroundStyle(.primary)
+
+            HStack {
+                if !card.manaCost.isEmpty {
+                    ManaCostView(manaCost: card.manaCost, symbolSize: 13)
+                }
+                Spacer()
+                if let printing {
+                    Text(CardSearchFilter.normalizedRarity(printing.rarity))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Text(card.typeLine)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+        }
+        .padding(9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.gray.opacity(0.08))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func add(_ card: Card) {
+        guard let printing = printings(card).first else { return }
+
+        if let index = selectedCards.firstIndex(where: {
+            $0.card.name.caseInsensitiveCompare(card.name) == .orderedSame
+                && $0.selectedSet.caseInsensitiveCompare(printing.setCode) == .orderedSame
+                && $0.selectedCardNumber.caseInsensitiveCompare(printing.cardNumber) == .orderedSame
+                && !$0.isSideboard
+                && !$0.isCommander
+        }) {
+            selectedCards[index].quantity += 1
+            quantityDrafts[selectedCards[index].id] =
+                String(selectedCards[index].quantity)
+        } else {
+            let item = SelectedCard(
+                card: card,
+                quantity: 1,
+                selectedSet: printing.setCode,
+                selectedCardNumber: printing.cardNumber,
+                isSideboard: false
+            )
+            selectedCards.append(item)
+            quantityDrafts[item.id] = "1"
+        }
+
+        searchQuantityDrafts[searchQuantityKey(for: card)] =
+            String(selectedQuantity(for: card))
+    }
+}
+
+private struct ScryfallSearchFilterField: Identifiable {
+    let label: String
+    let token: String
+    let placeholder: String
+    let detail: String
+    var id: String { token }
+}
+
+private struct ScryfallSearchFilterGroup: Identifiable {
+    let title: String
+    let fields: [ScryfallSearchFilterField]
+    var id: String { title }
+}
+
+private enum ScryfallSearchFilterCatalog {
+    static let groups: [ScryfallSearchFilterGroup] = [
+        ScryfallSearchFilterGroup(title: "Card identity and text", fields: [
+            .init(label: "Card name", token: "name", placeholder: "sol ring", detail: "Search the card name."),
+            .init(label: "Type line", token: "type", placeholder: "creature", detail: "Type, supertype, or subtype. Multiword phrases are quoted."),
+            .init(label: "Oracle text", token: "oracle", placeholder: "draw a card", detail: "Search current rules text."),
+            .init(label: "Flavor text", token: "ft", placeholder: "ancient dragon", detail: "Search flavor text."),
+            .init(label: "Keyword", token: "kw", placeholder: "flying", detail: "Search keyword abilities."),
+            .init(label: "Artist", token: "a", placeholder: "nielsen", detail: "Search artist metadata when present in the XMage data.")
+        ]),
+        ScryfallSearchFilterGroup(title: "Colour", fields: [
+            .init(label: "Card colour", token: "color", placeholder: "WU", detail: "Use W U B R G, c for colourless, m for multicolour."),
+            .init(label: "Colour identity", token: "id", placeholder: "<=WU", detail: "Commander colour identity, independent of card colour."),
+            .init(label: "Mana produced", token: "produced", placeholder: "W", detail: "Filter by colours a card can produce.")
+        ]),
+        ScryfallSearchFilterGroup(title: "Mana and stats", fields: [
+            .init(label: "Mana cost", token: "m", placeholder: "{2}{W}{U}", detail: "Search mana-cost symbols."),
+            .init(label: "Mana value", token: "mv", placeholder: "<=2 or 1..3", detail: "Accepts =, <, <=, >, >= and ranges."),
+            .init(label: "Power", token: "pow", placeholder: ">=4", detail: "Numeric comparison."),
+            .init(label: "Toughness", token: "tou", placeholder: "<=3", detail: "Numeric comparison."),
+            .init(label: "Loyalty", token: "loy", placeholder: ">=4", detail: "Numeric comparison.")
+        ]),
+        ScryfallSearchFilterGroup(title: "Printing and release", fields: [
+            .init(label: "Set code", token: "set", placeholder: "mh3", detail: "Match a printing by set code."),
+            .init(label: "Set type", token: "settype", placeholder: "commander", detail: "Filter by set category."),
+            .init(label: "Rarity", token: "rarity", placeholder: "mythic", detail: "Common, uncommon, rare, mythic, or special."),
+            .init(label: "Collector number", token: "number", placeholder: "123", detail: "Match the printing's collector number."),
+            .init(label: "Release year", token: "year", placeholder: ">=2020", detail: "Compare the printing's release year."),
+            .init(label: "Release date", token: "date", placeholder: ">=2020-06-01", detail: "Compare the exact release date."),
+            .init(label: "Language", token: "lang", placeholder: "en", detail: "Filter by card language."),
+            .init(label: "Game", token: "game", placeholder: "paper", detail: "For example, paper or arena."),
+            .init(label: "Layout", token: "layout", placeholder: "transform", detail: "Filter by card layout.")
+        ]),
+        ScryfallSearchFilterGroup(title: "Format legality", fields: [
+            .init(label: "Legal in", token: "legal", placeholder: "commander or edh", detail: "Uses live Scryfall legality data."),
+            .init(label: "Banned in", token: "banned", placeholder: "modern", detail: "Uses live Scryfall legality data."),
+            .init(label: "Restricted in", token: "restricted", placeholder: "vintage", detail: "Uses live Scryfall legality data.")
+        ]),
+        ScryfallSearchFilterGroup(title: "Availability and tags", fields: [
+            .init(label: "Available in", token: "in", placeholder: "paper", detail: "Filter cards available in paper, MTGO, or Arena."),
+            .init(label: "Oracle tag", token: "otag", placeholder: "ramp", detail: "Search Scryfall Tagger functional tags."),
+            .init(label: "Art tag", token: "atag", placeholder: "dragon", detail: "Search Scryfall Tagger art tags.")
+        ]),
+        ScryfallSearchFilterGroup(title: "Card properties", fields: [
+            .init(label: "Is", token: "is", placeholder: "commander, legendary, dfc", detail: "Special characteristics such as split, adventure, token, and DFC."),
+            .init(label: "Has", token: "has", placeholder: "image, flavor, watermark", detail: "Search for image, flavor text, watermark, and other properties."),
+            .init(label: "Border", token: "border", placeholder: "black", detail: "Filter by card border colour."),
+            .init(label: "Frame", token: "frame", placeholder: "2015", detail: "Filter by card frame."),
+            .init(label: "Watermark", token: "watermark", placeholder: "azorius", detail: "Filter by card watermark.")
+        ]),
+        ScryfallSearchFilterGroup(title: "Prices and rankings", fields: [
+            .init(label: "USD price", token: "usd", placeholder: "<=5", detail: "Compare the paper USD price."),
+            .init(label: "EUR price", token: "eur", placeholder: "<=5", detail: "Compare the paper EUR price."),
+            .init(label: "MTGO price", token: "tix", placeholder: "<1", detail: "Compare MTGO ticket prices."),
+            .init(label: "EDHREC rank", token: "edhrec", placeholder: "<=5000", detail: "Lower rank numbers are more popular."),
+            .init(label: "Salt score", token: "salt", placeholder: ">=2", detail: "Filter by Commander salt score.")
+        ]),
+        ScryfallSearchFilterGroup(title: "Sorting", fields: [
+            .init(label: "Order by", token: "order", placeholder: "edhrec", detail: "For example: name, cmc, released, usd, or edhrec."),
+            .init(label: "Direction", token: "dir", placeholder: "desc", detail: "Use asc or desc.")
+        ])
+    ]
+}
+
+struct ScryfallSearchFiltersWindow: View {
+    @ObservedObject var model: DeckAppModel
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var values: [String: String] = [:]
+    @State private var advancedQuery = ""
+
+    private let columns = [
+        GridItem(.flexible(minimum: 250), spacing: 12),
+        GridItem(.flexible(minimum: 250), spacing: 12)
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Scryfall Search Filters")
+                        .font(.title2.weight(.semibold))
+                    Text("Add operators to the search bar, then press Return to run the Scryfall search.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("Done") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("Current query")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Clear") { model.searchText = "" }
+                        .buttonStyle(.link)
+                        .disabled(model.searchText.isEmpty)
+                }
+                Text(model.searchText.isEmpty ? "No search terms yet" : model.searchText)
+                    .font(.system(.body, design: .monospaced))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10)
+                    .background(Color.primary.opacity(0.06))
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+            }
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    ForEach(ScryfallSearchFilterCatalog.groups) { group in
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(group.title)
+                                .font(.headline)
+                            LazyVGrid(columns: columns, alignment: .leading, spacing: 10) {
+                                ForEach(group.fields) { field in
+                                    filterInput(field)
+                                }
+                            }
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Advanced Scryfall query")
+                            .font(.headline)
+                        HStack {
+                            TextField("is:commander (type:instant or type:sorcery)", text: $advancedQuery)
+                                .textFieldStyle(.roundedBorder)
+                                .onSubmit { appendAdvancedQuery() }
+                            Button("Add query") { appendAdvancedQuery() }
+                                .buttonStyle(.bordered)
+                                .disabled(advancedQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }
+                        Text("Use this for grouped expressions and any official Scryfall operator not shown above.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Link(
+                            "Full Scryfall syntax reference",
+                            destination: URL(string: "https://scryfall.com/docs/syntax")!
+                        )
+                        .font(.caption)
+                    }
+                    .padding(12)
+                    .background(Color.primary.opacity(0.045))
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                }
+                .padding(.vertical, 4)
+            }
+        }
+        .padding(18)
+        .frame(minWidth: 760, minHeight: 700)
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    private func valueBinding(for field: ScryfallSearchFilterField) -> Binding<String> {
+        Binding(
+            get: { values[field.token, default: ""] },
+            set: { values[field.token] = $0 }
+        )
+    }
+
+    private func filterInput(_ field: ScryfallSearchFilterField) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(field.label)
+                .font(.subheadline.weight(.semibold))
+            HStack(spacing: 6) {
+                TextField(field.placeholder, text: valueBinding(for: field))
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { append(field) }
+                Button("Add") { append(field) }
+                    .buttonStyle(.bordered)
+                    .disabled(values[field.token, default: ""].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            Text(field.detail)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.primary.opacity(0.045))
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func append(_ field: ScryfallSearchFilterField) {
+        let rawValue = values[field.token, default: ""]
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rawValue.isEmpty else { return }
+
+        let comparisons = ["<=", ">=", "!=", "<", ">", "="]
+        let expression: String
+        if let comparison = comparisons.first(where: { rawValue.hasPrefix($0) }) {
+            let value = String(rawValue.dropFirst(comparison.count))
+            expression = "\(field.token)\(comparison)\(Self.quoteIfNeeded(value))"
+        } else {
+            expression = "\(field.token):\(Self.quoteIfNeeded(rawValue))"
+        }
+        appendExpression(expression)
+        values[field.token] = ""
+    }
+
+    private func appendAdvancedQuery() {
+        let expression = advancedQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !expression.isEmpty else { return }
+        appendExpression(expression)
+        advancedQuery = ""
+    }
+
+    private func appendExpression(_ expression: String) {
+        let current = model.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        model.searchText = current.isEmpty ? expression : "\(current) \(expression)"
+    }
+
+    private static func quoteIfNeeded(_ value: String) -> String {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return trimmed }
+        if trimmed.count >= 2, trimmed.first == "\"", trimmed.last == "\"" {
+            return trimmed
+        }
+        if trimmed.hasPrefix("/") && trimmed.hasSuffix("/") {
+            return trimmed
+        }
+        guard trimmed.contains(where: \.isWhitespace) else { return trimmed }
+        return "\"\(trimmed.replacingOccurrences(of: "\"", with: "\\\""))\""
+    }
 }
 
 // MARK: - Initial Window Sizing
@@ -3041,17 +6336,12 @@ struct DeckBuilderView: View {
     @Binding var deckName: String
     @Binding var quantityDrafts: [UUID: String]
     @Binding var searchText: String
-    @Binding var selectedSetFilter: String
-    @Binding var selectedCardTypes: Set<String>
-    @Binding var selectedRarities: Set<String>
-    @Binding var selectedColors: Set<String>
-    @Binding var selectedColorIdentity: Set<String>
     @Binding var isFullSearchMode: Bool
-    @Binding var isAddingToSideboard: Bool
 
     let quickSearchResults: [Card]
     let isSearching: Bool
     let lookupCard: (String) async throws -> Card?
+    let isCollectionMode: Bool
 
   @State private var showingCardSearch = false
   @State private var showingImporter = false
@@ -3063,6 +6353,7 @@ struct DeckBuilderView: View {
   @State private var deckDisplayMode: DeckCardDisplayMode = .text
   @State private var hoveredPreviewCardID: UUID?
   @State private var cardOptionsPopoverID: UUID?
+  @State private var comparisonCollectionID: UUID?
 
   // MARK: Legality State
 
@@ -3224,13 +6515,22 @@ struct DeckBuilderView: View {
           if showingCardSearch {
             CardSearchWindowView(
               model: model,
+              selectedCards: $selectedCards,
+              quantityDrafts: $quantityDrafts,
+              isCollectionMode: isCollectionMode,
               onDone: {
                 showingCardSearch = false
                 isFullSearchMode = false
               }
             )
           } else {
-            mainContent
+            Group {
+              if isCollectionMode {
+                collectionMainContent
+              } else {
+                mainContent
+              }
+            }
               .searchable(
                 text: $searchText,
                 placement: .toolbar,
@@ -3262,7 +6562,7 @@ struct DeckBuilderView: View {
           }
         }
         .frame(
-          minWidth: 1000,
+          minWidth: isCollectionMode ? 1120 : 1000,
           maxWidth: .infinity,
           minHeight: 750,
           maxHeight: .infinity
@@ -3332,7 +6632,13 @@ struct DeckBuilderView: View {
           }
       }
       .task(id: legalityTaskKey) {
-        await refreshLegality()
+        if !isCollectionMode {
+          await refreshLegality()
+        } else {
+          legalityReportsByFormat = [:]
+          legalityError = nil
+          isCheckingLegality = false
+        }
       }
       .onDisappear {
         artworkPreloadTask?.cancel()
@@ -3340,6 +6646,17 @@ struct DeckBuilderView: View {
     }
 
   // MARK: Main Content Layout
+
+  private var collectionMainContent: some View {
+    VStack(alignment: .leading, spacing: 16) {
+      titleView
+      fileControls
+      selectedSection
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+    }
+    .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+    .padding(20)
+  }
 
   private var mainContent: some View {
     HStack(alignment: .top, spacing: 16) {
@@ -3371,7 +6688,9 @@ struct DeckBuilderView: View {
 
             Spacer()
 
-            Text("\(commanderTotal) commander • \(mainDeckTotal) main • \(sideboardTotal) sideboard")
+            Text(isCollectionMode
+                ? "\(totalCards) cards"
+                : "\(commanderTotal) commander • \(mainDeckTotal) main • \(sideboardTotal) sideboard")
                 .font(.title3)
                 .foregroundStyle(.secondary)
         }
@@ -3380,30 +6699,31 @@ struct DeckBuilderView: View {
   // MARK: File Controls
 
   private var fileControls: some View {
-
     HStack(spacing: 12) {
-
-      Button {
-        showingImporter = true
-      } label: {
-        Label("Import .dck", systemImage: "folder")
+      if !isCollectionMode {
+        Button {
+          showingImporter = true
+        } label: {
+          Label("Import .dck", systemImage: "folder")
+        }
+        .buttonStyle(.bordered)
       }
-      .buttonStyle(.bordered)
 
       Button {
-        isAddingToSideboard = false
         openFullCardSearch()
       } label: {
         Label("Search Cards", systemImage: "magnifyingglass")
       }
       .buttonStyle(.bordered)
 
-      Button {
-        showingExporter = true
-      } label: {
-        Label("Export .dck", systemImage: "square.and.arrow.up")
+      if !isCollectionMode {
+        Button {
+          showingExporter = true
+        } label: {
+          Label("Export .dck", systemImage: "square.and.arrow.up")
+        }
+        .buttonStyle(.bordered)
       }
-      .buttonStyle(.bordered)
 
       Spacer(minLength: 12)
     }
@@ -3416,14 +6736,7 @@ struct DeckBuilderView: View {
   }
 
   private func addQuickSearchCard(_ card: Card) {
-    let filter = CardSearchFilter(
-      query: searchText,
-      selectedSet: selectedSetFilter == "All Sets" ? nil : selectedSetFilter,
-      selectedTypes: selectedCardTypes,
-      selectedRarities: selectedRarities,
-      selectedColors: selectedColors,
-      selectedColorIdentity: selectedColorIdentity
-    )
+    let filter = CardSearchFilter(query: searchText)
 
     let matchingPrintings = filter.matchingPrintings(
       card.selectablePrintings.map {
@@ -3443,7 +6756,7 @@ struct DeckBuilderView: View {
       $0.card.id == card.id
         && $0.selectedSet == printing.setCode
         && $0.selectedCardNumber == printing.cardNumber
-        && $0.isSideboard == isAddingToSideboard
+        && !$0.isSideboard
     }) {
       selectedCards[index].quantity += 1
       quantityDrafts[selectedCards[index].id] = String(selectedCards[index].quantity)
@@ -3453,7 +6766,7 @@ struct DeckBuilderView: View {
         quantity: 1,
         selectedSet: printing.setCode,
         selectedCardNumber: printing.cardNumber,
-        isSideboard: isAddingToSideboard
+        isSideboard: false
       )
       selectedCards.append(selectedCard)
       quantityDrafts[selectedCard.id] = "1"
@@ -3461,12 +6774,102 @@ struct DeckBuilderView: View {
 
   }
 
+  // MARK: Collection Comparison
+
+  private var comparedCollection: CardCollection? {
+    model.collection(id: comparisonCollectionID)
+  }
+
+  private var collectionComparisonIssues: [String] {
+    guard let collection = comparedCollection else { return [] }
+    let groupedDeck = Dictionary(
+      grouping: selectedCards.filter { $0.quantity > 0 },
+      by: { CardCollection.normalizedCardName($0.card.name) }
+    )
+    var issues: [String] = []
+
+    for (normalizedName, deckEntries) in groupedDeck {
+      guard let first = deckEntries.first else { continue }
+      let collectionEntries = collection.cardSelections.filter {
+        CardCollection.normalizedCardName($0.cardName) == normalizedName
+      }
+      guard collection.contains(cardNamed: first.card.name) else {
+        issues.append("Not in collection · \(first.card.name)")
+        continue
+      }
+
+      let ownedQuantity = collectionEntries.isEmpty
+        ? 1
+        : collectionEntries.reduce(0) { $0 + $1.quantity }
+      let deckQuantity = deckEntries.reduce(0) { $0 + $1.quantity }
+      if ownedQuantity != deckQuantity {
+        issues.append("Wrong quantity · \(first.card.name): deck \(deckQuantity), collection \(ownedQuantity)")
+      }
+
+      let entriesWithPrinting = collectionEntries.filter {
+        !$0.setCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      }
+      if !entriesWithPrinting.isEmpty {
+        let wrongSetCards = deckEntries.filter { deckEntry in
+          !entriesWithPrinting.contains {
+            $0.setCode.caseInsensitiveCompare(deckEntry.selectedSet) == .orderedSame
+          }
+        }
+        for wrongSetCard in wrongSetCards {
+          let ownedSets = Array(Set(entriesWithPrinting.map { $0.setCode.uppercased() })).sorted().joined(separator: ", ")
+          issues.append("Wrong set · \(wrongSetCard.card.name): deck \(wrongSetCard.selectedSet.uppercased()), collection \(ownedSets)")
+        }
+      }
+    }
+
+    return issues.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+  }
+
+  private var collectionComparisonPanel: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      HStack(spacing: 10) {
+        Label("Compare with collection", systemImage: "rectangle.stack")
+          .font(.subheadline.weight(.semibold))
+        Picker("Collection", selection: $comparisonCollectionID) {
+          Text("Off").tag(UUID?.none)
+          ForEach(model.collections) { collection in
+            Text(collection.name).tag(Optional(collection.id))
+          }
+        }
+        .frame(maxWidth: 250)
+        .labelsHidden()
+        Spacer()
+        if comparedCollection != nil {
+          Text(collectionComparisonIssues.isEmpty ? "All cards match" : "\(collectionComparisonIssues.count) issues")
+            .font(.caption.weight(.medium))
+            .foregroundStyle(collectionComparisonIssues.isEmpty ? Color.green : Color.orange)
+        }
+      }
+
+      if comparedCollection != nil && !collectionComparisonIssues.isEmpty {
+        VStack(alignment: .leading, spacing: 4) {
+          ForEach(collectionComparisonIssues, id: \.self) { issue in
+            Label(issue, systemImage: "exclamationmark.circle")
+              .font(.caption)
+              .foregroundStyle(.orange)
+          }
+        }
+      } else if comparedCollection != nil {
+        Text("Card names, quantities, and recorded set codes match this collection.")
+          .font(.caption)
+          .foregroundStyle(.secondary)
+      }
+    }
+    .padding(11)
+    .background(Color.secondary.opacity(0.07), in: RoundedRectangle(cornerRadius: 9))
+  }
+
   // MARK: Selected Cards  // MARK: Selected Cards
 
   private var selectedSection: some View {
     VStack(alignment: .leading, spacing: 10) {
       HStack(spacing: 12) {
-        Text("Deck Contents")
+        Text(isCollectionMode ? "Collection Contents" : "Deck Contents")
           .font(.title2)
           .fontWeight(.semibold)
 
@@ -3486,9 +6889,14 @@ struct DeckBuilderView: View {
           .foregroundStyle(.secondary)
       }
 
-      if model.selectedFormat == .commander
-          || model.selectedFormat == .tinyLeaders
-          || !commanderCards.isEmpty {
+      if !isCollectionMode {
+        collectionComparisonPanel
+      }
+
+      if !isCollectionMode
+          && (model.selectedFormat == .commander
+            || model.selectedFormat == .tinyLeaders
+            || !commanderCards.isEmpty) {
         commanderZone
       }
 
@@ -3497,7 +6905,7 @@ struct DeckBuilderView: View {
           LazyVStack(alignment: .leading, spacing: 14) {
             deckZone(isSideboard: false)
 
-            if sideboardTotal > 0 {
+            if !isCollectionMode && sideboardTotal > 0 {
               deckZone(isSideboard: true)
             }
           }
@@ -3541,7 +6949,7 @@ struct DeckBuilderView: View {
           Image(systemName: "rectangle.portrait")
             .font(.system(size: 38))
             .foregroundStyle(.tertiary)
-          Text("Hover over a card to preview its artwork here.")
+          Text("Hover over a card\nto preview its artwork here.")
             .font(.callout)
             .foregroundStyle(.secondary)
             .multilineTextAlignment(.center)
@@ -3906,7 +7314,7 @@ struct DeckBuilderView: View {
 
     return VStack(alignment: .leading, spacing: 8) {
       HStack {
-        Text(isSideboard ? "Sideboard" : "Main Deck")
+        Text(isCollectionMode ? "Collection" : (isSideboard ? "Sideboard" : "Main Deck"))
           .font(.headline)
 
         Spacer(minLength: 4)
@@ -3920,11 +7328,13 @@ struct DeckBuilderView: View {
 
       if groups.isEmpty {
         ContentUnavailableView(
-          "Main deck is empty",
+          isCollectionMode ? "Collection is empty" : "Main deck is empty",
           systemImage: "rectangle.stack",
-          description: Text("Use Add to search for cards.")
+          description: Text(isCollectionMode
+            ? "Use Search Cards to add cards to this collection."
+            : "Use Add to search for cards.")
         )
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .center)
         .padding(.vertical, 18)
       } else {
         switch deckDisplayMode {
@@ -3951,7 +7361,8 @@ struct DeckBuilderView: View {
     for selectedCard: SelectedCard
   ) -> Color? {
 
-    guard let result = legalityReport?.cardResults.first(
+    guard !isCollectionMode,
+          let result = legalityReport?.cardResults.first(
       where: {
         $0.name.caseInsensitiveCompare(selectedCard.card.name)
           == .orderedSame
@@ -4094,35 +7505,38 @@ struct DeckBuilderView: View {
       .controlSize(.large)
       .frame(maxWidth: .infinity, minHeight: 44)
 
-      Button {
-        moveCardToOtherSection(selectedCard)
-        cardOptionsPopoverID = nil
-      } label: {
-        Label(
-          selectedCard.isSideboard ? "Move to Main Deck" : "Move to Sideboard",
-          systemImage: "arrow.left.arrow.right"
-        )
-        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-      }
-      .buttonStyle(.bordered)
-      .controlSize(.large)
-      .frame(maxWidth: .infinity, minHeight: 44)
-
-      if !selectedCard.isSideboard
-          && (model.selectedFormat == .commander || model.selectedFormat == .tinyLeaders) {
+      if !isCollectionMode {
         Button {
-          moveCardToCommanderZone(selectedCard)
+          moveCardToOtherSection(selectedCard)
           cardOptionsPopoverID = nil
         } label: {
           Label(
-            model.selectedFormat == .tinyLeaders ? "Move to Tiny Leader" : "Move to Commander",
-            systemImage: "crown"
+            selectedCard.isSideboard ? "Move to Main Deck" : "Move to Sideboard",
+            systemImage: "arrow.left.arrow.right"
           )
           .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         }
         .buttonStyle(.bordered)
         .controlSize(.large)
         .frame(maxWidth: .infinity, minHeight: 44)
+  
+        if !selectedCard.isSideboard
+            && (model.selectedFormat == .commander || model.selectedFormat == .tinyLeaders) {
+          Button {
+            moveCardToCommanderZone(selectedCard)
+            cardOptionsPopoverID = nil
+          } label: {
+            Label(
+              model.selectedFormat == .tinyLeaders ? "Move to Tiny Leader" : "Move to Commander",
+              systemImage: "crown"
+            )
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+          }
+          .buttonStyle(.bordered)
+          .controlSize(.large)
+          .frame(maxWidth: .infinity, minHeight: 44)
+        }
+  
       }
     }
     .padding(14)
@@ -4186,7 +7600,6 @@ struct DeckBuilderView: View {
     selectedCards[index].isCommander = true
     selectedCards[index].quantity = 1
     quantityDrafts[commanderID] = "1"
-    refreshTinyLeaderCompatibilityIfNeeded()
   }
 
   private func moveCommanderToMainDeck(_ selectedCard: SelectedCard) {
@@ -4196,15 +7609,6 @@ struct DeckBuilderView: View {
     selectedCards[index].isSideboard = false
     selectedCards[index].quantity = 1
     quantityDrafts[selectedCard.id] = "1"
-    refreshTinyLeaderCompatibilityIfNeeded()
-  }
-
-  private func refreshTinyLeaderCompatibilityIfNeeded() {
-    guard model.compatibilityFilterEnabled,
-          model.selectedCompatibilityFormats.contains(.tinyLeaders) else {
-      return
-    }
-    model.refreshSearchResults()
   }
 
   private func removeButton(
@@ -4280,8 +7684,7 @@ struct DeckBuilderView: View {
       )
 
       selectedCards.remove(at: index)
-      refreshTinyLeaderCompatibilityIfNeeded()
-
+  
     } else {
 
       quantityDrafts[selectedCard.id] =
@@ -4992,11 +8395,15 @@ struct DeckBuilderView: View {
         // of transient failures or collector-number formatting. The exact
         // set + collector-number image endpoint is still a safe fallback,
         // since it cannot silently substitute another printing by name.
+        let selectedPrinting = importedCards[index].card.printings.first {
+          $0.setCode.caseInsensitiveCompare(importedCards[index].selectedSet) == .orderedSame
+            && $0.cardNumber.caseInsensitiveCompare(importedCards[index].selectedCardNumber) == .orderedSame
+        }
         let fallbackPrinting = CardPrinting(
           setCode: importedCards[index].selectedSet,
           cardNumber: importedCards[index].selectedCardNumber,
-          rarity: "rare",
-          isNightCard: false
+          rarity: selectedPrinting?.rarity ?? "unknown",
+          isNightCard: selectedPrinting?.isNightCard ?? false
         )
         if let fallbackURL = fallbackPrinting.scryfallImageURL {
           importedCards[index].verifiedArtworkURL = fallbackURL
@@ -5101,7 +8508,6 @@ struct DeckBuilderView: View {
     artworkPreloadTask = Task {
       await AppCardImageStorage.preload(for: cardsToPreload)
     }
-    isAddingToSideboard = false
     quantityDrafts.removeAll()
 
     for card in importedCards {

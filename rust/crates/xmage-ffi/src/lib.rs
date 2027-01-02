@@ -38,7 +38,7 @@ use xmage_client_core::{
     project_draft_pick_view, project_room_users_list, project_tournament_view,
 };
 
-const API_VERSION: u32 = 2;
+const API_VERSION: u32 = 3;
 const START_ERROR_NONE: i32 = 0;
 const START_ERROR_RETRYABLE_TRANSPORT: i32 = 1;
 const START_ERROR_NON_RETRYABLE: i32 = 2;
@@ -60,8 +60,8 @@ fn callback_wildcard_bind_host(primary_address: SocketAddr) -> &'static str {
 
 /// C ABI input structure for one session. Required string pointers must refer
 /// to NUL-terminated UTF-8 strings and remain valid for xmage_session_start.
-/// restore_session_id and user_id_str may be null. callback_host/port are the
-/// locator values advertised by addListener; the secondary address is
+/// restore_session_id and user_id_str may be null; user_flag is required.
+/// callback_host/port are the locator values advertised by addListener; the secondary address is
 /// discovered from the XMage server.
 #[repr(C)]
 pub struct XmageSessionOptions {
@@ -78,6 +78,7 @@ pub struct XmageSessionOptions {
     pub lease_pinger_id: *const c_char,
     pub listener_id: *const c_char,
     pub user_id_str: *const c_char,
+    pub user_flag: *const c_char,
     pub client_major: i32,
     pub client_minor: i32,
     pub client_release: i32,
@@ -1173,6 +1174,7 @@ unsafe fn start_session(
     // default instead of serializing Java null when no restore ID is supplied.
     let restore_session_id = optional_string(options.restore_session_id)?.unwrap_or_default();
     let user_id_str = optional_string(options.user_id_str)?;
+    let user_flag = required_string(options.user_flag, "user_flag")?;
 
     if options.primary_port == 0 {
         return Err("primary_port must be non-zero".to_owned());
@@ -1301,10 +1303,11 @@ unsafe fn start_session(
         build_time,
         release_info,
     );
-    let mut user_data = MageUserData::default();
-    if let Some(user_id) = user_id_str.as_ref() {
-        user_data.user_id_str = user_id.clone();
-    }
+    let user_data = MageUserData {
+        flag_name: user_flag,
+        user_id_str: user_id_str.clone().unwrap_or_default(),
+        ..MageUserData::default()
+    };
 
     let connected = match session.login_user_with_callback_transport(
         callback_config,
@@ -3445,6 +3448,7 @@ fn game_snapshot_json(view: &GameSnapshotView) -> Value {
         "looked_at_views": view.looked_at_views.as_ref().map(|items| items.iter().map(|item| item.as_ref().map(looked_at_view_json)).collect::<Vec<_>>()),
         "stack_node": node_id(view.stack),
         "stack_cards": view.stack_cards.as_ref().map(cards_view_json),
+        "stack": view.stack_cards.as_ref().map(cards_view_json),
         "revealed_node": node_id(view.revealed),
         "revealed_cards": view.revealed_cards.as_ref().map(cards_view_json),
         "revealed_views": view.revealed_views.as_ref().map(|items| items.iter().map(|item| item.as_ref().map(revealed_view_json)).collect::<Vec<_>>()),
@@ -3614,6 +3618,7 @@ fn player_json(view: &PlayerView) -> Value {
             items.iter().map(card_map_entry_json).collect::<Vec<_>>()
         }),
         "command_list_node": node_id(view.command_list),
+        "command_list": view.command_list_objects.as_ref().map(|items| json!({"entries": items.iter().map(|item| item.as_ref().map(command_object_json)).collect::<Vec<_>>()})),
         "command_list_objects": view.command_list_objects.as_ref().map(|items| {
             items.iter().map(|item| item.as_ref().map(command_object_json)).collect::<Vec<_>>()
         }),
@@ -3626,8 +3631,10 @@ fn player_json(view: &PlayerView) -> Value {
     }));
     merge_json_object(&mut value, json!({
         "exile_node": node_id(view.exile),
+        "exile": view.exile_cards.as_ref().map(cards_view_json),
         "exile_cards": view.exile_cards.as_ref().map(cards_view_json),
         "graveyard_node": node_id(view.graveyard),
+        "graveyard": view.graveyard_cards.as_ref().map(cards_view_json),
         "graveyard_cards": view.graveyard_cards.as_ref().map(cards_view_json),
         "helper_cards_node": node_id(view.helper_cards),
         "helper_cards": view.helper_cards_view.as_ref().map(cards_view_json),
@@ -3847,6 +3854,9 @@ fn card_json(view: &CardViewProjection) -> Value {
         "can_block": view.can_block,
         "is_token": view.is_token,
         "is_ability": view.is_ability,
+        "mana_cost_left": view.mana_cost_left,
+        "mana_cost_right": view.mana_cost_right,
+        "counters": view.counters_typed.as_ref().map(|items| items.iter().map(|item| item.as_ref().map(counter_json)).collect::<Vec<_>>()),
         "card_number": view.card_number,
         "expansion_set_code": view.expansion_set_code,
         "id_node": node_id(view.id),
@@ -5175,7 +5185,7 @@ mod tests {
 
     #[test]
     fn c_abi_version_is_explicit() {
-        assert_eq!(xmage_ffi_api_version(), 2);
+        assert_eq!(xmage_ffi_api_version(), 3);
     }
 
     #[test]

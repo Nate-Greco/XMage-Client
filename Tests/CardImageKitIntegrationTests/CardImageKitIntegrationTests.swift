@@ -400,6 +400,29 @@ final class CardImageKitTests: XCTestCase {
         XCTAssertNotEqual(firstPrinting, secondPrinting)
     }
 
+    func testCardImageIdentitySeparatesDistinctScryfallArtWithinOnePrintingReference() {
+        let firstArtwork = CardImageIdentity.printingID(
+            cardName: "Test Creature",
+            setCode: "TST",
+            collectorNumber: "12",
+            artworkID: "scryfall-printing-001"
+        )
+        let alternateArtwork = CardImageIdentity.printingID(
+            cardName: "Test Creature",
+            setCode: "TST",
+            collectorNumber: "12",
+            artworkID: "scryfall-printing-002"
+        )
+        let legacyKey = CardImageIdentity.printingID(
+            cardName: "Test Creature",
+            setCode: "TST",
+            collectorNumber: "12"
+        )
+
+        XCTAssertNotEqual(firstArtwork, alternateArtwork)
+        XCTAssertNotEqual(firstArtwork, legacyKey)
+    }
+
     func testGameplayModeQueuesBackgroundImageDownloads() async throws {
         let scheduler = DownloadScheduler(maximumConcurrentDownloads: 1)
         await scheduler.setMode(.gameplay)

@@ -3,19 +3,25 @@ import SQLite3
 
 struct CardDatabaseSearch: Sendable {
     let query: String
+    let queryExpression: ScryfallSearchExpression?
     let selectedSet: String?
     let selectedTypes: [String]
     let selectedRarities: [String]
     let selectedColors: [String]
     let selectedColorIdentity: [String]
+    let restrictedCardNames: [String]?
 
-    init(filter: CardSearchFilter) {
+    init(filter: CardSearchFilter, restrictedToCardNames: [String]? = nil) {
         query = filter.query.trimmingCharacters(in: .whitespacesAndNewlines)
+        queryExpression = ScryfallSearchQueryParser.parse(query)
         selectedSet = filter.selectedSet
         selectedTypes = filter.selectedTypes.sorted()
         selectedRarities = filter.selectedRarities.sorted()
         selectedColors = filter.selectedColors.sorted()
         selectedColorIdentity = filter.selectedColorIdentity.sorted()
+        restrictedCardNames = restrictedToCardNames?.filter {
+            !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
     }
 }
 
@@ -28,6 +34,7 @@ actor CardDatabase {
     private enum Value {
         case text(String)
         case integer(Int)
+        case real(Double)
     }
 
     private var handle: OpaquePointer?
@@ -247,31 +254,26 @@ actor CardDatabase {
         var clauses: [String] = []
         var values: [Value] = []
 
-        let foldedQuery = Self.normalizedSearchText(filter.query)
-        if !foldedQuery.isEmpty {
-            let grams = Self.trigrams(foldedQuery)
-            if grams.isEmpty {
-                clauses.append("instr(c.name_folded, ?) > 0")
-                values.append(.text(foldedQuery))
-            } else {
-                let placeholders = Array(repeating: "?", count: grams.count)
-                    .joined(separator: ", ")
-                clauses.append(
-                    """
-                    c.id IN (
-                        SELECT card_id
-                        FROM card_name_trigrams
-                        WHERE trigram IN (\(placeholders))
-                        GROUP BY card_id
-                        HAVING COUNT(DISTINCT trigram) = ?
-                    )
-                    AND instr(c.name_folded, ?) > 0
-                    """
-                )
-                values.append(contentsOf: grams.map(Value.text))
-                values.append(.integer(grams.count))
-                values.append(.text(foldedQuery))
+        if let expression = filter.queryExpression {
+            let compiled = compile(expression)
+            clauses.append(compiled.sql)
+            values.append(contentsOf: compiled.values)
+        } else if !filter.query.isEmpty {
+            let foldedQuery = Self.normalizedSearchText(filter.query)
+            clauses.append("instr(c.name_folded, ?) > 0")
+            values.append(.text(foldedQuery))
+        }
+
+        if let restrictedCardNames = filter.restrictedCardNames {
+            let names = Array(restrictedCardNames.prefix(30_000))
+            guard !names.isEmpty else {
+                clauses.append("0")
+                return (clauses.joined(separator: " AND "), values)
             }
+            let placeholders = Array(repeating: "?", count: names.count)
+                .joined(separator: ", ")
+            clauses.append("c.name COLLATE NOCASE IN (\(placeholders))")
+            values.append(contentsOf: names.map(Value.text))
         }
 
         if filter.selectedSet != nil || !filter.selectedRarities.isEmpty {
@@ -391,6 +393,335 @@ actor CardDatabase {
         )
     }
 
+
+    private func compile(
+        _ expression: ScryfallSearchExpression
+    ) -> (sql: String, values: [Value]) {
+        switch expression {
+        case .term(let term):
+            return compile(term)
+        case .not(let child):
+            if case .term(let term) = child,
+               ["legal", "banned", "restricted"].contains(term.field) {
+                // These are evaluated using current Scryfall legality data after
+                // the local database has produced its candidate page.
+                return ("1 = 1", [])
+            }
+            let compiled = compile(child)
+            return ("NOT (\(compiled.sql))", compiled.values)
+        case .and(let expressions):
+            let compiled = expressions.map { compile($0) }
+            return (
+                "(" + compiled.map { $0.sql }.joined(separator: " AND ") + ")",
+                compiled.flatMap { $0.values }
+            )
+        case .or(let expressions):
+            let compiled = expressions.map { compile($0) }
+            return (
+                "(" + compiled.map { $0.sql }.joined(separator: " OR ") + ")",
+                compiled.flatMap { $0.values }
+            )
+        }
+    }
+
+    private func compile(
+        _ term: ScryfallSearchTerm
+    ) -> (sql: String, values: [Value]) {
+        let value = term.value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { return ("1 = 1", []) }
+
+        switch term.field {
+        case "name":
+            if term.comparison == "!" {
+                return ("c.name = ? COLLATE NOCASE", [.text(value)])
+            }
+            let folded = Self.normalizedSearchText(value)
+            let grams = Self.trigrams(folded)
+            guard !grams.isEmpty else {
+                return ("instr(c.name_folded, ?) > 0", [.text(folded)])
+            }
+            let placeholders = Array(repeating: "?", count: grams.count).joined(separator: ", ")
+            return (
+                """
+                c.id IN (
+                    SELECT card_id FROM card_name_trigrams
+                    WHERE trigram IN (\(placeholders))
+                    GROUP BY card_id
+                    HAVING COUNT(DISTINCT trigram) = ?
+                ) AND instr(c.name_folded, ?) > 0
+                """,
+                grams.map(Value.text) + [.integer(grams.count), .text(folded)]
+            )
+
+        case "type":
+            return textSearch(value, fields: ["SUPERTYPES", "TYPES", "SUBTYPES"])
+
+        case "oracle", "keyword":
+            return textSearch(value, fields: ["RULES"])
+
+        case "flavor":
+            return textSearch(value, fields: ["FLAVOR"])
+
+        case "artist":
+            return textSearch(value, fields: ["ARTIST"])
+
+        case "mana":
+            return textSearch(value, fields: ["MANACOSTS"])
+
+        case "set":
+            return (
+                "EXISTS (SELECT 1 FROM printings p WHERE p.card_id = c.id AND lower(p.set_code) = lower(?))",
+                [.text(value)]
+            )
+
+        case "rarity":
+            let rarity = Self.normalizedRarity(value)
+            return (
+                "EXISTS (SELECT 1 FROM printings p WHERE p.card_id = c.id AND p.rarity_normalized COLLATE NOCASE = ?)",
+                [.text(rarity)]
+            )
+
+        case "number":
+            return (
+                "EXISTS (SELECT 1 FROM printings p WHERE p.card_id = c.id AND p.card_number = ? COLLATE NOCASE)",
+                [.text(value)]
+            )
+
+        case "color":
+            return compileColor(value, comparison: term.comparison, table: "card_colors")
+
+        case "identity":
+            return compileColor(value, comparison: term.comparison, table: "card_color_identity")
+
+        case "mv":
+            return numericSearch(value, comparison: term.comparison, jsonKey: "MANAVALUE")
+
+        case "power":
+            return numericSearch(value, comparison: term.comparison, jsonKey: "POWER")
+
+        case "toughness":
+            return numericSearch(value, comparison: term.comparison, jsonKey: "TOUGHNESS")
+
+        case "loyalty":
+            return numericSearch(value, comparison: term.comparison, jsonKey: "STARTINGLOYALTY")
+
+        case "is":
+            switch value.lowercased() {
+            case "legendary":
+                return textSearch("legendary", fields: ["SUPERTYPES"])
+            case "creature", "instant", "sorcery", "artifact", "enchantment", "planeswalker", "land", "battle":
+                return textSearch(value, fields: ["TYPES"])
+            case "split":
+                return ("json_extract(c.raw_json, '$.SPLITCARD') = 1", [])
+            case "dfc", "transform", "mdfc":
+                return ("(json_extract(c.raw_json, '$.DOUBLEFACED') = 1 OR json_extract(c.raw_json, '$.DOUBLEFACEDCARD') = 1)", [])
+            case "token":
+                return textSearch("token", fields: ["TYPES"])
+            case "permanent":
+                let permanentTypes = [
+                    "creature", "artifact", "enchantment", "planeswalker", "land", "battle"
+                ].map { textSearch($0, fields: ["TYPES"]) }
+                return (
+                    "(" + permanentTypes.map { $0.sql }.joined(separator: " OR ") + ")",
+                    permanentTypes.flatMap { $0.values }
+                )
+            case "spell":
+                let instant = textSearch("instant", fields: ["TYPES"])
+                let sorcery = textSearch("sorcery", fields: ["TYPES"])
+                return (
+                    "(\(instant.sql) OR \(sorcery.sql))",
+                    instant.values + sorcery.values
+                )
+            case "commander":
+                let creature = textSearch("creature", fields: ["TYPES"])
+                let legendary = textSearch("legendary", fields: ["SUPERTYPES"])
+                let commanderRule = textSearch("can be your commander", fields: ["RULES"])
+                return (
+                    "((\(creature.sql) AND \(legendary.sql)) OR \(commanderRule.sql))",
+                    creature.values + legendary.values + commanderRule.values
+                )
+            case "vanilla":
+                return (
+                    "COALESCE(json_extract(c.raw_json, '$.RULES'), '') = ''",
+                    []
+                )
+            default:
+                return ("1 = 0", [])
+            }
+
+        case "has":
+            switch value.lowercased() {
+            case "image", "art":
+                return ("EXISTS (SELECT 1 FROM printings p WHERE p.card_id = c.id)", [])
+            case "flavor":
+                return ("COALESCE(json_extract(c.raw_json, '$.FLAVOR'), '') <> ''", [])
+            case "watermark":
+                return ("COALESCE(json_extract(c.raw_json, '$.WATERMARK'), '') <> ''", [])
+            default:
+                return ("1 = 0", [])
+            }
+
+        case "legal", "banned", "restricted":
+            // Evaluated against current Scryfall legality after local search.
+            return ("1 = 1", [])
+
+        default:
+            return ("1 = 0", [])
+        }
+    }
+
+    private func textSearch(
+        _ value: String,
+        fields: [String]
+    ) -> (sql: String, values: [Value]) {
+        let fieldExpression = fields.map {
+            "COALESCE(json_extract(c.raw_json, '$.\($0)'), '')"
+        }.joined(separator: " || ' ' || ")
+        let normalizedExpression = "lower(replace(\(fieldExpression), '@@@', ' '))"
+        return (
+            "instr(\(normalizedExpression), lower(?)) > 0",
+            [.text(value.lowercased())]
+        )
+    }
+
+    private func numericSearch(
+        _ rawValue: String,
+        comparison: String,
+        jsonKey: String
+    ) -> (sql: String, values: [Value]) {
+        let expression = "CAST(json_extract(c.raw_json, '$.\(jsonKey)') AS REAL)"
+        let value = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rangeParts = value.components(separatedBy: "..")
+        if rangeParts.count == 2,
+           let lower = Double(rangeParts[0]),
+           let upper = Double(rangeParts[1]) {
+            return ("\(expression) BETWEEN ? AND ?", [.real(lower), .real(upper)])
+        }
+        guard let number = Double(value) else {
+            return textSearch(value, fields: [jsonKey])
+        }
+        let sqlComparison: String
+        switch comparison {
+        case "<", "<=", ">", ">=", "!=":
+            sqlComparison = comparison == "!=" ? "<>" : comparison
+        default:
+            sqlComparison = "="
+        }
+        return ("\(expression) \(sqlComparison) ?", [.real(number)])
+    }
+
+    private func compileColor(
+        _ rawValue: String,
+        comparison: String,
+        table: String
+    ) -> (sql: String, values: [Value]) {
+        let normalized = rawValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let allColors = ["White", "Blue", "Black", "Red", "Green"]
+        let names: [String: String] = [
+            "w": "White", "white": "White",
+            "u": "Blue", "blue": "Blue",
+            "b": "Black", "black": "Black",
+            "r": "Red", "red": "Red",
+            "g": "Green", "green": "Green"
+        ]
+        if normalized == "c" || normalized == "colorless" {
+            return ("NOT EXISTS (SELECT 1 FROM \(table) cc WHERE cc.card_id = c.id)", [])
+        }
+        if normalized == "m" || normalized == "multi" || normalized == "multicolor" {
+            return ("(SELECT COUNT(*) FROM \(table) cc WHERE cc.card_id = c.id) > 1", [])
+        }
+        if normalized == "mono" || normalized == "monocolor" {
+            return ("(SELECT COUNT(*) FROM \(table) cc WHERE cc.card_id = c.id) = 1", [])
+        }
+        if let requestedCount = Int(normalized) {
+            let comparisonSQL: String
+            switch comparison {
+            case "<", "<=", ">", ">=", "!=":
+                comparisonSQL = comparison == "!=" ? "<>" : comparison
+            default:
+                comparisonSQL = "="
+            }
+            return (
+                "(SELECT COUNT(*) FROM \(table) cc WHERE cc.card_id = c.id) \(comparisonSQL) ?",
+                [.integer(requestedCount)]
+            )
+        }
+
+        let guilds: [String: String] = [
+            "azorius": "wu", "dimir": "ub", "rakdos": "br", "gruul": "rg",
+            "selesnya": "gw", "orzhov": "wb", "izzet": "ur", "golgari": "bg",
+            "boros": "rw", "simic": "gu",
+            "esper": "wub", "grixis": "ubr", "jund": "brg", "naya": "rgw",
+            "bant": "gwu", "abzan": "wbg", "jeskai": "urw", "sultai": "ubg",
+            "mardu": "brw", "temur": "gur",
+            "fivecolor": "wubrg", "five-colour": "wubrg", "five-color": "wubrg"
+        ]
+        let colorValue = guilds[normalized] ?? normalized
+        var colors = Set<String>()
+        if let exactColor = names[colorValue] {
+            colors.insert(exactColor)
+        } else {
+            for character in colorValue {
+                if let color = names[String(character)] {
+                    colors.insert(color)
+                }
+            }
+            if colors.isEmpty {
+                let words = colorValue.split(whereSeparator: { !$0.isLetter }).map(String.init)
+                for word in words {
+                    if let color = names[word] { colors.insert(color) }
+                }
+            }
+        }
+        guard !colors.isEmpty else { return ("1 = 0", []) }
+
+        let selected = colors.sorted()
+        let required = selected.map { _ in
+            "EXISTS (SELECT 1 FROM \(table) cc WHERE cc.card_id = c.id AND cc.color = ? COLLATE NOCASE)"
+        }
+        let requiredValues = selected.map(Value.text)
+        let count = "(SELECT COUNT(*) FROM \(table) cc WHERE cc.card_id = c.id)"
+        let allSelected = "(" + required.joined(separator: " AND ") + ")"
+
+        switch comparison {
+        case "<=":
+            let excluded = allColors.filter { !colors.contains($0) }
+            guard !excluded.isEmpty else { return ("1 = 1", []) }
+            let placeholders = Array(repeating: "?", count: excluded.count).joined(separator: ", ")
+            return (
+                "NOT EXISTS (SELECT 1 FROM \(table) cc WHERE cc.card_id = c.id AND cc.color IN (\(placeholders)))",
+                excluded.map(Value.text)
+            )
+        case "<":
+            let excluded = allColors.filter { !colors.contains($0) }
+            guard !excluded.isEmpty else {
+                return ("\(count) < ?", [.integer(selected.count)])
+            }
+            let placeholders = Array(repeating: "?", count: excluded.count).joined(separator: ", ")
+            return (
+                "(\(count) < ? AND NOT EXISTS (SELECT 1 FROM \(table) cc WHERE cc.card_id = c.id AND cc.color IN (\(placeholders))))",
+                [.integer(selected.count)] + excluded.map(Value.text)
+            )
+        case "=":
+            return ("(\(allSelected) AND \(count) = ?)", requiredValues + [.integer(selected.count)])
+        case "!=":
+            return ("NOT (\(allSelected) AND \(count) = ?)", requiredValues + [.integer(selected.count)])
+        case ">=":
+            return (allSelected, requiredValues)
+        case ">":
+            let extras = allColors.filter { !colors.contains($0) }
+            guard !extras.isEmpty else { return ("1 = 0", []) }
+            let placeholders = Array(repeating: "?", count: extras.count).joined(separator: ", ")
+            return (
+                "(\(allSelected) AND EXISTS (SELECT 1 FROM \(table) cc WHERE cc.card_id = c.id AND cc.color IN (\(placeholders))))",
+                requiredValues + extras.map(Value.text)
+            )
+        default:
+            // Scryfall's colon operator means the card contains the requested colours.
+            return (allSelected, requiredValues)
+        }
+    }
+
     private static func normalizedSearchText(_ value: String) -> String {
         value.decomposedStringWithCanonicalMapping
             .folding(
@@ -487,6 +818,8 @@ actor CardDatabase {
                 }
             case .integer(let integer):
                 result = sqlite3_bind_int64(statement, index, sqlite3_int64(integer))
+            case .real(let real):
+                result = sqlite3_bind_double(statement, index, real)
             }
 
             guard result == SQLITE_OK else {

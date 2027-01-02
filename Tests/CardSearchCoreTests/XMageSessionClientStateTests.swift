@@ -455,6 +455,141 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertEqual(state.recentEvents.map(\.methodName), ["GAME_INIT", "GAME_UPDATE"])
     }
 
+
+    func testGameSnapshotDecodesBattlefieldZonesStackManaAndHiddenCardFlags() {
+        var state = XMageSessionClientState()
+        state.consume(event(
+            id: 90,
+            method: "GAME_UPDATE",
+            kind: "update.game_snapshot",
+            payload: """
+            {
+              "type": "game_snapshot",
+              "turn": 8,
+              "phase": "COMBAT",
+              "step": "DECLARE_ATTACKERS",
+              "active_player_name": "Alice",
+              "priority_player_name": "Bob",
+              "stack": {
+                "entries": [
+                  {
+                    "key_uuid": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+                    "card": {
+                      "name": "Counterspell",
+                      "display_full_name": "Counterspell",
+                      "mana_cost_left": ["U", "U"],
+                      "card_types": ["INSTANT"]
+                    }
+                  }
+                ]
+              },
+              "player_views": [
+                {
+                  "name": "Alice",
+                  "life": 32,
+                  "hand_count": 5,
+                  "library_count": 41,
+                  "battlefield_permanents": {
+                    "entries": [
+                      {
+                        "key_uuid": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+                        "card": {
+                          "name": "Hidden commander identity",
+                          "face_down": true,
+                          "hide_info": true,
+                          "power": "7",
+                          "toughness": "7",
+                          "rules": ["Hidden rules text"],
+                          "permanent": {"tapped": true},
+                          "counters": [{"count": 2, "name": "+1/+1"}]
+                        }
+                      }
+                    ]
+                  },
+                  "graveyard": {"entries": [{"key_uuid": "cccccccc-cccc-cccc-cccc-cccccccccccc", "card": {"name": "Grizzly Bears"}}]},
+                  "exile": {"entries": []},
+                  "command_list": {"entries": [{"key_uuid": "dddddddd-dddd-dddd-dddd-dddddddddddd", "card": {"name": "Commander"}}]},
+                  "mana_pool": {"white": 1, "blue": 2, "black": 0, "red": 0, "green": 1, "colorless": 1}
+                }
+              ]
+            }
+            """
+        ))
+
+        let snapshot = try! XCTUnwrap(state.gameSnapshot)
+        let player = try! XCTUnwrap(snapshot.playerViews?.first ?? nil)
+        let permanentEntry = try! XCTUnwrap(player.battlefieldPermanents?.entries?.first ?? nil)
+        let permanent = try! XCTUnwrap(permanentEntry.card)
+        let stackEntry = try! XCTUnwrap(snapshot.stack?.entries?.first ?? nil)
+        let stackCard = try! XCTUnwrap(stackEntry.card)
+
+        XCTAssertEqual(snapshot.turn, 8)
+        XCTAssertEqual(snapshot.phase, "COMBAT")
+        XCTAssertEqual(stackCard.displayFullName, "Counterspell")
+        XCTAssertEqual(stackCard.manaCostLeft?.compactMap { $0 }, ["U", "U"])
+        XCTAssertEqual(permanent.faceDown, true)
+        XCTAssertEqual(permanent.hideInfo, true)
+        XCTAssertEqual(permanent.permanent?.tapped, true)
+        XCTAssertEqual(permanent.counters?.compactMap { $0 }.first?.count, 2)
+        XCTAssertEqual(player.graveyard?.entries?.count, 1)
+        XCTAssertEqual(player.exile?.entries?.count, 0)
+        XCTAssertEqual(player.commandList?.entries?.count, 1)
+        XCTAssertEqual(player.manaPool?.blue, 2)
+        XCTAssertEqual(player.manaPool?.green, 1)
+    }
+
+    func testRecentChatHistoryRetainsOnlyTheMostRecentHundredMessages() {
+        var state = XMageSessionClientState()
+        for id in 1...125 {
+            state.consume(event(
+                id: Int32(id),
+                method: "CHATMESSAGE",
+                kind: "message.chat",
+                payload: """
+                {
+                  "type": "chat_message",
+                  "username": "Player",
+                  "message": "Message \(id)"
+                }
+                """
+            ))
+        }
+
+        XCTAssertEqual(state.recentChats.count, 100)
+        XCTAssertEqual(state.recentChats.first?.message, "Message 26")
+        XCTAssertEqual(state.recentChats.last?.message, "Message 125")
+        XCTAssertEqual(state.latestChat?.message, "Message 125")
+    }
+
+    func testBeginWatchingGameClearsPreviousGameAndChatState() {
+        var state = XMageSessionClientState()
+        state.consume(event(
+            id: 89,
+            method: "GAME_UPDATE",
+            kind: "update.game_snapshot",
+            payload: #"{"type":"game_snapshot","turn":4}"#
+        ))
+        state.consume(event(
+            id: 90,
+            method: "CHATMESSAGE",
+            kind: "message.chat",
+            payload: #"{"type":"chat_message","username":"Alice","message":"Old game"}"#
+        ))
+        XCTAssertNotNil(state.gameSnapshot)
+        XCTAssertEqual(state.recentChats.count, 1)
+
+        state.beginWatchingGame()
+
+        XCTAssertEqual(state.phase, .startingGame)
+        XCTAssertNil(state.gameSnapshot)
+        XCTAssertNil(state.draftSnapshot)
+        XCTAssertNil(state.gameResult)
+        XCTAssertNil(state.latestPrompt)
+        XCTAssertNil(state.latestChat)
+        XCTAssertTrue(state.recentChats.isEmpty)
+        XCTAssertTrue(state.recentEvents.isEmpty)
+    }
+
     func testDraftMessageProjectsBoosterProgressAndPlayers() {
         var state = XMageSessionClientState()
         state.consume(event(
