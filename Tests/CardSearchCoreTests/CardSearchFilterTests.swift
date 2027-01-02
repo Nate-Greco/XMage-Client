@@ -286,6 +286,25 @@ final class CardSearchFilterTests: XCTestCase {
         ))
     }
 
+    func testScryfallColorOrQueryParsesGreenAndWhite() throws {
+        let query = "c:g or c:w"
+        let expression = try XCTUnwrap(ScryfallSearchQueryParser.parse(query))
+        guard case .or(let alternatives) = expression else {
+            return XCTFail("Expected green and white as OR alternatives.")
+        }
+
+        XCTAssertEqual(alternatives.count, 2)
+        XCTAssertEqual(
+            ScryfallSearchQueryParser.terms(in: query).map(\.field),
+            ["color", "color"]
+        )
+        XCTAssertEqual(
+            ScryfallSearchQueryParser.terms(in: query).map(\.value),
+            ["g", "w"]
+        )
+        XCTAssertTrue(ScryfallSearchQueryParser.unsupportedTerms(in: query).isEmpty)
+    }
+
     func testScryfallExactNameAndUnsupportedFieldsArePreserved() {
         let exactName = ScryfallSearchQueryParser.terms(in: "!" + "\"Black Lotus\"")
         XCTAssertEqual(exactName.first?.field, "name")

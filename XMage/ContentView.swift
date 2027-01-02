@@ -2379,6 +2379,7 @@ final class DeckAppModel: ObservableObject {
     @Published var deckName = "Untitled"
     @Published var quantityDrafts: [UUID: String] = [:]
     @Published var searchText = ""
+    @Published private(set) var submittedSearchText = ""
     @Published var selectedFormat: MTGFormatOption = .standard
     @Published var isFullSearchMode = false
     @Published var quickSearchResults: [Card] = []
@@ -2445,7 +2446,6 @@ final class DeckAppModel: ObservableObject {
     }
 
     private var database: CardDatabase?
-    private var cancellables = Set<AnyCancellable>()
     private var searchTask: Task<Void, Never>?
     private var searchGeneration = 0
     private var nextFullSearchPageURL: URL?
@@ -2455,15 +2455,20 @@ final class DeckAppModel: ObservableObject {
 
     init() {
         loadCollections()
-        $searchText
-            .debounce(for: .milliseconds(350), scheduler: DispatchQueue.main)
-            .sink { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    guard let self, !self.isFullSearchMode else { return }
-                    self.refreshSearchResults()
-                }
-            }
-            .store(in: &cancellables)
+    }
+
+    func submitSearch() {
+        submittedSearchText = searchText
+        if isFullSearchMode {
+            refreshSearchResults()
+        } else {
+            isFullSearchMode = true
+        }
+    }
+
+    func resetSearchText() {
+        searchText = ""
+        submittedSearchText = ""
     }
 
     private var collectionsFileURL: URL {
@@ -3694,7 +3699,7 @@ final class DeckAppModel: ObservableObject {
 
         searchGeneration += 1
         let generation = searchGeneration
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let query = submittedSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
         let shouldLoadFullResults = isFullSearchMode
         let collectionNames = selectedCollectionFilter?.cardNames
         let isCollectionSearch = collectionNames != nil
@@ -5004,7 +5009,7 @@ struct CollectionsWindow: View {
             model.collectionSearchQuery = ""
             model.collectionSearchResults = []
             model.collectionSearchError = nil
-            model.searchText = ""
+            model.resetSearchText()
             model.isFullSearchMode = false
             model.selectedCollectionFilterID = nil
             model.refreshSearchResults()
@@ -5160,7 +5165,7 @@ private struct CollectionDeckBuilderEditor: View {
         loadError = nil
         loadWarning = nil
         model.selectedCollectionFilterID = nil
-        model.searchText = ""
+        model.resetSearchText()
         model.isFullSearchMode = false
 
         do {
@@ -5441,7 +5446,7 @@ struct CardSearchWindowView: View {
     private let columns = [GridItem(.adaptive(minimum: 175, maximum: 220), spacing: 16)]
 
     private var searchFilter: CardSearchFilter {
-        CardSearchFilter(query: model.searchText)
+        CardSearchFilter(query: model.submittedSearchText)
     }
 
     private func printings(_ card: Card) -> [CardPrinting] {
@@ -5465,12 +5470,13 @@ struct CardSearchWindowView: View {
     }
 
     private var quickSearchRequiresFullSearch: Bool {
-        let terms = ScryfallSearchQueryParser.terms(in: model.searchText)
+        let query = model.submittedSearchText
+        let terms = ScryfallSearchQueryParser.terms(in: query)
         return model.selectedCollectionFilter == nil
             && (terms.contains { $0.field != "name" || $0.comparison != ":" }
-                || ScryfallSearchQueryParser.containsDisjunction(in: model.searchText)
-                || model.searchText.contains("(")
-                || model.searchText.contains(")"))
+                || ScryfallSearchQueryParser.containsDisjunction(in: query)
+                || query.contains("(")
+                || query.contains(")"))
     }
 
     var body: some View {
@@ -5480,11 +5486,7 @@ struct CardSearchWindowView: View {
                     .textFieldStyle(.roundedBorder)
                     .font(.title3)
                     .onSubmit {
-                        if model.isFullSearchMode {
-                            model.refreshSearchResults()
-                        } else {
-                            model.isFullSearchMode = true
-                        }
+                        model.submitSearch()
                     }
 
                 Button {
@@ -5539,6 +5541,18 @@ struct CardSearchWindowView: View {
             }
             .padding(16)
 
+            if model.searchText != model.submittedSearchText {
+                HStack(spacing: 6) {
+                    Image(systemName: "return")
+                    Text("Press Return to apply the edited search.")
+                    Spacer()
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 8)
+            }
+
             Divider()
 
             if model.isFullSearchMode {
@@ -5577,7 +5591,7 @@ struct CardSearchWindowView: View {
             .padding(.horizontal, 16)
             .padding(.top, 12)
 
-            if model.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            if model.submittedSearchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 && model.selectedCollectionFilter == nil {
                 ContentUnavailableView(
                     "Search for a card",
@@ -5917,7 +5931,7 @@ struct CardSearchWindowView: View {
                     description: Text(searchError)
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if model.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            } else if model.submittedSearchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 && model.selectedCollectionFilter == nil {
                 ContentUnavailableView(
                     "Enter a Scryfall query",
@@ -6537,7 +6551,12 @@ struct DeckBuilderView: View {
                 prompt: "Search cards..."
               )
               .searchSuggestions {
-                if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if searchText != model.submittedSearchText {
+                  Text(searchText.isEmpty
+                    ? "Press Return to clear the search."
+                    : "Press Return to apply the search.")
+                    .foregroundStyle(.secondary)
+                } else if !model.submittedSearchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                   if quickSearchResults.isEmpty && isSearching {
                     ProgressView()
                   } else if quickSearchResults.isEmpty {
@@ -6730,13 +6749,12 @@ struct DeckBuilderView: View {
   }
 
   private func openFullCardSearch() {
-    isFullSearchMode = true
+    model.submitSearch()
     showingCardSearch = true
-    model.refreshSearchResults()
   }
 
   private func addQuickSearchCard(_ card: Card) {
-    let filter = CardSearchFilter(query: searchText)
+    let filter = CardSearchFilter(query: model.submittedSearchText)
 
     let matchingPrintings = filter.matchingPrintings(
       card.selectablePrintings.map {
