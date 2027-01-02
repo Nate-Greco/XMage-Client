@@ -32,6 +32,43 @@ private actor GameJoinResponses {
     }
 }
 
+private actor AIGameProgress {
+    private var callbackCount = 0
+    private var highestTurn = 0
+    private var sawAIActivePlayer = false
+    private var promptKinds = Set<String>()
+
+    func record(eventKind: String, payloadJSON: String, aiPlayerName: String) {
+        callbackCount += 1
+        if eventKind.hasPrefix("prompt.") {
+            promptKinds.insert(eventKind)
+        }
+
+        guard let payload = try? JSONSerialization.jsonObject(
+            with: Data(payloadJSON.utf8)
+        ) as? [String: Any] else {
+            return
+        }
+        let gameView = payload["game_view"] as? [String: Any] ?? payload
+        if let turn = gameView["turn"] as? Int {
+            highestTurn = max(highestTurn, turn)
+        }
+        if let activePlayer = gameView["active_player_name"] as? String,
+           activePlayer.caseInsensitiveCompare(aiPlayerName) == .orderedSame {
+            sawAIActivePlayer = true
+        }
+    }
+
+    func snapshot() -> (
+        callbackCount: Int,
+        highestTurn: Int,
+        sawAIActivePlayer: Bool,
+        promptKinds: [String]
+    ) {
+        (callbackCount, highestTurn, sawAIActivePlayer, promptKinds.sorted())
+    }
+}
+
 private actor PlayerActionPayloadResponses {
     static let swordsmithPrompt = "Do you want to pay {X} to search and put Equipment?"
 
@@ -573,13 +610,17 @@ struct XMageLiveAcceptance {
         let checkSpellTargetSelection = flag("XMAGE_LIVE_CHECK_SPELL_TARGET_SELECTION", in: environment)
         let checkFullTurnCombatProgression = flag("XMAGE_LIVE_CHECK_FULL_TURN_COMBAT_PROGRESSION", in: environment)
         let checkPlayerActionPayloads = flag("XMAGE_LIVE_CHECK_PLAYER_ACTION_PAYLOADS", in: environment)
-        let verifyCombatSelection = checkCombatSelection || checkFullTurnCombatProgression
+        let checkAIGame = flag("XMAGE_LIVE_CHECK_AI_GAME", in: environment)
+        let verifyCombatSelection = checkCombatSelection || checkFullTurnCombatProgression || checkAIGame
         let verifyPlayableCardCasts = checkPlayableCardCast || verifyCombatSelection || checkSpellTargetSelection || checkPlayerActionPayloads
         if checkFullTurnCombatProgression {
             print("XMAGE_LIVE_FULL_TURN_COMBAT_MODE=true")
         }
         if checkPlayerActionPayloads {
             print("XMAGE_LIVE_PLAYER_ACTION_PAYLOAD_MODE=true")
+        }
+        if checkAIGame {
+            print("XMAGE_LIVE_AI_GAME_MODE=true")
         }
 
         guard idleSeconds >= 6 else {
@@ -601,6 +642,16 @@ struct XMageLiveAcceptance {
         ].filter { $0 }.count
         guard selectionModeCount <= 1 else {
             throw AcceptanceFailure(message: "Choose one GAME_SELECT acceptance mode; combat, spell-target, full-turn and player-action modes include playable-card casting.")
+        }
+        guard !checkAIGame || selectionModeCount == 0 else {
+            throw AcceptanceFailure(message: "The AI-game acceptance mode runs its own playable-card and combat prompts; do not combine it with another GAME_SELECT mode.")
+        }
+        guard !checkAIGame || !checkTableJoin && !checkCallbackRecovery && !checkPrimaryReconnect
+            && !checkActiveGameReconnect && !checkSpectatorWatch && !checkSpectatorChat
+            && !checkSpectatorGameUpdates && !checkGameSelectProgression
+            && !checkPlayableCardCast && !checkCombatSelection && !checkSpellTargetSelection
+            && !checkFullTurnCombatProgression && !checkPlayerActionPayloads else {
+            throw AcceptanceFailure(message: "The AI-game acceptance mode is an isolated live flow; do not combine it with another table, reconnect, spectator, or prompt mode.")
         }
 
         let options = XMageNativeConnectionOptions(
@@ -697,19 +748,22 @@ struct XMageLiveAcceptance {
             }
         }
         let reconnectPromptMonitor = ReconnectPromptMonitor()
-        if checkTableJoin || checkCallbackRecovery || checkActiveGameReconnect || checkSpectatorWatch || checkSpectatorChat || checkSpectatorGameUpdates || checkGameSelectProgression || verifyPlayableCardCasts {
+        let acceptanceRunID = environment["GITHUB_RUN_ID"] ?? "local"
+        let aiPlayerName = "Computer " + String(acceptanceRunID.filter { $0.isNumber || $0.isLetter }.suffix(8))
+        if checkTableJoin || checkCallbackRecovery || checkActiveGameReconnect || checkSpectatorWatch || checkSpectatorChat || checkSpectatorGameUpdates || checkGameSelectProgression || verifyPlayableCardCasts || checkAIGame {
             // Keep the runtime's callback/control polling alive while the
             // asynchronous table-create and join RPCs are waiting for replies.
             let lastRecoveryMessageID = previousMessageID
             let startGameCapture = StartGameCapture()
             let gameJoinResponses = GameJoinResponses()
+            let aiGameProgress = AIGameProgress()
             let mulliganResponses = MulliganPromptResponses()
             let gameSelectResponses = GameSelectPromptResponses()
             let playableCardCastResponses = PlayableCardCastResponses()
             let combatSelectionResponses = CombatSelectionResponses()
             let spellTargetResponses = SpellTargetResponses()
             let playerActionPayloadResponses = PlayerActionPayloadResponses()
-            let autoKeepInitialHand = checkActiveGameReconnect || checkSpectatorGameUpdates || checkGameSelectProgression || verifyPlayableCardCasts
+            let autoKeepInitialHand = checkActiveGameReconnect || checkSpectatorGameUpdates || checkGameSelectProgression || verifyPlayableCardCasts || checkAIGame
             let eventPump = Task.detached(priority: .userInitiated) {
                 () -> (count: Int, startGameCount: Int, lastMessageID: Int32?, failure: String?) in
                 var selectedCombatKinds = Set<LiveCombatSelectionKind>()
@@ -734,6 +788,13 @@ struct XMageLiveAcceptance {
                             }
                             previous = event.messageID
                             count += 1
+                            if checkAIGame {
+                                await aiGameProgress.record(
+                                    eventKind: event.eventKind,
+                                    payloadJSON: event.payloadJSON,
+                                    aiPlayerName: aiPlayerName
+                                )
+                            }
                             if autoKeepInitialHand {
                                 await mulliganResponses.recordCallback(
                                     options.username,
@@ -1139,11 +1200,13 @@ struct XMageLiveAcceptance {
                 activeGame = try await verifyTableCreateAndJoin(
                     using: session,
                     options: options,
-                    runID: environment["GITHUB_RUN_ID"] ?? "local",
-                    verifyPeerCallback: checkCallbackRecovery || checkActiveGameReconnect || checkSpectatorWatch || checkSpectatorChat || checkSpectatorGameUpdates || checkGameSelectProgression || verifyPlayableCardCasts,
-                    verifySpectatorWatch: checkSpectatorWatch || checkSpectatorChat || checkSpectatorGameUpdates || checkGameSelectProgression || verifyPlayableCardCasts,
+                    runID: acceptanceRunID,
+                    aiPlayerName: aiPlayerName,
+                    verifyAIGame: checkAIGame,
+                    verifyPeerCallback: !checkAIGame && (checkCallbackRecovery || checkActiveGameReconnect || checkSpectatorWatch || checkSpectatorChat || checkSpectatorGameUpdates || checkGameSelectProgression || verifyPlayableCardCasts),
+                    verifySpectatorWatch: !checkAIGame && (checkSpectatorWatch || checkSpectatorChat || checkSpectatorGameUpdates || checkGameSelectProgression || verifyPlayableCardCasts),
                     verifySpectatorChat: checkSpectatorChat,
-                    verifySpectatorGameUpdates: checkSpectatorGameUpdates || checkGameSelectProgression || verifyPlayableCardCasts,
+                    verifySpectatorGameUpdates: !checkAIGame && (checkSpectatorGameUpdates || checkGameSelectProgression || verifyPlayableCardCasts),
                     verifyGameSelectProgression: checkGameSelectProgression,
                     verifyPlayableCardCasts: verifyPlayableCardCasts,
                     verifyCombatSelection: verifyCombatSelection,
@@ -1160,7 +1223,8 @@ struct XMageLiveAcceptance {
                     spellTargetResponses: spellTargetResponses,
                     playerActionPayloadResponses: playerActionPayloadResponses,
                     keepGameActiveForReconnect: checkActiveGameReconnect,
-                    startGameCapture: startGameCapture
+                    startGameCapture: startGameCapture,
+                    aiGameProgress: aiGameProgress
                 )
                 if checkCallbackRecovery {
                     // matchStart above must have provoked a server push before
