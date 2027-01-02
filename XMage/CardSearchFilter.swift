@@ -1884,11 +1884,13 @@ struct MTGJSONBoosterCard: Hashable, Sendable {
     let uuid: String
     let name: String
     let candidate: BoosterPackCandidate
+    let colors: Set<String>
 
-    init(uuid: String, name: String, candidate: BoosterPackCandidate) {
+    init(uuid: String, name: String, candidate: BoosterPackCandidate, colors: Set<String> = []) {
         self.uuid = uuid
         self.name = name
         self.candidate = candidate
+        self.colors = colors
     }
 }
 
@@ -1956,7 +1958,11 @@ struct MTGJSONBoosterConfiguration: Decodable, Sendable {
                     return false
                 }
 
-                if sheet.allowDuplicates != true {
+                if sheet.fixed == true {
+                    guard rawCount == sheet.cards.values.filter({ $0 > 0 }).reduce(0, +) else {
+                        return false
+                    }
+                } else if sheet.allowDuplicates != true {
                     let distinctNames = Set(entries.map {
                         $0.name.trimmingCharacters(in: .whitespacesAndNewlines)
                             .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
@@ -2401,43 +2407,111 @@ enum MTGJSONBoosterCollator {
                 continue
             }
 
-            var remaining = sheet.cards.compactMap { uuid, weight -> (MTGJSONBoosterCard, Int)? in
-                guard weight > 0, let card = cardsByUUID[uuid] else { return nil }
-                return (card, weight)
+            if sheet.fixed == true {
+                for (uuid, copies) in sheet.cards.sorted(by: { $0.key < $1.key }) where copies > 0 {
+                    guard let selectedCard = cardsByUUID[uuid] else { return [] }
+                    var candidate = selectedCard.candidate
+                    candidate.isFoil = sheet.foil
+                    let probability = pullProbability(
+                        for: uuid,
+                        finish: sheet.foil ? "foil" : "nonfoil",
+                        in: configuration,
+                        cardsByUUID: cardsByUUID
+                    )
+                    candidate.pullProbability = probability?.value
+                    candidate.probabilityIsApproximate = probability?.isApproximate ?? false
+                    pulls.append(contentsOf: repeatElement(candidate, count: copies))
+                }
+                continue
             }
 
-            for _ in 0..<count {
-                guard let selectedIndex = weightedIndex(
-                    weights: remaining.map(\.1),
-                    using: &generator
-                ) else {
-                    return []
+            var sheetPulls = drawRandomSheet(
+                sheet,
+                count: count,
+                configuration: configuration,
+                cardsByUUID: cardsByUUID,
+                using: &generator
+            )
+            if sheet.balanceColors == true && count >= 5 {
+                let requiredColors: Set<String> = ["W", "U", "B", "R", "G"]
+                func hasAllColors(_ candidates: [BoosterPackCandidate]) -> Bool {
+                    let pulledColors = Set(candidates.flatMap { candidate in
+                        cardsByUUID[candidate.id]?.colors.filter {
+                            requiredColors.contains($0) && $0.count == 1
+                        } ?? []
+                    })
+                    return requiredColors.isSubset(of: pulledColors)
                 }
 
-                let (selectedCard, _) = remaining[selectedIndex]
-                var candidate = selectedCard.candidate
-                candidate.isFoil = sheet.foil
-                let probability = pullProbability(
-                    for: selectedCard.uuid,
-                    finish: sheet.foil ? "foil" : "nonfoil",
-                    in: configuration,
-                    cardsByUUID: cardsByUUID
-                )
-                candidate.pullProbability = probability?.value
-                candidate.probabilityIsApproximate = probability?.isApproximate ?? false
-                pulls.append(candidate)
-
-                if sheet.allowDuplicates != true {
-                    let selectedName = normalizedName(selectedCard.name)
-                    remaining.removeAll { normalizedName($0.0.name) == selectedName }
+                // Bounded redraw approximates color-balanced collation, not the actual print collation.
+                var attempts = 0
+                while !hasAllColors(sheetPulls) && attempts < 31 {
+                    sheetPulls = drawRandomSheet(
+                        sheet,
+                        count: count,
+                        configuration: configuration,
+                        cardsByUUID: cardsByUUID,
+                        using: &generator
+                    )
+                    attempts += 1
+                }
+                if !hasAllColors(sheetPulls) {
+                    sheetPulls = drawRandomSheet(
+                        sheet,
+                        count: count,
+                        configuration: configuration,
+                        cardsByUUID: cardsByUUID,
+                        using: &generator
+                    )
                 }
             }
+            guard sheetPulls.count == count else { return [] }
+            pulls.append(contentsOf: sheetPulls)
         }
 
         guard pulls.count == packConfiguration.contents.values.reduce(0, +) else {
             return []
         }
         pulls.shuffle(using: &generator)
+        return pulls
+    }
+
+    private static func drawRandomSheet<Generator: RandomNumberGenerator>(
+        _ sheet: MTGJSONBoosterSheet,
+        count: Int,
+        configuration: MTGJSONBoosterConfiguration,
+        cardsByUUID: [String: MTGJSONBoosterCard],
+        using generator: inout Generator
+    ) -> [BoosterPackCandidate] {
+        var remaining = sheet.cards.compactMap { uuid, weight -> (MTGJSONBoosterCard, Int)? in
+            guard weight > 0, let card = cardsByUUID[uuid] else { return nil }
+            return (card, weight)
+        }
+        var pulls: [BoosterPackCandidate] = []
+        for _ in 0..<count {
+            guard let selectedIndex = weightedIndex(
+                weights: remaining.map(\\.1),
+                using: &generator
+            ) else {
+                return []
+            }
+            let (selectedCard, _) = remaining[selectedIndex]
+            var candidate = selectedCard.candidate
+            candidate.isFoil = sheet.foil
+            let probability = pullProbability(
+                for: selectedCard.uuid,
+                finish: sheet.foil ? "foil" : "nonfoil",
+                in: configuration,
+                cardsByUUID: cardsByUUID
+            )
+            candidate.pullProbability = probability?.value
+            candidate.probabilityIsApproximate = probability?.isApproximate ?? false
+            pulls.append(candidate)
+            if sheet.allowDuplicates != true {
+                let selectedName = normalizedName(selectedCard.name)
+                remaining.removeAll { normalizedName($0.0.name) == selectedName }
+            }
+        }
         return pulls
     }
 
@@ -2470,7 +2544,9 @@ enum MTGJSONBoosterCollator {
                 guard totalWeight > 0 else { continue }
 
                 let sheetProbability: Double
-                if sheet.allowDuplicates == true {
+                if sheet.fixed == true {
+                    sheetProbability = 1
+                } else if sheet.allowDuplicates == true {
                     let singleDrawProbability = Double(targetWeight) / Double(totalWeight)
                     sheetProbability = 1 - pow(1 - singleDrawProbability, Double(drawCount))
                 } else {
