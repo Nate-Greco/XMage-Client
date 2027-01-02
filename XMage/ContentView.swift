@@ -2110,7 +2110,12 @@ private extension MTGJSONCardRecord {
             availableFinishes: normalizedFinishes,
             isBoosterFun: printing.isBoosterFun
         )
-        return MTGJSONBoosterCard(uuid: uuid, name: name, candidate: candidate)
+        return MTGJSONBoosterCard(
+            uuid: uuid,
+            name: name,
+            candidate: candidate,
+            colors: Set((colors ?? []).map { $0.uppercased() })
+        )
     }
 
     func makeCard() -> Card {
@@ -3156,7 +3161,7 @@ final class DeckAppModel: ObservableObject {
         let productName = option.displayName
         let packKey = "\(normalizedCode)|\(productKey)"
         let approximateSheets = configuration.sheets.values.contains { $0.balanceColors == true }
-        packPoolNotices[packKey] = "MTGJSON weighted recipe · \(configuration.sheets.count) sheets · \(configuration.boosters.count) weighted pack variants · \(expectedCount) cards. Card pull chances combine pack-variant weights and individual sheet-card weights. \(approximateSheets ? "MTGJSON flags color-balanced sheets in this recipe, so those card-level chances are marked approximate." : "The probability model uses the published sheet weights and duplicate rules.")"
+        packPoolNotices[packKey] = "MTGJSON weighted recipe · \\(configuration.sheets.count) sheets · \\(configuration.boosters.count) weighted pack variants · \\(expectedCount) cards. Card pull chances combine pack-variant weights and individual sheet-card weights. \\(approximateSheets ? "Color balancing uses a bounded redraw approximation, not actual print collation; affected card-level chances are marked approximate." : "The probability model uses the published sheet weights and duplicate rules.")"
 
         let pulls = collated.compactMap { candidate -> PackPull? in
             guard let (card, printing) = resolvedCards[candidate.id] else { return nil }
