@@ -240,16 +240,30 @@ public struct XMageGamePlayerSnapshot: Decodable, Equatable, Sendable, Identifia
     public let controlled: Bool?
     public let initiative: Bool?
     public let monarch: Bool?
+    public let passedAllTurns: Bool?
+    public let passedTurn: Bool?
+    public let passedUntilEndOfTurn: Bool?
+    public let passedUntilEndStepBeforeMyTurn: Bool?
+    public let passedUntilNextMain: Bool?
+    public let passedUntilStackResolved: Bool?
     public let bufferTimeLeft: Int?
     public let priorityTimeLeftSecs: Int?
+    public let priorityTimeSavedTimeMs: Int64?
+    public let statesSavedSize: Int?
     public let timerActive: Bool?
     public let handCount: Int?
     public let libraryCount: Int?
     public let wins: Int?
     public let winsNeeded: Int?
+    public let attachments: [String?]?
+    public let designationNames: [String?]?
+    public let battlefieldCards: XMageCardsViewSnapshot?
     public let battlefieldPermanents: [XMageCardMapEntrySnapshot?]?
     public let graveyard: XMageCardsViewSnapshot?
     public let exile: XMageCardsViewSnapshot?
+    public let helperCards: XMageCardsViewSnapshot?
+    public let sideboardCards: XMageCardsViewSnapshot?
+    public let topCard: XMageGameCardSnapshot?
     public let commandList: XMageCommandListSnapshot?
     public let manaPool: XMageManaPoolSnapshot?
     public let counters: [XMageCardCounterSnapshot?]?
