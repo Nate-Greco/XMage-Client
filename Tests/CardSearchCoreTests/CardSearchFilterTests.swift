@@ -302,6 +302,7 @@ final class CardSearchFilterTests: XCTestCase {
             ScryfallSearchQueryParser.terms(in: query).map(\.value),
             ["g", "w"]
         )
+        XCTAssertTrue(ScryfallSearchQueryParser.unsupportedTerms(in: query).isEmpty)
     }
 
     func testScryfallExactNameAndUnsupportedFieldsArePreserved() {
