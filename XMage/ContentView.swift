@@ -6850,15 +6850,7 @@ struct DeckBuilderView: View {
       HStack(spacing: 10) {
         Label("Compare with collection", systemImage: "rectangle.stack")
           .font(.subheadline.weight(.semibold))
-        Picker("Collection", selection: $comparisonCollectionID) {
-          Text("Off").tag(UUID?.none)
-          ForEach(model.collections) { collection in
-            Text(collection.name).tag(Optional(collection.id))
-          }
-        }
-        .frame(maxWidth: 250)
-        .labelsHidden()
-        Spacer()
+        Spacer(minLength: 8)
         if comparedCollection != nil {
           Text(collectionComparisonIssues.isEmpty ? "All cards match" : "\(collectionComparisonIssues.count) issues")
             .font(.caption.weight(.medium))
@@ -6866,14 +6858,27 @@ struct DeckBuilderView: View {
         }
       }
 
+      Picker("Collection", selection: $comparisonCollectionID) {
+        Text("Off").tag(UUID?.none)
+        ForEach(model.collections) { collection in
+          Text(collection.name).tag(Optional(collection.id))
+        }
+      }
+      .labelsHidden()
+      .frame(maxWidth: .infinity, alignment: .leading)
+
       if comparedCollection != nil && !collectionComparisonIssues.isEmpty {
-        VStack(alignment: .leading, spacing: 4) {
-          ForEach(collectionComparisonIssues, id: \.self) { issue in
-            Label(issue, systemImage: "exclamationmark.circle")
-              .font(.caption)
-              .foregroundStyle(.orange)
+        ScrollView {
+          LazyVStack(alignment: .leading, spacing: 4) {
+            ForEach(collectionComparisonIssues, id: \.self) { issue in
+              Label(issue, systemImage: "exclamationmark.circle")
+                .font(.caption)
+                .foregroundStyle(.orange)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
           }
         }
+        .frame(maxHeight: 112)
       } else if comparedCollection != nil {
         Text("Card names, quantities, and recorded set codes match this collection.")
           .font(.caption)
@@ -6881,6 +6886,8 @@ struct DeckBuilderView: View {
       }
     }
     .padding(11)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .fixedSize(horizontal: false, vertical: true)
     .background(Color.secondary.opacity(0.07), in: RoundedRectangle(cornerRadius: 9))
   }
 
@@ -6911,6 +6918,7 @@ struct DeckBuilderView: View {
 
       if !isCollectionMode {
         collectionComparisonPanel
+          .layoutPriority(1)
       }
 
       if !isCollectionMode
@@ -6937,6 +6945,7 @@ struct DeckBuilderView: View {
 
         cardHoverPreviewPanel
       }
+      .padding(.top, 14)
       .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
     }
     .frame(
