@@ -610,6 +610,84 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertEqual(ability.value, "Play Forest")
     }
 
+    func testGameSnapshotDecodesAuxiliaryZonesAndSharedHands() {
+        var state = XMageSessionClientState()
+        state.consume(event(
+            id: 94,
+            method: "GAME_UPDATE",
+            kind: "update.game_snapshot",
+            payload: """
+            {
+              "type": "game_snapshot",
+              "revealed_cards": {
+                "entries": [
+                  {"key_uuid": "11111111-1111-1111-1111-111111111111",
+                   "card": {"name": "Lightning Bolt"}}
+                ]
+              },
+              "revealed_views": [
+                {"name": "Revealed", "cards": {
+                  "entries": [
+                    {"key_uuid": "22222222-2222-2222-2222-222222222222",
+                     "card": {"name": "Island"}}
+                  ]
+                }}
+              ],
+              "companion_views": [
+                {"name": "Companion", "cards": {
+                  "entries": [
+                    {"key_uuid": "33333333-3333-3333-3333-333333333333",
+                     "card": {"name": "Lutri"}}
+                  ]
+                }}
+              ],
+              "exile_views": [
+                {"id": "44444444-4444-4444-4444-444444444444",
+                 "name": "Exile",
+                 "cards": {
+                   "entries": [
+                     {"key_uuid": "55555555-5555-5555-5555-555555555555",
+                      "card": {"name": "Swords to Plowshares"}}
+                   ]
+                 }}
+              ],
+              "looked_at_views": [
+                {"name": "Top cards", "cards": {
+                  "entries": [
+                    {"key_uuid": "66666666-6666-6666-6666-666666666666",
+                     "card": {"id": "77777777-7777-7777-7777-777777777777",
+                              "is_choosable": true}}
+                  ]
+                }}
+              ],
+              "my_helper_emblems": {"entries": []},
+              "opponent_hands": {"entries": [
+                {"player_name": "Bob", "cards": {"entries": [
+                  {"key_uuid": "88888888-8888-8888-8888-888888888888",
+                   "card": {"id": "99999999-9999-9999-9999-999999999999"}}
+                ]}}
+              ]},
+              "watched_hands": {"entries": [
+                {"player_name": "Carol", "cards": {"entries": []}}
+              ]}
+            }
+            """
+        ))
+
+        let snapshot = try! XCTUnwrap(state.gameSnapshot)
+        XCTAssertEqual(snapshot.revealedCards?.entries?.first??.card?.name, "Lightning Bolt")
+        XCTAssertEqual(snapshot.revealedViews?.first??.cards?.entries?.first??.card?.name, "Island")
+        XCTAssertEqual(snapshot.companionViews?.first??.cards?.entries?.first??.card?.name, "Lutri")
+        XCTAssertEqual(snapshot.exileViews?.first??.id, "44444444-4444-4444-4444-444444444444")
+        XCTAssertEqual(snapshot.exileViews?.first??.cards?.entries?.first??.card?.name, "Swords to Plowshares")
+        XCTAssertEqual(snapshot.lookedAtViews?.first??.cards?.entries?.first??.card?.isChoosable, true)
+        XCTAssertEqual(snapshot.opponentHands?.entries?.first??.playerName, "Bob")
+        XCTAssertEqual(snapshot.opponentHands?.entries?.first??.cards?.entries?.first??.card?.id,
+                       "99999999-9999-9999-9999-999999999999")
+        XCTAssertEqual(snapshot.watchedHands?.entries?.first??.playerName, "Carol")
+        XCTAssertEqual(snapshot.myHelperEmblems?.entries?.count, 0)
+    }
+
     func testGameSnapshotDecodesBattlefieldZonesStackManaAndHiddenCardFlags() {
         var state = XMageSessionClientState()
         state.consume(event(
