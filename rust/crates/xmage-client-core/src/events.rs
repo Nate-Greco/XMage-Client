@@ -149,6 +149,7 @@ pub enum TypedCallbackPayload {
     ChatMessage(Box<ChatMessageView>),
     TableMessage(Box<TableClientMessageView>),
     DraftMessage(Box<DraftClientMessageView>),
+    TournamentView(Box<TournamentViewSummary>),
     GameSnapshot(Box<GameSnapshotView>),
     GameMessage(Box<GameClientMessageView>),
     UserRequest(Box<UserRequestMessageView>),
@@ -1125,6 +1126,14 @@ fn project_payload(
                 .map(|view| TypedCallbackPayload::DraftMessage(Box::new(view)))
                 .unwrap_or_else(|| opaque(graph, node))
         }
+        CallbackMethod::TournamentInit | CallbackMethod::TournamentUpdate => {
+            project_tournament_view(graph, node)
+                .map(|view| TypedCallbackPayload::TournamentView(Box::new(view)))
+                .unwrap_or_else(|| opaque(graph, node))
+        }
+        CallbackMethod::TournamentOver => string_node(graph, node)
+            .map(TypedCallbackPayload::Text)
+            .unwrap_or_else(|| opaque(graph, node)),
         CallbackMethod::GameInit
         | CallbackMethod::GameUpdate
         | CallbackMethod::ReplayInit
@@ -1157,10 +1166,7 @@ fn project_payload(
         CallbackMethod::GameError | CallbackMethod::ReplayDone => string_node(graph, node)
             .map(TypedCallbackPayload::Text)
             .unwrap_or_else(|| opaque(graph, node)),
-        CallbackMethod::TournamentInit
-        | CallbackMethod::TournamentUpdate
-        | CallbackMethod::TournamentOver
-        | CallbackMethod::DraftOver
+        CallbackMethod::DraftOver
         | CallbackMethod::ReplayGame
         | CallbackMethod::GameRedrawGui => opaque(graph, node),
     }
@@ -2441,12 +2447,9 @@ fn project_string_list(graph: &ObjectGraph, node: NodeId) -> Option<Vec<Option<S
         .collect()
 }
 
-/// Project the result node returned by MageServer.roomGetAllTables into a
-/// small, schema-pinned lobby summary. Unknown table/seat nodes remain in the
-/// original RpcResponse graph; this view is only a convenient UI projection.
-/// Project the pinned `roomGetUsers` result (`List<RoomUsersView>`).
-/// The original result graph remains available to callers for future schema fields.
-/// Project the pinned `MageServer.tournamentFindById` result.
+/// Project the stock `mage.view.TournamentView` payload returned by
+/// tournament lookup RPCs and emitted by `TOURNAMENT_INIT` /
+/// `TOURNAMENT_UPDATE`. Referenced objects remain in the original graph.
 pub fn project_tournament_view(
     graph: &ObjectGraph,
     node: NodeId,
@@ -2898,6 +2901,12 @@ mod tests {
             .unwrap();
         node
     }
+    fn add_string_to_graph_for_test(value: &str) -> (ObjectGraph, NodeId) {
+        let mut builder = GraphBuilder::new();
+        let node = add_string(&mut builder, value);
+        (builder.finish().unwrap(), node)
+    }
+
     fn callback(graph: ObjectGraph, node: NodeId, method: &str) -> DecodedClientCallback {
         DecodedClientCallback {
             envelope: CallbackEnvelope::new(
@@ -8117,6 +8126,49 @@ mod tests {
         assert_eq!(game.table_id.as_deref(), Some("aaaabbbb-cccc-dddd-eeee-ffff00001111"));
         assert_eq!(game.players.as_deref(), Some("Alice vs Bob"));
         assert_eq!(game.result.as_deref(), Some("Alice won"));
+
+        let init = ClientEvent::from_callback(callback(
+            graph.clone(),
+            tournament,
+            "TOURNAMENT_INIT",
+        ));
+        assert_eq!(
+            init.kind(),
+            ClientEventKind::TableChange(TableChangeEventKind::TournamentInit)
+        );
+        let TypedCallbackPayload::TournamentView(init_view) = init.payload() else {
+            panic!("TOURNAMENT_INIT should expose its TournamentView payload");
+        };
+        assert_eq!(init_view.tournament_name.as_deref(), Some("Friday Draft"));
+
+        let update = ClientEvent::from_callback(callback(
+            graph.clone(),
+            tournament,
+            "TOURNAMENT_UPDATE",
+        ));
+        assert_eq!(
+            update.kind(),
+            ClientEventKind::Update(UpdateEventKind::Tournament)
+        );
+        let TypedCallbackPayload::TournamentView(update_view) = update.payload() else {
+            panic!("TOURNAMENT_UPDATE should expose its TournamentView payload");
+        };
+        assert_eq!(update_view.tournament_state.as_deref(), Some("IN_PROGRESS"));
+
+        let completion = add_string_to_graph_for_test("Tournament completed");
+        let over = ClientEvent::from_callback(callback(
+            completion.0,
+            completion.1,
+            "TOURNAMENT_OVER",
+        ));
+        assert_eq!(
+            over.kind(),
+            ClientEventKind::TableChange(TableChangeEventKind::TournamentOver)
+        );
+        assert_eq!(
+            over.payload(),
+            &TypedCallbackPayload::Text("Tournament completed".into())
+        );
     }
 
     #[test]
