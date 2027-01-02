@@ -2428,8 +2428,14 @@ final class XMageSessionClientStateTests: XCTestCase {
               "title": "Join table?",
               "message": "Alice invited you",
               "window_size_ratio": 0.8,
+              "game_id": "12345678-90ab-cdef-1234-567890abcdef",
+              "match_id": "23456789-0abc-def1-2345-67890abcdef1",
+              "related_user_id": "34567890-abcd-ef12-3456-7890abcdef12",
+              "room_id": "4567890a-bcde-f123-4567-890abcdef123",
+              "table_id": "567890ab-cdef-1234-5678-90abcdef1234",
+              "tournament_id": "67890abc-def1-2345-6789-0abcdef12345",
               "related_user_name": "Alice",
-              "button1_action": "accept",
+              "button1_action": "ADD_PERMISSION_TO_SEE_HAND_CARDS",
               "button1_text": "Join",
               "button2_action": "decline",
               "button2_text": "Decline",
@@ -2444,13 +2450,19 @@ final class XMageSessionClientStateTests: XCTestCase {
         let firstButton = try! XCTUnwrap(state.latestPrompt?.actionButtons.first)
         let secondButton = try! XCTUnwrap(state.latestPrompt?.actionButtons.dropFirst().first)
         XCTAssertEqual(firstButton.index, 1)
-        XCTAssertEqual(firstButton.action, "accept")
+        XCTAssertEqual(firstButton.action, "ADD_PERMISSION_TO_SEE_HAND_CARDS")
         XCTAssertEqual(firstButton.text, "Join")
         XCTAssertEqual(secondButton.index, 2)
         XCTAssertEqual(secondButton.action, "decline")
         XCTAssertEqual(secondButton.text, "Decline")
         XCTAssertEqual(state.latestPrompt?.windowSizeRatio, 0.8)
         XCTAssertEqual(state.latestPrompt?.relatedUserName, "Alice")
+        XCTAssertEqual(state.latestPrompt?.gameID, "12345678-90ab-cdef-1234-567890abcdef")
+        XCTAssertEqual(state.latestPrompt?.matchID, "23456789-0abc-def1-2345-67890abcdef1")
+        XCTAssertEqual(state.latestPrompt?.relatedUserID, "34567890-abcd-ef12-3456-7890abcdef12")
+        XCTAssertEqual(state.latestPrompt?.roomID, "4567890a-bcde-f123-4567-890abcdef123")
+        XCTAssertEqual(state.latestPrompt?.tableID, "567890ab-cdef-1234-5678-90abcdef1234")
+        XCTAssertEqual(state.latestPrompt?.tournamentID, "67890abc-def1-2345-6789-0abcdef12345")
     }
 
     func testGamePromptPreservesSafeGenericOptionValuesAndFlag() {

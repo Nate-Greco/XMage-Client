@@ -33,6 +33,10 @@ Do not mark the client release-ready until every required item is checked.
   of queued application RPCs after the current in-flight request completes.
 - [x] CI validation for schema extraction, JDK fixtures, formatting, Clippy and
   Rust workspace tests.
+- [x] Dispatch every stock server-backed `USER_REQUEST_DIALOG` action
+  through its pinned MageServer method and exact UUID/session arguments; keep
+  client-only resource downloads out of the networking layer and preserve
+  keep-games shutdown semantics.
 
 ## Required before a playable-client release
 

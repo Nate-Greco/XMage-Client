@@ -352,6 +352,12 @@ int32_t xmage_session_shutdown(
     char **error_out
 );
 
+/* Same cleanup, but retain the user's tables/games until server timeout. */
+int32_t xmage_session_shutdown_keep_games_active(
+    XmageSessionHandle *handle,
+    char **error_out
+);
+
 void xmage_event_free(XmageOwnedEvent *event);
 void xmage_string_free(char *value);
 

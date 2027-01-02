@@ -124,6 +124,147 @@ final class XMageSessionControllerIntegrationTests: XCTestCase {
         XCTAssertEqual(secondDriver.shutdownCount, 1)
     }
 
+    func testUserRequestButtonsDispatchToPinnedMageServerMethods() async throws {
+        let gameID = "12345678-90ab-cdef-1234-567890abcdef"
+        let matchID = "23456789-0abc-def1-2345-67890abcdef1"
+        let relatedUserID = "34567890-abcd-ef12-3456-7890abcdef12"
+        let roomID = "4567890a-bcde-f123-4567-890abcdef123"
+        let tableID = "567890ab-cdef-1234-5678-90abcdef1234"
+        let tournamentID = "67890abc-def1-2345-6789-0abcdef12345"
+        let cases: [(action: String, method: String, argumentTypes: [String], playerActionValue: String?)] = [
+            ("ADD_PERMISSION_TO_SEE_HAND_CARDS", "sendPlayerAction", ["enum", "uuid", "string", "uuid"], "ADD_PERMISSION_TO_SEE_HAND_CARDS"),
+            ("ADD_PERMISSION_TO_ROLLBACK_TURN", "sendPlayerAction", ["enum", "uuid", "string", "null"], "ADD_PERMISSION_TO_ROLLBACK_TURN"),
+            ("DENY_PERMISSION_TO_ROLLBACK_TURN", "sendPlayerAction", ["enum", "uuid", "string", "null"], "DENY_PERMISSION_TO_ROLLBACK_TURN"),
+            ("CLIENT_CONCEDE_GAME", "sendPlayerAction", ["enum", "uuid", "string", "null"], "CONCEDE"),
+            ("CLIENT_CONCEDE_MATCH", "matchQuit", ["uuid", "string"], nil),
+            ("CLIENT_STOP_WATCHING", "gameWatchStop", ["uuid", "string"], nil),
+            ("CLIENT_QUIT_TOURNAMENT", "tournamentQuit", ["uuid", "string"], nil),
+            ("CLIENT_QUIT_DRAFT_TOURNAMENT", "draftQuit", ["uuid", "string"], nil),
+            ("CLIENT_REMOVE_TABLE", "tableRemove", ["string", "uuid", "uuid"], nil),
+            ("CLIENT_REPLAY_ACTION", "replayStop", ["uuid", "string"], nil)
+        ]
+
+        for (index, testCase) in cases.enumerated() {
+            let payload: [String: Any] = [
+                "type": "user_request",
+                "game_id": gameID,
+                "match_id": matchID,
+                "related_user_id": relatedUserID,
+                "room_id": roomID,
+                "table_id": tableID,
+                "tournament_id": tournamentID,
+                "button1_action": testCase.action,
+                "button1_text": "Continue"
+            ]
+            let data = try JSONSerialization.data(withJSONObject: payload)
+            let payloadJSON = try XCTUnwrap(String(data: data, encoding: .utf8))
+            let callback = XMageNativeEvent(
+                messageID: Int32(index + 1),
+                methodName: "USER_REQUEST_DIALOG",
+                eventKind: "prompt.user_request",
+                objectID: gameID,
+                payloadJSON: payloadJSON,
+                rawWireBytes: Data([0x01])
+            )
+            let driver = FakeSessionDriver(steps: [.callback(callback), .empty])
+            let controller = XMageSessionController(sessionFactory: { _ in driver })
+            let options = makeConnectionOptions(username: "user-request-\(index)")
+            try await controller.connect(options: options)
+
+            let promptReady = await waitUntil {
+                controller.clientState.latestPrompt?.messageID == Int32(index + 1)
+            }
+            XCTAssertTrue(promptReady, testCase.action)
+            let prompt = try XCTUnwrap(controller.clientState.latestPrompt)
+            XCTAssertEqual(prompt.gameID, gameID)
+            XCTAssertEqual(prompt.matchID, matchID)
+            XCTAssertEqual(prompt.relatedUserID, relatedUserID)
+            XCTAssertEqual(prompt.roomID, roomID)
+            XCTAssertEqual(prompt.tableID, tableID)
+            XCTAssertEqual(prompt.tournamentID, tournamentID)
+            let shouldExit = try await controller.respondToUserRequestButton(prompt, buttonIndex: 1)
+            XCTAssertFalse(shouldExit)
+
+            XCTAssertEqual(driver.lastCatalogInvokeMethod, testCase.method, testCase.action)
+            let arguments = try XCTUnwrap(driver.lastCatalogInvokeArguments)
+            let encoded = try JSONEncoder().encode(arguments)
+            let values = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [[String: Any]])
+            XCTAssertEqual(values.map { $0["type"] as? String ?? "" }, testCase.argumentTypes, testCase.action)
+            if testCase.method == "sendPlayerAction" {
+                XCTAssertEqual(values[0]["class"] as? String, "mage.constants.PlayerAction")
+                XCTAssertEqual(values[0]["value"] as? String, testCase.playerActionValue, testCase.action)
+                XCTAssertEqual(values[1]["value"] as? String, gameID)
+                XCTAssertEqual(values[2]["value"] as? String, options.playerSessionID)
+                if testCase.action == "ADD_PERMISSION_TO_SEE_HAND_CARDS" {
+                    XCTAssertEqual((values[3]["value"] as? String)?.lowercased(), relatedUserID.lowercased())
+                }
+            } else if testCase.method == "tableRemove" {
+                XCTAssertEqual(values[0]["value"] as? String, options.playerSessionID)
+                XCTAssertEqual(values[1]["value"] as? String, roomID)
+                XCTAssertEqual(values[2]["value"] as? String, tableID)
+            } else {
+                XCTAssertEqual(values[0]["value"] as? String,
+                               testCase.action == "CLIENT_QUIT_TOURNAMENT" || testCase.action == "CLIENT_QUIT_DRAFT_TOURNAMENT"
+                                ? tournamentID
+                                : gameID)
+                XCTAssertEqual(values[1]["value"] as? String, options.playerSessionID)
+            }
+
+            await controller.disconnect()
+            XCTAssertEqual(driver.shutdownCount, 1)
+        }
+    }
+
+    func testUserRequestDisconnectAndExitKeepGamesUseSpecialShutdown() async throws {
+        let actions: [(String, Bool)] = [
+            ("CLIENT_DISCONNECT_KEEP_GAMES", false),
+            ("CLIENT_EXIT_KEEP_GAMES", true)
+        ]
+
+        for (index, action) in actions.enumerated() {
+            let gameID = "12345678-90ab-cdef-1234-567890abcdef"
+            let payload: [String: Any] = [
+                "type": "user_request",
+                "game_id": gameID,
+                "button1_action": action.0,
+                "button1_text": "Continue"
+            ]
+            let data = try JSONSerialization.data(withJSONObject: payload)
+            let payloadJSON = try XCTUnwrap(String(data: data, encoding: .utf8))
+            let callback = XMageNativeEvent(
+                messageID: Int32(90 + index),
+                methodName: "USER_REQUEST_DIALOG",
+                eventKind: "prompt.user_request",
+                objectID: gameID,
+                payloadJSON: payloadJSON,
+                rawWireBytes: Data([0x01])
+            )
+            let driver = FakeSessionDriver(steps: [.callback(callback), .empty])
+            let controller = XMageSessionController(sessionFactory: { _ in driver })
+            try await controller.connect(options: makeConnectionOptions(username: "keep-games-\(index)"))
+
+            let promptReady = await waitUntil {
+                controller.clientState.latestPrompt?.messageID == Int32(90 + index)
+            }
+            XCTAssertTrue(promptReady, action.0)
+            let prompt = try XCTUnwrap(controller.clientState.latestPrompt)
+            let shouldExit = try await controller.respondToUserRequestButton(prompt, buttonIndex: 1)
+
+            XCTAssertEqual(shouldExit, action.1, action.0)
+            XCTAssertEqual(driver.shutdownCount, 1)
+            XCTAssertTrue(driver.shutdownKeepingGamesActive, action.0)
+        }
+    }
+
+    func testOrdinaryDisconnectDoesNotUseKeepGamesShutdown() async throws {
+        let driver = FakeSessionDriver(steps: [.empty])
+        let controller = XMageSessionController(sessionFactory: { _ in driver })
+        try await controller.connect(options: makeConnectionOptions(username: "ordinary-disconnect"))
+        await controller.disconnect()
+        XCTAssertEqual(driver.shutdownCount, 1)
+        XCTAssertFalse(driver.shutdownKeepingGamesActive)
+    }
+
     func testTypedPlayerActionsUseSchemaPinnedEnumAndExactDataTypes() async throws {
         let gameID = "12345678-1234-5678-9abc-def012345678"
         let playerID = "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001"
@@ -1893,6 +2034,7 @@ private final class FakeSessionDriver: XMageSessionDriving, @unchecked Sendable 
     private var steps: [Step]
     private var shutdownCalls = 0
     private var shutdownQualityOfServiceStorage: QualityOfService?
+    private var shutdownKeepingGamesActiveStorage = false
     private var currentLifecycle = XMageNativeSessionLifecycle.active
     private var catalogInvokeCalls: [(method: String, arguments: [XMageRPCArgument])] = []
     private var gameJoinCalls = 0
@@ -1936,6 +2078,12 @@ private final class FakeSessionDriver: XMageSessionDriving, @unchecked Sendable 
         lock.lock()
         defer { lock.unlock() }
         return shutdownQualityOfServiceStorage
+    }
+
+    var shutdownKeepingGamesActive: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return shutdownKeepingGamesActiveStorage
     }
 
     var lastCatalogInvokeMethod: String? {
@@ -2185,9 +2333,14 @@ private final class FakeSessionDriver: XMageSessionDriving, @unchecked Sendable 
     }
 
     func shutdown() throws {
+        try shutdown(keepingGamesActive: false)
+    }
+
+    func shutdown(keepingGamesActive: Bool) throws {
         let qualityOfService = Thread.current.qualityOfService
         lock.lock()
         shutdownQualityOfServiceStorage = qualityOfService
+        shutdownKeepingGamesActiveStorage = keepingGamesActive
         if createTableStartedStorage && !createTableCancelledStorage {
             shutdownBeforeCreateTableFinishedStorage = true
         }

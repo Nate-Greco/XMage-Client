@@ -32,6 +32,18 @@ use crate::session::{
     RpcError, RpcResponse,
 };
 
+/// Callback session marker used by the original client when disconnecting but
+/// retaining tables and games until the server's normal inactivity timeout.
+const KEEP_MY_OLD_SESSION_ID: &str = "keep_my_old_session";
+
+fn shutdown_callback_session_id(callback_session_id: &str, keep_games_active: bool) -> &str {
+    if keep_games_active {
+        KEEP_MY_OLD_SESSION_ID
+    } else {
+        callback_session_id
+    }
+}
+
 /// Schema-pinned color choices accepted by MageServer.sendPlayerManaType.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ManaType {
@@ -1581,7 +1593,20 @@ impl SessionRuntime {
     /// Orderly shutdown. This waits for any in-flight renewal, removes the
     /// listener, closes local callback sockets, releases the ClientHolder and
     /// lease, and finally closes the primary RPC connection.
-    pub fn shutdown(mut self) -> Result<(), SessionRuntimeShutdownError> {
+    pub fn shutdown(self) -> Result<(), SessionRuntimeShutdownError> {
+        self.shutdown_with_keep_games_active(false)
+    }
+
+    /// Detach the callback listener while marking the user session to keep
+    /// tables and games active until the server inactivity timeout.
+    pub fn shutdown_keep_games_active(self) -> Result<(), SessionRuntimeShutdownError> {
+        self.shutdown_with_keep_games_active(true)
+    }
+
+    fn shutdown_with_keep_games_active(
+        mut self,
+        keep_games_active: bool,
+    ) -> Result<(), SessionRuntimeShutdownError> {
         self.lifecycle = SessionRuntimeLifecycle::ShuttingDown;
         let mut issues = Vec::new();
         let mut primary_rpc_usable = self.primary_rpc_usable;
@@ -1636,10 +1661,11 @@ impl SessionRuntime {
                 connected.callback_transport.listener_registered().then(|| {
                     (
                         connected.callback_transport.listener_id().to_owned(),
-                        connected
-                            .callback_transport
-                            .callback_session_id()
-                            .to_owned(),
+                        shutdown_callback_session_id(
+                            connected.callback_transport.callback_session_id(),
+                            keep_games_active,
+                        )
+                        .to_owned(),
                     )
                 })
             })
@@ -3452,6 +3478,18 @@ mod tests {
                 SessionRuntimeLifecycle::CallbackNeedsRecovery,
             ),
             CallbackRecoveryFailureClass::Transient
+        );
+    }
+
+    #[test]
+    fn keep_games_shutdown_uses_original_callback_session_marker() {
+        assert_eq!(
+            shutdown_callback_session_id("callback-session", false),
+            "callback-session"
+        );
+        assert_eq!(
+            shutdown_callback_session_id("callback-session", true),
+            "keep_my_old_session"
         );
     }
 

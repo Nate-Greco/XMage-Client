@@ -1165,13 +1165,19 @@ public final class XMageNativeSession: XMageSessionDriving, @unchecked Sendable 
     /// This call blocks while the Rust RPC worker drains and exits. Async
     /// callers should use shutdownAsync() to keep the wait off interactive QoS.
     public func shutdown() throws {
+        try shutdown(keepingGamesActive: false)
+    }
+
+    public func shutdown(keepingGamesActive: Bool) throws {
         operationGate.closeAndWait()
         lock.lock()
         defer { lock.unlock() }
         guard let handle else { return }
         self.handle = nil
         var errorPointer: UnsafeMutablePointer<CChar>?
-        let status = xmage_session_shutdown(handle, &errorPointer)
+        let status = keepingGamesActive
+            ? xmage_session_shutdown_keep_games_active(handle, &errorPointer)
+            : xmage_session_shutdown(handle, &errorPointer)
         guard status == 0 else {
             throw XMageNativeSessionError.shutdown(takeCString(&errorPointer) ?? "unknown error")
         }

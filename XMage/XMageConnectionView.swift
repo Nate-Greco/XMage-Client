@@ -929,7 +929,17 @@ struct XMageGamePromptResponseView: View {
                             .font(.subheadline)
                     }
 
-                    if prompt.kind == "prompt.get_amount" {
+                    if prompt.kind == "prompt.user_request" {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(prompt.actionButtons) { button in
+                                Button(button.text ?? "Continue") {
+                                    Task { await respondToUserRequest(prompt, buttonIndex: button.index) }
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .disabled(isSubmitting)
+                            }
+                        }
+                    } else if prompt.kind == "prompt.get_amount" {
                         HStack(spacing: 10) {
                             TextField("Amount", text: $amountText)
                                 .textFieldStyle(.roundedBorder)
@@ -1302,6 +1312,28 @@ struct XMageGamePromptResponseView: View {
                     reset(for: prompt)
                 }
             }
+        }
+    }
+
+    @MainActor
+    private func respondToUserRequest(
+        _ prompt: XMageGamePromptSnapshot,
+        buttonIndex: Int
+    ) async {
+        guard !isSubmitting else { return }
+        isSubmitting = true
+        defer { isSubmitting = false }
+        do {
+            let shouldExit = try await controller.respondToUserRequestButton(
+                prompt,
+                buttonIndex: buttonIndex
+            )
+            responseMessage = nil
+            if shouldExit {
+                NSApplication.shared.terminate(nil)
+            }
+        } catch {
+            responseMessage = error.localizedDescription
         }
     }
 

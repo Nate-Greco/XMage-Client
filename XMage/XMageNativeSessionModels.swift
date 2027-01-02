@@ -1047,6 +1047,7 @@ public protocol XMageSessionDriving: Sendable {
     func lifecycle() throws -> XMageNativeSessionLifecycle
     func lobbyOptions() throws -> XMageServerLobbyOptions
     func shutdown() throws
+    func shutdown(keepingGamesActive: Bool) throws
     func listTables() async throws -> [XMageLobbyTable]
     func watchTable(tableID: String, playerSessionID: String) async throws
     func watchGame(gameID: String, playerSessionID: String) async throws
@@ -1106,12 +1107,20 @@ public extension XMageSessionDriving {
     /// a user-initiated callback task on that default-QoS worker can trigger a
     /// Darwin priority-inversion warning, so async owners should use this method.
     /// The worker keeps its natural QoS; only the blocking cleanup moves to utility.
+    func shutdown(keepingGamesActive: Bool) throws {
+        try shutdown()
+    }
+
     func shutdownAsync() async throws {
+        try await shutdownAsync(keepingGamesActive: false)
+    }
+
+    func shutdownAsync(keepingGamesActive: Bool) async throws {
         try await withCheckedThrowingContinuation {
             (continuation: CheckedContinuation<Void, Error>) in
             DispatchQueue.global(qos: .utility).async {
                 do {
-                    try self.shutdown()
+                    try self.shutdown(keepingGamesActive: keepingGamesActive)
                     continuation.resume()
                 } catch {
                     continuation.resume(throwing: error)

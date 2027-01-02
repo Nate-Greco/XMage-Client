@@ -1074,15 +1074,10 @@ pub unsafe extern "C" fn xmage_session_cancel_rpc(
 
 /// Consume the handle and attempt orderly server-side and local cleanup.
 /// Returns 0 on success and -1 if one or more cleanup stages fail.
-///
-/// # Safety
-/// handle must be a live handle returned by xmage_session_start, must not have
-/// been shut down already, and must not be used by another thread during this
-/// call. error_out must be null or point to writable char-pointer storage.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn xmage_session_shutdown(
+fn shutdown_session_handle(
     handle: *mut XmageSessionHandle,
     error_out: *mut *mut c_char,
+    keep_games_active: bool,
 ) -> i32 {
     clear_error(error_out);
     if handle.is_null() {
@@ -1096,7 +1091,11 @@ pub unsafe extern "C" fn xmage_session_shutdown(
             Ok(state) => state,
             Err(poisoned) => poisoned.into_inner(),
         };
-        state.runtime.shutdown()
+        if keep_games_active {
+            state.runtime.shutdown_keep_games_active()
+        } else {
+            state.runtime.shutdown()
+        }
     }));
 
     match result {
@@ -1113,6 +1112,35 @@ pub unsafe extern "C" fn xmage_session_shutdown(
             -1
         }
     }
+}
+
+/// Consume a session and disconnect normally.
+///
+/// # Safety
+/// handle must be a live handle returned by xmage_session_start, must not have
+/// been shut down already, and must not be used by another thread during this
+/// call. error_out must be null or point to writable char-pointer storage.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_shutdown(
+    handle: *mut XmageSessionHandle,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    shutdown_session_handle(handle, error_out, false)
+}
+
+/// Consume a session but preserve its tables and games until the server's
+/// normal inactivity timeout, matching the original client's keep-games exit.
+///
+/// # Safety
+/// handle must be a live handle returned by xmage_session_start, must not have
+/// been shut down already, and must not be used by another thread during this
+/// call. error_out must be null or point to writable char-pointer storage.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_shutdown_keep_games_active(
+    handle: *mut XmageSessionHandle,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    shutdown_session_handle(handle, error_out, true)
 }
 
 /// Release an event returned by xmage_session_next_event.
@@ -4148,12 +4176,12 @@ fn user_request_json(view: &UserRequestMessageView) -> Value {
         "message": view.message,
         "title": view.title,
         "related_user_name": view.related_user_name,
-        "game_id_node": node_id(view.game_id),
-        "match_id_node": node_id(view.match_id),
-        "related_user_id_node": node_id(view.related_user_id),
-        "room_id_node": node_id(view.room_id),
-        "table_id_node": node_id(view.table_id),
-        "tournament_id_node": node_id(view.tournament_id),
+        "game_id": view.game_id_uuid,
+        "match_id": view.match_id_uuid,
+        "related_user_id": view.related_user_id_uuid,
+        "room_id": view.room_id_uuid,
+        "table_id": view.table_id_uuid,
+        "tournament_id": view.tournament_id_uuid,
     })
 }
 
@@ -4944,6 +4972,30 @@ mod tests {
         assert_eq!(value["requested_hand_players"][0]["requested_player_ids"][0], "aaaabbbb-cccc-dddd-eeee-ffff00001111");
         assert_eq!(value["tourney_history"], "Joined 4 drafts");
         assert_eq!(value["user_id_str"], "alice");
+    }
+
+    #[test]
+    fn user_request_json_exposes_action_context_as_uuids_without_node_ids() {
+        let view = xmage_client_core::UserRequestMessageView {
+            game_id_uuid: Some("12345678-90ab-cdef-1234-567890abcdef".into()),
+            match_id_uuid: Some("23456789-0abc-def1-2345-67890abcdef1".into()),
+            related_user_id_uuid: Some("34567890-abcd-ef12-3456-7890abcdef12".into()),
+            room_id_uuid: Some("4567890a-bcde-f123-4567-890abcdef123".into()),
+            table_id_uuid: Some("567890ab-cdef-1234-5678-90abcdef1234".into()),
+            tournament_id_uuid: Some("67890abc-def1-2345-6789-0abcdef12345".into()),
+            button1_action: Some("ADD_PERMISSION_TO_SEE_HAND_CARDS".into()),
+            ..xmage_client_core::UserRequestMessageView::default()
+        };
+        let json = user_request_json(&view);
+        assert_eq!(json["game_id"], "12345678-90ab-cdef-1234-567890abcdef");
+        assert_eq!(json["related_user_id"], "34567890-abcd-ef12-3456-7890abcdef12");
+        assert_eq!(json["room_id"], "4567890a-bcde-f123-4567-890abcdef123");
+        assert_eq!(json["table_id"], "567890ab-cdef-1234-5678-90abcdef1234");
+        assert_eq!(json["tournament_id"], "67890abc-def1-2345-6789-0abcdef12345");
+        assert_eq!(json["button1_action"], "ADD_PERMISSION_TO_SEE_HAND_CARDS");
+        for key in ["game_id_node", "match_id_node", "related_user_id_node", "room_id_node", "table_id_node", "tournament_id_node"] {
+            assert!(!json.as_object().unwrap().contains_key(key), "unexpected internal field: {key}");
+        }
     }
 
     #[test]
