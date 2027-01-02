@@ -359,3 +359,10 @@ identifiers/content before checking any sample into the repository. Capture is
 bounded to 256 events, 48 MiB of original callback bytes, 64 MiB of decoded JSON
 payload, and 160 MiB of encoded JSONL output; reaching any limit fails the
 capture run rather than silently truncating it.
+
+
+The native Swift bridge CI also runs an offline capture smoke test. It verifies
+that capture is inactive without the opt-in environment variable, that JSONL
+records preserve event metadata and original bytes, that the 256-event limit
+rejects the next record without truncating the file, and that raw-byte and
+decoded-payload budgets reject oversized input before creating an artifact.

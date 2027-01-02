@@ -196,6 +196,23 @@ jobs:
             scripts/XMageLiveAcceptance.swift \
             -o build/xmage-ffi/live-acceptance
 
+      - name: Test opt-in live wire capture without a server
+        run: |
+          mkdir -p build/xmage-ffi/capture
+          swiftc -D XMAGE_LIVE_ACCEPTANCE_TESTING \
+            XMage/XMageNativeSessionModels.swift \
+            XMage/XMageDiagnosticsExport.swift \
+            scripts/XMageLiveWireCaptureSmoke.swift \
+            -o build/xmage-ffi/capture-smoke
+          env -u XMAGE_LIVE_CAPTURE_DIR \
+            build/xmage-ffi/capture-smoke disabled "$RUNNER_TEMP/xmage-capture-disabled"
+          XMAGE_LIVE_CAPTURE_DIR="$RUNNER_TEMP/xmage-capture-write" \
+            build/xmage-ffi/capture-smoke write "$RUNNER_TEMP/xmage-capture-write"
+          XMAGE_LIVE_CAPTURE_DIR="$RUNNER_TEMP/xmage-capture-raw-limit" \
+            build/xmage-ffi/capture-smoke raw-limit "$RUNNER_TEMP/xmage-capture-raw-limit"
+          XMAGE_LIVE_CAPTURE_DIR="$RUNNER_TEMP/xmage-capture-payload-limit" \
+            build/xmage-ffi/capture-smoke payload-limit "$RUNNER_TEMP/xmage-capture-payload-limit"
+
       - name: Reject passwordless invalid-credential acceptance before network startup
         shell: bash
         run: |
