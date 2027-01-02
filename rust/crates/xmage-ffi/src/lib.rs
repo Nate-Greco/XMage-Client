@@ -1074,15 +1074,10 @@ pub unsafe extern "C" fn xmage_session_cancel_rpc(
 
 /// Consume the handle and attempt orderly server-side and local cleanup.
 /// Returns 0 on success and -1 if one or more cleanup stages fail.
-///
-/// # Safety
-/// handle must be a live handle returned by xmage_session_start, must not have
-/// been shut down already, and must not be used by another thread during this
-/// call. error_out must be null or point to writable char-pointer storage.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn xmage_session_shutdown(
+fn shutdown_session_handle(
     handle: *mut XmageSessionHandle,
     error_out: *mut *mut c_char,
+    keep_games_active: bool,
 ) -> i32 {
     clear_error(error_out);
     if handle.is_null() {
@@ -1096,7 +1091,11 @@ pub unsafe extern "C" fn xmage_session_shutdown(
             Ok(state) => state,
             Err(poisoned) => poisoned.into_inner(),
         };
-        state.runtime.shutdown()
+        if keep_games_active {
+            state.runtime.shutdown_keep_games_active()
+        } else {
+            state.runtime.shutdown()
+        }
     }));
 
     match result {
@@ -1113,6 +1112,35 @@ pub unsafe extern "C" fn xmage_session_shutdown(
             -1
         }
     }
+}
+
+/// Consume a session and disconnect normally.
+///
+/// # Safety
+/// handle must be a live handle returned by xmage_session_start, must not have
+/// been shut down already, and must not be used by another thread during this
+/// call. error_out must be null or point to writable char-pointer storage.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_shutdown(
+    handle: *mut XmageSessionHandle,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    shutdown_session_handle(handle, error_out, false)
+}
+
+/// Consume a session but preserve its tables and games until the server's
+/// normal inactivity timeout, matching the original client's keep-games exit.
+///
+/// # Safety
+/// handle must be a live handle returned by xmage_session_start, must not have
+/// been shut down already, and must not be used by another thread during this
+/// call. error_out must be null or point to writable char-pointer storage.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xmage_session_shutdown_keep_games_active(
+    handle: *mut XmageSessionHandle,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    shutdown_session_handle(handle, error_out, true)
 }
 
 /// Release an event returned by xmage_session_next_event.
