@@ -3018,12 +3018,16 @@ mod tests {
             .expect("MatchOptions class data");
 
         let reference_field = |name: &str| {
-            let FieldValue::Reference(Some(node)) = match_options_data
+            let field_index = decoded
+                .graph
+                .class(match_options_data.class)
+                .unwrap()
                 .fields
                 .iter()
-                .find(|(field, _)| field == name)
-                .map(|(_, value)| value)
-                .unwrap()
+                .position(|field| field.name == name)
+                .unwrap_or_else(|| panic!("MatchOptions has no {name} field"));
+            let Some(FieldValue::Reference(Some(node))) =
+                match_options_data.fields.get(field_index)
             else {
                 panic!("{name} should be a non-null Java reference");
             };
