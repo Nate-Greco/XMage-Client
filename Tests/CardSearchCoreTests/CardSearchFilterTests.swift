@@ -2585,7 +2585,7 @@ final class TinyLeadersDeckValidatorTests: XCTestCase {
             ))
         })
         let configuration = MTGJSONBoosterConfiguration(
-            boosters: [MTGJSONBoosterPackConfiguration(contents: ["balanced": 5], weight: 1)],
+            boosters: [MTGJSONBoosterPackConfiguration(contents: ["balanced": 10], weight: 1)],
             boostersTotalWeight: 1,
             name: "Balanced Color Booster",
             sheets: ["balanced": MTGJSONBoosterSheet(
@@ -2602,7 +2602,7 @@ final class TinyLeadersDeckValidatorTests: XCTestCase {
         for seed in 0..<64 {
             var generator = SeededBoosterTestGenerator(state: UInt64(seed) &+ 0xBADA55)
             let pack = MTGJSONBoosterCollator.makePack(from: configuration, cardsByUUID: cards, using: &generator)
-            XCTAssertEqual(pack.count, 5, "Seed \\(seed) should produce a full sheet")
+            XCTAssertEqual(pack.count, 10, "Seed \\(seed) should produce a full sheet")
             let pulledColors = Set(pack.compactMap { cards[$0.id]?.colors.first })
             XCTAssertEqual(pulledColors, Set(colors), "Seed \\(seed) should include WUBRG")
             XCTAssertTrue(pack.allSatisfy(\\.probabilityIsApproximate))
