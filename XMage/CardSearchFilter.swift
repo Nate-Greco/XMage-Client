@@ -333,7 +333,7 @@ enum ScryfallSearchQueryParser {
         var normalized = query
         let patterns: [(String, String)] = [
             (#"(?i)\b(?:mana\s+value|manavalue|mv|cmc)\s*:\s*(<=|>=|!=|=|<|>)\s*"#, "mv$1"),
-            (#"(?i)\bmana\s+value\s*:\s*"#, "mv:"),
+            (#"(?i)\bmana\s+value\s*:\s*(<=|>=|!=|=|<|>)?\s*"#, "mv:"),
             (#"(?i)\bmana\s+value\s*(<=|>=|!=|=|<|>)\s*"#, "mv$1")
         ]
 
