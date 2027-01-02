@@ -80,6 +80,11 @@ public struct XMagePermanentStateSnapshot: Decodable, Equatable, Sendable {
     public let nameOwner: String?
 }
 
+public struct XMageSubTypesSnapshot: Decodable, Equatable, Sendable {
+    public let isAllCreatureTypes: Bool?
+    public let isAllNonbasicLandTypes: Bool?
+}
+
 public struct XMageGameCardSnapshot: Decodable, Equatable, Sendable {
     public let name: String?
     public let displayName: String?
@@ -97,6 +102,7 @@ public struct XMageGameCardSnapshot: Decodable, Equatable, Sendable {
     public let superTypes: [String?]?
     public let permanent: XMagePermanentStateSnapshot?
     public let counters: [XMageCardCounterSnapshot?]?
+    public let subTypes: XMageSubTypesSnapshot?
 }
 
 public struct XMageCardMapEntrySnapshot: Decodable, Equatable, Sendable {
