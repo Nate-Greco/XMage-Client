@@ -332,9 +332,9 @@ enum ScryfallSearchQueryParser {
     static func normalizedQuery(_ query: String) -> String {
         var normalized = query
         let patterns: [(String, String)] = [
-            (#"(?i)\\b(?:mana\\s+value|manavalue|mv|cmc)\\s*:\\s*(<=|>=|!=|=|<|>)\\s*"#, "mv$1"),
-            (#"(?i)\\bmana\\s+value\\s*:\\s*"#, "mv:"),
-            (#"(?i)\\bmana\\s+value\\s*(<=|>=|!=|=|<|>)\\s*"#, "mv$1")
+            (#"(?i)\b(?:mana\s+value|manavalue|mv|cmc)\s*:\s*(<=|>=|!=|=|<|>)\s*"#, "mv$1"),
+            (#"(?i)\bmana\s+value\s*:\s*"#, "mv:"),
+            (#"(?i)\bmana\s+value\s*(<=|>=|!=|=|<|>)\s*"#, "mv$1")
         ]
 
         for (pattern, fallbackReplacement) in patterns {
@@ -372,9 +372,9 @@ enum ScryfallSearchQueryParser {
                 isEscaped = false
                 continue
             }
-            if character == "\\\\" && isQuoted {
+            if character == "\\" && isQuoted {
                 isEscaped = true
-            } else if character == "\\\"" {
+            } else if character == "\"" {
                 isQuoted.toggle()
             }
         }
