@@ -264,7 +264,7 @@ extension XMageGameSnapshot {
     var battlefieldPreviewPlayers: [BattlefieldPreviewPlayer] {
         (playerViews ?? []).enumerated().compactMap { index, optionalPlayer -> BattlefieldPreviewPlayer? in
             guard let player = optionalPlayer else { return nil }
-            let battlefieldEntries = player.battlefieldPermanents?.entries ?? []
+            let battlefieldEntries = player.battlefieldPermanents ?? []
             let permanents = battlefieldEntries.enumerated().compactMap { cardIndex, entry -> BattlefieldPreviewPermanent? in
                 guard let card = entry?.card else { return nil }
                 let isHidden = card.faceDown == true || card.hideInfo == true
