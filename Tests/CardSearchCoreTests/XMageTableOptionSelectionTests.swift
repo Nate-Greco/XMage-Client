@@ -66,6 +66,27 @@ final class XMageTableOptionSelectionTests: XCTestCase {
         XCTAssertEqual(seat.generalRating, 1650)
     }
 
+    func testDecodesTournamentCreationAsTypedLobbyTable() throws {
+        let response = XMageRPCResult(json: """
+        {
+          "sessionId": "server-session",
+          "result": {"kind": "object", "classes": []},
+          "payload": null,
+          "typedResult": {
+            "table_id": "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001",
+            "table_name": "Friday Draft",
+            "is_tournament": true,
+            "spectators_allowed": true
+          }
+        }
+        """)
+        let table = try XCTUnwrap(response.decodeTypedResult(XMageLobbyTable.self))
+        XCTAssertEqual(table.tableId, "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001")
+        XCTAssertEqual(table.tableName, "Friday Draft")
+        XCTAssertEqual(table.isTournament, true)
+        XCTAssertEqual(table.spectatorsAllowed, true)
+    }
+
     func testDecodesFullLobbyTableAndSeatMetadata() throws {
         let payload = """
         [
