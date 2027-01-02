@@ -55,6 +55,12 @@ impl ProjectionState {
 /// Project an RPC response without losing the underlying graph in the client
 /// core. Strings and block data have aggregate budgets; deep or very large
 /// graphs receive explicit truncation markers rather than unbounded recursion.
+/// Project one arbitrary callback payload node with the same bounded,
+/// reference-preserving representation used for RPC results.
+pub(crate) fn project_graph_node(graph: &ObjectGraph, node: NodeId) -> Value {
+    project_node(graph, node, &mut ProjectionState::default(), 0)
+}
+
 pub(crate) fn project_rpc_response(response: &RpcResponse) -> Value {
     let mut state = ProjectionState::default();
     let session_id = response
@@ -431,6 +437,21 @@ mod tests {
             "dead"
         );
         assert_eq!(projected["classes"][0]["fields"][0]["value"]["$ref"], node.0);
+    }
+
+    #[test]
+    fn projects_a_single_root_for_unknown_callback_payloads() {
+        let mut builder = GraphBuilder::new();
+        let node = builder.reserve_node().unwrap();
+        builder
+            .define_node(node, ValueNode::String(JavaString::from("future callback payload")))
+            .unwrap();
+        builder.add_root(node).unwrap();
+        let graph = builder.finish().unwrap();
+
+        let value = project_graph_node(&graph, node);
+        assert_eq!(value["kind"], "string");
+        assert_eq!(value["value"], "future callback payload");
     }
 
     #[test]
