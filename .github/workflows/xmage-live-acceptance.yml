@@ -140,6 +140,10 @@ jobs:
           set -euo pipefail
           test -n "$XMAGE_PRIMARY_HOST" || { echo "Missing primary server host"; exit 1; }
           test -n "$XMAGE_USERNAME" || { echo "Missing test username"; exit 1; }
+          if [ "$XMAGE_LIVE_CHECK_INVALID_CREDENTIALS" = "true" ] && [ -z "$XMAGE_PASSWORD" ]; then
+            echo "::error::Invalid-credential acceptance requires XMAGE_LIVE_PASSWORD for a password-protected test account."
+            exit 1
+          fi
           echo "Using XMage host $XMAGE_PRIMARY_HOST:$XMAGE_PRIMARY_PORT as $XMAGE_USERNAME; callback locator auto-selects a local interface/port."
 
       - name: Build native XMage library

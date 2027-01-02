@@ -235,7 +235,9 @@ Do not mark the client release-ready until every required item is checked.
   `MageVersionException: Wrong client version`; the native client classifies
   this version rejection as non-retryable.
 - [ ] Verify invalid credentials against a password-protected test account.
-  This was intentionally not enabled against the public anonymous beta.
+  This remains unavailable on the public anonymous beta. The runner and workflow
+  now fail early when `check_invalid_credentials` is selected without a non-empty
+  `XMAGE_LIVE_PASSWORD`, so a passwordless account cannot produce a false pass.
 - [x] Run the opt-in `check_table_join` live acceptance mode against
   `beta.xmage.today:17171` with a temporary test table. [Run #30](https://github.com/Nate-Greco/XMage-Client/actions/runs/52860285421)
   passed on December 30, 2026. It selected the advertised `Two Player Duel`

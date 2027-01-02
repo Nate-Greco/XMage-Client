@@ -396,6 +396,11 @@ struct XMageLiveAcceptance {
         let requireCallback = flag("XMAGE_LIVE_REQUIRE_CALLBACK", in: environment)
         let checkVersionMismatch = flag("XMAGE_LIVE_CHECK_VERSION_MISMATCH", in: environment)
         let checkInvalidCredentials = flag("XMAGE_LIVE_CHECK_INVALID_CREDENTIALS", in: environment)
+        guard !checkInvalidCredentials || !password.isEmpty else {
+            throw AcceptanceFailure(
+                message: "XMAGE_LIVE_CHECK_INVALID_CREDENTIALS requires a non-empty XMAGE_PASSWORD for a password-protected test account; refusing to test credentials against anonymous login."
+            )
+        }
         let checkTableJoin = flag("XMAGE_LIVE_CHECK_TABLE_JOIN", in: environment)
         let checkCallbackRecovery = flag("XMAGE_LIVE_CHECK_CALLBACK_RECOVERY", in: environment)
         let checkPrimaryReconnect = flag("XMAGE_LIVE_CHECK_PRIMARY_RECONNECT", in: environment)
