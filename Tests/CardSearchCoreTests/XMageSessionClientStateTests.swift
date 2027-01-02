@@ -84,25 +84,20 @@ final class XMageSessionClientStateTests: XCTestCase {
         let pick = try XCTUnwrap(response.decodeTypedResult(XMageDraftPickResultSnapshot.self))
         XCTAssertEqual(pick.picking, true)
         XCTAssertEqual(pick.timeout, 15)
-        XCTAssertEqual(pick.boosterNode, "NodeId(1)")
 
         let entry = try XCTUnwrap(pick.booster?.entries?.first)
         XCTAssertEqual(entry.keyUuid, "12345678-9abc-def0-0fed-cba987654321")
-        XCTAssertEqual(entry.cardNode, "NodeId(3)")
         XCTAssertEqual(entry.card?.cardNumber, "013")
         XCTAssertEqual(entry.card?.id, "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001")
         XCTAssertEqual(entry.card?.isChoosable, true)
-        XCTAssertEqual(entry.card?.playableStatsNode, "NodeId(13)")
         let castAbility = try XCTUnwrap(entry.card?.playableStats?.basicCastAbilities?.first ?? nil)
         XCTAssertEqual(castAbility.value, "Cast")
-        XCTAssertEqual(castAbility.idNode, "NodeId(12)")
 
         let suggestion = try XCTUnwrap(pick.pickSuggests?.first ?? nil)
         XCTAssertEqual(suggestion.rank, 1)
         XCTAssertEqual(suggestion.cardId, "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001")
         XCTAssertEqual(suggestion.info, "Best pick")
         XCTAssertEqual(suggestion.source, "ranker")
-        XCTAssertEqual(pick.picksNode, "NodeId(7)")
         XCTAssertTrue(pick.picks?.entries?.isEmpty ?? false)
     }
 
@@ -316,7 +311,6 @@ final class XMageSessionClientStateTests: XCTestCase {
         let tournament = try XCTUnwrap(response.decodeTypedResult(XMageTournamentSnapshot.self))
         XCTAssertEqual(tournament.constructionTime, 60)
         XCTAssertEqual(tournament.watchingAllowed, true)
-        XCTAssertEqual(tournament.endTimeNode, "NodeId(1)")
         XCTAssertEqual(tournament.tournamentName, "Friday Draft")
         XCTAssertEqual(tournament.tournamentState, "IN_PROGRESS")
         XCTAssertEqual(tournament.runningInfo, "Round 2")
@@ -327,11 +321,9 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertEqual(player.results, "2-0")
 
         let round = try XCTUnwrap(tournament.rounds?.first ?? nil)
-        XCTAssertEqual(round.gamesNode, "NodeId(4)")
         let game = try XCTUnwrap(round.games?.first ?? nil)
         XCTAssertEqual(game.roundNum, 2)
         XCTAssertEqual(game.gameId, "12345678-9abc-def0-0fed-cba987654321")
-        XCTAssertEqual(game.gameIdNode, "NodeId(5)")
         XCTAssertEqual(game.matchId, "11112222-3333-4444-5555-666677778888")
         XCTAssertEqual(game.tableId, "aaaabbbb-cccc-dddd-eeee-ffff00001111")
         XCTAssertEqual(game.players, "Alice vs Bob")
@@ -382,7 +374,6 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertEqual(room.numberActiveGames, 4)
         XCTAssertEqual(room.numberGameThreads, 8)
         XCTAssertEqual(room.numberMaxGames, 20)
-        XCTAssertEqual(room.usersViewNode, "NodeId(9)")
 
         let user = try XCTUnwrap(room.users?.first ?? nil)
         XCTAssertEqual(user.userName, "Alice")
@@ -2077,7 +2068,6 @@ final class XMageSessionClientStateTests: XCTestCase {
             "bbbbbbbb-cccc-dddd-eeee-ffff00000002"
         ])
         XCTAssertEqual(prompt?.abilityChoices.map(\.label), ["Draw a card", "Create a token"])
-        XCTAssertEqual(prompt?.abilityChoices.first?.idNode, "NodeId(2)")
         XCTAssertEqual(prompt?.gameView?.turn, 17)
         XCTAssertEqual(prompt?.gameView?.phase, "COMBAT")
         XCTAssertEqual(prompt?.gameView?.step, "DECLARE_ATTACKERS")

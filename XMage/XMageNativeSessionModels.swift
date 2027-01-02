@@ -248,14 +248,14 @@ private struct XMageTypedRPCResultEnvelope<Value: Decodable>: Decodable {
 
 public struct XMageDraftPickSuggestionResultSnapshot: Decodable, Equatable, Sendable {
     public let rank: Int?
-    public let cardIdNode: String?
+
     public let cardId: String?
     public let info: String?
     public let source: String?
 }
 
 public struct XMageDraftPlayableObjectRecordResultSnapshot: Decodable, Equatable, Sendable {
-    public let idNode: String?
+
     public let id: String?
     public let value: String?
 }
@@ -274,16 +274,16 @@ public struct XMageDraftSimpleCardResultSnapshot: Decodable, Equatable, Sendable
     public let usesVariousArt: Bool?
     public let cardNumber: String?
     public let expansionSetCode: String?
-    public let idNode: String?
+
     public let id: String?
-    public let playableStatsNode: String?
+
     public let playableStats: XMageDraftPlayableObjectStatsResultSnapshot?
 }
 
 public struct XMageDraftSimpleCardEntryResultSnapshot: Decodable, Equatable, Sendable {
-    public let keyNode: String?
+
     public let keyUuid: String?
-    public let cardNode: String?
+
     public let card: XMageDraftSimpleCardResultSnapshot?
 }
 
@@ -294,11 +294,11 @@ public struct XMageDraftSimpleCardsResultSnapshot: Decodable, Equatable, Sendabl
 public struct XMageDraftPickResultSnapshot: Decodable, Equatable, Sendable {
     public let picking: Bool?
     public let timeout: Int?
-    public let boosterNode: String?
+
     public let booster: XMageDraftSimpleCardsResultSnapshot?
-    public let pickSuggestsNode: String?
+
     public let pickSuggests: [XMageDraftPickSuggestionResultSnapshot?]?
-    public let picksNode: String?
+
     public let picks: XMageDraftSimpleCardsResultSnapshot?
 }
 
@@ -320,7 +320,7 @@ public struct XMageRoomUsersSnapshot: Decodable, Equatable, Sendable {
     public let numberActiveGames: Int?
     public let numberGameThreads: Int?
     public let numberMaxGames: Int?
-    public let usersViewNode: String?
+
     public let users: [XMageRoomUserSnapshot?]?
 }
 
@@ -341,18 +341,18 @@ public struct XMageMatchSnapshot: Decodable, Equatable, Sendable {
 public struct XMageTournamentGameSnapshot: Decodable, Equatable, Sendable {
     public let roundNum: Int?
     public let gameId: String?
-    public let gameIdNode: String?
+
     public let matchId: String?
-    public let matchIdNode: String?
+
     public let players: String?
     public let result: String?
     public let state: String?
     public let tableId: String?
-    public let tableIdNode: String?
+
 }
 
 public struct XMageTournamentRoundSnapshot: Decodable, Equatable, Sendable {
-    public let gamesNode: String?
+
     public let games: [XMageTournamentGameSnapshot?]?
 }
 
@@ -369,15 +369,15 @@ public struct XMageTournamentPlayerSnapshot: Decodable, Equatable, Sendable {
 public struct XMageTournamentSnapshot: Decodable, Equatable, Sendable {
     public let constructionTime: Int?
     public let watchingAllowed: Bool?
-    public let endTimeNode: String?
-    public let playersNode: String?
+
+
     public let players: [XMageTournamentPlayerSnapshot?]?
-    public let roundsNode: String?
+
     public let rounds: [XMageTournamentRoundSnapshot?]?
     public let runningInfo: String?
-    public let serverTimeNode: String?
-    public let startTimeNode: String?
-    public let stepStartTimeNode: String?
+
+
+
     public let tournamentName: String?
     public let tournamentState: String?
     public let tournamentType: String?
@@ -939,7 +939,7 @@ public struct XMageServerLobbyOptions: Decodable, Equatable, Sendable {
 
 public struct XMageLobbySeat: Decodable, Equatable, Sendable, Identifiable {
     public let playerId: String?
-    public let playerIdNode: String?
+
     public let playerName: String?
     public let playerType: String?
     public let flagName: String?
@@ -955,7 +955,7 @@ public struct XMageLobbySeat: Decodable, Equatable, Sendable, Identifiable {
 
 public struct XMageLobbyTable: Decodable, Equatable, Sendable, Identifiable {
     public let tableId: String?
-    public let tableIdNode: String?
+
     public let tableName: String?
     public let tableState: String?
     public let tableStateText: String?
@@ -964,8 +964,8 @@ public struct XMageLobbyTable: Decodable, Equatable, Sendable, Identifiable {
     public let controllerName: String?
     public let additionalInfoFull: String?
     public let additionalInfoShort: String?
-    public let createTimeNode: String?
-    public let gamesNode: String?
+
+
     public let games: [String?]?
     public let minimumRating: String?
     public let quitRatio: String?
