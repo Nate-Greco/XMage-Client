@@ -32,6 +32,43 @@ private actor GameJoinResponses {
     }
 }
 
+private actor AIGameProgress {
+    private var callbackCount = 0
+    private var highestTurn = 0
+    private var sawAIActivePlayerAtLaterTurn = false
+    private var promptKinds = Set<String>()
+
+    func record(eventKind: String, payloadJSON: String, aiPlayerName: String) {
+        callbackCount += 1
+        if eventKind.hasPrefix("prompt.") {
+            promptKinds.insert(eventKind)
+        }
+
+        guard let payload = try? JSONSerialization.jsonObject(
+            with: Data(payloadJSON.utf8)
+        ) as? [String: Any] else {
+            return
+        }
+        let gameView = payload["game_view"] as? [String: Any] ?? payload
+        let turn = gameView["turn"] as? Int ?? 0
+        highestTurn = max(highestTurn, turn)
+        if turn >= 2,
+           let activePlayer = gameView["active_player_name"] as? String,
+           activePlayer.caseInsensitiveCompare(aiPlayerName) == .orderedSame {
+            sawAIActivePlayerAtLaterTurn = true
+        }
+    }
+
+    func snapshot() -> (
+        callbackCount: Int,
+        highestTurn: Int,
+        sawAIActivePlayerAtLaterTurn: Bool,
+        promptKinds: [String]
+    ) {
+        (callbackCount, highestTurn, sawAIActivePlayerAtLaterTurn, promptKinds.sorted())
+    }
+}
+
 private actor PlayerActionPayloadResponses {
     static let swordsmithPrompt = "Do you want to pay {X} to search and put Equipment?"
 
@@ -573,13 +610,17 @@ struct XMageLiveAcceptance {
         let checkSpellTargetSelection = flag("XMAGE_LIVE_CHECK_SPELL_TARGET_SELECTION", in: environment)
         let checkFullTurnCombatProgression = flag("XMAGE_LIVE_CHECK_FULL_TURN_COMBAT_PROGRESSION", in: environment)
         let checkPlayerActionPayloads = flag("XMAGE_LIVE_CHECK_PLAYER_ACTION_PAYLOADS", in: environment)
-        let verifyCombatSelection = checkCombatSelection || checkFullTurnCombatProgression
+        let checkAIGame = flag("XMAGE_LIVE_CHECK_AI_GAME", in: environment)
+        let verifyCombatSelection = checkCombatSelection || checkFullTurnCombatProgression || checkAIGame
         let verifyPlayableCardCasts = checkPlayableCardCast || verifyCombatSelection || checkSpellTargetSelection || checkPlayerActionPayloads
         if checkFullTurnCombatProgression {
             print("XMAGE_LIVE_FULL_TURN_COMBAT_MODE=true")
         }
         if checkPlayerActionPayloads {
             print("XMAGE_LIVE_PLAYER_ACTION_PAYLOAD_MODE=true")
+        }
+        if checkAIGame {
+            print("XMAGE_LIVE_AI_GAME_MODE=true")
         }
 
         guard idleSeconds >= 6 else {
@@ -592,6 +633,7 @@ struct XMageLiveAcceptance {
             throw AcceptanceFailure(message: "XMAGE_LIVE_CALLBACK_TIMEOUT_SECONDS must be at least 12 for two Bisocket keepalive intervals.")
         }
         let selectionModeCount = [
+            checkAIGame,
             checkGameSelectProgression,
             checkPlayableCardCast,
             checkCombatSelection,
@@ -600,7 +642,19 @@ struct XMageLiveAcceptance {
             checkPlayerActionPayloads
         ].filter { $0 }.count
         guard selectionModeCount <= 1 else {
-            throw AcceptanceFailure(message: "Choose one GAME_SELECT acceptance mode; combat, spell-target, full-turn and player-action modes include playable-card casting.")
+            throw AcceptanceFailure(message: "Choose one game-progress acceptance mode; combat, spell-target, full-turn and player-action modes include playable-card casting.")
+        }
+        let conflictingAIGameMode = [
+            checkTableJoin,
+            checkCallbackRecovery,
+            checkPrimaryReconnect,
+            checkActiveGameReconnect,
+            checkSpectatorWatch,
+            checkSpectatorChat,
+            checkSpectatorGameUpdates
+        ].contains(true)
+        guard !checkAIGame || !conflictingAIGameMode else {
+            throw AcceptanceFailure(message: "The AI-game acceptance mode is isolated; do not combine it with another table, reconnect, or spectator mode.")
         }
 
         let options = XMageNativeConnectionOptions(
@@ -697,12 +751,15 @@ struct XMageLiveAcceptance {
             }
         }
         let reconnectPromptMonitor = ReconnectPromptMonitor()
+        let acceptanceRunID = environment["GITHUB_RUN_ID"] ?? "local"
+        let aiPlayerName = "Computer " + String(acceptanceRunID.filter { $0.isNumber || $0.isLetter }.suffix(8))
         if checkTableJoin || checkCallbackRecovery || checkActiveGameReconnect || checkSpectatorWatch || checkSpectatorChat || checkSpectatorGameUpdates || checkGameSelectProgression || verifyPlayableCardCasts {
             // Keep the runtime's callback/control polling alive while the
             // asynchronous table-create and join RPCs are waiting for replies.
             let lastRecoveryMessageID = previousMessageID
             let startGameCapture = StartGameCapture()
             let gameJoinResponses = GameJoinResponses()
+            let aiGameProgress = AIGameProgress()
             let mulliganResponses = MulliganPromptResponses()
             let gameSelectResponses = GameSelectPromptResponses()
             let playableCardCastResponses = PlayableCardCastResponses()
@@ -734,6 +791,13 @@ struct XMageLiveAcceptance {
                             }
                             previous = event.messageID
                             count += 1
+                            if checkAIGame {
+                                await aiGameProgress.record(
+                                    eventKind: event.eventKind,
+                                    payloadJSON: event.payloadJSON,
+                                    aiPlayerName: aiPlayerName
+                                )
+                            }
                             if autoKeepInitialHand {
                                 await mulliganResponses.recordCallback(
                                     options.username,
@@ -1139,11 +1203,13 @@ struct XMageLiveAcceptance {
                 activeGame = try await verifyTableCreateAndJoin(
                     using: session,
                     options: options,
-                    runID: environment["GITHUB_RUN_ID"] ?? "local",
-                    verifyPeerCallback: checkCallbackRecovery || checkActiveGameReconnect || checkSpectatorWatch || checkSpectatorChat || checkSpectatorGameUpdates || checkGameSelectProgression || verifyPlayableCardCasts,
-                    verifySpectatorWatch: checkSpectatorWatch || checkSpectatorChat || checkSpectatorGameUpdates || checkGameSelectProgression || verifyPlayableCardCasts,
+                    runID: acceptanceRunID,
+                    aiPlayerName: aiPlayerName,
+                    verifyAIGame: checkAIGame,
+                    verifyPeerCallback: !checkAIGame && (checkCallbackRecovery || checkActiveGameReconnect || checkSpectatorWatch || checkSpectatorChat || checkSpectatorGameUpdates || checkGameSelectProgression || verifyPlayableCardCasts),
+                    verifySpectatorWatch: !checkAIGame && (checkSpectatorWatch || checkSpectatorChat || checkSpectatorGameUpdates || checkGameSelectProgression || verifyPlayableCardCasts),
                     verifySpectatorChat: checkSpectatorChat,
-                    verifySpectatorGameUpdates: checkSpectatorGameUpdates || checkGameSelectProgression || verifyPlayableCardCasts,
+                    verifySpectatorGameUpdates: !checkAIGame && (checkSpectatorGameUpdates || checkGameSelectProgression || verifyPlayableCardCasts),
                     verifyGameSelectProgression: checkGameSelectProgression,
                     verifyPlayableCardCasts: verifyPlayableCardCasts,
                     verifyCombatSelection: verifyCombatSelection,
@@ -1160,7 +1226,8 @@ struct XMageLiveAcceptance {
                     spellTargetResponses: spellTargetResponses,
                     playerActionPayloadResponses: playerActionPayloadResponses,
                     keepGameActiveForReconnect: checkActiveGameReconnect,
-                    startGameCapture: startGameCapture
+                    startGameCapture: startGameCapture,
+                    aiGameProgress: aiGameProgress
                 )
                 if checkCallbackRecovery {
                     // matchStart above must have provoked a server push before
@@ -1485,6 +1552,8 @@ struct XMageLiveAcceptance {
         using session: XMageNativeSession,
         options: XMageNativeConnectionOptions,
         runID: String,
+        aiPlayerName: String,
+        verifyAIGame: Bool,
         verifyPeerCallback: Bool,
         verifySpectatorWatch: Bool,
         verifySpectatorChat: Bool,
@@ -1505,12 +1574,22 @@ struct XMageLiveAcceptance {
         spellTargetResponses: SpellTargetResponses,
         playerActionPayloadResponses: PlayerActionPayloadResponses,
         keepGameActiveForReconnect: Bool,
-        startGameCapture: StartGameCapture
+        startGameCapture: StartGameCapture,
+        aiGameProgress: AIGameProgress
     ) async throws -> LiveActiveGame? {
         let lobby = try session.lobbyOptions()
         guard lobby.playerTypes.contains("HUMAN") else {
             throw AcceptanceFailure(message: "The live server did not advertise the HUMAN player type.")
         }
+        let aiPlayerType = ["COMPUTER_MAD", "COMPUTER_MONTE_CARLO"].first {
+            lobby.playerTypes.contains($0)
+        }
+        if verifyAIGame && aiPlayerType == nil {
+            throw AcceptanceFailure(
+                message: "The live server has no playable AI enabled. Available player types: \(lobby.playerTypes.joined(separator: ", ")). COMPUTER_DRAFT_BOT is draft-only and cannot play a match."
+            )
+        }
+        let selectedAIPlayerType = aiPlayerType ?? "COMPUTER_MAD"
 
         let gameOptions = lobby.gameTypes.map {
             XMageTableGameType(name: $0.name, minPlayers: $0.minPlayers, maxPlayers: $0.maxPlayers)
@@ -1519,7 +1598,7 @@ struct XMageLiveAcceptance {
         // A real game-start callback is generated only after the owner explicitly
         // starts a fully seated match. Restrict the peer probe to formats that
         // accept two players, then issue MageServer.matchStart after both joins.
-        let eligibleGameOptions = verifyPeerCallback
+        let eligibleGameOptions = (verifyPeerCallback || verifyAIGame)
             ? gameOptions.filter { $0.minPlayers <= requiredPlayerCount && $0.maxPlayers >= requiredPlayerCount }
             : gameOptions
         let advertisedPeerFormats = gameOptions
@@ -1528,6 +1607,9 @@ struct XMageLiveAcceptance {
             .joined(separator: "; ")
         if verifyPeerCallback {
             print("XMAGE_LIVE_TABLE_PEER_TEST_FORMATS=\(advertisedPeerFormats)")
+        }
+        if verifyAIGame {
+            print("XMAGE_LIVE_AI_TEST_FORMATS=\(advertisedPeerFormats)")
         }
         guard let selection = XMageTableOptionSelection.selectBasicLandTestPair(
             gameTypes: eligibleGameOptions,
@@ -1545,7 +1627,7 @@ struct XMageLiveAcceptance {
         // Resolve and cache the real main-room UUID before issuing create/join RPCs.
         _ = try await session.listTables()
         let suffix = String(runID.filter { $0.isNumber || $0.isLetter }.suffix(18))
-        let tableName = "CI Join " + suffix
+        let tableName = (verifyAIGame ? "CI AI " : "CI Join ") + suffix
         let deckName = "XMage Live Acceptance"
         let deck: [XMageDeckCardEntry]
         if verifyPlayerActionPayloads {
@@ -1597,15 +1679,66 @@ struct XMageLiveAcceptance {
         print("XMAGE_LIVE_TABLE_DECK_TYPE=\(deckType)")
         print("XMAGE_LIVE_TABLE_CREATE_REQUESTED=true")
 
+        var mainRoomID: String?
         let tableID: String
         do {
-            tableID = try await session.createTable(
-                tableName: tableName,
-                gameType: gameType.name,
-                deckType: deckType,
-                password: nil,
-                playerSessionID: options.playerSessionID
-            )
+            if verifyAIGame {
+                let roomResult = try await session.invokeResult(
+                    method: "serverGetMainRoomId",
+                    arguments: []
+                )
+                guard let roomID = try roomResult.decodeUUIDResult() else {
+                    throw AcceptanceFailure(message: "serverGetMainRoomId returned no main-room UUID for the AI table.")
+                }
+                mainRoomID = roomID
+                print("XMAGE_LIVE_AI_PLAYER_TYPE=\(selectedAIPlayerType)")
+                let matchOptions = XMageRPCMatchOptions(
+                    name: tableName,
+                    gameType: gameType.name,
+                    deckType: deckType,
+                    playerTypes: ["HUMAN", selectedAIPlayerType],
+                    skillLevel: "CASUAL",
+                    matchTimeLimit: "MIN__25",
+                    matchBufferTime: "NONE",
+                    mulliganType: "GAME_DEFAULT",
+                    rated: false,
+                    spectatorsAllowed: true,
+                    limited: false,
+                    multiPlayer: false,
+                    winsNeeded: 2
+                )
+                _ = try await session.invokeResult(
+                    method: "roomCreateTable",
+                    arguments: [
+                        .string(options.playerSessionID),
+                        .uuid(roomID),
+                        .matchOptions(matchOptions)
+                    ]
+                )
+
+                let createDeadline = ProcessInfo.processInfo.systemUptime + 12
+                var createdTableID: String?
+                while ProcessInfo.processInfo.systemUptime < createDeadline {
+                    let tables = try await session.listTables()
+                    createdTableID = tables.first(where: { $0.tableName == tableName })?.tableId
+                    if createdTableID != nil {
+                        break
+                    }
+                    try await Task.sleep(nanoseconds: 250_000_000)
+                }
+                guard let createdTableID, !createdTableID.isEmpty else {
+                    throw AcceptanceFailure(message: "roomCreateTable was accepted, but the AI table did not appear in the main-room list within 12 seconds.")
+                }
+                tableID = createdTableID
+            } else {
+                tableID = try await session.createTable(
+                    tableName: tableName,
+                    gameType: gameType.name,
+                    deckType: deckType,
+                    password: nil,
+                    playerSessionID: options.playerSessionID
+                )
+            }
         } catch {
             print("XMAGE_LIVE_TABLE_CREATE_RPC_FAILED=true")
             await inspectAndCleanupUnreportedTable(
@@ -1623,6 +1756,7 @@ struct XMageLiveAcceptance {
         print("XMAGE_LIVE_TABLE_ID=\(tableID)")
 
         var joinAccepted = false
+        var startedAIGameID: String?
         do {
             try await session.joinTable(
                 tableID: tableID,
@@ -1657,7 +1791,119 @@ struct XMageLiveAcceptance {
             }
             print("XMAGE_LIVE_TABLE_OWNER_SEAT_VERIFIED=true")
 
-            if verifyPeerCallback {
+            if verifyAIGame {
+                guard let roomID = mainRoomID else {
+                    throw AcceptanceFailure(message: "The AI table did not retain its resolved main-room UUID.")
+                }
+                let aiDeck = XMageRPCDeckCardLists(
+                    name: deckName + " AI",
+                    author: "XMage Live Acceptance",
+                    cards: deck,
+                    sideboard: []
+                )
+                let aiJoin = try await session.invokeResult(
+                    method: "roomJoinTable",
+                    arguments: [
+                        .string(options.playerSessionID),
+                        .uuid(roomID),
+                        .uuid(tableID),
+                        .string(aiPlayerName),
+                        .javaEnum(className: "mage.players.PlayerType", value: selectedAIPlayerType),
+                        .integer(1),
+                        .deckCardLists(aiDeck),
+                        .string("")
+                    ]
+                )
+                guard try aiJoin.decodeBooleanResult() == true else {
+                    throw AcceptanceFailure(message: "roomJoinTable did not confirm the \(selectedAIPlayerType) seat.")
+                }
+                print("XMAGE_LIVE_AI_JOIN_RPC_ACCEPTED=true")
+
+                let aiSeatDeadline = ProcessInfo.processInfo.systemUptime + 12
+                var observedAISeat = false
+                while ProcessInfo.processInfo.systemUptime < aiSeatDeadline {
+                    let tables = try await session.listTables()
+                    if let table = tables.first(where: { $0.tableId == tableID }),
+                       table.occupiedSeats.contains(where: {
+                           $0.playerName?.caseInsensitiveCompare(aiPlayerName) == .orderedSame
+                       }) {
+                        observedAISeat = true
+                        break
+                    }
+                    try await Task.sleep(nanoseconds: 250_000_000)
+                }
+                guard observedAISeat else {
+                    throw AcceptanceFailure(message: "The \(selectedAIPlayerType) join RPC succeeded, but the AI seat did not appear in the table list within 12 seconds.")
+                }
+                print("XMAGE_LIVE_AI_SEAT_VERIFIED=true")
+
+                // There is no spectator in this flow, so initial prompt
+                // automation can proceed as soon as the match starts.
+                await mulliganResponses.markSpectatorReady()
+                try await session.startMatch(
+                    tableID: tableID,
+                    playerSessionID: options.playerSessionID
+                )
+                print("XMAGE_LIVE_AI_MATCH_START_ACCEPTED=true")
+
+                let callbackDeadline = ProcessInfo.processInfo.systemUptime + 15
+                var callbackReady = try session.liveAcceptanceCallbackSocketReady()
+                while !callbackReady && ProcessInfo.processInfo.systemUptime < callbackDeadline {
+                    try await Task.sleep(nanoseconds: 10_000_000)
+                    callbackReady = try session.liveAcceptanceCallbackSocketReady()
+                }
+                guard callbackReady else {
+                    throw AcceptanceFailure(message: "The \(selectedAIPlayerType) match started, but the action-4 callback socket was not ready within 15 seconds.")
+                }
+
+                let gameDeadline = ProcessInfo.processInfo.systemUptime + 15
+                var gameID = await startGameCapture.value()
+                while gameID == nil && ProcessInfo.processInfo.systemUptime < gameDeadline {
+                    try await Task.sleep(nanoseconds: 10_000_000)
+                    gameID = await startGameCapture.value()
+                }
+                guard let gameID else {
+                    throw AcceptanceFailure(message: "The AI match started, but no START_GAME callback with a game UUID was received.")
+                }
+                startedAIGameID = gameID
+                print("XMAGE_LIVE_AI_START_GAME_RECEIVED=true")
+
+                let joinDeadline = ProcessInfo.processInfo.systemUptime + 15
+                var ownerJoinedGame = await gameJoinResponses.contains(options.username)
+                while !ownerJoinedGame && ProcessInfo.processInfo.systemUptime < joinDeadline {
+                    try await Task.sleep(nanoseconds: 10_000_000)
+                    ownerJoinedGame = await gameJoinResponses.contains(options.username)
+                }
+                guard ownerJoinedGame else {
+                    throw AcceptanceFailure(message: "START_GAME arrived, but the human owner did not complete MageServer.gameJoin within 15 seconds.")
+                }
+                print("XMAGE_LIVE_AI_OWNER_GAME_JOINED=true")
+
+                let progressDeadline = ProcessInfo.processInfo.systemUptime + 120
+                var progress = await aiGameProgress.snapshot()
+                while !(progress.sawAIActivePlayerAtLaterTurn && progress.highestTurn >= 2)
+                    && ProcessInfo.processInfo.systemUptime < progressDeadline {
+                    try await Task.sleep(nanoseconds: 250_000_000)
+                    progress = await aiGameProgress.snapshot()
+                }
+                print("XMAGE_LIVE_AI_CALLBACK_COUNT=\(progress.callbackCount)")
+                print("XMAGE_LIVE_AI_HIGHEST_TURN=\(progress.highestTurn)")
+                print("XMAGE_LIVE_AI_ACTIVE_PLAYER_OBSERVED=\(progress.sawAIActivePlayerAtLaterTurn)")
+                print("XMAGE_LIVE_AI_PROMPT_KINDS=\(progress.promptKinds.joined(separator: ","))")
+                guard progress.sawAIActivePlayerAtLaterTurn && progress.highestTurn >= 2 else {
+                    throw AcceptanceFailure(
+                        message: "The AI match did not reach turn 2 with \(selectedAIPlayerType) observed as active player within 120 seconds (callbacks=\(progress.callbackCount), turn=\(progress.highestTurn), ai_active_at_later_turn=\(progress.sawAIActivePlayerAtLaterTurn), prompts=\(progress.promptKinds.joined(separator: ",")))."
+                    )
+                }
+                print("XMAGE_LIVE_AI_TURN_PROGRESS_PASSED=true")
+
+                try await session.quitMatch(
+                    gameID: gameID,
+                    playerSessionID: options.playerSessionID
+                )
+                startedAIGameID = nil
+                print("XMAGE_LIVE_AI_MATCH_QUIT_OK=true")
+            } else if verifyPeerCallback {
                 // A second player fills the duel. The owner then invokes the
                 // stock matchStart RPC, which sends START_GAME to both users.
                 var peerOptions = options
@@ -2325,6 +2571,12 @@ struct XMageLiveAcceptance {
             let primaryFailure = error.localizedDescription
             var cleanupFailure: String?
             if joinAccepted {
+                if let startedAIGameID {
+                    try? await session.quitMatch(
+                        gameID: startedAIGameID,
+                        playerSessionID: options.playerSessionID
+                    )
+                }
                 // This is the table created by this acceptance run. Use the
                 // authenticated owner's tableRemove to clean up its waiting or
                 // active state; the lobby-only leave RPC is invalid after start.
@@ -2359,6 +2611,12 @@ struct XMageLiveAcceptance {
             let primaryFailure = error.localizedDescription
             var cleanupFailure: String?
             if joinAccepted {
+                if let startedAIGameID {
+                    try? await session.quitMatch(
+                        gameID: startedAIGameID,
+                        playerSessionID: options.playerSessionID
+                    )
+                }
                 do {
                     try await cleanupAcceptedTable(session, tableID: tableID, playerSessionID: options.playerSessionID)
                 } catch {

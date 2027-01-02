@@ -148,6 +148,33 @@ payloads, generated player identifiers, private game state, and chat messages.
 The checked-in fixture remains sanitized; the ephemeral raw artifact expires
 after its configured retention period.
 
+## Optional live playable-AI acceptance
+
+The `check_ai_game` dispatch input is an isolated gameplay mode. It selects
+only an advertised, workable server AI type (`COMPUTER_MAD` or
+`COMPUTER_MONTE_CARLO`); it never substitutes `COMPUTER_DRAFT_BOT`, which is
+a draft-only player type and cannot play a normal match. The runner creates a
+two-player Duel with HUMAN plus the selected AI, joins the AI seat with the
+stock `roomJoinTable` RPC and a schema-backed `DeckCardLists`, starts the
+match, and uses the existing callback pump to keep the human's opening hand
+and answer playable-card/combat prompts. It requires a callback snapshot that
+identifies the AI as active player and observes turn progression beyond the
+opening turn. The runner then quits the match and removes its run-owned table;
+failure cleanup uses the same owner cleanup path.
+
+The first public-beta probe ran on January 2, 2027:
+[GitHub Actions run #53330250164](https://github.com/Nate-Greco/XMage-Client/actions/runs/53330250164).
+The native library and Swift runner compiled, the client logged into
+`beta.xmage.today:17171` (XMage `1.4.64-V1`), and lobby preflight reported
+only `HUMAN` and `COMPUTER_DRAFT_BOT`. It stopped before creating a table.
+The pinned upstream `PlayerType` marks the draft bot as not workable, and the
+server exposes only player implementations loaded by its configuration.
+Consequently this result is a server-capability blocker, not a failed
+`roomJoinTable` serialization or an AI gameplay result. To complete this
+acceptance, run the same mode against a test server that enables
+`COMPUTER_MAD` or `COMPUTER_MONTE_CARLO`. Do not count the draft bot as a
+playable opponent.
+
 ## Optional live spectator-watch acceptance
 
 The `check_spectator_watch` dispatch input creates a temporary two-player

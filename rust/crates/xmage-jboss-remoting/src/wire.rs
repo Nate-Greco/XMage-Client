@@ -2965,7 +2965,7 @@ mod tests {
             password: None,
             game_type: "Two Player Duel".into(),
             deck_type: "Constructed - Freeform".into(),
-            player_types: vec!["HUMAN".into(), "HUMAN".into()],
+            player_types: vec!["HUMAN".into(), "COMPUTER_MAD".into()],
             skill_level: "CASUAL".into(),
             match_time_limit: "MIN__25".into(),
             match_buffer_time: "NONE".into(),
@@ -3007,12 +3007,82 @@ mod tests {
         let ValueNode::Object { class_data } = decoded.graph.node(options).unwrap() else {
             panic!("MatchOptions should be a Java object");
         };
-        assert!(class_data.iter().any(|data| {
-            decoded
+        let match_options_data = class_data
+            .iter()
+            .find(|data| {
+                decoded
+                    .graph
+                    .class(data.class)
+                    .is_some_and(|class| class.name == "mage.game.match.MatchOptions")
+            })
+            .expect("MatchOptions class data");
+
+        let reference_field = |name: &str| {
+            let field_index = decoded
                 .graph
-                .class(data.class)
-                .is_some_and(|class| class.name == "mage.game.match.MatchOptions")
-        }));
+                .class(match_options_data.class)
+                .unwrap()
+                .fields
+                .iter()
+                .position(|field| field.name == name)
+                .unwrap_or_else(|| panic!("MatchOptions has no {name} field"));
+            let Some(FieldValue::Reference(Some(node))) =
+                match_options_data.fields.get(field_index)
+            else {
+                panic!("{name} should be a non-null Java reference");
+            };
+            *node
+        };
+
+        let player_types_node = reference_field("playerTypes");
+        let ValueNode::Object { class_data: player_types_data } =
+            decoded.graph.node(player_types_node).unwrap()
+        else {
+            panic!("playerTypes should be a Java ArrayList");
+        };
+        let list_class = player_types_data
+            .iter()
+            .find(|data| {
+                decoded
+                    .graph
+                    .class(data.class)
+                    .is_some_and(|class| class.name == "java.util.ArrayList")
+            })
+            .expect("playerTypes ArrayList class data");
+        let player_types = list_class
+            .custom_data
+            .iter()
+            .filter_map(|item| match item {
+                CustomData::Value(node) => Some(*node),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(player_types.len(), 2);
+        for (node, expected) in player_types.iter().zip(["HUMAN", "COMPUTER_MAD"]) {
+            let ValueNode::Enum { class, constant } = decoded.graph.node(*node).unwrap() else {
+                panic!("playerTypes entries should be PlayerType enums");
+            };
+            assert_eq!(
+                decoded.graph.class(*class).unwrap().name,
+                "mage.players.PlayerType"
+            );
+            assert_eq!(constant.try_to_string().as_deref(), Some(expected));
+        }
+
+        for (field, class_name, expected) in [
+            ("skillLevel", "mage.constants.SkillLevel", "CASUAL"),
+            ("matchTimeLimit", "mage.constants.MatchTimeLimit", "MIN__25"),
+            ("matchBufferTime", "mage.constants.MatchBufferTime", "NONE"),
+            ("mulliganType", "mage.game.mulligan.MulliganType", "GAME_DEFAULT"),
+        ] {
+            let ValueNode::Enum { class, constant } =
+                decoded.graph.node(reference_field(field)).unwrap()
+            else {
+                panic!("{field} should be a Java enum");
+            };
+            assert_eq!(decoded.graph.class(*class).unwrap().name, class_name);
+            assert_eq!(constant.try_to_string().as_deref(), Some(expected));
+        }
     }
 
     #[test]
@@ -3364,7 +3434,7 @@ mod tests {
     }
 
     #[test]
-    fn builds_deck_card_lists_with_schema_backed_deck_card_info() {
+    fn builds_computer_mad_room_join_table_with_schema_backed_deck_card_info() {
         let mut builder = InvocationBuilder::new();
         let deck = builder
             .add_deck_card_lists(
@@ -3394,7 +3464,7 @@ mod tests {
                     RpcArgument::String("XMage Client".into()),
                     RpcArgument::Enum {
                         class_name: "mage.players.PlayerType".into(),
-                        constant: "HUMAN".into(),
+                        constant: "COMPUTER_MAD".into(),
                     },
                     RpcArgument::Integer(1),
                     RpcArgument::Existing(deck),
@@ -3449,7 +3519,7 @@ mod tests {
             decoded.graph.class(*class).unwrap().name,
             "mage.players.PlayerType"
         );
-        assert_eq!(constant.try_to_string().as_deref(), Some("HUMAN"));
+        assert_eq!(constant.try_to_string().as_deref(), Some("COMPUTER_MAD"));
         let ValueNode::Object { class_data } = decoded
             .graph
             .node(invocation.parameters[5].expect("skill parameter"))

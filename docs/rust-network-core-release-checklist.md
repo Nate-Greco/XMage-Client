@@ -332,6 +332,13 @@ Do not mark the client release-ready until every required item is checked.
   remaining AI and prompt families.
 - [ ] Play a game vs AI and exercise each prompt family, including cancel,
   timeout, multi-choice and variable-amount prompts.
+  The isolated `check_ai_game` runner and RPC serialization coverage are
+  implemented in [PR #177](https://github.com/Nate-Greco/XMage-Client/pull/177),
+  but remain draft/unmerged: public-beta probe
+  [run #53330250164](https://github.com/Nate-Greco/XMage-Client/actions/runs/53330250164)
+  found only HUMAN and the non-workable COMPUTER_DRAFT_BOT plugin, and stopped
+  before table creation. Re-run against a server configured with COMPUTER_MAD
+  or COMPUTER_MONTE_CARLO before checking this live gate.
 - [x] Verify live typed `sendPlayerAction` payloads against XMage
   1.4.64-V1:
   [beta acceptance run 53233106857](https://github.com/Nate-Greco/XMage-Client/actions/runs/53233106857).
