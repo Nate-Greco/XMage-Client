@@ -234,6 +234,13 @@ MageServer catalog. Object parameters accept only concrete supported values (or
 null); arbitrary JSON maps are never serialized as guessed Java DTOs. UUID Set,
 MageVersion, DeckCardLists, UserData, MatchOptions, and TournamentOptions are
 represented as their actual Java object types and checked against the method catalog.
+The 55-value pinned PlayerAction enum is split between server-facing game
+actions and CLIENT_* commands handled locally by the original desktop application.
+The Swift action model maps all 41 non-CLIENT enum values to their exact payload
+types. REQUEST_PERMISSION_TO_ROLLBACK_TURN is retained as a legacy enum value
+with no handler in the pinned server; TOGGLE_RECORD_MACRO is sent by the stock
+client but is currently a no-op in the pinned HumanPlayer implementation.
+CLIENT_* commands remain application-level operations, not MageServer RPCs.
 Object-valued prompt actions still need schema-verified DTO construction and
 legal-response modeling.
 
