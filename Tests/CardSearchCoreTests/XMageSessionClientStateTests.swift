@@ -1776,6 +1776,8 @@ final class XMageSessionClientStateTests: XCTestCase {
                 "message": "Choose a mode",
                 "sub_message": "You may choose an optional action.",
                 "required": false,
+                "selected_choice": "Draw a card",
+                "selected_choice_key": "draw",
                 "choices": ["Draw a card", "Discard a card"],
                 "key_choices": [],
                 "search_enabled": true,
@@ -1794,9 +1796,12 @@ final class XMageSessionClientStateTests: XCTestCase {
         let simplePrompt = state.latestPrompt
         XCTAssertEqual(simplePrompt?.kind, "prompt.choose_choice")
         XCTAssertTrue(simplePrompt?.supportsChoiceResponse == true)
+        XCTAssertEqual(simplePrompt?.choice?.className, "mage.choices.ChoiceImpl")
         XCTAssertEqual(simplePrompt?.choice?.message, "Choose a mode")
         XCTAssertEqual(simplePrompt?.choice?.subMessage, "You may choose an optional action.")
         XCTAssertEqual(simplePrompt?.choice?.required, false)
+        XCTAssertEqual(simplePrompt?.choice?.selectedChoice, "Draw a card")
+        XCTAssertEqual(simplePrompt?.choice?.selectedChoiceKey, "draw")
         XCTAssertEqual(simplePrompt?.choice?.options.map(\.label), ["Draw a card", "Discard a card"])
         XCTAssertEqual(simplePrompt?.choice?.options.map(\.responseValue), ["Draw a card", "Discard a card"])
         XCTAssertFalse(simplePrompt?.choice?.isKeyChoice ?? true)
