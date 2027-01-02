@@ -373,6 +373,18 @@ pub struct DraftPickView {
     pub picks_typed: Option<SimpleCardsViewProjection>,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AbilitySourceCardProjection {
+    pub node: NodeId,
+    pub class_name: Option<String>,
+    pub id: Option<NodeId>,
+    pub id_uuid: Option<String>,
+    pub name: Option<String>,
+    pub display_name: Option<String>,
+    pub image_file_name: Option<String>,
+    pub face_down: Option<bool>,
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct CardViewProjection {
     pub class_name: Option<String>,
@@ -457,6 +469,11 @@ pub struct CardViewProjection {
     pub sub_types: Option<NodeId>,
     pub targets: Option<NodeId>,
     pub target_uuids: Option<Vec<Option<String>>>,
+    /// AbilityView and StackAbilityView keep their source card as a distinct
+    /// object. Expose a shallow typed summary without recursively walking it.
+    pub ability_source_card: Option<NodeId>,
+    pub ability_source_card_typed: Option<AbilitySourceCardProjection>,
+    pub ability_source_name: Option<String>,
     pub permanent: Option<PermanentViewProjection>,
 }
 
@@ -1376,6 +1393,28 @@ fn project_mutate_view(graph: &ObjectGraph, node: NodeId) -> Option<MutateViewPr
     })
 }
 
+fn project_ability_source_card(
+    graph: &ObjectGraph,
+    node: NodeId,
+) -> Option<AbilitySourceCardProjection> {
+    const SIMPLE: &str = "mage.view.SimpleCardView";
+    const CARD: &str = "mage.view.CardView";
+    if !has_class_data(graph, node, CARD) {
+        return None;
+    }
+    let id = reference_field(graph, node, SIMPLE, "id");
+    Some(AbilitySourceCardProjection {
+        node,
+        class_name: class_name(graph, node),
+        id,
+        id_uuid: id.and_then(|value| uuid_string_node(graph, value)),
+        name: string_field(graph, node, CARD, "name"),
+        display_name: string_field(graph, node, CARD, "displayName"),
+        image_file_name: string_field(graph, node, CARD, "imageFileName"),
+        face_down: bool_field(graph, node, CARD, "faceDown"),
+    })
+}
+
 fn project_card_view(graph: &ObjectGraph, node: NodeId) -> Option<CardViewProjection> {
     const SIMPLE: &str = "mage.view.SimpleCardView";
     const CARD: &str = "mage.view.CardView";
@@ -1398,6 +1437,24 @@ fn project_card_view(graph: &ObjectGraph, node: NodeId) -> Option<CardViewProjec
     let targets = reference_field(graph, node, CARD, "targets");
     let paired_card = reference_field(graph, node, CARD, "pairedCard");
     let parent_id = reference_field(graph, node, CARD, "parentId");
+    let ability_source_card = reference_field(
+        graph,
+        node,
+        "mage.view.AbilityView",
+        "sourceCard",
+    )
+    .or_else(|| {
+        reference_field(
+            graph,
+            node,
+            "mage.view.StackAbilityView",
+            "sourceCard",
+        )
+    });
+    let ability_source_card_typed =
+        ability_source_card.and_then(|source| project_ability_source_card(graph, source));
+    let ability_source_name =
+        string_field(graph, node, "mage.view.AbilityView", "sourceName");
     let permanent = has_class_data(graph, node, PERMANENT).then(|| {
         let attached_to = reference_field(graph, node, PERMANENT, "attachedTo");
         let attachments = reference_field(graph, node, PERMANENT, "attachments");
@@ -1519,6 +1576,9 @@ fn project_card_view(graph: &ObjectGraph, node: NodeId) -> Option<CardViewProjec
         sub_types: reference_field(graph, node, CARD, "subTypes"),
         targets,
         target_uuids: targets.and_then(|items| project_uuid_collection(graph, items)),
+        ability_source_card,
+        ability_source_card_typed,
+        ability_source_name,
         permanent,
     })
 }
@@ -3726,6 +3786,187 @@ mod tests {
         assert_eq!(view.can_attack, Some(true));
         assert_eq!(view.zone.as_deref(), Some("BATTLEFIELD"));
         assert_eq!(view.permanent, None);
+    }
+
+    #[test]
+    fn projects_ability_and_stack_ability_source_cards() {
+        let mut builder = GraphBuilder::new();
+        let simple_class = builder
+            .add_class(descriptor("mage.view.SimpleCardView", &[]))
+            .unwrap();
+        let mut card_descriptor = descriptor(
+            "mage.view.CardView",
+            &[
+                ClassField {
+                    name: "name".into(),
+                    type_code: b'L',
+                    signature: Some("Ljava/lang/String;".into()),
+                },
+                ClassField {
+                    name: "displayName".into(),
+                    type_code: b'L',
+                    signature: Some("Ljava/lang/String;".into()),
+                },
+                ClassField {
+                    name: "faceDown".into(),
+                    type_code: b'Z',
+                    signature: None,
+                },
+                ClassField {
+                    name: "imageFileName".into(),
+                    type_code: b'L',
+                    signature: Some("Ljava/lang/String;".into()),
+                },
+            ],
+        );
+        card_descriptor.superclass = Some(simple_class);
+        let card_class = builder.add_class(card_descriptor).unwrap();
+
+        let mut ability_descriptor = descriptor(
+            "mage.view.AbilityView",
+            &[
+                ClassField {
+                    name: "sourceCard".into(),
+                    type_code: b'L',
+                    signature: Some("Lmage/view/CardView;".into()),
+                },
+                ClassField {
+                    name: "sourceName".into(),
+                    type_code: b'L',
+                    signature: Some("Ljava/lang/String;".into()),
+                },
+            ],
+        );
+        ability_descriptor.superclass = Some(card_class);
+        let ability_class = builder.add_class(ability_descriptor).unwrap();
+
+        let mut stack_descriptor = descriptor(
+            "mage.view.StackAbilityView",
+            &[ClassField {
+                name: "sourceCard".into(),
+                type_code: b'L',
+                signature: Some("Lmage/view/CardView;".into()),
+            }],
+        );
+        stack_descriptor.superclass = Some(card_class);
+        let stack_class = builder.add_class(stack_descriptor).unwrap();
+
+        let source_name = add_string(&mut builder, "Skyknight source");
+        let source_display = add_string(&mut builder, "Skyknight");
+        let source_image = add_string(&mut builder, "MKM-001.jpg");
+        let source_card = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                source_card,
+                ValueNode::Object {
+                    class_data: vec![
+                        ClassData {
+                            class: simple_class,
+                            fields: vec![],
+                            custom_data: vec![],
+                        },
+                        ClassData {
+                            class: card_class,
+                            fields: vec![
+                                FieldValue::Reference(Some(source_name)),
+                                FieldValue::Reference(Some(source_display)),
+                                FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                                FieldValue::Reference(Some(source_image)),
+                            ],
+                            custom_data: vec![],
+                        },
+                    ],
+                },
+            )
+            .unwrap();
+
+        let ability_name = add_string(&mut builder, "Skyknight source");
+        let ability_node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                ability_node,
+                ValueNode::Object {
+                    class_data: vec![
+                        ClassData {
+                            class: simple_class,
+                            fields: vec![],
+                            custom_data: vec![],
+                        },
+                        ClassData {
+                            class: card_class,
+                            fields: vec![
+                                FieldValue::Reference(None),
+                                FieldValue::Reference(None),
+                                FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                                FieldValue::Reference(None),
+                            ],
+                            custom_data: vec![],
+                        },
+                        ClassData {
+                            class: ability_class,
+                            fields: vec![
+                                FieldValue::Reference(Some(source_card)),
+                                FieldValue::Reference(Some(ability_name)),
+                            ],
+                            custom_data: vec![],
+                        },
+                    ],
+                },
+            )
+            .unwrap();
+
+        let stack_node = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                stack_node,
+                ValueNode::Object {
+                    class_data: vec![
+                        ClassData {
+                            class: simple_class,
+                            fields: vec![],
+                            custom_data: vec![],
+                        },
+                        ClassData {
+                            class: card_class,
+                            fields: vec![
+                                FieldValue::Reference(None),
+                                FieldValue::Reference(None),
+                                FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                                FieldValue::Reference(None),
+                            ],
+                            custom_data: vec![],
+                        },
+                        ClassData {
+                            class: stack_class,
+                            fields: vec![FieldValue::Reference(Some(source_card))],
+                            custom_data: vec![],
+                        },
+                    ],
+                },
+            )
+            .unwrap();
+
+        let graph = builder.finish().unwrap();
+        let ability = project_card_view(&graph, ability_node).unwrap();
+        assert_eq!(ability.class_name.as_deref(), Some("mage.view.AbilityView"));
+        assert_eq!(ability.ability_source_card, Some(source_card));
+        assert_eq!(ability.ability_source_name.as_deref(), Some("Skyknight source"));
+        let source = ability.ability_source_card_typed.as_ref().unwrap();
+        assert_eq!(source.node, source_card);
+        assert_eq!(source.class_name.as_deref(), Some("mage.view.CardView"));
+        assert_eq!(source.name.as_deref(), Some("Skyknight source"));
+        assert_eq!(source.display_name.as_deref(), Some("Skyknight"));
+        assert_eq!(source.face_down, Some(false));
+        assert_eq!(source.image_file_name.as_deref(), Some("MKM-001.jpg"));
+
+        let stack = project_card_view(&graph, stack_node).unwrap();
+        assert_eq!(stack.class_name.as_deref(), Some("mage.view.StackAbilityView"));
+        assert_eq!(stack.ability_source_card, Some(source_card));
+        assert_eq!(stack.ability_source_name, None);
+        assert_eq!(
+            stack.ability_source_card_typed.as_ref().unwrap().display_name.as_deref(),
+            Some("Skyknight")
+        );
     }
 
     #[test]
