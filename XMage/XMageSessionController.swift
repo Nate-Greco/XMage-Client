@@ -333,7 +333,9 @@ public final class XMageSessionController: ObservableObject {
                     }
                 }
                 stream.continuation.finish()
-                try? await session.shutdownAsync()
+                if !Task.isCancelled {
+                    try? await session.shutdownAsync()
+                }
             }
         } catch {
             if generation == connectionGeneration {
@@ -490,15 +492,17 @@ public final class XMageSessionController: ObservableObject {
 
     /// Stops polling and asks Rust to remove the listener, close callback
     /// sockets, release the callback lease and close the primary RPC socket.
-    public func disconnect() async {
+    public func disconnect(keepingGamesActive: Bool = false) async {
         // Invalidate both a connect still waiting for native startup and any
         // retry loop waiting for fresh options or a backoff delay.
         cancelAutomaticReconnect()
         connectionGeneration &+= 1
         reconnectGeneration &+= 1
-        reconnectConfiguration = nil
-        pendingRestoreSessionID = nil
-        await stopCurrentSession()
+        if !keepingGamesActive {
+            reconnectConfiguration = nil
+            pendingRestoreSessionID = nil
+        }
+        await stopCurrentSession(keepingGamesActive: keepingGamesActive)
     }
 
     /// Close the session before macOS enters system sleep. The current Rust
@@ -524,7 +528,7 @@ public final class XMageSessionController: ObservableObject {
         automaticReconnectTaskID = nil
     }
 
-    private func stopCurrentSession() async {
+    private func stopCurrentSession(keepingGamesActive: Bool = false) async {
         status.isConnected = false
         let operations = Array(inFlightSessionOperations.values)
         operations.forEach { $0.cancel() }
@@ -532,6 +536,7 @@ public final class XMageSessionController: ObservableObject {
             await operation.wait()
         }
 
+        let session = nativeSession
         pollTask?.cancel()
         if let pollTask {
             await pollTask.value
@@ -544,6 +549,9 @@ public final class XMageSessionController: ObservableObject {
         }
         eventTask = nil
         streamContinuation = nil
+        if let session {
+            try? await session.shutdownAsync(keepingGamesActive: keepingGamesActive)
+        }
         nativeSession = nil
         playerSessionID = nil
         requestedGameJoins.removeAll(keepingCapacity: true)
@@ -1077,6 +1085,124 @@ public final class XMageSessionController: ObservableObject {
 
     /// Submit a stock PlayerAction with only the payload type XMage assigns to that action.
     /// This intentionally does not expose the wire method's arbitrary Java Object parameter.
+    /// Execute one of the actions advertised by an active USER_REQUEST_DIALOG.
+    /// Returns true when the original client action requests application exit.
+    public func respondToUserRequestButton(
+        _ prompt: XMageGamePromptSnapshot,
+        buttonIndex: Int
+    ) async throws -> Bool {
+        guard prompt.sessionGeneration == connectionGeneration,
+              clientState.latestPrompt == prompt,
+              prompt.kind == "prompt.user_request",
+              let button = prompt.actionButtons.first(where: { $0.index == buttonIndex }) else {
+            throw XMageNativeSessionError.rpc("user-request button is stale or was not advertised")
+        }
+
+        guard let action = button.action, !action.isEmpty else {
+            clientState.dismissPrompt(prompt)
+            return false
+        }
+
+        let gameID = prompt.gameID
+        let sessionID = playerSessionID
+        switch action {
+        case "ADD_PERMISSION_TO_ROLLBACK_TURN":
+            guard let gameID, let sessionID else { throw XMageNativeSessionError.rpc("rollback request has no active game session") }
+            try await sendPlayerAction(.approveRollback, gameID: gameID, playerSessionID: sessionID)
+        case "DENY_PERMISSION_TO_ROLLBACK_TURN":
+            guard let gameID, let sessionID else { throw XMageNativeSessionError.rpc("rollback request has no active game session") }
+            try await sendPlayerAction(.denyRollback, gameID: gameID, playerSessionID: sessionID)
+        case "ADD_PERMISSION_TO_SEE_HAND_CARDS":
+            guard let gameID, let sessionID, let relatedUserID = prompt.relatedUserID else {
+                throw XMageNativeSessionError.rpc("hand-visibility request is missing its game or requesting-user UUID")
+            }
+            try await sendPlayerAction(
+                .grantHandVisibility(toPlayerID: relatedUserID),
+                gameID: gameID,
+                playerSessionID: sessionID
+            )
+        case "CLIENT_CONCEDE_GAME":
+            guard let gameID, let sessionID else { throw XMageNativeSessionError.rpc("concede request has no active game session") }
+            try await sendPlayerAction(.concede, gameID: gameID, playerSessionID: sessionID)
+        case "CLIENT_CONCEDE_MATCH":
+            guard let gameID, let sessionID else { throw XMageNativeSessionError.rpc("match-concede request has no active game session") }
+            try await invokeUserRequestRPC("matchQuit", arguments: [.uuid(gameID), .string(sessionID)])
+        case "CLIENT_STOP_WATCHING":
+            guard let gameID, let sessionID else { throw XMageNativeSessionError.rpc("stop-watching request has no game session") }
+            try await invokeUserRequestRPC("gameWatchStop", arguments: [.uuid(gameID), .string(sessionID)])
+        case "CLIENT_QUIT_TOURNAMENT":
+            guard let tournamentID = prompt.tournamentID, let sessionID else {
+                throw XMageNativeSessionError.rpc("quit-tournament request is missing its tournament UUID")
+            }
+            try await invokeUserRequestRPC("tournamentQuit", arguments: [.uuid(tournamentID), .string(sessionID)])
+        case "CLIENT_QUIT_DRAFT_TOURNAMENT":
+            guard let tournamentID = prompt.tournamentID, let sessionID else {
+                throw XMageNativeSessionError.rpc("quit-draft request is missing its tournament UUID")
+            }
+            try await invokeUserRequestRPC("draftQuit", arguments: [.uuid(tournamentID), .string(sessionID)])
+        case "CLIENT_REMOVE_TABLE":
+            guard let roomID = prompt.roomID,
+                  let tableID = prompt.tableID,
+                  let sessionID else {
+                throw XMageNativeSessionError.rpc("remove-table request is missing its room or table UUID")
+            }
+            try await invokeUserRequestRPC(
+                "tableRemove",
+                arguments: [.string(sessionID), .uuid(roomID), .uuid(tableID)]
+            )
+        case "CLIENT_REPLAY_ACTION":
+            guard let gameID, let sessionID else { throw XMageNativeSessionError.rpc("replay-stop request has no game session") }
+            try await invokeUserRequestRPC("replayStop", arguments: [.uuid(gameID), .string(sessionID)])
+        case "CLIENT_RECONNECT", "RECONNECT":
+            guard let configuration = reconnectConfiguration else {
+                throw XMageNativeSessionError.rpc("this session has no reconnect options provider")
+            }
+            let restoreID = pendingRestoreSessionID
+            try await performConnectWithRetry(
+                configuration,
+                restoringSessionID: restoreID,
+                preservingClientState: restoreID != nil
+            )
+            return false
+        case "CLIENT_DISCONNECT_FULL":
+            clientState.dismissPrompt(prompt)
+            await disconnect()
+            return false
+        case "CLIENT_DISCONNECT_KEEP_GAMES":
+            clientState.dismissPrompt(prompt)
+            await disconnect(keepingGamesActive: true)
+            return false
+        case "CLIENT_EXIT_FULL":
+            clientState.dismissPrompt(prompt)
+            await disconnect()
+            return true
+        case "CLIENT_EXIT_KEEP_GAMES":
+            clientState.dismissPrompt(prompt)
+            await disconnect(keepingGamesActive: true)
+            return true
+        case "CLIENT_DOWNLOAD_SYMBOLS", "CLIENT_DOWNLOAD_CARD_IMAGES":
+            throw XMageNativeSessionError.rpc("this action downloads local client assets; it is not a MageServer networking operation")
+        default:
+            throw XMageNativeSessionError.rpc("unsupported user-request action: \(action)")
+        }
+
+        clientState.dismissPrompt(prompt)
+        return false
+    }
+
+    private func invokeUserRequestRPC(
+        _ method: String,
+        arguments: [XMageRPCArgument]
+    ) async throws {
+        guard status.isConnected, let nativeSession else {
+            throw XMageNativeSessionError.rpc("not connected")
+        }
+        let generation = connectionGeneration
+        try await performSessionOperation(generation: generation) {
+            try await nativeSession.invoke(method: method, arguments: arguments)
+        }
+    }
+
     public func sendPlayerAction(
         _ action: XMagePlayerAction,
         gameID: String,

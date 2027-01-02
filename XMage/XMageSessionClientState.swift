@@ -830,6 +830,11 @@ public struct XMageGamePromptSnapshot: Equatable, Sendable {
     public let sessionGeneration: UInt64
     /// XMage's ClientCallback.objectId is the game UUID for GAME_* dialog callbacks.
     public let gameID: String?
+    public let matchID: String?
+    public let relatedUserID: String?
+    public let roomID: String?
+    public let tableID: String?
+    public let tournamentID: String?
     public let kind: String
     public let title: String?
     public let message: String?
@@ -947,7 +952,12 @@ public struct XMageGamePromptSnapshot: Equatable, Sendable {
 
         messageID = event.messageID
         self.sessionGeneration = sessionGeneration
-        gameID = event.objectID
+        gameID = root["game_id"] as? String ?? event.objectID
+        matchID = root["match_id"] as? String
+        relatedUserID = root["related_user_id"] as? String
+        roomID = root["room_id"] as? String
+        tableID = root["table_id"] as? String
+        tournamentID = root["tournament_id"] as? String
         kind = event.eventKind
         let rawOptionEntries = root["options_entries"] as? [[String: Any]] ?? []
         let optionTitle = rawOptionEntries.first(where: { $0["key_text"] as? String == "title" })?["value_string"] as? String
