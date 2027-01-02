@@ -310,13 +310,26 @@ included in the normal macOS application library.
 - `check_active_game_reconnect` creates a two-player match, keeps the peer's
   callback lease renewed, then drops the owner's primary socket. It reconnects
   the same XMage user with fresh connection IDs and the previous player-session
-  ID as `restoreSessionID`. The owner must first observe the original
-  `START_GAME` callback, then the replacement session must receive a
-  `GAME_INIT` snapshot for that exact game UUID containing both original
-  players. XMage may restore the active GameView without replaying
-  `START_GAME` on the replacement listener, so the restored snapshot—not a
-  duplicate start notification—is the recovery proof. The check then quits
-  the match and removes the temporary table.
+  ID as `restoreSessionID`. Before disconnecting, the runner requires the
+  starting-player selection and both players' initial Mulligan keep responses
+  to be accepted. The replacement session must receive a `GAME_INIT` snapshot
+  for that exact game UUID containing both original players. XMage may restore
+  the active GameView without replaying `START_GAME` on the replacement
+  listener, so the restored snapshot—not a duplicate start notification—is
+  the recovery proof. The reconnect window monitors both the replacement
+  owner's callbacks and the still-connected peer's callback stream; it fails
+  if either receives an already-answered starting-player/Mulligan prompt or
+  the same prompt identity more than once. It drains three seconds after
+  `GAME_INIT` before cleanup.
+
+  The prompt-aware active-game reconnect check passed on January 1, 2027
+  against `beta.xmage.today:17171` (XMage `1.4.64-V1`):
+  [GitHub Actions run 53240628647](https://github.com/Nate-Greco/XMage-Client/actions/runs/53240628647).
+  Both `gameJoin` calls succeeded, the starting-player selection and both
+  Mulligan responses were accepted, and the replacement session restored the
+  original game UUID with both player views. The post-reconnect window observed
+  one prompt, zero stale answered prompts and zero duplicate prompt identities.
+  Both players quit, the temporary table was absent, and logout succeeded.
 - `check_spectator_watch` creates a temporary two-player game and authenticates
   a third client. It calls `roomWatchTable` from the spectator session and
   requires a typed `GAME_INIT` for the active game's exact UUID containing
