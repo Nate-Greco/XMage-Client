@@ -6918,6 +6918,9 @@ struct DeckBuilderView: View {
 
       if !isCollectionMode {
         collectionComparisonPanel
+          // Reserve space below the comparison panel so it does not overlap the deck
+          // list or card preview as the editor content changes.
+          .padding(.bottom, 48)
           .layoutPriority(1)
       }
 
@@ -6990,7 +6993,8 @@ struct DeckBuilderView: View {
       }
     }
     .padding(10)
-    .frame(width: 306, alignment: .topLeading)
+    // Keep the preview's loaded and placeholder states at the same size during hover.
+    .frame(width: 306, height: 640, alignment: .topLeading)
     .background(Color.gray.opacity(0.06))
     .clipShape(RoundedRectangle(cornerRadius: 10))
     .overlay {
