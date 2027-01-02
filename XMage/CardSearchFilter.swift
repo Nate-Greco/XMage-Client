@@ -2435,10 +2435,14 @@ enum MTGJSONBoosterCollator {
             if sheet.balanceColors == true && count >= 5 {
                 let requiredColors: Set<String> = ["W", "U", "B", "R", "G"]
                 func hasAllColors(_ candidates: [BoosterPackCandidate]) -> Bool {
-                    let pulledColors = Set(candidates.flatMap { candidate in
-                        cardsByUUID[candidate.id]?.colors.filter {
-                            requiredColors.contains($0) && $0.count == 1
-                        } ?? []
+                    let pulledColors = Set(candidates.flatMap { candidate -> [String] in
+                        guard let colors = cardsByUUID[candidate.id]?.colors,
+                              colors.count == 1,
+                              let color = colors.first,
+                              requiredColors.contains(color) else {
+                            return []
+                        }
+                        return [color]
                     })
                     return requiredColors.isSubset(of: pulledColors)
                 }
