@@ -3331,10 +3331,21 @@ fn table_json(view: &TableClientMessageView) -> Value {
         "time": view.time,
         "current_table_id_node": node_id(view.current_table_id),
         "deck_node": node_id(view.deck),
+        "deck": view.deck_typed.as_ref().map(deck_view_json),
         "game_id_node": node_id(view.game_id),
         "parent_table_id_node": node_id(view.parent_table_id),
         "player_id_node": node_id(view.player_id),
         "room_id_node": node_id(view.room_id),
+    })
+}
+
+fn deck_view_json(view: &xmage_client_core::DeckViewProjection) -> Value {
+    json!({
+        "name": view.name,
+        "cards_node": node_id(view.cards_node),
+        "cards": view.cards.as_ref().map(simple_cards_json),
+        "sideboard_node": node_id(view.sideboard_node),
+        "sideboard": view.sideboard.as_ref().map(simple_cards_json),
     })
 }
 
@@ -4554,6 +4565,29 @@ mod tests {
         DraftPickSuggestView, PlayableObjectRecordView, PlayableObjectStatsProjection,
         SimpleCardMapEntryView, SimpleCardViewProjection, SimpleCardsViewProjection,
     };
+
+    #[test]
+    fn table_json_includes_typed_deck_view_and_card_collections() {
+        let view = TableClientMessageView {
+            deck: Some(xmage_client_core::java_serialization::NodeId(1)),
+            deck_typed: Some(xmage_client_core::DeckViewProjection {
+                name: Some("Limited test deck".into()),
+                cards_node: Some(xmage_client_core::java_serialization::NodeId(2)),
+                cards: Some(SimpleCardsViewProjection { entries: vec![] }),
+                sideboard_node: Some(xmage_client_core::java_serialization::NodeId(3)),
+                sideboard: Some(SimpleCardsViewProjection { entries: vec![] }),
+            }),
+            ..TableClientMessageView::default()
+        };
+
+        let value = table_json(&view);
+        assert_eq!(value["deck_node"], "NodeId(1)");
+        assert_eq!(value["deck"]["name"], "Limited test deck");
+        assert_eq!(value["deck"]["cards_node"], "NodeId(2)");
+        assert_eq!(value["deck"]["cards"]["entries"].as_array().unwrap().len(), 0);
+        assert_eq!(value["deck"]["sideboard_node"], "NodeId(3)");
+        assert_eq!(value["deck"]["sideboard"]["entries"].as_array().unwrap().len(), 0);
+    }
 
     #[test]
     fn permanent_json_includes_typed_mutate_view() {
