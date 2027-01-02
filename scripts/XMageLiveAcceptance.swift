@@ -1890,7 +1890,7 @@ struct XMageLiveAcceptance {
                 print("XMAGE_LIVE_AI_HIGHEST_TURN=\(progress.highestTurn)")
                 print("XMAGE_LIVE_AI_ACTIVE_PLAYER_OBSERVED=\(progress.sawAIActivePlayerAtLaterTurn)")
                 print("XMAGE_LIVE_AI_PROMPT_KINDS=\(progress.promptKinds.joined(separator: ","))")
-                guard progress.sawAIActivePlayer && progress.highestTurn >= 2 else {
+                guard progress.sawAIActivePlayerAtLaterTurn && progress.highestTurn >= 2 else {
                     throw AcceptanceFailure(
                         message: "The AI match did not reach turn 2 with \(selectedAIPlayerType) observed as active player within 120 seconds (callbacks=\(progress.callbackCount), turn=\(progress.highestTurn), ai_active_at_later_turn=\(progress.sawAIActivePlayerAtLaterTurn), prompts=\(progress.promptKinds.joined(separator: ",")))."
                     )
