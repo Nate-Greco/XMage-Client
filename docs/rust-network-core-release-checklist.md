@@ -296,10 +296,18 @@ Do not mark the client release-ready until every required item is checked.
   corresponding server-advertised selection list. The spectator received one
   combat group containing those exact attacker and blocker UUIDs together.
   Both players quit and the temporary table was absent at cleanup.
-- [ ] Verify remaining full turn/combat progression, live `GAME_TARGET` spell
-  target toggles/completion, `All attack`, damage resolution and subsequent
-  turn sequencing, plus the remaining prompt families during a real game.
-  Full playable-game acceptance remains open.
+- [x] Verify live `GAME_TARGET` spell target selection/completion against
+  XMage 1.4.64-V1. Run:
+  [live spell-target acceptance](https://github.com/Nate-Greco/XMage-Client/actions/runs/53220305494).
+  The test casts and resolves two ground creatures to prevent XMage auto-selecting
+  the only target, casts Rancor using its advertised playable-object UUID, sends
+  a server-advertised creature-target UUID, and verifies that the spectator's
+  typed `PermanentView.attached_to_uuid` matches that exact target. Both seated
+  players kept their opening hands; spectator logout succeeded and the table
+  was absent during cleanup.
+- [ ] Verify remaining full turn/combat progression, `All attack`, damage
+  resolution and subsequent turn sequencing, plus the remaining prompt
+  families during a real game. Full playable-game acceptance remains open.
 - [ ] Play a game vs AI and exercise each prompt family, including cancel,
   timeout, multi-choice and variable-amount prompts.
 - [ ] Verify representative typed `sendPlayerAction` payloads (null,

@@ -33,15 +33,17 @@ private actor GameJoinResponses {
 }
 
 private actor PlayableCardCastResponses {
-    private var cardsByPlayer: [String: String] = [:]
-    private var namesByPlayer: [String: String] = [:]
+    private var cardsByPlayer: [String: [String]] = [:]
+    private var namesByPlayer: [String: [String]] = [:]
     private var manaSourcesByPlayer: [String: String] = [:]
 
     func record(_ username: String, cardID: String, cardName: String) {
         let key = username.lowercased()
-        guard cardsByPlayer[key] == nil else { return }
-        cardsByPlayer[key] = cardID
-        namesByPlayer[key] = cardName
+        guard !(cardsByPlayer[key] ?? []).contains(where: { $0.caseInsensitiveCompare(cardID) == .orderedSame }) else {
+            return
+        }
+        cardsByPlayer[key, default: []].append(cardID)
+        namesByPlayer[key, default: []].append(cardName)
     }
 
     func recordManaSource(_ username: String, sourceID: String) {
@@ -49,26 +51,80 @@ private actor PlayableCardCastResponses {
     }
 
     func cardID(for username: String) -> String? {
-        cardsByPlayer[username.lowercased()]
+        cardsByPlayer[username.lowercased()]?.first
     }
 
-    func cardName(for username: String) -> String? {
-        namesByPlayer[username.lowercased()]
+    func cardIDs(for username: String) -> [String] {
+        cardsByPlayer[username.lowercased()] ?? []
     }
 
     func diagnostics() -> String {
         let players = Set(cardsByPlayer.keys).union(manaSourcesByPlayer.keys).sorted()
         return players.map { key in
-            let cast = cardsByPlayer[key].map { "\(namesByPlayer[key] ?? "unknown") [\($0)]" } ?? "no cast"
+            let ids = cardsByPlayer[key] ?? []
+            let names = namesByPlayer[key] ?? []
+            let cast = zip(names, ids).map { name, id in "\(name) [\(id)]" }.joined(separator: ", ")
             let mana = manaSourcesByPlayer[key] ?? "no mana source"
-            return "\(key)=\(cast), mana source [\(mana)]"
+            return "\(key)=\(cast.isEmpty ? "no cast" : cast), mana source [\(mana)]"
         }.joined(separator: ", ")
+    }
+}
+
+private struct LiveSpellTargetSelection: Sendable {
+    let auraID: String
+    let targetID: String?
+}
+
+private actor SpellTargetResponses {
+    private var casterName: String?
+    private var auraID: String?
+    private var targetID: String?
+    private var responseFailureMessage: String?
+
+    func claimCast(_ username: String, auraID: String) -> Bool {
+        guard self.auraID == nil else { return false }
+        casterName = username.lowercased()
+        self.auraID = auraID
+        return true
+    }
+
+    func isAwaitingTarget(for username: String) -> Bool {
+        casterName == username.lowercased() && auraID != nil && targetID == nil
+    }
+
+    func recordTarget(_ username: String, targetID: String) -> Bool {
+        guard casterName == username.lowercased(),
+              auraID != nil,
+              self.targetID == nil,
+              UUID(uuidString: targetID) != nil else {
+            return false
+        }
+        self.targetID = targetID
+        return true
+    }
+
+    func recordResponseFailure(_ message: String) {
+        responseFailureMessage = message
+    }
+
+    func responseFailure() -> String? {
+        responseFailureMessage
+    }
+
+    func selection() -> LiveSpellTargetSelection? {
+        guard let auraID else { return nil }
+        return LiveSpellTargetSelection(auraID: auraID, targetID: targetID)
+    }
+
+    func diagnostics() -> String {
+        "caster=\(casterName ?? "none"), aura=\(auraID ?? "none"), target=\(targetID ?? "none")"
     }
 }
 
 private enum LivePlayableCardAction {
     case land(String)
     case creature(String, String)
+    case aura(String, String)
 }
 
 private enum LiveCombatSelectionKind: String, Hashable, Sendable {
@@ -295,7 +351,8 @@ struct XMageLiveAcceptance {
         let checkGameSelectProgression = flag("XMAGE_LIVE_CHECK_GAME_SELECT_PROGRESSION", in: environment)
         let checkPlayableCardCast = flag("XMAGE_LIVE_CHECK_PLAYABLE_CARD_CAST", in: environment)
         let checkCombatSelection = flag("XMAGE_LIVE_CHECK_COMBAT_SELECTION", in: environment)
-        let verifyPlayableCardCasts = checkPlayableCardCast || checkCombatSelection
+        let checkSpellTargetSelection = flag("XMAGE_LIVE_CHECK_SPELL_TARGET_SELECTION", in: environment)
+        let verifyPlayableCardCasts = checkPlayableCardCast || checkCombatSelection || checkSpellTargetSelection
 
         guard idleSeconds >= 6 else {
             throw AcceptanceFailure(message: "XMAGE_LIVE_IDLE_SECONDS must be at least 6 to cross a lease-renewal deadline.")
@@ -306,9 +363,14 @@ struct XMageLiveAcceptance {
         guard !checkCallbackRecovery || callbackTimeout >= 12 else {
             throw AcceptanceFailure(message: "XMAGE_LIVE_CALLBACK_TIMEOUT_SECONDS must be at least 12 for two Bisocket keepalive intervals.")
         }
-        guard !(checkGameSelectProgression && verifyPlayableCardCasts),
-              !(checkPlayableCardCast && checkCombatSelection) else {
-            throw AcceptanceFailure(message: "Choose one GAME_SELECT acceptance mode; combat selection includes playable-card casting.")
+        let selectionModeCount = [
+            checkGameSelectProgression,
+            checkPlayableCardCast,
+            checkCombatSelection,
+            checkSpellTargetSelection
+        ].filter { $0 }.count
+        guard selectionModeCount <= 1 else {
+            throw AcceptanceFailure(message: "Choose one GAME_SELECT acceptance mode; combat and spell-target modes include playable-card casting.")
         }
 
         let options = XMageNativeConnectionOptions(
@@ -414,6 +476,7 @@ struct XMageLiveAcceptance {
             let gameSelectResponses = GameSelectPromptResponses()
             let playableCardCastResponses = PlayableCardCastResponses()
             let combatSelectionResponses = CombatSelectionResponses()
+            let spellTargetResponses = SpellTargetResponses()
             let autoKeepInitialHand = checkSpectatorGameUpdates || checkGameSelectProgression || verifyPlayableCardCasts
             let eventPump = Task.detached(priority: .userInitiated) {
                 () -> (count: Int, startGameCount: Int, lastMessageID: Int32?, failure: String?) in
@@ -425,6 +488,9 @@ struct XMageLiveAcceptance {
                 var answeredPromptIDs = Set<Int32>()
                 while !Task.isCancelled {
                     do {
+                        if let failure = await spellTargetResponses.responseFailure() {
+                            return (count, startGameCount, previous, failure)
+                        }
                         if let event = try session.nextEvent() {
                             guard !event.methodName.isEmpty,
                                   !event.eventKind.isEmpty,
@@ -508,6 +574,65 @@ struct XMageLiveAcceptance {
                                 await mulliganResponses.record(options.username)
                             }
                             if verifyPlayableCardCasts,
+                               event.methodName == "GAME_CHOOSE_ABILITY",
+                               event.eventKind == "prompt.choose_ability",
+                               answeredPromptIDs.insert(event.messageID).inserted {
+                                guard let gameID = event.objectID, !gameID.isEmpty else {
+                                    return (count, startGameCount, previous, "Ability picker omitted its game UUID.")
+                                }
+                                guard let abilityID = Self.nextCastAbilityID(event) else {
+                                    return (count, startGameCount, previous, "Ability picker did not advertise a valid Cast ability UUID.")
+                                }
+                                try await session.sendPlayerUUID(
+                                    gameID: gameID,
+                                    playerSessionID: options.playerSessionID,
+                                    valueUUID: abilityID
+                                )
+                                if await spellTargetResponses.isAwaitingTarget(for: options.username) {
+                                    print("XMAGE_LIVE_RANCOR_CAST_ABILITY_SELECTED=true")
+                                } else {
+                                    print("XMAGE_LIVE_CREATURE_CAST_ABILITY_SELECTED=true")
+                                }
+                            }
+                            if checkSpellTargetSelection,
+                               event.methodName == "GAME_TARGET",
+                               event.eventKind == "prompt.target",
+                               !Self.isStartingPlayerPrompt(event),
+                               answeredPromptIDs.insert(event.messageID).inserted {
+                                guard let gameID = event.objectID, !gameID.isEmpty else {
+                                    return (count, startGameCount, previous, "Rancor GAME_TARGET omitted its game UUID.")
+                                }
+                                while !Task.isCancelled {
+                                    if await mulliganResponses.isSpectatorReady() { break }
+                                    try? await Task.sleep(nanoseconds: 10_000_000)
+                                }
+                                guard !Task.isCancelled else {
+                                    return (count, startGameCount, previous, nil)
+                                }
+                                if await spellTargetResponses.isAwaitingTarget(for: options.username) {
+                                    guard let targetID = Self.nextSpellTargetID(event) else {
+                                        return (count, startGameCount, previous, "Rancor GAME_TARGET did not advertise an unchosen valid target UUID.")
+                                    }
+                                    guard await spellTargetResponses.recordTarget(options.username, targetID: targetID) else {
+                                        return (count, startGameCount, previous, "Rancor target response could not be recorded for the active caster.")
+                                    }
+                                    _ = Task.detached(priority: .userInitiated) {
+                                        do {
+                                            try await session.sendPlayerUUID(
+                                                gameID: gameID,
+                                                playerSessionID: options.playerSessionID,
+                                                valueUUID: targetID
+                                            )
+                                            print("XMAGE_LIVE_RANCOR_TARGET_UUID_SENT=true")
+                                        } catch {
+                                            await spellTargetResponses.recordResponseFailure(
+                                                "Rancor target UUID RPC failed: \(error.localizedDescription)"
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            if verifyPlayableCardCasts,
                                Self.isCombatSelectionPrompt(event),
                                answeredPromptIDs.insert(event.messageID).inserted {
                                 guard let gameID = event.objectID, !gameID.isEmpty else {
@@ -547,11 +672,18 @@ struct XMageLiveAcceptance {
                                 guard !Task.isCancelled else {
                                     return (count, startGameCount, previous, nil)
                                 }
-                                let hasCreature = await playableCardCastResponses.cardID(for: options.username) != nil
+                                let creatureIDs = await playableCardCastResponses.cardIDs(for: options.username)
+                                let creaturesOnBattlefield = creatureIDs.filter {
+                                    Self.gameViewHasPermanent(event, cardID: $0)
+                                }.count
+                                let requiredCreatureCount = checkSpellTargetSelection ? 2 : 1
                                 if let action = Self.nextPlayableCardAction(
                                     event,
-                                    hasAlreadyCastCreature: hasCreature,
-                                    avoidFlyingCreature: checkCombatSelection
+                                    creaturesAlreadyCast: creatureIDs.count,
+                                    creaturesOnBattlefield: creaturesOnBattlefield,
+                                    requiredCreatureCount: requiredCreatureCount,
+                                    avoidFlyingCreature: checkCombatSelection || checkSpellTargetSelection,
+                                    allowRancor: checkSpellTargetSelection
                                 ) {
                                     switch action {
                                     case .land(let cardID):
@@ -571,6 +703,21 @@ struct XMageLiveAcceptance {
                                             cardID: cardID,
                                             cardName: cardName
                                         )
+                                    case .aura(let auraID, _):
+                                        if await spellTargetResponses.claimCast(options.username, auraID: auraID) {
+                                            try await session.sendPlayerUUID(
+                                                gameID: gameID,
+                                                playerSessionID: options.playerSessionID,
+                                                valueUUID: auraID
+                                            )
+                                            print("XMAGE_LIVE_RANCOR_CAST_REQUESTED=true")
+                                        } else {
+                                            try await session.sendPlayerBoolean(
+                                                gameID: gameID,
+                                                playerSessionID: options.playerSessionID,
+                                                value: false
+                                            )
+                                        }
                                     }
                                 } else {
                                     try await session.sendPlayerBoolean(
@@ -641,12 +788,14 @@ struct XMageLiveAcceptance {
                     verifyGameSelectProgression: checkGameSelectProgression,
                     verifyPlayableCardCasts: verifyPlayableCardCasts,
                     verifyCombatSelection: checkCombatSelection,
+                    verifySpellTargetSelection: checkSpellTargetSelection,
                     autoKeepInitialHand: autoKeepInitialHand,
                     gameJoinResponses: gameJoinResponses,
                     mulliganResponses: mulliganResponses,
                     gameSelectResponses: gameSelectResponses,
                     playableCardCastResponses: playableCardCastResponses,
                     combatSelectionResponses: combatSelectionResponses,
+                    spellTargetResponses: spellTargetResponses,
                     keepGameActiveForReconnect: checkActiveGameReconnect,
                     startGameCapture: startGameCapture
                 )
@@ -942,12 +1091,14 @@ struct XMageLiveAcceptance {
         verifyGameSelectProgression: Bool,
         verifyPlayableCardCasts: Bool,
         verifyCombatSelection: Bool,
+        verifySpellTargetSelection: Bool,
         autoKeepInitialHand: Bool,
         gameJoinResponses: GameJoinResponses,
         mulliganResponses: MulliganPromptResponses,
         gameSelectResponses: GameSelectPromptResponses,
         playableCardCastResponses: PlayableCardCastResponses,
         combatSelectionResponses: CombatSelectionResponses,
+        spellTargetResponses: SpellTargetResponses,
         keepGameActiveForReconnect: Bool,
         startGameCapture: StartGameCapture
     ) async throws -> LiveActiveGame? {
@@ -992,7 +1143,15 @@ struct XMageLiveAcceptance {
         let tableName = "CI Join " + suffix
         let deckName = "XMage Live Acceptance"
         let deck: [XMageDeckCardEntry]
-        if verifyPlayableCardCasts {
+        if verifySpellTargetSelection {
+            // Freeform accepts this 40-card list. Two Memnites force XMage to
+            // ask for a target instead of auto-selecting the only legal creature.
+            deck = [
+                XMageDeckCardEntry(amount: 12, cardName: "Forest", setCode: "M12", cardNumber: "246"),
+                XMageDeckCardEntry(amount: 10, cardName: "Rancor", setCode: "M13", cardNumber: "185"),
+                XMageDeckCardEntry(amount: 18, cardName: "Memnite", setCode: "SOM", cardNumber: "174")
+            ]
+        } else if verifyPlayableCardCasts {
             // Four copies each stay within normal constructed copy limits.
             // These uncomplicated green creatures have no cast-time targets.
             deck = [
@@ -1105,6 +1264,9 @@ struct XMageLiveAcceptance {
                     var answeredPromptIDs = Set<Int32>()
                     while !Task.isCancelled {
                         do {
+                            if let failure = await spellTargetResponses.responseFailure() {
+                                return failure
+                            }
                             if let event = try peerSession.nextEvent() {
                                 if event.methodName == "START_GAME",
                                    let gameID = event.objectID,
@@ -1171,6 +1333,63 @@ struct XMageLiveAcceptance {
                                     await mulliganResponses.record(peerUsername)
                                 }
                                 if verifyPlayableCardCasts,
+                                   event.methodName == "GAME_CHOOSE_ABILITY",
+                                   event.eventKind == "prompt.choose_ability",
+                                   answeredPromptIDs.insert(event.messageID).inserted {
+                                    guard let promptGameID = event.objectID, !promptGameID.isEmpty else {
+                                        return "The peer ability picker omitted its game UUID."
+                                    }
+                                    guard let abilityID = Self.nextCastAbilityID(event) else {
+                                        return "The peer ability picker did not advertise a valid Cast ability UUID."
+                                    }
+                                    try await peerSession.sendPlayerUUID(
+                                        gameID: promptGameID,
+                                        playerSessionID: peerPlayerSessionID,
+                                        valueUUID: abilityID
+                                    )
+                                    if await spellTargetResponses.isAwaitingTarget(for: peerUsername) {
+                                        print("XMAGE_LIVE_RANCOR_CAST_ABILITY_SELECTED=true")
+                                    } else {
+                                        print("XMAGE_LIVE_CREATURE_CAST_ABILITY_SELECTED=true")
+                                    }
+                                }
+                                if verifySpellTargetSelection,
+                                   event.methodName == "GAME_TARGET",
+                                   event.eventKind == "prompt.target",
+                                   !Self.isStartingPlayerPrompt(event),
+                                   answeredPromptIDs.insert(event.messageID).inserted {
+                                    guard let promptGameID = event.objectID, !promptGameID.isEmpty else {
+                                        return "The peer Rancor GAME_TARGET omitted its game UUID."
+                                    }
+                                    while !Task.isCancelled {
+                                        if await mulliganResponses.isSpectatorReady() { break }
+                                        try? await Task.sleep(nanoseconds: 10_000_000)
+                                    }
+                                    guard !Task.isCancelled else { return nil }
+                                    if await spellTargetResponses.isAwaitingTarget(for: peerUsername) {
+                                        guard let targetID = Self.nextSpellTargetID(event) else {
+                                            return "The peer Rancor GAME_TARGET did not advertise an unchosen valid target UUID."
+                                        }
+                                        guard await spellTargetResponses.recordTarget(peerUsername, targetID: targetID) else {
+                                            return "The peer Rancor target response could not be recorded for the active caster."
+                                        }
+                                        _ = Task.detached(priority: .userInitiated) {
+                                            do {
+                                                try await peerSession.sendPlayerUUID(
+                                                    gameID: promptGameID,
+                                                    playerSessionID: peerPlayerSessionID,
+                                                    valueUUID: targetID
+                                                )
+                                                print("XMAGE_LIVE_RANCOR_TARGET_UUID_SENT=true")
+                                            } catch {
+                                                await spellTargetResponses.recordResponseFailure(
+                                                    "Peer Rancor target UUID RPC failed: \(error.localizedDescription)"
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                if verifyPlayableCardCasts,
                                    Self.isCombatSelectionPrompt(event),
                                    answeredPromptIDs.insert(event.messageID).inserted {
                                     guard let promptGameID = event.objectID, !promptGameID.isEmpty else {
@@ -1208,11 +1427,18 @@ struct XMageLiveAcceptance {
                                         try? await Task.sleep(nanoseconds: 10_000_000)
                                     }
                                     guard !Task.isCancelled else { return nil }
-                                    let hasCreature = await playableCardCastResponses.cardID(for: peerUsername) != nil
+                                    let creatureIDs = await playableCardCastResponses.cardIDs(for: peerUsername)
+                                    let creaturesOnBattlefield = creatureIDs.filter {
+                                        Self.gameViewHasPermanent(event, cardID: $0)
+                                    }.count
+                                    let requiredCreatureCount = verifySpellTargetSelection ? 2 : 1
                                     if let action = Self.nextPlayableCardAction(
                                         event,
-                                        hasAlreadyCastCreature: hasCreature,
-                                        avoidFlyingCreature: verifyCombatSelection
+                                        creaturesAlreadyCast: creatureIDs.count,
+                                        creaturesOnBattlefield: creaturesOnBattlefield,
+                                        requiredCreatureCount: requiredCreatureCount,
+                                        avoidFlyingCreature: verifyCombatSelection || verifySpellTargetSelection,
+                                        allowRancor: verifySpellTargetSelection
                                     ) {
                                         switch action {
                                         case .land(let cardID):
@@ -1232,6 +1458,21 @@ struct XMageLiveAcceptance {
                                                 cardID: cardID,
                                                 cardName: cardName
                                             )
+                                        case .aura(let auraID, _):
+                                            if await spellTargetResponses.claimCast(peerUsername, auraID: auraID) {
+                                                try await peerSession.sendPlayerUUID(
+                                                    gameID: promptGameID,
+                                                    playerSessionID: peerPlayerSessionID,
+                                                    valueUUID: auraID
+                                                )
+                                                print("XMAGE_LIVE_RANCOR_CAST_REQUESTED=true")
+                                            } else {
+                                                try await peerSession.sendPlayerBoolean(
+                                                    gameID: promptGameID,
+                                                    playerSessionID: peerPlayerSessionID,
+                                                    value: false
+                                                )
+                                            }
                                         }
                                     } else {
                                         try await peerSession.sendPlayerBoolean(
@@ -1413,10 +1654,12 @@ struct XMageLiveAcceptance {
                             verifyGameSelectProgression: verifyGameSelectProgression,
                             verifyPlayableCardCasts: verifyPlayableCardCasts,
                             verifyCombatSelection: verifyCombatSelection,
+                            verifySpellTargetSelection: verifySpellTargetSelection,
                             mulliganResponses: mulliganResponses,
                             gameSelectResponses: gameSelectResponses,
                             playableCardCastResponses: playableCardCastResponses,
                             combatSelectionResponses: combatSelectionResponses,
+                            spellTargetResponses: spellTargetResponses,
                             chatSenderSession: peerSession
                         )
                     }
@@ -1557,10 +1800,12 @@ struct XMageLiveAcceptance {
         verifyGameSelectProgression: Bool,
         verifyPlayableCardCasts: Bool,
         verifyCombatSelection: Bool,
+        verifySpellTargetSelection: Bool,
         mulliganResponses: MulliganPromptResponses,
         gameSelectResponses: GameSelectPromptResponses,
         playableCardCastResponses: PlayableCardCastResponses,
         combatSelectionResponses: CombatSelectionResponses,
+        spellTargetResponses: SpellTargetResponses,
         chatSenderSession: XMageNativeSession
     ) async throws {
         var watcherOptions = ownerOptions
@@ -1687,8 +1932,10 @@ struct XMageLiveAcceptance {
                         gameSelectResponses: gameSelectResponses,
                         verifyPlayableCardCasts: verifyPlayableCardCasts,
                         verifyCombatSelection: verifyCombatSelection,
+                            verifySpellTargetSelection: verifySpellTargetSelection,
                         playableCardCastResponses: playableCardCastResponses,
                         combatSelectionResponses: combatSelectionResponses,
+                        spellTargetResponses: spellTargetResponses,
                         observedCallbacks: observedCallbacks
                     )
                     observedCallbacks = updateResult.observedCallbacks
@@ -1795,8 +2042,10 @@ struct XMageLiveAcceptance {
         gameSelectResponses: GameSelectPromptResponses,
         verifyPlayableCardCasts: Bool,
         verifyCombatSelection: Bool,
+        verifySpellTargetSelection: Bool,
         playableCardCastResponses: PlayableCardCastResponses,
         combatSelectionResponses: CombatSelectionResponses,
+        spellTargetResponses: SpellTargetResponses,
         observedCallbacks initialCallbacks: [String]
     ) async throws -> SpectatorGameUpdateResult {
         var observedCallbacks = initialCallbacks
@@ -1879,6 +2128,8 @@ struct XMageLiveAcceptance {
                         peerName: peerName,
                         playableCardCastResponses: playableCardCastResponses,
                         mulliganResponses: mulliganResponses,
+                        verifySpellTargetSelection: verifySpellTargetSelection,
+                        spellTargetResponses: spellTargetResponses,
                         observedCallbacks: observedCallbacks,
                         previousMessageID: previousMessageID
                     )
@@ -2085,15 +2336,16 @@ struct XMageLiveAcceptance {
               let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               payload["type"] as? String == "game_message",
               let gameView = payload["game_view"] as? [String: Any],
-              gameView["phase"] as? String == "PRECOMBAT_MAIN",
               let playable = gameView["can_play_objects"] as? [String: Any],
               let entries = playable["entries"] as? [[String: Any]] else {
             return nil
         }
 
+        var seen = Set<String>()
         let sources = entries.compactMap { entry -> String? in
             guard let id = entry["key_uuid"] as? String,
                   UUID(uuidString: id) != nil,
+                  seen.insert(id.lowercased()).inserted,
                   let stats = entry["stats"] as? [String: Any],
                   let abilities = stats["basic_mana_abilities"] as? [Any],
                   abilities.contains(where: { $0 is [String: Any] }) else {
@@ -2101,14 +2353,18 @@ struct XMageLiveAcceptance {
             }
             return id
         }
-        guard sources.count == 1 else { return nil }
-        return sources[0]
+        // The server has already restricted this map to sources legal for
+        // the current payment. Any one of them is a valid next choice.
+        return sources.first
     }
 
     private static func nextPlayableCardAction(
         _ event: XMageNativeEvent,
-        hasAlreadyCastCreature: Bool,
-        avoidFlyingCreature: Bool = false
+        creaturesAlreadyCast: Int,
+        creaturesOnBattlefield: Int,
+        requiredCreatureCount: Int,
+        avoidFlyingCreature: Bool = false,
+        allowRancor: Bool = false
     ) -> LivePlayableCardAction? {
         guard event.methodName == "GAME_SELECT",
               event.eventKind == "prompt.select",
@@ -2125,23 +2381,32 @@ struct XMageLiveAcceptance {
         }
 
         var handNames: [String: String] = [:]
+        var creatureIDs = Set<String>()
         for entry in handEntries {
             guard let id = entry["key_uuid"] as? String,
                   UUID(uuidString: id) != nil,
                   let card = entry["card"] as? [String: Any] else {
                 continue
             }
+            let normalizedID = id.lowercased()
             let name = (card["display_name"] as? String)
                 ?? (card["display_full_name"] as? String)
                 ?? (card["name"] as? String)
             if let name, !name.isEmpty {
-                handNames[id.lowercased()] = name
+                handNames[normalizedID] = name
+            }
+            let cardTypes = card["card_types"] as? [Any] ?? []
+            if cardTypes.contains(where: {
+                ($0 as? String)?.caseInsensitiveCompare("CREATURE") == .orderedSame
+            }) {
+                creatureIDs.insert(normalizedID)
             }
         }
         guard !handNames.isEmpty else { return nil }
 
         var landID: String?
         var creature: (id: String, name: String)?
+        var aura: (id: String, name: String)?
         for entry in playableEntries {
             guard let id = entry["key_uuid"] as? String,
                   UUID(uuidString: id) != nil,
@@ -2155,14 +2420,26 @@ struct XMageLiveAcceptance {
                 break
             }
             let castAbilities = stats["basic_cast_abilities"] as? [Any] ?? []
-            if !hasAlreadyCastCreature, creature == nil, !castAbilities.isEmpty,
-               let name = handNames[id.lowercased()],
+            guard !castAbilities.isEmpty, let name = handNames[id.lowercased()] else {
+                continue
+            }
+            if creaturesAlreadyCast < requiredCreatureCount,
+               creaturesOnBattlefield == creaturesAlreadyCast,
+               creature == nil,
+               creatureIDs.contains(id.lowercased()),
                !(avoidFlyingCreature && name == "Birds of Paradise") {
                 creature = (id, name)
+            } else if allowRancor,
+                      creaturesAlreadyCast >= requiredCreatureCount,
+                      creaturesOnBattlefield >= requiredCreatureCount,
+                      aura == nil,
+                      name.caseInsensitiveCompare("Rancor") == .orderedSame {
+                aura = (id, name)
             }
         }
         if let landID { return .land(landID) }
         if let creature { return .creature(creature.id, creature.name) }
+        if let aura { return .aura(aura.id, aura.name) }
         return nil
     }
 
@@ -2248,12 +2525,14 @@ struct XMageLiveAcceptance {
         peerName: String,
         playableCardCastResponses: PlayableCardCastResponses,
         mulliganResponses: MulliganPromptResponses,
+        verifySpellTargetSelection: Bool,
+        spellTargetResponses: SpellTargetResponses,
         observedCallbacks initialCallbacks: [String],
         previousMessageID initialPreviousMessageID: Int32?
     ) async throws -> SpectatorGameUpdateResult {
         var observedCallbacks = initialCallbacks
         var previousMessageID = initialPreviousMessageID
-        let deadline = ProcessInfo.processInfo.systemUptime + 75
+        let deadline = ProcessInfo.processInfo.systemUptime + (verifySpellTargetSelection ? 150 : 75)
         var ownerCardID = await playableCardCastResponses.cardID(for: ownerName)
         var peerCardID = await playableCardCastResponses.cardID(for: peerName)
         while ProcessInfo.processInfo.systemUptime < deadline {
@@ -2281,28 +2560,101 @@ struct XMageLiveAcceptance {
                       payload["type"] as? String == "game_snapshot" else {
                     continue
                 }
-                guard let ownerCardID, let peerCardID else { continue }
-                if Self.spectatorPlayerHasCard(payload, playerName: ownerName, cardID: ownerCardID)
-                    && Self.spectatorPlayerHasCard(payload, playerName: peerName, cardID: peerCardID) {
-                    print("XMAGE_LIVE_OWNER_CREATURE_CAST_REQUESTED=true")
-                    print("XMAGE_LIVE_PEER_CREATURE_CAST_REQUESTED=true")
-                    print("XMAGE_LIVE_SPECTATOR_OWNER_CREATURE_ON_BATTLEFIELD=true")
-                    print("XMAGE_LIVE_SPECTATOR_PEER_CREATURE_ON_BATTLEFIELD=true")
-                    print("XMAGE_LIVE_PLAYABLE_CARD_CAST_ACCEPTANCE_PASSED=true")
-                    return SpectatorGameUpdateResult(
-                        previousMessageID: previousMessageID,
-                        observedCallbacks: observedCallbacks
-                    )
+                if verifySpellTargetSelection {
+                    guard let selection = await spellTargetResponses.selection(),
+                          let targetID = selection.targetID else {
+                        continue
+                    }
+                    if Self.spectatorAuraIsAttached(
+                        payload,
+                        auraID: selection.auraID,
+                        targetID: targetID
+                    ) {
+                        print("XMAGE_LIVE_RANCOR_TARGET_UUID_SELECTED=true")
+                        print("XMAGE_LIVE_SPECTATOR_RANCOR_ON_BATTLEFIELD=true")
+                        print("XMAGE_LIVE_SPECTATOR_RANCOR_ATTACHED_TO_TARGET=true")
+                        print("XMAGE_LIVE_SPELL_TARGET_ACCEPTANCE_PASSED=true")
+                        return SpectatorGameUpdateResult(
+                            previousMessageID: previousMessageID,
+                            observedCallbacks: observedCallbacks
+                        )
+                    }
+                    continue
                 }
+
+                guard let ownerCardID, let peerCardID else { continue }
+                let bothCreaturesPresent =
+                    Self.spectatorPlayerHasCard(payload, playerName: ownerName, cardID: ownerCardID)
+                    && Self.spectatorPlayerHasCard(payload, playerName: peerName, cardID: peerCardID)
+                guard bothCreaturesPresent else { continue }
+                print("XMAGE_LIVE_OWNER_CREATURE_CAST_REQUESTED=true")
+                print("XMAGE_LIVE_PEER_CREATURE_CAST_REQUESTED=true")
+                print("XMAGE_LIVE_SPECTATOR_OWNER_CREATURE_ON_BATTLEFIELD=true")
+                print("XMAGE_LIVE_SPECTATOR_PEER_CREATURE_ON_BATTLEFIELD=true")
+                print("XMAGE_LIVE_PLAYABLE_CARD_CAST_ACCEPTANCE_PASSED=true")
+                return SpectatorGameUpdateResult(
+                    previousMessageID: previousMessageID,
+                    observedCallbacks: observedCallbacks
+                )
             }
             try await Task.sleep(nanoseconds: 10_000_000)
         }
 
         let diagnostics = await playableCardCastResponses.diagnostics()
         let promptDiagnostics = await mulliganResponses.callbackDiagnostics()
+        let targetDiagnostics = verifySpellTargetSelection
+            ? " Rancor target: \(await spellTargetResponses.diagnostics())."
+            : ""
         throw AcceptanceFailure(
-            message: "Both seated players did not cast a creature that appeared on the matching spectator battlefield view within 75 seconds (owner=\(ownerCardID ?? "missing"), peer=\(peerCardID ?? "missing")). Cast requests: \(diagnostics). Player callbacks: \(promptDiagnostics)."
+            message: "Both seated players did not complete the requested spectator verification within the acceptance window (owner=\(ownerCardID ?? "missing"), peer=\(peerCardID ?? "missing")). Cast requests: \(diagnostics). Player callbacks: \(promptDiagnostics).\(targetDiagnostics)"
         )
+    }
+
+    private static func spectatorAuraIsAttached(
+        _ payload: [String: Any],
+        auraID: String,
+        targetID: String
+    ) -> Bool {
+        guard let players = payload["player_views"] as? [[String: Any]] else {
+            return false
+        }
+        var targetIsOnBattlefield = false
+        var auraIsAttached = false
+        for player in players {
+            for permanent in player["battlefield_permanents"] as? [[String: Any]] ?? [] {
+                guard let key = permanent["key_uuid"] as? String else { continue }
+                if key.caseInsensitiveCompare(targetID) == .orderedSame {
+                    targetIsOnBattlefield = true
+                }
+                guard key.caseInsensitiveCompare(auraID) == .orderedSame,
+                      let card = permanent["card"] as? [String: Any],
+                      let permanentView = card["permanent"] as? [String: Any],
+                      let attachedTo = permanentView["attached_to_uuid"] as? String else {
+                    continue
+                }
+                if attachedTo.caseInsensitiveCompare(targetID) == .orderedSame {
+                    auraIsAttached = true
+                }
+            }
+        }
+        return targetIsOnBattlefield && auraIsAttached
+    }
+
+    private static func gameViewHasPermanent(
+        _ event: XMageNativeEvent,
+        cardID: String
+    ) -> Bool {
+        guard let data = event.payloadJSON.data(using: .utf8),
+              let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let gameView = payload["game_view"] as? [String: Any],
+              let players = gameView["player_views"] as? [[String: Any]] else {
+            return false
+        }
+        return players.contains { player in
+            (player["battlefield_permanents"] as? [[String: Any]] ?? []).contains {
+                ($0["key_uuid"] as? String)?.caseInsensitiveCompare(cardID) == .orderedSame
+            }
+        }
     }
 
     private static func spectatorPlayerHasCard(
@@ -2354,6 +2706,51 @@ struct XMageLiveAcceptance {
             .joined(separator: ",") ?? ""
         let compactMessage = String(message.prefix(100))
         return "id=\(event.messageID) \(event.methodName)/\(event.eventKind) object=\(event.objectID ?? "nil") type=\(payload?["type"] as? String ?? "nil") phase=\(gameView?["phase"] as? String ?? "nil") hand=\(handEntries?.count ?? -1) playable=\(playableEntries?.count ?? -1) manaSources=[\(manaSourceIDs)] options=[\(optionKeys)] message=\(compactMessage) targets=[\(targets)]"
+    }
+
+    private static func nextCastAbilityID(_ event: XMageNativeEvent) -> String? {
+        guard event.methodName == "GAME_CHOOSE_ABILITY",
+              event.eventKind == "prompt.choose_ability",
+              let data = event.payloadJSON.data(using: .utf8),
+              let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              payload["type"] as? String == "ability_picker",
+              let choices = payload["choices"] as? [[String: Any]] else {
+            return nil
+        }
+
+        for choice in choices {
+            guard let id = choice["id"] as? String,
+                  UUID(uuidString: id) != nil,
+                  let label = choice["label"] as? String,
+                  label.range(of: "Cast ", options: .caseInsensitive) != nil else {
+                continue
+            }
+            return id
+        }
+        return nil
+    }
+
+    private static func nextSpellTargetID(_ event: XMageNativeEvent) -> String? {
+        guard event.methodName == "GAME_TARGET",
+              event.eventKind == "prompt.target",
+              let data = event.payloadJSON.data(using: .utf8),
+              let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              payload["type"] as? String == "game_message" else {
+            return nil
+        }
+        let options = payload["options_entries"] as? [[String: Any]] ?? []
+        let possible = options.first(where: { $0["key_text"] as? String == "possibleTargets" })?["value_uuids"] as? [Any] ?? []
+        let chosen = options.first(where: { $0["key_text"] as? String == "chosenTargets" })?["value_uuids"] as? [Any] ?? []
+        let candidates = (payload["target_ids"] as? [Any] ?? []) + possible
+        let chosenIDs = Set(chosen.compactMap { ($0 as? String)?.lowercased() })
+        var seen = Set<String>()
+        for value in candidates {
+            guard let id = value as? String, UUID(uuidString: id) != nil else { continue }
+            let normalized = id.lowercased()
+            guard seen.insert(normalized).inserted, !chosenIDs.contains(normalized) else { continue }
+            return id
+        }
+        return nil
     }
 
     private static func isStartingPlayerPrompt(_ event: XMageNativeEvent) -> Bool {

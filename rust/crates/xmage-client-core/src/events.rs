@@ -2778,6 +2778,35 @@ mod tests {
     }
 
     #[test]
+    fn enum_projection_preserves_java_constant_names() {
+        let mut builder = GraphBuilder::new();
+        let class = builder
+            .add_class(ClassDescriptor {
+                name: "mage.constants.CardType".into(),
+                serial_version_uid: 1,
+                flags: 0x12,
+                fields: vec![],
+                proxy_interfaces: vec![],
+                annotations: vec![],
+                superclass: None,
+            })
+            .unwrap();
+        let value = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                value,
+                ValueNode::Enum {
+                    class,
+                    constant: "CREATURE".into(),
+                },
+            )
+            .unwrap();
+
+        let graph = builder.finish().unwrap();
+        assert_eq!(enum_node(&graph, value).as_deref(), Some("CREATURE"));
+    }
+
+    #[test]
     fn classifies_every_server_callback_and_preserves_the_update_inform_distinction() {
         assert_eq!(CallbackMethod::ALL.len(), 43);
         assert!(
