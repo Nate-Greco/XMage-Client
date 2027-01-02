@@ -111,6 +111,43 @@ This verifies table creation, Java `MatchOptions` construction, `roomJoinTable`,
 the `DeckCardLists` graph, seat projection and owner cleanup against the
 configured server. It does not play a game or test gameplay prompts.
 
+## Recent live callback capture (raw artifact not checked in)
+
+The active-game reconnect workflow completed against the public beta on
+January 2, 2027:
+[GitHub Actions run #53332033409](https://github.com/Nate-Greco/XMage-Client/actions/runs/53332033409).
+The run used the dedicated generated-account branch and uploaded the temporary
+`xmage-live-raw-callback-capture-53332033409` artifact with three-day
+retention. It recorded 40 callbacks across nine server methods:
+
+| Callback method | Captures |
+| --- | ---: |
+| `CHATMESSAGE` | 17 |
+| `GAME_ASK` | 2 |
+| `GAME_INIT` | 3 |
+| `GAME_SELECT` | 2 |
+| `GAME_TARGET` | 1 |
+| `GAME_UPDATE` | 4 |
+| `GAME_UPDATE_AND_INFORM` | 5 |
+| `JOINED_TABLE` | 3 |
+| `START_GAME` | 3 |
+
+The prompt samples included a UUID-backed target set (two UUID targets and
+their Java value classes), populated ask/select option maps, and game snapshots
+with both player views. This confirms the existing compressed callback corpus
+covers the same nine method families and provides fresh live data for stronger
+field-level assertions in `captured_live_callbacks.rs`.
+
+All 40 serialized callback records contained XMage's `ZippedObjectImpl`
+wrapper (compressed payloads). The capture did not include a live uncompressed
+callback; the uncompressed decoding path is covered separately by
+`callback_decode::decodes_uncompressed_callback_and_preserves_original_record_bytes`.
+
+The raw artifact is intentionally not committed: it contains full server
+payloads, generated player identifiers, private game state, and chat messages.
+The checked-in fixture remains sanitized; the ephemeral raw artifact expires
+after its configured retention period.
+
 ## Optional live spectator-watch acceptance
 
 The `check_spectator_watch` dispatch input creates a temporary two-player

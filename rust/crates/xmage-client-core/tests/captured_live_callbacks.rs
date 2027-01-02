@@ -68,7 +68,14 @@ fn sanitized_live_server_callbacks_decode_and_project_into_swift_ready_events() 
             }
             "GAME_ASK" => {
                 assert_eq!(event.kind(), ClientEventKind::Prompt(PromptEventKind::Ask));
-                assert!(matches!(event.payload(), TypedCallbackPayload::GameMessage(_)));
+                let TypedCallbackPayload::GameMessage(message) = event.payload() else {
+                    panic!("GAME_ASK should expose a typed game message");
+                };
+                assert!(message.game_view_typed.is_some(), "ask prompt should preserve its game snapshot");
+                assert!(
+                    message.options_entries.as_ref().is_some_and(|entries| !entries.is_empty()),
+                    "ask prompt should preserve its option map"
+                );
             }
             "GAME_INIT" => {
                 assert_eq!(
@@ -79,11 +86,31 @@ fn sanitized_live_server_callbacks_decode_and_project_into_swift_ready_events() 
             }
             "GAME_SELECT" => {
                 assert_eq!(event.kind(), ClientEventKind::Prompt(PromptEventKind::Select));
-                assert!(matches!(event.payload(), TypedCallbackPayload::GameMessage(_)));
+                let TypedCallbackPayload::GameMessage(message) = event.payload() else {
+                    panic!("GAME_SELECT should expose a typed game message");
+                };
+                assert!(message.game_view_typed.is_some(), "select prompt should preserve its game snapshot");
+                assert!(
+                    message.options_entries.as_ref().is_some_and(|entries| !entries.is_empty()),
+                    "select prompt should preserve its option map"
+                );
             }
             "GAME_TARGET" => {
                 assert_eq!(event.kind(), ClientEventKind::Prompt(PromptEventKind::Target));
-                assert!(matches!(event.payload(), TypedCallbackPayload::GameMessage(_)));
+                let TypedCallbackPayload::GameMessage(message) = event.payload() else {
+                    panic!("GAME_TARGET should expose a typed game message");
+                };
+                assert_eq!(
+                    message.target_value_class_names.as_ref().map(Vec::len),
+                    Some(2),
+                    "target payload should retain both Java value classes"
+                );
+                assert_eq!(
+                    message.target_ids.as_ref().map(Vec::len),
+                    Some(2),
+                    "target payload should retain its UUID set"
+                );
+                assert!(message.game_view_typed.is_some(), "target prompt should preserve its game snapshot");
             }
             "GAME_UPDATE" => {
                 assert_eq!(event.kind(), ClientEventKind::Update(UpdateEventKind::GameSnapshot));
@@ -94,7 +121,18 @@ fn sanitized_live_server_callbacks_decode_and_project_into_swift_ready_events() 
                     event.kind(),
                     ClientEventKind::Update(UpdateEventKind::GameSnapshotWithInform)
                 );
-                assert!(matches!(event.payload(), TypedCallbackPayload::GameMessage(_)));
+                let TypedCallbackPayload::GameMessage(message) = event.payload() else {
+                    panic!("GAME_UPDATE_AND_INFORM should expose a typed game message");
+                };
+                let players = message
+                    .game_view_typed
+                    .as_ref()
+                    .and_then(|view| view.player_views.as_ref());
+                assert!(
+                    players.is_some_and(|players| players.len() >= 2),
+                    "inform update should retain both player views"
+                );
+                assert!(message.message.is_some(), "inform update should retain its message");
             }
             "JOINED_TABLE" => {
                 assert_eq!(
