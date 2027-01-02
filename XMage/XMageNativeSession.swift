@@ -188,7 +188,7 @@ public final class XMageNativeSession: XMageSessionDriving, @unchecked Sendable 
             throw XMageNativeSessionError.invalidEvent
         }
 
-        return XMageNativeEvent(
+        let nativeEvent = XMageNativeEvent(
             messageID: event.message_id,
             methodName: String(cString: method),
             eventKind: String(cString: kind),
@@ -196,6 +196,10 @@ public final class XMageNativeSession: XMageSessionDriving, @unchecked Sendable 
             payloadJSON: String(cString: payload),
             rawWireBytes: rawBytes
         )
+        #if XMAGE_LIVE_ACCEPTANCE_TESTING
+        try XMageLiveWireCapture.appendIfConfigured(nativeEvent)
+        #endif
+        return nativeEvent
     }
 
     public func lifecycle() throws -> XMageNativeSessionLifecycle {

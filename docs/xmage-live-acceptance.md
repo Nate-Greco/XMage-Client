@@ -340,3 +340,22 @@ These checks are opt-in because they deliberately disrupt a live session. The
 primary-loss checks may be selected independently; active-game reconnect also
 creates and joins a temporary two-player table. Only use a dedicated test
 account on the public beta.
+
+
+## Optional raw callback capture
+
+The manual live-acceptance workflow has a disabled-by-default `capture_callbacks`
+input. When enabled, the runner records each callback it polls as one JSONL line
+containing the callback method, event kind, object ID, decoded payload JSON and
+the original Java-serialized callback bytes (base64). The original bytes are
+retained before decompression/mapping, so compressed callback payloads remain
+available for serializer tests.
+
+Capture is restricted to the generated ephemeral `ci<run_id>` account and the
+artifact expires after three days. It includes full game state and may include
+chat text; do not enable it with a personal XMage account. These artifacts are
+raw review inputs, not sanitized golden fixtures. Inspect and normalize dynamic
+identifiers/content before checking any sample into the repository. Capture is
+bounded to 256 events, 48 MiB of original callback bytes, 64 MiB of decoded JSON
+payload, and 160 MiB of encoded JSONL output; reaching any limit fails the
+capture run rather than silently truncating it.

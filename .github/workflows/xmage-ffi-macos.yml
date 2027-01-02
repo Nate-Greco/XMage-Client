@@ -190,6 +190,7 @@ jobs:
             -L build/xmage-ffi/live -lxmage_ffi \
             XMage/XMageNativeSession.swift \
             XMage/XMageNativeSessionModels.swift \
+            XMage/XMageDiagnosticsExport.swift \
             XMage/XMageAsyncRPCPolicy.swift \
             XMage/XMageTableOptionSelection.swift \
             scripts/XMageLiveAcceptance.swift \

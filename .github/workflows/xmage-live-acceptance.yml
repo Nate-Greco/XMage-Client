@@ -8,6 +8,11 @@ on:
         required: false
         type: boolean
         default: false
+      capture_callbacks:
+        description: Capture raw callback payloads and Java-serialized bytes to a short-lived artifact; includes game/chat content and requires the generated ci<run_id> account
+        required: false
+        type: boolean
+        default: false
       check_version_mismatch:
         description: Verify that the live server rejects a deliberately mismatched client version
         required: false
@@ -117,6 +122,7 @@ jobs:
       XMAGE_CALLBACK_PORT: ${{ vars.XMAGE_LIVE_CALLBACK_PORT || '0' }}
       XMAGE_USERNAME: ${{ secrets.XMAGE_LIVE_USERNAME || format('ci{0}', github.run_id) }}
       XMAGE_PASSWORD: ${{ secrets.XMAGE_LIVE_PASSWORD || '' }}
+      XMAGE_LIVE_CAPTURE_CALLBACKS: ${{ inputs.capture_callbacks }}
       XMAGE_LIVE_REQUIRE_CALLBACK: ${{ inputs.require_callback }}
       XMAGE_LIVE_CHECK_VERSION_MISMATCH: ${{ inputs.check_version_mismatch }}
       XMAGE_LIVE_CHECK_INVALID_CREDENTIALS: ${{ inputs.check_invalid_credentials }}
@@ -150,6 +156,17 @@ jobs:
             echo "::error::Invalid-credential acceptance requires XMAGE_LIVE_PASSWORD for a password-protected test account."
             exit 1
           fi
+          if [ "$XMAGE_LIVE_CAPTURE_CALLBACKS" = "true" ]; then
+            expected_username="ci${GITHUB_RUN_ID}"
+            if [ "$XMAGE_USERNAME" != "$expected_username" ]; then
+              echo "::error::Raw callback capture is restricted to the generated ephemeral username $expected_username."
+              exit 1
+            fi
+            capture_dir="$RUNNER_TEMP/xmage-live-capture"
+            mkdir -p "$capture_dir"
+            echo "XMAGE_LIVE_CAPTURE_DIR=$capture_dir" >> "$GITHUB_ENV"
+            echo "Raw callbacks will be uploaded as a three-day Actions artifact; payload and chat content may be present."
+          fi
           echo "Using XMage host $XMAGE_PRIMARY_HOST:$XMAGE_PRIMARY_PORT as $XMAGE_USERNAME; callback locator auto-selects a local interface/port."
 
       - name: Build native XMage library
@@ -162,6 +179,7 @@ jobs:
             -L rust/target/release -lxmage_ffi \
             XMage/XMageNativeSession.swift \
             XMage/XMageNativeSessionModels.swift \
+            XMage/XMageDiagnosticsExport.swift \
             XMage/XMageAsyncRPCPolicy.swift \
             XMage/XMageTableOptionSelection.swift \
             scripts/XMageLiveAcceptance.swift \
@@ -169,3 +187,12 @@ jobs:
 
       - name: Run live XMage acceptance
         run: rust/target/release/xmage-live-acceptance
+
+      - name: Upload raw callback capture
+        if: ${{ always() && inputs.capture_callbacks }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: xmage-live-raw-callback-capture-${{ github.run_id }}
+          path: ${{ runner.temp }}/xmage-live-capture/callbacks.jsonl
+          if-no-files-found: error
+          retention-days: 3
