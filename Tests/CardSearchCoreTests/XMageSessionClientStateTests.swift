@@ -2275,7 +2275,11 @@ final class XMageSessionClientStateTests: XCTestCase {
               "type": "user_request",
               "title": "Join table?",
               "message": "Alice invited you",
+              "window_size_ratio": 0.8,
+              "related_user_name": "Alice",
+              "button1_action": "accept",
               "button1_text": "Join",
+              "button2_action": "decline",
               "button2_text": "Decline",
               "button3_text": ""
             }
@@ -2285,6 +2289,52 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertEqual(state.latestPrompt?.title, "Join table?")
         XCTAssertEqual(state.latestPrompt?.message, "Alice invited you")
         XCTAssertEqual(state.latestPrompt?.buttons, ["Join", "Decline"])
+        let firstButton = try! XCTUnwrap(state.latestPrompt?.actionButtons.first)
+        let secondButton = try! XCTUnwrap(state.latestPrompt?.actionButtons.dropFirst().first)
+        XCTAssertEqual(firstButton.index, 1)
+        XCTAssertEqual(firstButton.action, "accept")
+        XCTAssertEqual(firstButton.text, "Join")
+        XCTAssertEqual(secondButton.index, 2)
+        XCTAssertEqual(secondButton.action, "decline")
+        XCTAssertEqual(secondButton.text, "Decline")
+        XCTAssertEqual(state.latestPrompt?.windowSizeRatio, 0.8)
+        XCTAssertEqual(state.latestPrompt?.relatedUserName, "Alice")
+    }
+
+    func testGamePromptPreservesSafeGenericOptionValuesAndFlag() {
+        var state = XMageSessionClientState()
+        state.consume(event(
+            id: 8,
+            method: "GAME_CHOOSE_CHOICE",
+            kind: "prompt.choose_choice",
+            payload: """
+            {
+              "type": "game_message",
+              "flag": true,
+              "options_entries": [
+                {"key_text": "header", "value_class_name": "java.lang.String", "value_string": "Choose a mode"},
+                {"key_text": "canCancel", "value_class_name": "java.lang.Boolean", "value_boolean": true},
+                {"key_text": "amount", "value_class_name": "java.lang.Integer", "value_integer": 3},
+                {"key_text": "hints", "value_strings": ["first", null]},
+                {"key_text": "candidates", "value_uuids": ["aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001", null]}
+              ]
+            }
+            """
+        ))
+
+        let prompt = try! XCTUnwrap(state.latestPrompt)
+        XCTAssertEqual(prompt.flag, true)
+        XCTAssertEqual(prompt.header, "Choose a mode")
+        XCTAssertEqual(prompt.optionEntries.count, 5)
+        XCTAssertEqual(prompt.optionEntries[0].valueClassName, "java.lang.String")
+        XCTAssertEqual(prompt.optionEntries[1].booleanValue, true)
+        XCTAssertEqual(prompt.optionEntries[2].integerValue, 3)
+        XCTAssertEqual(prompt.optionEntries[3].stringValues?.first ?? nil, "first")
+        XCTAssertEqual(prompt.optionEntries[3].stringValues?.count, 2)
+        XCTAssertNil(prompt.optionEntries[3].stringValues?.last ?? nil)
+        XCTAssertEqual(prompt.optionEntries[4].uuidValues?.first ?? nil, "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001")
+        XCTAssertEqual(prompt.optionEntries[4].uuidValues?.count, 2)
+        XCTAssertNil(prompt.optionEntries[4].uuidValues?.last ?? nil)
     }
 
     func testStartingDraftClearsStaleGameAndResultState() {
