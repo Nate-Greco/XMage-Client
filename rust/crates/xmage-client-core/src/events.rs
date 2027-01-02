@@ -1953,6 +1953,13 @@ impl Iterator for CollectionNodes<'_> {
             },
         }
     }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        match self {
+            Self::References(items) => (items.len(), Some(items.len())),
+            Self::Custom(items) => (0, Some(items.len())),
+        }
+    }
 }
 
 fn collection_nodes(graph: &ObjectGraph, node: NodeId) -> Option<CollectionNodes<'_>> {
@@ -2482,13 +2489,13 @@ pub fn project_lobby_table_list(
     graph: &ObjectGraph,
     node: NodeId,
 ) -> Option<Vec<LobbyTableSummary>> {
-    collection_nodes(graph, node)?
-        .map(|item| match item {
-            None => Some(None),
-            Some(table_node) => project_lobby_table(graph, table_node).map(Some),
-        })
-        .collect::<Option<Vec<_>>>()
-        .map(|tables| tables.into_iter().flatten().collect())
+    let items = collection_nodes(graph, node)?;
+    let (_, capacity) = items.size_hint();
+    let mut tables = Vec::with_capacity(capacity.unwrap_or(0));
+    for table_node in items.flatten() {
+        tables.push(project_lobby_table(graph, table_node)?);
+    }
+    Some(tables)
 }
 
 pub fn project_lobby_table(graph: &ObjectGraph, node: NodeId) -> Option<LobbyTableSummary> {
@@ -7491,6 +7498,7 @@ mod tests {
                         fields: vec![],
                         custom_data: vec![
                             CustomData::Block(vec![0, 0, 0, 1]),
+                            CustomData::Null,
                             CustomData::Value(table),
                         ],
                     }],
