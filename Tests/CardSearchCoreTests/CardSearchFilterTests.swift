@@ -344,9 +344,10 @@ final class CardSearchFilterTests: XCTestCase {
         XCTAssertEqual(exactName.first?.value, "Black Lotus")
 
         XCTAssertEqual(
-            ScryfallSearchQueryParser.unsupportedTerms(in: "year>=2020").first?.field,
-            "year"
+            ScryfallSearchQueryParser.unsupportedTerms(in: "unknownfield>=2020").first?.field,
+            "unknownfield"
         )
+        XCTAssertTrue(ScryfallSearchQueryParser.unsupportedTerms(in: "year>=2020").isEmpty)
         XCTAssertTrue(ScryfallSearchQueryParser.unsupportedTerms(in: "type:creature").isEmpty)
     }
 
@@ -365,8 +366,13 @@ final class CardSearchFilterTests: XCTestCase {
 
     func testScryfallUnsupportedFieldAndPropertyValuesAreReported() {
         XCTAssertEqual(
-            ScryfallSearchQueryParser.unsupportedTerms(in: "produced:c").first?.field,
-            "produced"
+            ScryfallSearchQueryParser.terms(in: "produced:c").first?.field,
+            "produces"
+        )
+        XCTAssertTrue(ScryfallSearchQueryParser.unsupportedTerms(in: "produced:c").isEmpty)
+        XCTAssertEqual(
+            ScryfallSearchQueryParser.unsupportedTerms(in: "unknownfield:c").first?.field,
+            "unknownfield"
         )
         XCTAssertEqual(
             ScryfallSearchQueryParser.unsupportedTerms(in: "is:foil").first?.value,
