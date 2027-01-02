@@ -3,7 +3,15 @@ name: XMage schema compatibility
 on:
   workflow_dispatch:
   push:
-    branches: ["feat/rust-network-core"]
+    branches: ["main", "feat/rust-network-core"]
+    paths:
+      - "rust/upstream-xmage.toml"
+      - "rust/crates/xmage-protocol/**"
+      - "tools/schema-extract/**"
+      - "schema/**"
+      - ".github/workflows/xmage-schema.yml"
+  pull_request:
+    branches: ["main"]
     paths:
       - "rust/upstream-xmage.toml"
       - "rust/crates/xmage-protocol/**"
