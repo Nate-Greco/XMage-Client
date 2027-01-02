@@ -1056,6 +1056,11 @@ public protocol XMageSessionDriving: Sendable {
         password: String?,
         playerSessionID: String
     ) async throws -> String
+    func createTournament(
+        roomID: String,
+        playerSessionID: String,
+        options: XMageRPCTournamentOptions
+    ) async throws -> XMageLobbyTable?
     func removeTable(tableID: String, playerSessionID: String) async throws
     func joinTable(
         tableID: String,
@@ -1189,6 +1194,22 @@ public extension XMageSessionDriving {
         playerSessionID: String
     ) async throws -> String {
         throw XMageNativeSessionError.rpc("table creation is unavailable on this session driver")
+    }
+
+    func createTournament(
+        roomID: String,
+        playerSessionID: String,
+        options: XMageRPCTournamentOptions
+    ) async throws -> XMageLobbyTable? {
+        let result = try await invokeResult(
+            method: "roomCreateTournament",
+            arguments: [
+                .string(playerSessionID),
+                .uuid(roomID),
+                .tournamentOptions(options)
+            ]
+        )
+        return try result.decodeTypedResult(XMageLobbyTable.self)
     }
 
     func removeTable(tableID: String, playerSessionID: String) async throws {

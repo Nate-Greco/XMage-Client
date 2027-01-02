@@ -1695,7 +1695,7 @@ unsafe fn poll_catalog_rpc_json(
                             .and_then(|node| project_room_users_list(&response.graph, node));
                         object.insert("typedResult".to_owned(), room_users_list_json(rooms.as_deref()));
                     }
-                    Some("roomGetTableById") => {
+                    Some("roomGetTableById" | "roomCreateTournament") => {
                         let table = response
                             .result()
                             .and_then(|node| project_lobby_table(&response.graph, node));
