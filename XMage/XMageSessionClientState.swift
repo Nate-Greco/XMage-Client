@@ -454,11 +454,14 @@ public struct XMageChoiceMetadataEntrySnapshot: Equatable, Sendable, Identifiabl
 }
 
 public struct XMageChoicePromptSnapshot: Equatable, Sendable {
+    public let className: String?
     public let message: String?
     public let subMessage: String?
     public let required: Bool?
     public let chosenNormal: Bool?
     public let chosenSpecial: Bool?
+    public let selectedChoice: String?
+    public let selectedChoiceKey: String?
     public let sortData: [XMageChoiceMetadataEntrySnapshot]
     public let hintData: [XMageChoiceMetadataEntrySnapshot]
     public let options: [XMageChoiceOptionSnapshot]
@@ -473,11 +476,14 @@ public struct XMageChoicePromptSnapshot: Equatable, Sendable {
     public let manaColorChoice: Bool?
 
     init?(json: [String: Any]) {
+        className = json["class_name"] as? String
         message = json["message"] as? String
         subMessage = json["sub_message"] as? String
         required = json["required"] as? Bool
         chosenNormal = json["chosen_normal"] as? Bool
         chosenSpecial = json["chosen_special"] as? Bool
+        selectedChoice = json["selected_choice"] as? String
+        selectedChoiceKey = json["selected_choice_key"] as? String
         sortData = Self.parseMetadataEntries(json["sort_data"], valueKind: .integer)
         hintData = Self.parseMetadataEntries(json["hint_data"], valueKind: .strings)
         searchEnabled = json["search_enabled"] as? Bool ?? false
