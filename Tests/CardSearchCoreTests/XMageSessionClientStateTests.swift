@@ -734,23 +734,21 @@ final class XMageSessionClientStateTests: XCTestCase {
                   "life": 32,
                   "hand_count": 5,
                   "library_count": 41,
-                  "battlefield_permanents": {
-                    "entries": [
-                      {
-                        "key_uuid": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
-                        "card": {
-                          "name": "Hidden commander identity",
-                          "face_down": true,
-                          "hide_info": true,
-                          "power": "7",
-                          "toughness": "7",
-                          "rules": ["Hidden rules text"],
-                          "permanent": {"tapped": true},
-                          "counters": [{"count": 2, "name": "+1/+1"}]
-                        }
+                  "battlefield_permanents": [
+                    {
+                      "key_uuid": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+                      "card": {
+                        "name": "Hidden commander identity",
+                        "face_down": true,
+                        "hide_info": true,
+                        "power": "7",
+                        "toughness": "7",
+                        "rules": ["Hidden rules text"],
+                        "permanent": {"tapped": true},
+                        "counters": [{"count": 2, "name": "+1/+1"}]
                       }
-                    ]
-                  },
+                    }
+                  ],
                   "graveyard": {"entries": [{"key_uuid": "cccccccc-cccc-cccc-cccc-cccccccccccc", "card": {"name": "Grizzly Bears"}}]},
                   "exile": {"entries": []},
                   "command_list": {"entries": [{"key_uuid": "dddddddd-dddd-dddd-dddd-dddddddddddd", "card": {"name": "Commander"}}]},
@@ -763,7 +761,7 @@ final class XMageSessionClientStateTests: XCTestCase {
 
         let snapshot = try! XCTUnwrap(state.gameSnapshot)
         let player = try! XCTUnwrap(snapshot.playerViews?.first ?? nil)
-        let permanentEntry = try! XCTUnwrap(player.battlefieldPermanents?.entries?.first ?? nil)
+        let permanentEntry = try! XCTUnwrap(player.battlefieldPermanents?.first ?? nil)
         let permanent = try! XCTUnwrap(permanentEntry.card)
         let stackEntry = try! XCTUnwrap(snapshot.stack?.entries?.first ?? nil)
         let stackCard = try! XCTUnwrap(stackEntry.card)

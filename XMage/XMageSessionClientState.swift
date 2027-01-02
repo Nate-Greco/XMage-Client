@@ -225,7 +225,7 @@ public struct XMageGamePlayerSnapshot: Decodable, Equatable, Sendable, Identifia
     public let libraryCount: Int?
     public let wins: Int?
     public let winsNeeded: Int?
-    public let battlefieldPermanents: XMageCardsViewSnapshot?
+    public let battlefieldPermanents: [XMageCardMapEntrySnapshot?]?
     public let graveyard: XMageCardsViewSnapshot?
     public let exile: XMageCardsViewSnapshot?
     public let commandList: XMageCardsViewSnapshot?
