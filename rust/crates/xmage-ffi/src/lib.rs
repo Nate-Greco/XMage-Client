@@ -4148,12 +4148,12 @@ fn user_request_json(view: &UserRequestMessageView) -> Value {
         "message": view.message,
         "title": view.title,
         "related_user_name": view.related_user_name,
-        "game_id_node": node_id(view.game_id),
-        "match_id_node": node_id(view.match_id),
-        "related_user_id_node": node_id(view.related_user_id),
-        "room_id_node": node_id(view.room_id),
-        "table_id_node": node_id(view.table_id),
-        "tournament_id_node": node_id(view.tournament_id),
+        "game_id": view.game_id_uuid,
+        "match_id": view.match_id_uuid,
+        "related_user_id": view.related_user_id_uuid,
+        "room_id": view.room_id_uuid,
+        "table_id": view.table_id_uuid,
+        "tournament_id": view.tournament_id_uuid,
     })
 }
 
@@ -4944,6 +4944,30 @@ mod tests {
         assert_eq!(value["requested_hand_players"][0]["requested_player_ids"][0], "aaaabbbb-cccc-dddd-eeee-ffff00001111");
         assert_eq!(value["tourney_history"], "Joined 4 drafts");
         assert_eq!(value["user_id_str"], "alice");
+    }
+
+    #[test]
+    fn user_request_json_exposes_action_context_as_uuids_without_node_ids() {
+        let view = xmage_client_core::UserRequestMessageView {
+            game_id_uuid: Some("12345678-90ab-cdef-1234-567890abcdef".into()),
+            match_id_uuid: Some("23456789-0abc-def1-2345-67890abcdef1".into()),
+            related_user_id_uuid: Some("34567890-abcd-ef12-3456-7890abcdef12".into()),
+            room_id_uuid: Some("4567890a-bcde-f123-4567-890abcdef123".into()),
+            table_id_uuid: Some("567890ab-cdef-1234-5678-90abcdef1234".into()),
+            tournament_id_uuid: Some("67890abc-def1-2345-6789-0abcdef12345".into()),
+            button1_action: Some("ADD_PERMISSION_TO_SEE_HAND_CARDS".into()),
+            ..xmage_client_core::UserRequestMessageView::default()
+        };
+        let json = user_request_json(&view);
+        assert_eq!(json["game_id"], "12345678-90ab-cdef-1234-567890abcdef");
+        assert_eq!(json["related_user_id"], "34567890-abcd-ef12-3456-7890abcdef12");
+        assert_eq!(json["room_id"], "4567890a-bcde-f123-4567-890abcdef123");
+        assert_eq!(json["table_id"], "567890ab-cdef-1234-5678-90abcdef1234");
+        assert_eq!(json["tournament_id"], "67890abc-def1-2345-6789-0abcdef12345");
+        assert_eq!(json["button1_action"], "ADD_PERMISSION_TO_SEE_HAND_CARDS");
+        for key in ["game_id_node", "match_id_node", "related_user_id_node", "room_id_node", "table_id_node", "tournament_id_node"] {
+            assert!(!json.as_object().unwrap().contains_key(key), "unexpected internal field: {key}");
+        }
     }
 
     #[test]

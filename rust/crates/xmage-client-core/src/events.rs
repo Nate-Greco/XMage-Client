@@ -900,14 +900,20 @@ pub struct UserRequestMessageView {
     pub button3_action: Option<String>,
     pub button3_text: Option<String>,
     pub game_id: Option<NodeId>,
+    pub game_id_uuid: Option<String>,
     pub match_id: Option<NodeId>,
+    pub match_id_uuid: Option<String>,
     pub message: Option<String>,
     pub related_user_id: Option<NodeId>,
+    pub related_user_id_uuid: Option<String>,
     pub related_user_name: Option<String>,
     pub room_id: Option<NodeId>,
+    pub room_id_uuid: Option<String>,
     pub table_id: Option<NodeId>,
+    pub table_id_uuid: Option<String>,
     pub title: Option<String>,
     pub tournament_id: Option<NodeId>,
+    pub tournament_id_uuid: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -2296,14 +2302,26 @@ fn project_user_request(graph: &ObjectGraph, node: NodeId) -> Option<UserRequest
         button3_action: enum_field(graph, node, CLASS, "button3Action"),
         button3_text: string_field(graph, node, CLASS, "button3Text"),
         game_id: reference_field(graph, node, CLASS, "gameId"),
+        game_id_uuid: reference_field(graph, node, CLASS, "gameId")
+            .and_then(|id| uuid_string_node(graph, id)),
         match_id: reference_field(graph, node, CLASS, "matchId"),
+        match_id_uuid: reference_field(graph, node, CLASS, "matchId")
+            .and_then(|id| uuid_string_node(graph, id)),
         message: string_field(graph, node, CLASS, "message"),
         related_user_id: reference_field(graph, node, CLASS, "relatedUserId"),
+        related_user_id_uuid: reference_field(graph, node, CLASS, "relatedUserId")
+            .and_then(|id| uuid_string_node(graph, id)),
         related_user_name: string_field(graph, node, CLASS, "relatedUserName"),
         room_id: reference_field(graph, node, CLASS, "roomId"),
+        room_id_uuid: reference_field(graph, node, CLASS, "roomId")
+            .and_then(|id| uuid_string_node(graph, id)),
         table_id: reference_field(graph, node, CLASS, "tableId"),
+        table_id_uuid: reference_field(graph, node, CLASS, "tableId")
+            .and_then(|id| uuid_string_node(graph, id)),
         title: string_field(graph, node, CLASS, "title"),
         tournament_id: reference_field(graph, node, CLASS, "tournamentId"),
+        tournament_id_uuid: reference_field(graph, node, CLASS, "tournamentId")
+            .and_then(|id| uuid_string_node(graph, id)),
     })
 }
 
@@ -3032,6 +3050,15 @@ mod tests {
     #[test]
     fn projects_user_request_dialog_without_guessing_missing_actions() {
         let mut builder = GraphBuilder::new();
+        let uuid_class = builder
+            .add_class(descriptor(
+                "java.util.UUID",
+                &[
+                    ClassField { name: "mostSigBits".into(), type_code: b'J', signature: None },
+                    ClassField { name: "leastSigBits".into(), type_code: b'J', signature: None },
+                ],
+            ))
+            .unwrap();
         let class = builder
             .add_class(descriptor(
                 "mage.view.UserRequestMessage",
@@ -3061,6 +3088,12 @@ mod tests {
                         type_code: b'L',
                         signature: Some("Lmage/constants/PlayerAction;".into()),
                     },
+                    ClassField { name: "gameId".into(), type_code: b'L', signature: Some("Ljava/util/UUID;".into()) },
+                    ClassField { name: "matchId".into(), type_code: b'L', signature: Some("Ljava/util/UUID;".into()) },
+                    ClassField { name: "relatedUserId".into(), type_code: b'L', signature: Some("Ljava/util/UUID;".into()) },
+                    ClassField { name: "roomId".into(), type_code: b'L', signature: Some("Ljava/util/UUID;".into()) },
+                    ClassField { name: "tableId".into(), type_code: b'L', signature: Some("Ljava/util/UUID;".into()) },
+                    ClassField { name: "tournamentId".into(), type_code: b'L', signature: Some("Ljava/util/UUID;".into()) },
                 ],
             ))
             .unwrap();
@@ -3068,6 +3101,7 @@ mod tests {
         let message = add_string(&mut builder, "The game session was interrupted.");
         let button_text = add_string(&mut builder, "Reconnect");
         let button_action = add_string(&mut builder, "RECONNECT");
+        let request_id = add_uuid(&mut builder, uuid_class, 0x1234_5678_90ab_cdef, 0x1234_5678_90ab_cdef);
         let node = builder.reserve_node().unwrap();
         builder
             .define_node(
@@ -3081,6 +3115,12 @@ mod tests {
                             FieldValue::Reference(Some(message)),
                             FieldValue::Reference(Some(button_text)),
                             FieldValue::Reference(Some(button_action)),
+                            FieldValue::Reference(Some(request_id)),
+                            FieldValue::Reference(Some(request_id)),
+                            FieldValue::Reference(Some(request_id)),
+                            FieldValue::Reference(Some(request_id)),
+                            FieldValue::Reference(Some(request_id)),
+                            FieldValue::Reference(Some(request_id)),
                         ],
                         custom_data: vec![],
                     }],
@@ -3110,6 +3150,12 @@ mod tests {
         assert_eq!(view.button2_text, None);
         assert_eq!(view.button3_action, None);
         assert_eq!(view.window_size_ratio, Some(0.75));
+        assert_eq!(view.game_id_uuid.as_deref(), Some("12345678-90ab-cdef-1234-567890abcdef"));
+        assert_eq!(view.match_id_uuid, view.game_id_uuid);
+        assert_eq!(view.related_user_id_uuid, view.game_id_uuid);
+        assert_eq!(view.room_id_uuid, view.game_id_uuid);
+        assert_eq!(view.table_id_uuid, view.game_id_uuid);
+        assert_eq!(view.tournament_id_uuid, view.game_id_uuid);
     }
 
     #[test]
