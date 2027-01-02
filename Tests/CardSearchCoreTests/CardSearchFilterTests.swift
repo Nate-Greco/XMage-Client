@@ -2518,6 +2518,129 @@ final class TinyLeadersDeckValidatorTests: XCTestCase {
         XCTAssertTrue(pack.allSatisfy { $0.pullProbability == 1 })
     }
 
+    func testMTGJSONFixedSheetRejectsLayoutCountMismatch() {
+        let sheet = MTGJSONBoosterSheet(
+            allowDuplicates: false,
+            balanceColors: false,
+            cards: ["A": 2, "B": 3],
+            fixed: true,
+            foil: false,
+            totalWeight: 5
+        )
+        let configuration = MTGJSONBoosterConfiguration(
+            boosters: [MTGJSONBoosterPackConfiguration(contents: ["fixed": 4], weight: 1)],
+            boostersTotalWeight: 1,
+            name: "Invalid Fixed Booster",
+            sheets: ["fixed": sheet],
+            sourceSetCodes: ["TST"]
+        )
+        let cards = [
+            "A": MTGJSONBoosterCard(uuid: "A", name: "Card A", candidate: BoosterPackCandidate(id: "A", rarity: "common", typeLine: "Creature", setCode: "TST", availableFinishes: ["nonfoil"])),
+            "B": MTGJSONBoosterCard(uuid: "B", name: "Card B", candidate: BoosterPackCandidate(id: "B", rarity: "common", typeLine: "Creature", setCode: "TST", availableFinishes: ["nonfoil"]))
+        ]
+
+        XCTAssertFalse(configuration.isStructurallyOpenable(cardsByUUID: cards))
+    }
+
+    func testMTGJSONLayoutMixesFixedAndRandomSheets() throws {
+        let configuration = MTGJSONBoosterConfiguration(
+            boosters: [MTGJSONBoosterPackConfiguration(contents: ["fixed": 2, "random": 2], weight: 1)],
+            boostersTotalWeight: 1,
+            name: "Mixed Booster",
+            sheets: [
+                "fixed": MTGJSONBoosterSheet(allowDuplicates: false, balanceColors: false, cards: ["A": 2], fixed: true, foil: true, totalWeight: 2),
+                "random": MTGJSONBoosterSheet(allowDuplicates: true, balanceColors: false, cards: ["B": 1, "C": 1], fixed: false, foil: false, totalWeight: 2)
+            ],
+            sourceSetCodes: ["TST"]
+        )
+        let cards = [
+            "A": MTGJSONBoosterCard(uuid: "A", name: "Fixed Card", candidate: BoosterPackCandidate(id: "A", rarity: "rare", typeLine: "Creature", setCode: "TST", availableFinishes: ["foil"])),
+            "B": MTGJSONBoosterCard(uuid: "B", name: "Random B", candidate: BoosterPackCandidate(id: "B", rarity: "common", typeLine: "Creature", setCode: "TST", availableFinishes: ["nonfoil"])),
+            "C": MTGJSONBoosterCard(uuid: "C", name: "Random C", candidate: BoosterPackCandidate(id: "C", rarity: "common", typeLine: "Creature", setCode: "TST", availableFinishes: ["nonfoil"]))
+        ]
+
+        XCTAssertTrue(configuration.isStructurallyOpenable(cardsByUUID: cards))
+        var generator = SeededBoosterTestGenerator(state: 0xA11CE)
+        let pack = MTGJSONBoosterCollator.makePack(from: configuration, cardsByUUID: cards, using: &generator)
+
+        XCTAssertEqual(pack.count, 4)
+        XCTAssertEqual(pack.filter { $0.id == "A" }.count, 2)
+        XCTAssertTrue(pack.filter { $0.id == "A" }.allSatisfy(\\.isFoil))
+        XCTAssertTrue(pack.filter { $0.id != "A" }.allSatisfy { !$0.isFoil })
+        let fixedProbability = try XCTUnwrap(MTGJSONBoosterCollator.pullProbability(
+            for: "A", finish: "foil", in: configuration, cardsByUUID: cards
+        ))
+        XCTAssertEqual(fixedProbability.value, 1, accuracy: 0.000001)
+    }
+
+    func testMTGJSONBalancedSheetsContainAllFiveMonoColorsAcrossSeeds() {
+        let colors = ["W", "U", "B", "R", "G"]
+        let cards = Dictionary(uniqueKeysWithValues: colors.enumerated().map { index, color in
+            let uuid = "COLOR-\\(color)"
+            return (uuid, MTGJSONBoosterCard(
+                uuid: uuid,
+                name: "Color \\(color)",
+                candidate: BoosterPackCandidate(id: uuid, rarity: "common", typeLine: "Creature", setCode: "TST", availableFinishes: ["nonfoil"]),
+                colors: [color]
+            ))
+        })
+        let configuration = MTGJSONBoosterConfiguration(
+            boosters: [MTGJSONBoosterPackConfiguration(contents: ["balanced": 5], weight: 1)],
+            boostersTotalWeight: 1,
+            name: "Balanced Color Booster",
+            sheets: ["balanced": MTGJSONBoosterSheet(
+                allowDuplicates: true,
+                balanceColors: true,
+                cards: Dictionary(uniqueKeysWithValues: colors.map { ("COLOR-\\($0)", 1) }),
+                fixed: false,
+                foil: false,
+                totalWeight: 5
+            )],
+            sourceSetCodes: ["TST"]
+        )
+
+        for seed in 0..<64 {
+            var generator = SeededBoosterTestGenerator(state: UInt64(seed) &+ 0xBADA55)
+            let pack = MTGJSONBoosterCollator.makePack(from: configuration, cardsByUUID: cards, using: &generator)
+            XCTAssertEqual(pack.count, 5, "Seed \\(seed) should produce a full sheet")
+            let pulledColors = Set(pack.compactMap { cards[$0.id]?.colors.first })
+            XCTAssertEqual(pulledColors, Set(colors), "Seed \\(seed) should include WUBRG")
+            XCTAssertTrue(pack.allSatisfy(\\.probabilityIsApproximate))
+        }
+    }
+
+    func testMTGJSONImpossibleBalancedSheetFallsBackToFullUnbalancedPack() {
+        let colors = ["W", "U", "B", "R"]
+        let cards = Dictionary(uniqueKeysWithValues: colors.map { color in
+            let uuid = "COLOR-\\(color)"
+            return (uuid, MTGJSONBoosterCard(
+                uuid: uuid,
+                name: "Color \\(color)",
+                candidate: BoosterPackCandidate(id: uuid, rarity: "common", typeLine: "Creature", setCode: "TST", availableFinishes: ["nonfoil"]),
+                colors: [color]
+            ))
+        })
+        let configuration = MTGJSONBoosterConfiguration(
+            boosters: [MTGJSONBoosterPackConfiguration(contents: ["balanced": 5], weight: 1)],
+            boostersTotalWeight: 1,
+            name: "Impossible Balanced Booster",
+            sheets: ["balanced": MTGJSONBoosterSheet(
+                allowDuplicates: true,
+                balanceColors: true,
+                cards: Dictionary(uniqueKeysWithValues: colors.map { ("COLOR-\\($0)", 1) }),
+                fixed: false,
+                foil: false,
+                totalWeight: 4
+            )],
+            sourceSetCodes: ["TST"]
+        )
+        var generator = SeededBoosterTestGenerator(state: 0xBAD)
+        let pack = MTGJSONBoosterCollator.makePack(from: configuration, cardsByUUID: cards, using: &generator)
+
+        XCTAssertEqual(pack.count, 5)
+        XCTAssertTrue(pack.allSatisfy(\\.probabilityIsApproximate))
+    }
+
     func testMTGJSONCollatorUsesWeightedVariantsAndReportsCardPullProbability() throws {
         let configuration = MTGJSONBoosterConfiguration(
             boosters: [
