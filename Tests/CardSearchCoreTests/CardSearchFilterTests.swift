@@ -2514,7 +2514,7 @@ final class TinyLeadersDeckValidatorTests: XCTestCase {
         XCTAssertEqual(pack.count, 5)
         XCTAssertEqual(pack.filter { $0.id == "A" }.count, 2)
         XCTAssertEqual(pack.filter { $0.id == "B" }.count, 3)
-        XCTAssertTrue(pack.allSatisfy(\\.isFoil))
+        XCTAssertTrue(pack.allSatisfy(\.isFoil))
         XCTAssertTrue(pack.allSatisfy { $0.pullProbability == 1 })
     }
 
@@ -2565,7 +2565,7 @@ final class TinyLeadersDeckValidatorTests: XCTestCase {
 
         XCTAssertEqual(pack.count, 4)
         XCTAssertEqual(pack.filter { $0.id == "A" }.count, 2)
-        XCTAssertTrue(pack.filter { $0.id == "A" }.allSatisfy(\\.isFoil))
+        XCTAssertTrue(pack.filter { $0.id == "A" }.allSatisfy(\.isFoil))
         XCTAssertTrue(pack.filter { $0.id != "A" }.allSatisfy { !$0.isFoil })
         let fixedProbability = try XCTUnwrap(MTGJSONBoosterCollator.pullProbability(
             for: "A", finish: "foil", in: configuration, cardsByUUID: cards
@@ -2576,10 +2576,10 @@ final class TinyLeadersDeckValidatorTests: XCTestCase {
     func testMTGJSONBalancedSheetsContainAllFiveMonoColorsAcrossSeeds() {
         let colors = ["W", "U", "B", "R", "G"]
         let cards = Dictionary(uniqueKeysWithValues: colors.enumerated().map { index, color in
-            let uuid = "COLOR-\\(color)"
+            let uuid = "COLOR-\(color)"
             return (uuid, MTGJSONBoosterCard(
                 uuid: uuid,
-                name: "Color \\(color)",
+                name: "Color \(color)",
                 candidate: BoosterPackCandidate(id: uuid, rarity: "common", typeLine: "Creature", setCode: "TST", availableFinishes: ["nonfoil"]),
                 colors: [color]
             ))
@@ -2591,7 +2591,7 @@ final class TinyLeadersDeckValidatorTests: XCTestCase {
             sheets: ["balanced": MTGJSONBoosterSheet(
                 allowDuplicates: true,
                 balanceColors: true,
-                cards: Dictionary(uniqueKeysWithValues: colors.map { ("COLOR-\\($0)", 1) }),
+                cards: Dictionary(uniqueKeysWithValues: colors.map { ("COLOR-\($0)", 1) }),
                 fixed: false,
                 foil: false,
                 totalWeight: 5
@@ -2602,20 +2602,20 @@ final class TinyLeadersDeckValidatorTests: XCTestCase {
         for seed in 0..<64 {
             var generator = SeededBoosterTestGenerator(state: UInt64(seed) &+ 0xBADA55)
             let pack = MTGJSONBoosterCollator.makePack(from: configuration, cardsByUUID: cards, using: &generator)
-            XCTAssertEqual(pack.count, 10, "Seed \\(seed) should produce a full sheet")
+            XCTAssertEqual(pack.count, 10, "Seed \(seed) should produce a full sheet")
             let pulledColors = Set(pack.compactMap { cards[$0.id]?.colors.first })
-            XCTAssertEqual(pulledColors, Set(colors), "Seed \\(seed) should include WUBRG")
-            XCTAssertTrue(pack.allSatisfy(\\.probabilityIsApproximate))
+            XCTAssertEqual(pulledColors, Set(colors), "Seed \(seed) should include WUBRG")
+            XCTAssertTrue(pack.allSatisfy(\.probabilityIsApproximate))
         }
     }
 
     func testMTGJSONImpossibleBalancedSheetFallsBackToFullUnbalancedPack() {
         let colors = ["W", "U", "B", "R"]
         let cards = Dictionary(uniqueKeysWithValues: colors.map { color in
-            let uuid = "COLOR-\\(color)"
+            let uuid = "COLOR-\(color)"
             return (uuid, MTGJSONBoosterCard(
                 uuid: uuid,
-                name: "Color \\(color)",
+                name: "Color \(color)",
                 candidate: BoosterPackCandidate(id: uuid, rarity: "common", typeLine: "Creature", setCode: "TST", availableFinishes: ["nonfoil"]),
                 colors: [color]
             ))
@@ -2627,7 +2627,7 @@ final class TinyLeadersDeckValidatorTests: XCTestCase {
             sheets: ["balanced": MTGJSONBoosterSheet(
                 allowDuplicates: true,
                 balanceColors: true,
-                cards: Dictionary(uniqueKeysWithValues: colors.map { ("COLOR-\\($0)", 1) }),
+                cards: Dictionary(uniqueKeysWithValues: colors.map { ("COLOR-\($0)", 1) }),
                 fixed: false,
                 foil: false,
                 totalWeight: 4
@@ -2638,7 +2638,7 @@ final class TinyLeadersDeckValidatorTests: XCTestCase {
         let pack = MTGJSONBoosterCollator.makePack(from: configuration, cardsByUUID: cards, using: &generator)
 
         XCTAssertEqual(pack.count, 5)
-        XCTAssertTrue(pack.allSatisfy(\\.probabilityIsApproximate))
+        XCTAssertTrue(pack.allSatisfy(\.probabilityIsApproximate))
     }
 
     func testMTGJSONCollatorUsesWeightedVariantsAndReportsCardPullProbability() throws {
