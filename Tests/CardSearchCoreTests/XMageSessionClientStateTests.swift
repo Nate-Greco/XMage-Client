@@ -806,13 +806,104 @@ final class XMageSessionClientStateTests: XCTestCase {
                     {
                       "key_uuid": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
                       "card": {
+                        "class_name": "mage.view.CardView",
                         "name": "Hidden commander identity",
-                        "face_down": true,
-                        "hide_info": true,
+                        "display_name": "Hidden commander",
+                        "display_full_name": "Hidden commander identity",
+                        "alternate_name": "Masked commander",
+                        "mana_value": 7,
+                        "mana_cost_left": ["3", "W", "W"],
+                        "mana_cost_left_str": ["3", "W", "W"],
                         "power": "7",
                         "toughness": "7",
+                        "loyalty": "4",
+                        "defense": "6",
+                        "zone": "BATTLEFIELD",
+                        "rarity": "MYTHIC",
+                        "ability_type": "ACTIVATED",
+                        "mage_object_type": "PERMANENT",
+                        "frame_style": "MODERN",
+                        "card_number": "001",
+                        "expansion_set_code": "TST",
+                        "image_file_name": "TST-001.jpg",
+                        "image_number": 1,
+                        "game_object": true,
+                        "is_choosable": false,
+                        "is_selected": true,
+                        "uses_various_art": true,
+                        "can_attack": false,
+                        "can_block": true,
+                        "is_token": false,
+                        "is_ability": false,
+                        "controlled_by_owner": false,
+                        "extra_deck_card": false,
+                        "face_down": true,
+                        "flip_card": false,
+                        "hide_info": true,
+                        "in_viewer_only": false,
+                        "is_double_faced_card": false,
+                        "is_split_card": false,
+                        "original_is_copy": false,
+                        "paid": true,
+                        "rotate": false,
+                        "transformable": true,
+                        "transformed": false,
+                        "original_color_identity": "W",
+                        "paired_card_uuid": "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee",
+                        "parent_id_uuid": "ffffffff-ffff-ffff-ffff-ffffffffffff",
+                        "banded_card_uuids": ["aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"],
+                        "target_uuids": ["bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"],
+                        "starting_defense": "6",
+                        "starting_loyalty": "4",
+                        "left_split_costs_str": ["W"],
+                        "left_split_name": "Day",
+                        "left_split_rules": ["Day ability"],
+                        "left_split_type_line": "Creature",
+                        "right_split_costs_str": ["2", "B"],
+                        "right_split_name": "Night",
+                        "right_split_rules": ["Night ability"],
+                        "right_split_spell_type": "INSTANT",
+                        "ability_source_name": "Equipment source",
+                        "ability_source_card": {
+                          "class_name": "mage.view.CardView",
+                          "id": "22222222-2222-2222-2222-222222222222",
+                          "name": "Equipment",
+                          "display_name": "Equipment",
+                          "image_file_name": "equipment.jpg",
+                          "face_down": false
+                        },
+                        "playable_stats": {
+                          "basic_cast_abilities": [{"id": "33333333-3333-3333-3333-333333333333", "value": "Cast"}],
+                          "basic_mana_abilities": [],
+                          "basic_play_abilities": [],
+                          "other": []
+                        },
+                        "right_split_type_line": "Sorcery",
                         "rules": ["Hidden rules text"],
-                        "permanent": {"tapped": true},
+                        "permanent": {
+                          "attached_controller_differs": true,
+                          "attached_to_permanent": true,
+                          "cloaked": true,
+                          "controlled": true,
+                          "copy": false,
+                          "damage": 3,
+                          "disguised": true,
+                          "flipped": false,
+                          "manifested": true,
+                          "morphed": false,
+                          "mutated": true,
+                          "phased_in": true,
+                          "summoning_sickness": false,
+                          "tapped": true,
+                          "attached_to_uuid": "cccccccc-cccc-cccc-cccc-cccccccccccc",
+                          "attachment_uuids": ["dddddddd-dddd-dddd-dddd-dddddddddddd"],
+                          "mutate_view": {
+                            "id": "11111111-1111-1111-1111-111111111111",
+                            "name": "Mutated host"
+                          },
+                          "name_controller": "Alice",
+                          "name_owner": "Bob"
+                        },
                         "counters": [{"count": 2, "name": "+1/+1"}]
                       }
                     }
@@ -845,9 +936,80 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertEqual(snapshot.phase, "COMBAT")
         XCTAssertEqual(stackCard.displayFullName, "Counterspell")
         XCTAssertEqual(stackCard.manaCostLeft?.compactMap { $0 }, ["U", "U"])
+        XCTAssertEqual(permanent.className, "mage.view.CardView")
+        XCTAssertEqual(permanent.displayName, "Hidden commander")
+        XCTAssertEqual(permanent.displayFullName, "Hidden commander identity")
+        XCTAssertEqual(permanent.alternateName, "Masked commander")
+        XCTAssertEqual(permanent.manaValue, 7)
+        XCTAssertEqual(permanent.manaCostLeftStr?.compactMap { $0 }, ["3", "W", "W"])
+        XCTAssertEqual(permanent.zone, "BATTLEFIELD")
+        XCTAssertEqual(permanent.rarity, "MYTHIC")
+        XCTAssertEqual(permanent.abilityType, "ACTIVATED")
+        XCTAssertEqual(permanent.mageObjectType, "PERMANENT")
+        XCTAssertEqual(permanent.frameStyle, "MODERN")
+        XCTAssertEqual(permanent.cardNumber, "001")
+        XCTAssertEqual(permanent.expansionSetCode, "TST")
+        XCTAssertEqual(permanent.imageFileName, "TST-001.jpg")
+        XCTAssertEqual(permanent.imageNumber, 1)
+        XCTAssertEqual(permanent.gameObject, true)
+        XCTAssertEqual(permanent.isChoosable, false)
+        XCTAssertEqual(permanent.isSelected, true)
+        XCTAssertEqual(permanent.usesVariousArt, true)
+        XCTAssertEqual(permanent.canAttack, false)
+        XCTAssertEqual(permanent.canBlock, true)
+        XCTAssertEqual(permanent.isToken, false)
+        XCTAssertEqual(permanent.isAbility, false)
+        XCTAssertEqual(permanent.controlledByOwner, false)
+        XCTAssertEqual(permanent.extraDeckCard, false)
         XCTAssertEqual(permanent.faceDown, true)
         XCTAssertEqual(permanent.hideInfo, true)
+        XCTAssertEqual(permanent.inViewerOnly, false)
+        XCTAssertEqual(permanent.isDoubleFacedCard, false)
+        XCTAssertEqual(permanent.isSplitCard, false)
+        XCTAssertEqual(permanent.originalIsCopy, false)
+        XCTAssertEqual(permanent.paid, true)
+        XCTAssertEqual(permanent.transformable, true)
+        XCTAssertEqual(permanent.transformed, false)
+        XCTAssertEqual(permanent.originalColorIdentity, "W")
+        XCTAssertEqual(permanent.pairedCardUUID, "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee")
+        XCTAssertEqual(permanent.parentIdUUID, "ffffffff-ffff-ffff-ffff-ffffffffffff")
+        XCTAssertEqual(permanent.bandedCardUUIDs?.first ?? nil, "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+        XCTAssertEqual(permanent.targetUUIDs?.first ?? nil, "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")
+        XCTAssertEqual(permanent.leftSplitCostsStr?.compactMap { $0 }, ["W"])
+        XCTAssertEqual(permanent.leftSplitName, "Day")
+        XCTAssertEqual(permanent.rightSplitCostsStr?.compactMap { $0 }, ["2", "B"])
+        XCTAssertEqual(permanent.rightSplitName, "Night")
+        XCTAssertEqual(permanent.abilitySourceName, "Equipment source")
+        XCTAssertEqual(permanent.abilitySourceCard?.id, "22222222-2222-2222-2222-222222222222")
+        XCTAssertEqual(permanent.abilitySourceCard?.name, "Equipment")
+        XCTAssertEqual(permanent.abilitySourceCard?.displayName, "Equipment")
+        XCTAssertEqual(permanent.abilitySourceCard?.imageFileName, "equipment.jpg")
+        XCTAssertEqual(permanent.abilitySourceCard?.faceDown, false)
+        let castAbility = try! XCTUnwrap(permanent.playableStats?.basicCastAbilities?.first ?? nil)
+        XCTAssertEqual(castAbility.id, "33333333-3333-3333-3333-333333333333")
+        XCTAssertEqual(castAbility.value, "Cast")
+        XCTAssertEqual(permanent.power, "7")
+        XCTAssertEqual(permanent.toughness, "7")
+        XCTAssertEqual(permanent.loyalty, "4")
+        XCTAssertEqual(permanent.defense, "6")
+        XCTAssertEqual(permanent.permanent?.attachedControllerDiffers, true)
+        XCTAssertEqual(permanent.permanent?.attachedToPermanent, true)
+        XCTAssertEqual(permanent.permanent?.cloaked, true)
+        XCTAssertEqual(permanent.permanent?.controlled, true)
+        XCTAssertEqual(permanent.permanent?.copy, false)
+        XCTAssertEqual(permanent.permanent?.damage, 3)
+        XCTAssertEqual(permanent.permanent?.disguised, true)
+        XCTAssertEqual(permanent.permanent?.manifested, true)
+        XCTAssertEqual(permanent.permanent?.mutated, true)
+        XCTAssertEqual(permanent.permanent?.phasedIn, true)
+        XCTAssertEqual(permanent.permanent?.summoningSickness, false)
         XCTAssertEqual(permanent.permanent?.tapped, true)
+        XCTAssertEqual(permanent.permanent?.attachedToUUID, "cccccccc-cccc-cccc-cccc-cccccccccccc")
+        XCTAssertEqual(permanent.permanent?.attachmentUUIDs?.first ?? nil, "dddddddd-dddd-dddd-dddd-dddddddddddd")
+        XCTAssertEqual(permanent.permanent?.mutateView?.id, "11111111-1111-1111-1111-111111111111")
+        XCTAssertEqual(permanent.permanent?.mutateView?.name, "Mutated host")
+        XCTAssertEqual(permanent.permanent?.nameController, "Alice")
+        XCTAssertEqual(permanent.permanent?.nameOwner, "Bob")
         XCTAssertEqual(permanent.counters?.compactMap { $0 }.first?.count, 2)
         XCTAssertEqual(player.graveyard?.entries?.count, 1)
         XCTAssertEqual(player.exile?.entries?.count, 0)

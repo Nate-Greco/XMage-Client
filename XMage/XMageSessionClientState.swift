@@ -71,13 +71,62 @@ public struct XMageCardCounterSnapshot: Decodable, Equatable, Sendable {
     public let name: String?
 }
 
+public struct XMageMutateViewSnapshot: Decodable, Equatable, Sendable {
+    public let id: String?
+    public let name: String?
+}
+
+public struct XMageAbilitySourceCardSnapshot: Decodable, Equatable, Sendable {
+    public let className: String?
+    public let id: String?
+    public let name: String?
+    public let displayName: String?
+    public let imageFileName: String?
+    public let faceDown: Bool?
+}
+
 public struct XMagePermanentStateSnapshot: Decodable, Equatable, Sendable {
-    public let tapped: Bool?
+    public let attachedControllerDiffers: Bool?
+    public let attachedToPermanent: Bool?
+    public let cloaked: Bool?
+    public let controlled: Bool?
+    public let copy: Bool?
     public let damage: Int?
+    public let disguised: Bool?
+    public let flipped: Bool?
+    public let manifested: Bool?
+    public let morphed: Bool?
+    public let mutated: Bool?
     public let phasedIn: Bool?
     public let summoningSickness: Bool?
+    public let tapped: Bool?
+    public let attachedToUUID: String?
+    public let attachmentUUIDs: [String?]?
+    public let mutateView: XMageMutateViewSnapshot?
     public let nameController: String?
     public let nameOwner: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case attachedControllerDiffers
+        case attachedToPermanent
+        case cloaked
+        case controlled
+        case copy
+        case damage
+        case disguised
+        case flipped
+        case manifested
+        case morphed
+        case mutated
+        case phasedIn
+        case summoningSickness
+        case tapped
+        case attachedToUUID = "attachedToUuid"
+        case attachmentUUIDs = "attachmentUuids"
+        case mutateView
+        case nameController
+        case nameOwner
+    }
 }
 
 public struct XMageSubTypesSnapshot: Decodable, Equatable, Sendable {
@@ -86,23 +135,147 @@ public struct XMageSubTypesSnapshot: Decodable, Equatable, Sendable {
 }
 
 public struct XMageGameCardSnapshot: Decodable, Equatable, Sendable {
+    public let className: String?
     public let name: String?
     public let displayName: String?
     public let displayFullName: String?
+    public let alternateName: String?
+    public let manaValue: Int?
     public let manaCostLeft: [String?]?
     public let manaCostRight: [String?]?
+    public let manaCostLeftStr: [String?]?
+    public let manaCostRightStr: [String?]?
     public let power: String?
     public let toughness: String?
     public let loyalty: String?
     public let defense: String?
+    public let zone: String?
+    public let rarity: String?
+    public let abilityType: String?
+    public let mageObjectType: String?
+    public let frameStyle: String?
+    public let cardNumber: String?
+    public let expansionSetCode: String?
+    public let imageFileName: String?
+    public let imageNumber: Int?
+    public let gameObject: Bool?
+    public let isChoosable: Bool?
+    public let isSelected: Bool?
+    public let usesVariousArt: Bool?
+    public let canAttack: Bool?
+    public let canBlock: Bool?
+    public let isToken: Bool?
+    public let isAbility: Bool?
+    public let controlledByOwner: Bool?
+    public let extraDeckCard: Bool?
     public let faceDown: Bool?
+    public let flipCard: Bool?
     public let hideInfo: Bool?
+    public let inViewerOnly: Bool?
+    public let isDoubleFacedCard: Bool?
+    public let isSplitCard: Bool?
+    public let originalIsCopy: Bool?
+    public let paid: Bool?
+    public let rotate: Bool?
+    public let transformable: Bool?
+    public let transformed: Bool?
+    public let originalColorIdentity: String?
+    public let pairedCardUUID: String?
+    public let parentIdUUID: String?
+    public let bandedCardUUIDs: [String?]?
+    public let targetUUIDs: [String?]?
+    public let startingDefense: String?
+    public let startingLoyalty: String?
+    public let leftSplitCostsStr: [String?]?
+    public let leftSplitName: String?
+    public let leftSplitRules: [String?]?
+    public let leftSplitTypeLine: String?
+    public let rightSplitCostsStr: [String?]?
+    public let rightSplitName: String?
+    public let rightSplitRules: [String?]?
+    public let rightSplitSpellType: String?
+    public let rightSplitTypeLine: String?
     public let rules: [String?]?
     public let cardTypes: [String?]?
     public let superTypes: [String?]?
+    public let abilitySourceName: String?
+    public let abilitySourceCard: XMageAbilitySourceCardSnapshot?
+    public let playableStats: XMagePlayableObjectStatsSnapshot?
     public let permanent: XMagePermanentStateSnapshot?
     public let counters: [XMageCardCounterSnapshot?]?
     public let subTypes: XMageSubTypesSnapshot?
+
+    private enum CodingKeys: String, CodingKey {
+        case className
+        case name
+        case displayName
+        case displayFullName
+        case alternateName
+        case manaValue
+        case manaCostLeft
+        case manaCostRight
+        case manaCostLeftStr
+        case manaCostRightStr
+        case power
+        case toughness
+        case loyalty
+        case defense
+        case zone
+        case rarity
+        case abilityType
+        case mageObjectType
+        case frameStyle
+        case cardNumber
+        case expansionSetCode
+        case imageFileName
+        case imageNumber
+        case gameObject
+        case isChoosable
+        case isSelected
+        case usesVariousArt
+        case canAttack
+        case canBlock
+        case isToken
+        case isAbility
+        case controlledByOwner
+        case extraDeckCard
+        case faceDown
+        case flipCard
+        case hideInfo
+        case inViewerOnly
+        case isDoubleFacedCard
+        case isSplitCard
+        case originalIsCopy
+        case paid
+        case rotate
+        case transformable
+        case transformed
+        case originalColorIdentity
+        case pairedCardUUID = "pairedCardUuid"
+        case parentIdUUID = "parentIdUuid"
+        case bandedCardUUIDs = "bandedCardUuids"
+        case targetUUIDs = "targetUuids"
+        case startingDefense
+        case startingLoyalty
+        case leftSplitCostsStr
+        case leftSplitName
+        case leftSplitRules
+        case leftSplitTypeLine
+        case rightSplitCostsStr
+        case rightSplitName
+        case rightSplitRules
+        case rightSplitSpellType
+        case rightSplitTypeLine
+        case rules
+        case cardTypes
+        case superTypes
+        case abilitySourceName
+        case abilitySourceCard
+        case playableStats
+        case permanent
+        case counters
+        case subTypes
+    }
 }
 
 public struct XMageCardMapEntrySnapshot: Decodable, Equatable, Sendable {
