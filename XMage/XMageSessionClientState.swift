@@ -246,6 +246,32 @@ public struct XMageCombatGroupSnapshot: Decodable, Equatable, Sendable {
     public let defenderName: String?
 }
 
+public struct XMagePlayableObjectRecordSnapshot: Decodable, Equatable, Sendable {
+    public let id: String?
+    public let value: String?
+}
+
+public struct XMagePlayableObjectStatsSnapshot: Decodable, Equatable, Sendable {
+    public let basicCastAbilities: [XMagePlayableObjectRecordSnapshot?]?
+    public let basicManaAbilities: [XMagePlayableObjectRecordSnapshot?]?
+    public let basicPlayAbilities: [XMagePlayableObjectRecordSnapshot?]?
+    public let other: [XMagePlayableObjectRecordSnapshot?]?
+}
+
+public struct XMagePlayableObjectEntrySnapshot: Decodable, Equatable, Sendable {
+    public let keyUUID: String?
+    public let stats: XMagePlayableObjectStatsSnapshot?
+
+    private enum CodingKeys: String, CodingKey {
+        case keyUUID = "keyUuid"
+        case stats
+    }
+}
+
+public struct XMagePlayableObjectsSnapshot: Decodable, Equatable, Sendable {
+    public let entries: [XMagePlayableObjectEntrySnapshot?]?
+}
+
 public struct XMageGameSnapshot: Decodable, Equatable, Sendable {
     public let turn: Int?
     public let phase: String?
@@ -253,6 +279,8 @@ public struct XMageGameSnapshot: Decodable, Equatable, Sendable {
     public let activePlayerName: String?
     public let priorityPlayerName: String?
     public let playerViews: [XMageGamePlayerSnapshot?]?
+    public let myHand: XMageCardsViewSnapshot?
+    public let canPlayObjects: XMagePlayableObjectsSnapshot?
     public let stack: XMageCardsViewSnapshot?
     public let combatGroups: [XMageCombatGroupSnapshot?]?
 }
