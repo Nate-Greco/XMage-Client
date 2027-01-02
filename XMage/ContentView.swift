@@ -2458,7 +2458,9 @@ final class DeckAppModel: ObservableObject {
     }
 
     func submitSearch() {
-        submittedSearchText = searchText
+        let normalizedQuery = ScryfallSearchQueryParser.normalizedQuery(searchText)
+        searchText = normalizedQuery
+        submittedSearchText = normalizedQuery
         if isFullSearchMode {
             refreshSearchResults()
         } else {
@@ -6086,11 +6088,11 @@ private enum ScryfallSearchFilterCatalog {
         ScryfallSearchFilterGroup(title: "Colour", fields: [
             .init(label: "Card colour", token: "color", placeholder: "WU", detail: "Use W U B R G, c for colourless, m for multicolour."),
             .init(label: "Colour identity", token: "id", placeholder: "<=WU", detail: "Commander colour identity, independent of card colour."),
-            .init(label: "Mana produced", token: "produced", placeholder: "W", detail: "Filter by colours a card can produce.")
+            .init(label: "Mana produced", token: "produces", placeholder: "W", detail: "Filter by colours a card can produce.")
         ]),
         ScryfallSearchFilterGroup(title: "Mana and stats", fields: [
             .init(label: "Mana cost", token: "m", placeholder: "{2}{W}{U}", detail: "Search mana-cost symbols."),
-            .init(label: "Mana value", token: "mv", placeholder: "<=2 or 1..3", detail: "Accepts =, <, <=, >, >= and ranges."),
+            .init(label: "Mana value", token: "mv", placeholder: "3, <=2, 1..3", detail: "Enter a value, comparison, or range. Examples: mv=3, mv<=2, mv>=5."),
             .init(label: "Power", token: "pow", placeholder: ">=4", detail: "Numeric comparison."),
             .init(label: "Toughness", token: "tou", placeholder: "<=3", detail: "Numeric comparison."),
             .init(label: "Loyalty", token: "loy", placeholder: ">=4", detail: "Numeric comparison.")
