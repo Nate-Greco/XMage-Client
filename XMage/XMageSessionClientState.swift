@@ -631,6 +631,26 @@ public enum XMageGameSelectionKind: String, Equatable, Sendable {
     case blockers
 }
 
+public struct XMagePromptButtonSnapshot: Equatable, Sendable, Identifiable {
+    public let index: Int
+    public let action: String?
+    public let text: String?
+
+    public var id: Int { index }
+}
+
+public struct XMagePromptOptionSnapshot: Equatable, Sendable, Identifiable {
+    public let key: String
+    public let valueClassName: String?
+    public let stringValue: String?
+    public let booleanValue: Bool?
+    public let integerValue: Int?
+    public let stringValues: [String?]?
+    public let uuidValues: [String?]?
+
+    public var id: String { key }
+}
+
 public struct XMageGamePromptSnapshot: Equatable, Sendable {
     public let messageID: Int32
     /// Local connection epoch; callback message IDs restart after reconnect.
@@ -642,7 +662,12 @@ public struct XMageGamePromptSnapshot: Equatable, Sendable {
     public let message: String?
     public let minimum: Int?
     public let maximum: Int?
+    public let flag: Bool?
+    public let windowSizeRatio: Double?
+    public let relatedUserName: String?
     public let buttons: [String]
+    public let actionButtons: [XMagePromptButtonSnapshot]
+    public let optionEntries: [XMagePromptOptionSnapshot]
     public let abilityChoices: [XMageAbilityChoiceSnapshot]
     /// Current game context attached to the AbilityPickerView, when supplied.
     public let gameView: XMageGameSnapshot?
@@ -751,17 +776,20 @@ public struct XMageGamePromptSnapshot: Equatable, Sendable {
         self.sessionGeneration = sessionGeneration
         gameID = event.objectID
         kind = event.eventKind
-        let optionEntries = root["options_entries"] as? [[String: Any]] ?? []
-        let optionTitle = optionEntries.first(where: { $0["key_text"] as? String == "title" })?["value_string"] as? String
+        let rawOptionEntries = root["options_entries"] as? [[String: Any]] ?? []
+        let optionTitle = rawOptionEntries.first(where: { $0["key_text"] as? String == "title" })?["value_string"] as? String
         title = (root["title"] as? String) ?? optionTitle
-        header = optionEntries.first(where: { $0["key_text"] as? String == "header" })?["value_string"] as? String
-        canCancel = optionEntries.first(where: { $0["key_text"] as? String == "canCancel" })?["value_boolean"] as? Bool
+        header = rawOptionEntries.first(where: { $0["key_text"] as? String == "header" })?["value_string"] as? String
+        canCancel = rawOptionEntries.first(where: { $0["key_text"] as? String == "canCancel" })?["value_boolean"] as? Bool
         message = root["message"] as? String
         minimum = root["min"] as? Int
         maximum = root["max"] as? Int
-
-        let buttonKeys = ["button1_text", "button2_text", "button3_text"]
-        buttons = buttonKeys.compactMap { root[$0] as? String }.filter { !$0.isEmpty }
+        flag = root["flag"] as? Bool
+        windowSizeRatio = root["window_size_ratio"] as? Double
+        relatedUserName = root["related_user_name"] as? String
+        actionButtons = Self.parseButtons(root)
+        buttons = actionButtons.compactMap(\.text).filter { !$0.isEmpty }
+        optionEntries = Self.parseOptionEntries(rawOptionEntries)
         abilityChoices = Self.parseAbilityChoices(root["choices"])
         gameView = kind == "prompt.choose_ability"
             ? event.decodePayload(XMageAbilityPickerMessagePayload.self)?.gameView
@@ -770,18 +798,44 @@ public struct XMageGamePromptSnapshot: Equatable, Sendable {
         pile1 = Self.parsePile(root["cards_view1"], idPrefix: "pile1")
         pile2 = Self.parsePile(root["cards_view2"], idPrefix: "pile2")
         choice = (root["choice"] as? [String: Any]).flatMap(XMageChoicePromptSnapshot.init(json:))
-        let targetData = Self.parseTargetOptions(root: root, optionEntries: optionEntries)
+        let targetData = Self.parseTargetOptions(root: root, optionEntries: rawOptionEntries)
         targetOptions = targetData.options
         targetOptionsComplete = targetData.complete
-        targetCanFinishSelection = root["flag"] as? Bool == false
-        targetFinishLabel = optionEntries.first(where: {
+        targetCanFinishSelection = flag == false
+        targetFinishLabel = rawOptionEntries.first(where: {
             $0["key_text"] as? String == "UI.right.btn.text"
         })?["value_string"] as? String
-        let selection = Self.parseSelectionOptions(root: root, optionEntries: optionEntries)
+        let selection = Self.parseSelectionOptions(root: root, optionEntries: rawOptionEntries)
         selectionKind = selection.kind
         selectionOptions = selection.options
         selectionOptionsComplete = selection.complete
         selectionSpecialLabel = selection.specialLabel
+    }
+
+    private static func parseButtons(_ root: [String: Any]) -> [XMagePromptButtonSnapshot] {
+        (1...3).compactMap { index in
+            let action = root["button\(index)_action"] as? String
+            let text = root["button\(index)_text"] as? String
+            guard action?.isEmpty == false || text?.isEmpty == false else { return nil }
+            return XMagePromptButtonSnapshot(index: index, action: action, text: text)
+        }
+    }
+
+    private static func parseOptionEntries(_ entries: [[String: Any]]) -> [XMagePromptOptionSnapshot] {
+        entries.compactMap { entry in
+            guard let key = entry["key_text"] as? String, !key.isEmpty else { return nil }
+            let strings = (entry["value_strings"] as? [Any])?.map { $0 as? String }
+            let uuids = (entry["value_uuids"] as? [Any])?.map { $0 as? String }
+            return XMagePromptOptionSnapshot(
+                key: key,
+                valueClassName: entry["value_class_name"] as? String,
+                stringValue: entry["value_string"] as? String,
+                booleanValue: entry["value_boolean"] as? Bool,
+                integerValue: entry["value_integer"] as? Int,
+                stringValues: strings,
+                uuidValues: uuids
+            )
+        }
     }
 
     private static func parsePile(_ value: Any?, idPrefix: String) -> [XMagePileCardSnapshot]? {
