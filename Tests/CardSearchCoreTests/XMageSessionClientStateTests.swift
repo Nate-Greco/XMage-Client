@@ -7,6 +7,23 @@ private struct XMageRawRPCArrayResult: Decodable {
 }
 
 final class XMageSessionClientStateTests: XCTestCase {
+    func testDecodesTypedSubTypesInGameCardSnapshot() throws {
+        let payload = """
+        {
+          "name": "Mistform Ultimus",
+          "sub_types": {
+            "is_all_creature_types": true,
+            "is_all_nonbasic_land_types": false
+          }
+        }
+        """
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let card = try decoder.decode(XMageGameCardSnapshot.self, from: Data(payload.utf8))
+        XCTAssertEqual(card.subTypes?.isAllCreatureTypes, true)
+        XCTAssertEqual(card.subTypes?.isAllNonbasicLandTypes, false)
+    }
+
     func testDecodesTypedDraftPickRPCResultWithBoosterAndSuggestions() throws {
         let response = XMageRPCResult(json: """
         {

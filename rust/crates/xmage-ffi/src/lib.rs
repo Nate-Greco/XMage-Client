@@ -30,7 +30,7 @@ use xmage_client_core::{
     GameSnapshotView, GameTypeOption, LobbyTableSummary, MageServerConnectionConfig,
     MageServerRpcSession, MageUserData, ManaType, MutateViewProjection, SkipPriorityStepsSettings,
     UserSkipPriorityStepsSettings, MatchViewProjection, MultiAmountMessageView, OpaqueMapEntryView, ChoiceViewProjection,
-    PermanentViewProjection, PlayerView, RpcCallHandle, ServerStateView,
+    PermanentViewProjection, PlayerView, RpcCallHandle, ServerStateView, SubTypesProjection,
     SessionRuntime, SessionRuntimeConfig, SessionRuntimeError, SessionRuntimeLifecycle,
     RoomUserSummary, RoomUsersSummary, TournamentGameSummary, TournamentPlayerSummary,
     TournamentRoundSummary, TournamentViewSummary, TableClientMessageView, TypedCallbackPayload,
@@ -3986,6 +3986,10 @@ fn card_graph_references_json(view: &CardViewProjection) -> Value {
         "original_power_node": node_id(view.original_power),
         "original_toughness_node": node_id(view.original_toughness),
         "sub_types_node": node_id(view.sub_types),
+        "sub_types": view.sub_types_typed.as_ref().map(|types| json!({
+            "is_all_creature_types": types.is_all_creature_types,
+            "is_all_nonbasic_land_types": types.is_all_nonbasic_land_types,
+        })),
     })
 }
 
@@ -6048,6 +6052,11 @@ mod tests {
             parent_id_uuid: Some("bbbbbbbb-cccc-dddd-eeee-ffff00000002".into()),
             target_uuids: Some(vec![Some("aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001".into())]),
             targets: node(9),
+            sub_types: node(14),
+            sub_types_typed: Some(SubTypesProjection {
+                is_all_creature_types: Some(true),
+                is_all_nonbasic_land_types: Some(false),
+            }),
             permanent: Some(xmage_client_core::PermanentViewProjection {
                 attached_controller_differs: Some(true),
                 attached_to_permanent: Some(true),
@@ -6088,6 +6097,9 @@ mod tests {
         assert_eq!(json["parent_id_uuid"], "bbbbbbbb-cccc-dddd-eeee-ffff00000002");
         assert_eq!(json["counters"][0]["name"], "charge");
         assert_eq!(json["counters"][0]["count"], 3);
+        assert_eq!(json["sub_types_node"], "NodeId(14)");
+        assert_eq!(json["sub_types"]["is_all_creature_types"], true);
+        assert_eq!(json["sub_types"]["is_all_nonbasic_land_types"], false);
         assert_eq!(json["ability_node"], "NodeId(1)");
         assert_eq!(json["art_rect_node"], "NodeId(2)");
         assert_eq!(json["card_icons_node"], "NodeId(4)");

@@ -467,6 +467,7 @@ pub struct CardViewProjection {
     pub starting_defense: Option<String>,
     pub starting_loyalty: Option<String>,
     pub sub_types: Option<NodeId>,
+    pub sub_types_typed: Option<SubTypesProjection>,
     pub targets: Option<NodeId>,
     pub target_uuids: Option<Vec<Option<String>>>,
     /// AbilityView and StackAbilityView keep their source card as a distinct
@@ -594,6 +595,12 @@ pub struct PlayableObjectsProjection {
 pub struct CounterView {
     pub count: Option<i32>,
     pub name: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct SubTypesProjection {
+    pub is_all_creature_types: Option<bool>,
+    pub is_all_nonbasic_land_types: Option<bool>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -1415,6 +1422,17 @@ fn project_ability_source_card(
     })
 }
 
+fn project_sub_types(graph: &ObjectGraph, node: NodeId) -> Option<SubTypesProjection> {
+    const CLASS: &str = "mage.util.SubTypes";
+    if !is_class(graph, node, CLASS) {
+        return None;
+    }
+    Some(SubTypesProjection {
+        is_all_creature_types: bool_field(graph, node, CLASS, "isAllCreatureTypes"),
+        is_all_nonbasic_land_types: bool_field(graph, node, CLASS, "isAllNonbasicLandTypes"),
+    })
+}
+
 fn project_card_view(graph: &ObjectGraph, node: NodeId) -> Option<CardViewProjection> {
     const SIMPLE: &str = "mage.view.SimpleCardView";
     const CARD: &str = "mage.view.CardView";
@@ -1435,6 +1453,7 @@ fn project_card_view(graph: &ObjectGraph, node: NodeId) -> Option<CardViewProjec
     let mana_cost_right = reference_field(graph, node, CARD, "manaCostRightStr");
     let right_split_rules = reference_field(graph, node, CARD, "rightSplitRules");
     let targets = reference_field(graph, node, CARD, "targets");
+    let sub_types = reference_field(graph, node, CARD, "subTypes");
     let paired_card = reference_field(graph, node, CARD, "pairedCard");
     let parent_id = reference_field(graph, node, CARD, "parentId");
     let ability_source_card = reference_field(
@@ -1573,7 +1592,8 @@ fn project_card_view(graph: &ObjectGraph, node: NodeId) -> Option<CardViewProjec
         right_split_type_line: string_field(graph, node, CARD, "rightSplitTypeLine"),
         starting_defense: string_field(graph, node, CARD, "startingDefense"),
         starting_loyalty: string_field(graph, node, CARD, "startingLoyalty"),
-        sub_types: reference_field(graph, node, CARD, "subTypes"),
+        sub_types,
+        sub_types_typed: sub_types.and_then(|types| project_sub_types(graph, types)),
         targets,
         target_uuids: targets.and_then(|items| project_uuid_collection(graph, items)),
         ability_source_card,
@@ -8644,6 +8664,75 @@ mod tests {
         assert_eq!(projected_deck.sideboard_node, Some(sideboard));
         assert_eq!(projected_deck.sideboard.as_ref().map(|view| view.entries.len()), Some(0));
         assert_eq!(message.deck, Some(deck));
+    }
+
+    #[test]
+    fn projects_card_sub_types_and_retains_the_source_node() {
+        let mut builder = GraphBuilder::new();
+        let sub_types_class = builder
+            .add_class(descriptor(
+                "mage.util.SubTypes",
+                &[
+                    ClassField {
+                        name: "isAllCreatureTypes".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                    ClassField {
+                        name: "isAllNonbasicLandTypes".into(),
+                        type_code: b'Z',
+                        signature: None,
+                    },
+                ],
+            ))
+            .unwrap();
+        let sub_types = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                sub_types,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: sub_types_class,
+                        fields: vec![
+                            FieldValue::Primitive(PrimitiveValue::Boolean(true)),
+                            FieldValue::Primitive(PrimitiveValue::Boolean(false)),
+                        ],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let card_class = builder
+            .add_class(descriptor(
+                "mage.view.CardView",
+                &[ClassField {
+                    name: "subTypes".into(),
+                    type_code: b'L',
+                    signature: Some("Lmage/util/SubTypes;".into()),
+                }],
+            ))
+            .unwrap();
+        let card = builder.reserve_node().unwrap();
+        builder
+            .define_node(
+                card,
+                ValueNode::Object {
+                    class_data: vec![ClassData {
+                        class: card_class,
+                        fields: vec![FieldValue::Reference(Some(sub_types))],
+                        custom_data: vec![],
+                    }],
+                },
+            )
+            .unwrap();
+
+        let graph = builder.finish().unwrap();
+        let view = project_card_view(&graph, card).unwrap();
+        assert_eq!(view.sub_types, Some(sub_types));
+        let typed = view.sub_types_typed.expect("typed SubTypes");
+        assert_eq!(typed.is_all_creature_types, Some(true));
+        assert_eq!(typed.is_all_nonbasic_land_types, Some(false));
     }
 
     #[test]

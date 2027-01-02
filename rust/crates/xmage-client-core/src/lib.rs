@@ -37,7 +37,7 @@ pub use events::{
     NamedSimpleCardsMapProjection, PermanentViewProjection, PlayableObjectMapEntryView,
     PlayableObjectRecordView, PlayableObjectStatsProjection, PlayableObjectsProjection, PlayerView,
     PromptEventKind, RequestedHandPlayersEntryView, RevealedView, RoomUserSummary, RoomUsersSummary, SimpleCardMapEntryView, SimpleCardViewProjection, TournamentGameSummary, TournamentPlayerSummary, TournamentRoundSummary, TournamentViewSummary,
-    SimpleCardsViewProjection, SkipPriorityStepsProjection, TableChangeEventKind,
+    SimpleCardsViewProjection, SkipPriorityStepsProjection, SubTypesProjection, TableChangeEventKind,
     TableClientMessageView, TypedCallbackPayload, UpdateEventKind, UserDataProjection,
     UserRequestMessageView, UserSkipPriorityStepsProjection, classify_callback,
     project_draft_pick_view, project_lobby_table, project_lobby_table_list, project_match_view_list,
