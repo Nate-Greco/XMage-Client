@@ -633,6 +633,7 @@ struct XMageLiveAcceptance {
             throw AcceptanceFailure(message: "XMAGE_LIVE_CALLBACK_TIMEOUT_SECONDS must be at least 12 for two Bisocket keepalive intervals.")
         }
         let selectionModeCount = [
+            checkAIGame,
             checkGameSelectProgression,
             checkPlayableCardCast,
             checkCombatSelection,
@@ -641,17 +642,19 @@ struct XMageLiveAcceptance {
             checkPlayerActionPayloads
         ].filter { $0 }.count
         guard selectionModeCount <= 1 else {
-            throw AcceptanceFailure(message: "Choose one GAME_SELECT acceptance mode; combat, spell-target, full-turn and player-action modes include playable-card casting.")
+            throw AcceptanceFailure(message: "Choose one game-progress acceptance mode; combat, spell-target, full-turn and player-action modes include playable-card casting.")
         }
-        guard !checkAIGame || selectionModeCount == 0 else {
-            throw AcceptanceFailure(message: "The AI-game acceptance mode runs its own playable-card and combat prompts; do not combine it with another GAME_SELECT mode.")
-        }
-        guard !checkAIGame || !checkTableJoin && !checkCallbackRecovery && !checkPrimaryReconnect
-            && !checkActiveGameReconnect && !checkSpectatorWatch && !checkSpectatorChat
-            && !checkSpectatorGameUpdates && !checkGameSelectProgression
-            && !checkPlayableCardCast && !checkCombatSelection && !checkSpellTargetSelection
-            && !checkFullTurnCombatProgression && !checkPlayerActionPayloads else {
-            throw AcceptanceFailure(message: "The AI-game acceptance mode is an isolated live flow; do not combine it with another table, reconnect, spectator, or prompt mode.")
+        let conflictingAIGameMode = [
+            checkTableJoin,
+            checkCallbackRecovery,
+            checkPrimaryReconnect,
+            checkActiveGameReconnect,
+            checkSpectatorWatch,
+            checkSpectatorChat,
+            checkSpectatorGameUpdates
+        ].contains(true)
+        guard !checkAIGame || !conflictingAIGameMode else {
+            throw AcceptanceFailure(message: "The AI-game acceptance mode is isolated; do not combine it with another table, reconnect, or spectator mode.")
         }
 
         let options = XMageNativeConnectionOptions(
@@ -750,7 +753,7 @@ struct XMageLiveAcceptance {
         let reconnectPromptMonitor = ReconnectPromptMonitor()
         let acceptanceRunID = environment["GITHUB_RUN_ID"] ?? "local"
         let aiPlayerName = "Computer " + String(acceptanceRunID.filter { $0.isNumber || $0.isLetter }.suffix(8))
-        if checkTableJoin || checkCallbackRecovery || checkActiveGameReconnect || checkSpectatorWatch || checkSpectatorChat || checkSpectatorGameUpdates || checkGameSelectProgression || verifyPlayableCardCasts || checkAIGame {
+        if checkTableJoin || checkCallbackRecovery || checkActiveGameReconnect || checkSpectatorWatch || checkSpectatorChat || checkSpectatorGameUpdates || checkGameSelectProgression || verifyPlayableCardCasts {
             // Keep the runtime's callback/control polling alive while the
             // asynchronous table-create and join RPCs are waiting for replies.
             let lastRecoveryMessageID = previousMessageID
@@ -763,7 +766,7 @@ struct XMageLiveAcceptance {
             let combatSelectionResponses = CombatSelectionResponses()
             let spellTargetResponses = SpellTargetResponses()
             let playerActionPayloadResponses = PlayerActionPayloadResponses()
-            let autoKeepInitialHand = checkActiveGameReconnect || checkSpectatorGameUpdates || checkGameSelectProgression || verifyPlayableCardCasts || checkAIGame
+            let autoKeepInitialHand = checkActiveGameReconnect || checkSpectatorGameUpdates || checkGameSelectProgression || verifyPlayableCardCasts
             let eventPump = Task.detached(priority: .userInitiated) {
                 () -> (count: Int, startGameCount: Int, lastMessageID: Int32?, failure: String?) in
                 var selectedCombatKinds = Set<LiveCombatSelectionKind>()
