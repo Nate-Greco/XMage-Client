@@ -108,6 +108,11 @@ public struct XMageGameCardSnapshot: Decodable, Equatable, Sendable {
 public struct XMageCardMapEntrySnapshot: Decodable, Equatable, Sendable {
     public let keyUUID: String?
     public let card: XMageGameCardSnapshot?
+
+    private enum CodingKeys: String, CodingKey {
+        case keyUUID = "keyUuid"
+        case card
+    }
 }
 
 public struct XMageCardsViewSnapshot: Decodable, Equatable, Sendable {
