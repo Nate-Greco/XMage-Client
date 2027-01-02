@@ -36,7 +36,7 @@ use crate::session::{
 /// retaining tables and games until the server's normal inactivity timeout.
 const KEEP_MY_OLD_SESSION_ID: &str = "keep_my_old_session";
 
-fn shutdown_callback_session_id<'a>(callback_session_id: &'a str, keep_games_active: bool) -> &'a str {
+fn shutdown_callback_session_id(callback_session_id: &str, keep_games_active: bool) -> &str {
     if keep_games_active {
         KEEP_MY_OLD_SESSION_ID
     } else {
