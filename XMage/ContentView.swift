@@ -6990,7 +6990,9 @@ struct DeckBuilderView: View {
       }
     }
     .padding(10)
-    .frame(width: 306, alignment: .topLeading)
+    // Reserve the loaded preview's full footprint before hover changes its content.
+    // This prevents the comparison panel and deck list above from being re-laid out.
+    .frame(width: 306, height: 640, alignment: .topLeading)
     .background(Color.gray.opacity(0.06))
     .clipShape(RoundedRectangle(cornerRadius: 10))
     .overlay {
