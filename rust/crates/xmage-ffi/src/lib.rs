@@ -3848,6 +3848,21 @@ fn user_skip_priority_steps_json(
     })
 }
 
+fn ability_source_card_json(
+    view: &xmage_client_core::events::AbilitySourceCardProjection,
+) -> Value {
+    json!({
+        "node": node_id(Some(view.node)),
+        "class_name": view.class_name,
+        "id_node": node_id(view.id),
+        "id": view.id_uuid,
+        "name": view.name,
+        "display_name": view.display_name,
+        "image_file_name": view.image_file_name,
+        "face_down": view.face_down,
+    })
+}
+
 fn card_json(view: &CardViewProjection) -> Value {
     let mut value = json!({
         "class_name": view.class_name,
@@ -3873,6 +3888,9 @@ fn card_json(view: &CardViewProjection) -> Value {
         "id_node": node_id(view.id),
         "playable_stats_node": node_id(view.playable_stats),
         "playable_stats": view.playable_stats_typed.as_ref().map(playable_object_stats_json),
+        "ability_source_card_node": node_id(view.ability_source_card),
+        "ability_source_card": view.ability_source_card_typed.as_ref().map(ability_source_card_json),
+        "ability_source_name": view.ability_source_name,
         "rules": view.rules,
         "card_types": view.card_types,
         "super_types": view.super_types,
@@ -5735,6 +5753,36 @@ mod tests {
         assert_eq!(payload["sideboard_node"], "NodeId(15)");
         assert_eq!(payload["top_card_node"], "NodeId(16)");
         assert_eq!(payload["user_data_node"], "NodeId(17)");
+    }
+
+    #[test]
+    fn card_json_includes_ability_source_card_metadata() {
+        let source = xmage_client_core::events::AbilitySourceCardProjection {
+            node: xmage_client_core::java_serialization::NodeId(2),
+            class_name: Some("mage.view.CardView".into()),
+            id: Some(xmage_client_core::java_serialization::NodeId(3)),
+            id_uuid: Some("aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001".into()),
+            name: Some("Skyknight source".into()),
+            display_name: Some("Skyknight".into()),
+            image_file_name: Some("MKM-001.jpg".into()),
+            face_down: Some(false),
+        };
+        let card = CardViewProjection {
+            class_name: Some("mage.view.StackAbilityView".into()),
+            ability_source_card: Some(xmage_client_core::java_serialization::NodeId(2)),
+            ability_source_card_typed: Some(source),
+            ..CardViewProjection::default()
+        };
+        let payload = card_json(&card);
+        assert_eq!(payload["class_name"], "mage.view.StackAbilityView");
+        assert_eq!(payload["ability_source_card_node"], "NodeId(2)");
+        assert_eq!(payload["ability_source_card"]["node"], "NodeId(2)");
+        assert_eq!(payload["ability_source_card"]["id"], "aaaaaaaa-bbbb-cccc-dddd-eeeeffff0001");
+        assert_eq!(payload["ability_source_card"]["name"], "Skyknight source");
+        assert_eq!(payload["ability_source_card"]["display_name"], "Skyknight");
+        assert_eq!(payload["ability_source_card"]["image_file_name"], "MKM-001.jpg");
+        assert_eq!(payload["ability_source_card"]["face_down"], false);
+        assert!(payload["ability_source_name"].is_null());
     }
 
     #[test]
