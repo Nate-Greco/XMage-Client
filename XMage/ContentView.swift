@@ -6918,6 +6918,9 @@ struct DeckBuilderView: View {
 
       if !isCollectionMode {
         collectionComparisonPanel
+          // Keep a dedicated gap below the comparison panel so the deck and preview
+          // remain visually separated instead of crowding into its lower edge.
+          .padding(.bottom, 48)
           .layoutPriority(1)
       }
 
