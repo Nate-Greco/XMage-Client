@@ -305,9 +305,14 @@ Do not mark the client release-ready until every required item is checked.
   typed `PermanentView.attached_to_uuid` matches that exact target. Both seated
   players kept their opening hands; spectator logout succeeded and the table
   was absent during cleanup.
-- [ ] Verify remaining full turn/combat progression, `All attack`, damage
-  resolution and subsequent turn sequencing, plus the remaining prompt
-  families during a real game. Full playable-game acceptance remains open.
+- [x] Verify full live turn/combat progression against XMage 1.4.64-V1:
+  [beta acceptance run 53223634618](https://github.com/Nate-Greco/XMage-Client/actions/runs/53223634618).
+  Both players resolved two Memnites; the active player sent the `All attack`
+  String response `special`; the defender sent a blocker UUID and an explicit
+  attacking-creature target UUID. The spectator verified both attackers and the
+  blocker in the combat group, one point of unblocked damage, and the subsequent
+  turn/active-player change. Full playable-game acceptance remains open for the
+  remaining AI and prompt families.
 - [ ] Play a game vs AI and exercise each prompt family, including cancel,
   timeout, multi-choice and variable-amount prompts.
 - [ ] Verify representative typed `sendPlayerAction` payloads (null,
