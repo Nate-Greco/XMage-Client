@@ -1,0 +1,69 @@
+name: Sanitize captured XMage callbacks
+
+on:
+  push:
+    branches:
+      - test/sanitize-live-callback-capture
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  sanitize:
+    name: Sanitize one captured beta-server corpus
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download the three-day raw callback artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: xmage-live-raw-callback-capture-53245763875
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          run-id: 53245763875
+          path: ${{ runner.temp }}/raw-callback-capture
+
+      - name: Select the largest representative record for each callback method
+        run: |
+          python3 - <<'PY'
+          import base64
+          import json
+          from pathlib import Path
+
+          source = Path("${{ runner.temp }}/raw-callback-capture/callbacks.jsonl")
+          destination = Path("${{ runner.temp }}/selected-callbacks")
+          destination.mkdir(parents=True, exist_ok=True)
+
+          selected = {}
+          for line in source.read_text().splitlines():
+              record = json.loads(line)
+              method = record["method_name"]
+              raw = base64.b64decode(record["raw_wire_bytes_base64"], validate=True)
+              previous = selected.get(method)
+              if previous is None or len(raw) > len(previous):
+                  selected[method] = raw
+
+          for method, raw in sorted(selected.items()):
+              (destination / f"{method}.bin").write_bytes(raw)
+
+          print(f"Selected {len(selected)} methods: {', '.join(sorted(selected))}")
+          PY
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Sanitize and re-encode captured Java callback records
+        run: |
+          cargo run --manifest-path rust/Cargo.toml -p xmage-client-core \
+            --example sanitize_captured_callbacks --release -- \
+            "$RUNNER_TEMP/selected-callbacks" "$RUNNER_TEMP/sanitized-callbacks"
+
+      - name: Upload sanitized callback fixture candidates
+        uses: actions/upload-artifact@v4
+        with:
+          name: xmage-sanitized-callback-fixtures-53245763875
+          path: ${{ runner.temp }}/sanitized-callbacks/
+          if-no-files-found: error
+          retention-days: 3
