@@ -2456,6 +2456,68 @@ final class TinyLeadersDeckValidatorTests: XCTestCase {
         XCTAssertFalse(configuration.isStructurallyOpenable(cardsByUUID: ["A": cardA, "B": cardB]))
     }
 
+    func testMTGJSONFixedSheetPreservesExactFoilCopies() throws {
+        let configuration = MTGJSONBoosterConfiguration(
+            boosters: [
+                MTGJSONBoosterPackConfiguration(
+                    contents: ["theme": 5],
+                    weight: 1
+                )
+            ],
+            boostersTotalWeight: 1,
+            name: "Fixed Theme Booster",
+            sheets: [
+                "theme": MTGJSONBoosterSheet(
+                    allowDuplicates: false,
+                    balanceColors: false,
+                    cards: ["A": 2, "B": 3],
+                    fixed: true,
+                    foil: true,
+                    totalWeight: 5
+                )
+            ],
+            sourceSetCodes: ["TST"]
+        )
+        let cardA = MTGJSONBoosterCard(
+            uuid: "A",
+            name: "Card A",
+            candidate: BoosterPackCandidate(
+                id: "A",
+                rarity: "rare",
+                typeLine: "Creature",
+                setCode: "TST",
+                availableFinishes: ["foil"]
+            )
+        )
+        let cardB = MTGJSONBoosterCard(
+            uuid: "B",
+            name: "Card B",
+            candidate: BoosterPackCandidate(
+                id: "B",
+                rarity: "common",
+                typeLine: "Creature",
+                setCode: "TST",
+                availableFinishes: ["foil"]
+            )
+        )
+        let cards = ["A": cardA, "B": cardB]
+
+        XCTAssertTrue(configuration.isStructurallyOpenable(cardsByUUID: cards))
+
+        var generator = SeededBoosterTestGenerator(state: 0xF1CED)
+        let pack = MTGJSONBoosterCollator.makePack(
+            from: configuration,
+            cardsByUUID: cards,
+            using: &generator
+        )
+
+        XCTAssertEqual(pack.count, 5)
+        XCTAssertEqual(pack.filter { $0.id == "A" }.count, 2)
+        XCTAssertEqual(pack.filter { $0.id == "B" }.count, 3)
+        XCTAssertTrue(pack.allSatisfy(\\.isFoil))
+        XCTAssertTrue(pack.allSatisfy { $0.pullProbability == 1 })
+    }
+
     func testMTGJSONCollatorUsesWeightedVariantsAndReportsCardPullProbability() throws {
         let configuration = MTGJSONBoosterConfiguration(
             boosters: [
