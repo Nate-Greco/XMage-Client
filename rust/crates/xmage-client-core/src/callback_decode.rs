@@ -1176,13 +1176,33 @@ mod tests {
         session_id: Option<&str>,
         request_payload: Option<NodeId>,
     ) -> NodeId {
+        add_callback_with_method(
+            builder,
+            classes,
+            "GAME_SELECT",
+            data,
+            message_id,
+            session_id,
+            request_payload,
+        )
+    }
+
+    fn add_callback_with_method(
+        builder: &mut GraphBuilder,
+        classes: TestClasses,
+        method_name: &str,
+        data: Option<NodeId>,
+        message_id: i32,
+        session_id: Option<&str>,
+        request_payload: Option<NodeId>,
+    ) -> NodeId {
         let method = builder.reserve_node().unwrap();
         builder
             .define_node(
                 method,
                 ValueNode::Enum {
                     class: classes.callback_method,
-                    constant: JavaString::from("GAME_SELECT"),
+                    constant: JavaString::from(method_name),
                 },
             )
             .unwrap();
@@ -1253,6 +1273,38 @@ mod tests {
             .unwrap();
         builder.add_root(root).unwrap();
         root
+    }
+
+    #[test]
+    fn replay_game_callback_carries_its_game_uuid_as_object_id_without_data() {
+        let mut builder = GraphBuilder::new();
+        let classes = classes(&mut builder);
+        let root = add_callback_with_method(
+            &mut builder,
+            classes,
+            "REPLAY_GAME",
+            None,
+            74,
+            None,
+            None,
+        );
+        let graph = builder.finish().unwrap();
+        let decoded = decode_callback_invocation(
+            graph,
+            root,
+            Bytes::from_static(b"replay-callback"),
+            DecodeLimits::default(),
+        )
+        .unwrap();
+
+        assert_eq!(decoded.envelope.method_name(), "REPLAY_GAME");
+        assert_eq!(decoded.envelope.message_id(), 74);
+        assert_eq!(
+            decoded.envelope.object_id(),
+            Some(Uuid::from_u128((1u128 << 64) | 2))
+        );
+        assert!(decoded.payload_node.is_none());
+        assert!(decoded.payload().is_none());
     }
 
     #[test]

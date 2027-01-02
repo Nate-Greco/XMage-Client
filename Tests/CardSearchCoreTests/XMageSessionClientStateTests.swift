@@ -1130,6 +1130,26 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertEqual(pickedEntry.card?.isSelected, true)
     }
 
+    func testReplayGameEventExposesTypedGameReferenceAndClearsOnReplayDone() {
+        var state = XMageSessionClientState()
+        state.consume(event(
+            id: 10,
+            method: "REPLAY_GAME",
+            kind: "table.replay_game",
+            objectID: "12345678-9abc-def0-0fed-cba987654321"
+        ))
+
+        XCTAssertEqual(state.phase, .replay)
+        XCTAssertEqual(
+            state.replayGameReference?.gameID,
+            "12345678-9abc-def0-0fed-cba987654321"
+        )
+
+        state.consume(event(id: 11, method: "REPLAY_DONE", kind: "table.replay_done"))
+        XCTAssertEqual(state.phase, .lobby)
+        XCTAssertNil(state.replayGameReference)
+    }
+
     func testTableLifecycleMovesThroughLobbyDraftGameAndResults() {
         var state = XMageSessionClientState()
 
