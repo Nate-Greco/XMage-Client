@@ -2458,7 +2458,9 @@ final class DeckAppModel: ObservableObject {
     }
 
     func submitSearch() {
-        submittedSearchText = searchText
+        let normalizedQuery = ScryfallSearchQueryParser.normalizedQuery(searchText)
+        searchText = normalizedQuery
+        submittedSearchText = normalizedQuery
         if isFullSearchMode {
             refreshSearchResults()
         } else {
@@ -6086,11 +6088,11 @@ private enum ScryfallSearchFilterCatalog {
         ScryfallSearchFilterGroup(title: "Colour", fields: [
             .init(label: "Card colour", token: "color", placeholder: "WU", detail: "Use W U B R G, c for colourless, m for multicolour."),
             .init(label: "Colour identity", token: "id", placeholder: "<=WU", detail: "Commander colour identity, independent of card colour."),
-            .init(label: "Mana produced", token: "produced", placeholder: "W", detail: "Filter by colours a card can produce.")
+            .init(label: "Mana produced", token: "produces", placeholder: "W", detail: "Filter by colours a card can produce.")
         ]),
         ScryfallSearchFilterGroup(title: "Mana and stats", fields: [
             .init(label: "Mana cost", token: "m", placeholder: "{2}{W}{U}", detail: "Search mana-cost symbols."),
-            .init(label: "Mana value", token: "mv", placeholder: "<=2 or 1..3", detail: "Accepts =, <, <=, >, >= and ranges."),
+            .init(label: "Mana value", token: "mv", placeholder: "3, <=2, 1..3", detail: "Enter a value, comparison, or range. Examples: mv=3, mv<=2, mv>=5."),
             .init(label: "Power", token: "pow", placeholder: ">=4", detail: "Numeric comparison."),
             .init(label: "Toughness", token: "tou", placeholder: "<=3", detail: "Numeric comparison."),
             .init(label: "Loyalty", token: "loy", placeholder: ">=4", detail: "Numeric comparison.")
@@ -6848,15 +6850,7 @@ struct DeckBuilderView: View {
       HStack(spacing: 10) {
         Label("Compare with collection", systemImage: "rectangle.stack")
           .font(.subheadline.weight(.semibold))
-        Picker("Collection", selection: $comparisonCollectionID) {
-          Text("Off").tag(UUID?.none)
-          ForEach(model.collections) { collection in
-            Text(collection.name).tag(Optional(collection.id))
-          }
-        }
-        .frame(maxWidth: 250)
-        .labelsHidden()
-        Spacer()
+        Spacer(minLength: 8)
         if comparedCollection != nil {
           Text(collectionComparisonIssues.isEmpty ? "All cards match" : "\(collectionComparisonIssues.count) issues")
             .font(.caption.weight(.medium))
@@ -6864,14 +6858,27 @@ struct DeckBuilderView: View {
         }
       }
 
+      Picker("Collection", selection: $comparisonCollectionID) {
+        Text("Off").tag(UUID?.none)
+        ForEach(model.collections) { collection in
+          Text(collection.name).tag(Optional(collection.id))
+        }
+      }
+      .labelsHidden()
+      .frame(maxWidth: .infinity, alignment: .leading)
+
       if comparedCollection != nil && !collectionComparisonIssues.isEmpty {
-        VStack(alignment: .leading, spacing: 4) {
-          ForEach(collectionComparisonIssues, id: \.self) { issue in
-            Label(issue, systemImage: "exclamationmark.circle")
-              .font(.caption)
-              .foregroundStyle(.orange)
+        ScrollView {
+          LazyVStack(alignment: .leading, spacing: 4) {
+            ForEach(collectionComparisonIssues, id: \.self) { issue in
+              Label(issue, systemImage: "exclamationmark.circle")
+                .font(.caption)
+                .foregroundStyle(.orange)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
           }
         }
+        .frame(maxHeight: 112)
       } else if comparedCollection != nil {
         Text("Card names, quantities, and recorded set codes match this collection.")
           .font(.caption)
@@ -6879,6 +6886,8 @@ struct DeckBuilderView: View {
       }
     }
     .padding(11)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .fixedSize(horizontal: false, vertical: true)
     .background(Color.secondary.opacity(0.07), in: RoundedRectangle(cornerRadius: 9))
   }
 
@@ -6909,6 +6918,7 @@ struct DeckBuilderView: View {
 
       if !isCollectionMode {
         collectionComparisonPanel
+          .layoutPriority(1)
       }
 
       if !isCollectionMode
@@ -6935,6 +6945,7 @@ struct DeckBuilderView: View {
 
         cardHoverPreviewPanel
       }
+      .padding(.top, 14)
       .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
     }
     .frame(
