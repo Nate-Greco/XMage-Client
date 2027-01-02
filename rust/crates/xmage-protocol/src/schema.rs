@@ -472,6 +472,82 @@ mod tests {
     }
 
     #[test]
+    fn every_static_descriptor_matches_the_pinned_json_schema() {
+        let schema = WireSchema::parse(include_bytes!(
+            "../../../../schema/xmage-wire-1.4.64-V1.json"
+        ))
+        .expect("checked-in XMage schema should validate");
+
+        let classes = crate::generated::JAVA_CLASSES;
+        assert_eq!(classes.len(), schema.classes.len());
+        for (class, generated) in schema.classes.iter().zip(classes) {
+            assert_eq!(generated.name, class.name);
+            assert_eq!(generated.serial_version_uid, class.serial_version_uid);
+            assert_eq!(generated.flags, class.flags);
+            assert_eq!(generated.super_class, class.super_class.as_deref());
+            assert_eq!(generated.generic_super, class.generic_super.as_deref());
+            assert_eq!(generated.is_abstract, class.is_abstract);
+            assert_eq!(generated.is_enum, class.is_enum);
+            assert_eq!(generated.externalizable, class.externalizable);
+            assert_eq!(generated.is_array, class.array);
+            assert_eq!(generated.has_write_object, class.has_write_object);
+            assert_eq!(generated.has_read_object, class.has_read_object);
+            assert_eq!(generated.has_write_replace, class.has_write_replace);
+            assert_eq!(generated.has_read_resolve, class.has_read_resolve);
+
+            assert_eq!(generated.fields.len(), class.fields.len(), "{}", class.name);
+            for (field, generated_field) in class.fields.iter().zip(generated.fields) {
+                assert_eq!(generated_field.name, field.name, "{} field order", class.name);
+                assert_eq!(
+                    generated_field.type_code,
+                    field.code.as_bytes()[0],
+                    "{}.{} type",
+                    class.name,
+                    field.name
+                );
+                assert_eq!(generated_field.signature, field.sig.as_deref());
+                assert_eq!(generated_field.generic_type, field.generic.as_deref());
+            }
+
+            assert_eq!(
+                generated.enum_constants,
+                class.enum_constants.as_deref().unwrap_or_default(),
+                "{} enum constants",
+                class.name
+            );
+        }
+
+        let methods = crate::generated::MAGE_SERVER_METHODS;
+        assert_eq!(methods.len(), schema.mage_server.len());
+        for (method, generated) in schema.mage_server.iter().zip(methods) {
+            assert_eq!(generated.name, method.name);
+            assert_eq!(generated.declaring_class, method.declaring_class);
+            assert_eq!(generated.return_type, method.returns);
+            assert_eq!(generated.generic_return_type, method.returns_generic);
+            assert_eq!(
+                generated.throws_types,
+                method.throws_types.iter().map(String::as_str).collect::<Vec<_>>()
+            );
+            assert_eq!(generated.params.len(), method.params.len(), "{} params", method.name);
+            for (parameter, generated_parameter) in
+                method.params.iter().zip(generated.params)
+            {
+                assert_eq!(generated_parameter.java_type, parameter.java_type);
+                assert_eq!(generated_parameter.generic_type, parameter.generic);
+            }
+        }
+
+        let callbacks = crate::generated::CALLBACK_METHODS;
+        assert_eq!(callbacks.len(), schema.callback_methods.len());
+        for (callback, generated) in schema.callback_methods.iter().zip(callbacks) {
+            assert_eq!(generated.name, callback.name);
+            assert_eq!(generated.category, callback.java_type.as_deref());
+            assert_eq!(generated.code, callback.code.as_deref());
+            assert_eq!(generated.data_class, callback.data_class.as_deref());
+        }
+    }
+
+    #[test]
     fn validates_the_real_pinned_schema_when_ci_supplies_it() {
         let Ok(path) = std::env::var("XMAGE_SCHEMA_PATH") else {
             return;
