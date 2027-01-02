@@ -329,8 +329,60 @@ struct ScryfallSearchTerm: Equatable, Sendable {
 }
 
 enum ScryfallSearchQueryParser {
+    static func normalizedQuery(_ query: String) -> String {
+        var normalized = query
+        let patterns: [(String, String)] = [
+            (#"(?i)\\b(?:mana\\s+value|manavalue|mv|cmc)\\s*:\\s*(<=|>=|!=|=|<|>)\\s*"#, "mv$1"),
+            (#"(?i)\\bmana\\s+value\\s*:\\s*"#, "mv:"),
+            (#"(?i)\\bmana\\s+value\\s*(<=|>=|!=|=|<|>)\\s*"#, "mv$1")
+        ]
+
+        for (pattern, fallbackReplacement) in patterns {
+            guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
+            let source = normalized as NSString
+            let matches = regex.matches(
+                in: normalized,
+                range: NSRange(location: 0, length: source.length)
+            )
+
+            for match in matches.reversed() {
+                guard let range = Range(match.range, in: normalized),
+                      !isInsideQuotedString(before: range.lowerBound, in: normalized) else {
+                    continue
+                }
+                let comparatorRange = match.range(at: 1)
+                let replacement = comparatorRange.location == NSNotFound
+                    ? fallbackReplacement
+                    : "mv" + source.substring(with: comparatorRange)
+                normalized.replaceSubrange(range, with: replacement)
+            }
+        }
+
+        return normalized
+    }
+
+    private static func isInsideQuotedString(
+        before index: String.Index,
+        in query: String
+    ) -> Bool {
+        var isQuoted = false
+        var isEscaped = false
+        for character in query[..<index] {
+            if isEscaped {
+                isEscaped = false
+                continue
+            }
+            if character == "\\\\" && isQuoted {
+                isEscaped = true
+            } else if character == "\\\"" {
+                isQuoted.toggle()
+            }
+        }
+        return isQuoted
+    }
+
     static func parse(_ query: String) -> ScryfallSearchExpression? {
-        let tokens = tokenize(query)
+        let tokens = tokenize(normalizedQuery(query))
         guard !tokens.isEmpty else { return nil }
         var parser = Parser(tokens: tokens)
         return parser.parse()
@@ -365,13 +417,16 @@ enum ScryfallSearchQueryParser {
             "name", "type", "oracle", "flavor", "keyword", "artist",
             "color", "identity", "mana", "mv", "power",
             "toughness", "loyalty", "set", "rarity", "number",
-            "legal", "banned", "restricted", "is", "has"
+            "legal", "banned", "restricted", "is", "has",
+            "produces", "settype", "year", "date", "lang", "game", "layout",
+            "in", "otag", "atag", "border", "frame", "watermark",
+            "usd", "eur", "tix", "edhrec", "salt", "order", "dir"
         ]
         let supportedIsValues: Set<String> = [
             "legendary", "creature", "instant", "sorcery", "artifact",
             "enchantment", "planeswalker", "land", "battle", "permanent",
-            "spell", "split", "dfc", "transform", "token", "commander",
-            "vanilla"
+            "spell", "split", "dfc", "mdfc", "transform", "adventure",
+            "token", "commander", "vanilla", "historic"
         ]
         let supportedHasValues: Set<String> = ["image", "art", "flavor", "watermark"]
 
@@ -491,6 +546,8 @@ enum ScryfallSearchQueryParser {
             "f": "legal", "format": "legal", "legal": "legal",
             "ban": "banned", "banned": "banned",
             "restricted": "restricted",
+            "st": "settype", "settype": "settype",
+            "produced": "produces", "produces": "produces",
 
             "a": "artist", "artist": "artist",
             "kw": "keyword", "keyword": "keyword", "keywords": "keyword",
