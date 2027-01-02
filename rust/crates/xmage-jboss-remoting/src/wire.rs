@@ -2965,7 +2965,7 @@ mod tests {
             password: None,
             game_type: "Two Player Duel".into(),
             deck_type: "Constructed - Freeform".into(),
-            player_types: vec!["HUMAN".into(), "HUMAN".into()],
+            player_types: vec!["HUMAN".into(), "COMPUTER_MAD".into()],
             skill_level: "CASUAL".into(),
             match_time_limit: "MIN__25".into(),
             match_buffer_time: "NONE".into(),
@@ -3364,7 +3364,7 @@ mod tests {
     }
 
     #[test]
-    fn builds_deck_card_lists_with_schema_backed_deck_card_info() {
+    fn builds_computer_mad_room_join_table_with_schema_backed_deck_card_info() {
         let mut builder = InvocationBuilder::new();
         let deck = builder
             .add_deck_card_lists(
@@ -3394,7 +3394,7 @@ mod tests {
                     RpcArgument::String("XMage Client".into()),
                     RpcArgument::Enum {
                         class_name: "mage.players.PlayerType".into(),
-                        constant: "HUMAN".into(),
+                        constant: "COMPUTER_MAD".into(),
                     },
                     RpcArgument::Integer(1),
                     RpcArgument::Existing(deck),
@@ -3449,7 +3449,7 @@ mod tests {
             decoded.graph.class(*class).unwrap().name,
             "mage.players.PlayerType"
         );
-        assert_eq!(constant.try_to_string().as_deref(), Some("HUMAN"));
+        assert_eq!(constant.try_to_string().as_deref(), Some("COMPUTER_MAD"));
         let ValueNode::Object { class_data } = decoded
             .graph
             .node(invocation.parameters[5].expect("skill parameter"))
