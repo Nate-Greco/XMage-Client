@@ -3,6 +3,56 @@ import XCTest
 
 final class XMageTableOptionSelectionTests: XCTestCase {
 
+    func testEncodesComputerMadTableAndSeatArguments() throws {
+        let matchOptions = XMageRPCMatchOptions(
+            name: "AI acceptance",
+            gameType: "Two Player Duel",
+            deckType: "Constructed - Freeform",
+            playerTypes: ["HUMAN", "COMPUTER_MAD"],
+            skillLevel: "CASUAL",
+            matchTimeLimit: "MIN__25",
+            matchBufferTime: "NONE",
+            mulliganType: "GAME_DEFAULT",
+            rated: false,
+            spectatorsAllowed: true,
+            limited: false,
+            multiPlayer: false,
+            winsNeeded: 2
+        )
+        let deck = XMageRPCDeckCardLists(
+            name: "AI acceptance deck",
+            author: "XMage Live Acceptance",
+            cards: [XMageDeckCardEntry(amount: 60, cardName: "Forest", setCode: "M21", cardNumber: "277")],
+            sideboard: []
+        )
+        let arguments: [XMageRPCArgument] = [
+            .string("player-session"),
+            .uuid("12345678-9abc-def0-0fed-cba987654321"),
+            .matchOptions(matchOptions),
+            .string("Computer 12345678"),
+            .javaEnum(className: "mage.players.PlayerType", value: "COMPUTER_MAD"),
+            .integer(1),
+            .deckCardLists(deck),
+            .string("")
+        ]
+
+        let data = try JSONEncoder().encode(arguments)
+        let encoded = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [[String: Any]])
+        XCTAssertEqual(encoded[2]["type"] as? String, "matchOptions")
+        let match = try XCTUnwrap(encoded[2]["value"] as? [String: Any])
+        XCTAssertEqual(match["playerTypes"] as? [String], ["HUMAN", "COMPUTER_MAD"])
+        XCTAssertEqual(match["gameType"] as? String, "Two Player Duel")
+
+        XCTAssertEqual(encoded[4]["type"] as? String, "enum")
+        XCTAssertEqual(encoded[4]["class"] as? String, "mage.players.PlayerType")
+        XCTAssertEqual(encoded[4]["value"] as? String, "COMPUTER_MAD")
+        XCTAssertEqual(encoded[5]["type"] as? String, "integer")
+        XCTAssertEqual(encoded[5]["value"] as? Int, 1)
+        XCTAssertEqual(encoded[6]["type"] as? String, "deckCardLists")
+        XCTAssertEqual(encoded[6]["name"] as? String, "AI acceptance deck")
+    }
+
+
     func testDecodesTypedSingleTableResultWithFullSeatMetadata() throws {
         let response = XMageRPCResult(json: """
         {
