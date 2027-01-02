@@ -473,6 +473,56 @@ final class XMageSessionClientStateTests: XCTestCase {
     }
 
 
+    func testGameSnapshotDecodesTypedCombatGroupsAndAdvertisedCardUUIDs() {
+        let attackerID = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+        let blockerID = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+        let defenderID = "cccccccc-cccc-cccc-cccc-cccccccccccc"
+        var state = XMageSessionClientState()
+        state.consume(event(
+            id: 91,
+            method: "GAME_UPDATE",
+            kind: "update.game_snapshot",
+            payload: """
+            {
+              "type": "game_snapshot",
+              "turn": 4,
+              "phase": "COMBAT",
+              "combat_groups": [
+                {
+                  "is_blocked": true,
+                  "defender_id": "\(defenderID)",
+                  "defender_name": "Bob",
+                  "attackers": {
+                    "entries": [
+                      {"key_uuid": "\(attackerID)", "card": {"name": "Grizzly Bears"}}
+                    ]
+                  },
+                  "blockers": {
+                    "entries": [
+                      {"key_uuid": "\(blockerID)", "card": {"name": "Wall of Omens"}}
+                    ]
+                  }
+                }
+              ]
+            }
+            """
+        ))
+
+        let snapshot = try! XCTUnwrap(state.gameSnapshot)
+        let group = try! XCTUnwrap(snapshot.combatGroups?.first ?? nil)
+        let attacker = try! XCTUnwrap(group.attackers?.entries?.first ?? nil)
+        let blocker = try! XCTUnwrap(group.blockers?.entries?.first ?? nil)
+
+        XCTAssertEqual(snapshot.phase, "COMBAT")
+        XCTAssertEqual(group.isBlocked, true)
+        XCTAssertEqual(group.defenderId, defenderID)
+        XCTAssertEqual(group.defenderName, "Bob")
+        XCTAssertEqual(attacker.keyUUID, attackerID)
+        XCTAssertEqual(attacker.card?.name, "Grizzly Bears")
+        XCTAssertEqual(blocker.keyUUID, blockerID)
+        XCTAssertEqual(blocker.card?.name, "Wall of Omens")
+    }
+
     func testGameSnapshotDecodesBattlefieldZonesStackManaAndHiddenCardFlags() {
         var state = XMageSessionClientState()
         state.consume(event(

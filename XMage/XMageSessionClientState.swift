@@ -226,6 +226,14 @@ public struct XMageGamePlayerSnapshot: Decodable, Equatable, Sendable, Identifia
     }
 }
 
+public struct XMageCombatGroupSnapshot: Decodable, Equatable, Sendable {
+    public let isBlocked: Bool?
+    public let attackers: XMageCardsViewSnapshot?
+    public let blockers: XMageCardsViewSnapshot?
+    public let defenderId: String?
+    public let defenderName: String?
+}
+
 public struct XMageGameSnapshot: Decodable, Equatable, Sendable {
     public let turn: Int?
     public let phase: String?
@@ -234,6 +242,7 @@ public struct XMageGameSnapshot: Decodable, Equatable, Sendable {
     public let priorityPlayerName: String?
     public let playerViews: [XMageGamePlayerSnapshot?]?
     public let stack: XMageCardsViewSnapshot?
+    public let combatGroups: [XMageCombatGroupSnapshot?]?
 }
 
 public struct XMageDraftViewSnapshot: Decodable, Equatable, Sendable {
