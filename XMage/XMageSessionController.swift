@@ -295,6 +295,26 @@ public final class XMageSessionController: ObservableObject {
                         self.status.isConnected = false
                     }
                 }
+
+                // Let recovery finish first: connectInternal() owns teardown
+                // when it starts, while a failed options provider leaves the
+                // old disconnected session for this finalizer to close.
+                guard let self,
+                      generation == self.connectionGeneration else {
+                    return
+                }
+                let reconnectTask = self.automaticReconnectTask
+                Task { @MainActor [weak self] in
+                    if let reconnectTask {
+                        await reconnectTask.value
+                    }
+                    guard let self,
+                          generation == self.connectionGeneration,
+                          self.nativeSession != nil else {
+                        return
+                    }
+                    await self.stopCurrentSession()
+                }
             }
 
             pollTask = Task.detached(priority: .userInitiated) {
@@ -333,9 +353,6 @@ public final class XMageSessionController: ObservableObject {
                     }
                 }
                 stream.continuation.finish()
-                if !Task.isCancelled {
-                    try? await session.shutdownAsync()
-                }
             }
         } catch {
             if generation == connectionGeneration {
@@ -529,30 +546,39 @@ public final class XMageSessionController: ObservableObject {
     }
 
     private func stopCurrentSession(keepingGamesActive: Bool = false) async {
+        let generation = connectionGeneration
         status.isConnected = false
+
+        // Claim teardown ownership before the first suspension. A concurrent
+        // disconnect/reconnect must not shut down the same native session twice.
+        let session = nativeSession
+        nativeSession = nil
+        let pollTask = self.pollTask
+        self.pollTask = nil
+        let eventTask = self.eventTask
+        self.eventTask = nil
+        let streamContinuation = self.streamContinuation
+        self.streamContinuation = nil
+
         let operations = Array(inFlightSessionOperations.values)
         operations.forEach { $0.cancel() }
         for operation in operations {
             await operation.wait()
         }
 
-        let session = nativeSession
         pollTask?.cancel()
         if let pollTask {
             await pollTask.value
         }
-        pollTask = nil
         streamContinuation?.finish()
         eventTask?.cancel()
         if let eventTask {
             await eventTask.value
         }
-        eventTask = nil
-        streamContinuation = nil
         if let session {
             try? await session.shutdownAsync(keepingGamesActive: keepingGamesActive)
         }
-        nativeSession = nil
+        guard generation == connectionGeneration else { return }
         playerSessionID = nil
         requestedGameJoins.removeAll(keepingCapacity: true)
         requestedGameWatches.removeAll(keepingCapacity: true)
@@ -1083,8 +1109,6 @@ public final class XMageSessionController: ObservableObject {
         clientState.dismissPrompt(prompt)
     }
 
-    /// Submit a stock PlayerAction with only the payload type XMage assigns to that action.
-    /// This intentionally does not expose the wire method's arbitrary Java Object parameter.
     /// Execute one of the actions advertised by an active USER_REQUEST_DIALOG.
     /// Returns true when the original client action requests application exit.
     public func respondToUserRequestButton(
@@ -1157,6 +1181,8 @@ public final class XMageSessionController: ObservableObject {
             guard let configuration = reconnectConfiguration else {
                 throw XMageNativeSessionError.rpc("this session has no reconnect options provider")
             }
+            clientState.dismissPrompt(prompt)
+            cancelAutomaticReconnect()
             let restoreID = pendingRestoreSessionID
             try await performConnectWithRetry(
                 configuration,
@@ -1203,6 +1229,8 @@ public final class XMageSessionController: ObservableObject {
         }
     }
 
+    /// Submit a stock PlayerAction with only the payload type XMage assigns to that action.
+    /// This intentionally does not expose the wire method's arbitrary Java Object parameter.
     public func sendPlayerAction(
         _ action: XMagePlayerAction,
         gameID: String,

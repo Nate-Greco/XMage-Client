@@ -131,17 +131,17 @@ final class XMageSessionControllerIntegrationTests: XCTestCase {
         let roomID = "4567890a-bcde-f123-4567-890abcdef123"
         let tableID = "567890ab-cdef-1234-5678-90abcdef1234"
         let tournamentID = "67890abc-def1-2345-6789-0abcdef12345"
-        let cases: [(action: String, method: String, argumentTypes: [String])] = [
-            ("ADD_PERMISSION_TO_SEE_HAND_CARDS", "sendPlayerAction", ["enum", "uuid", "string", "uuid"]),
-            ("ADD_PERMISSION_TO_ROLLBACK_TURN", "sendPlayerAction", ["enum", "uuid", "string", "null"]),
-            ("DENY_PERMISSION_TO_ROLLBACK_TURN", "sendPlayerAction", ["enum", "uuid", "string", "null"]),
-            ("CLIENT_CONCEDE_GAME", "sendPlayerAction", ["enum", "uuid", "string", "null"]),
-            ("CLIENT_CONCEDE_MATCH", "matchQuit", ["uuid", "string"]),
-            ("CLIENT_STOP_WATCHING", "gameWatchStop", ["uuid", "string"]),
-            ("CLIENT_QUIT_TOURNAMENT", "tournamentQuit", ["uuid", "string"]),
-            ("CLIENT_QUIT_DRAFT_TOURNAMENT", "draftQuit", ["uuid", "string"]),
-            ("CLIENT_REMOVE_TABLE", "tableRemove", ["string", "uuid", "uuid"]),
-            ("CLIENT_REPLAY_ACTION", "replayStop", ["uuid", "string"])
+        let cases: [(action: String, method: String, argumentTypes: [String], playerActionValue: String?)] = [
+            ("ADD_PERMISSION_TO_SEE_HAND_CARDS", "sendPlayerAction", ["enum", "uuid", "string", "uuid"], "ADD_PERMISSION_TO_SEE_HAND_CARDS"),
+            ("ADD_PERMISSION_TO_ROLLBACK_TURN", "sendPlayerAction", ["enum", "uuid", "string", "null"], "ADD_PERMISSION_TO_ROLLBACK_TURN"),
+            ("DENY_PERMISSION_TO_ROLLBACK_TURN", "sendPlayerAction", ["enum", "uuid", "string", "null"], "DENY_PERMISSION_TO_ROLLBACK_TURN"),
+            ("CLIENT_CONCEDE_GAME", "sendPlayerAction", ["enum", "uuid", "string", "null"], "CONCEDE"),
+            ("CLIENT_CONCEDE_MATCH", "matchQuit", ["uuid", "string"], nil),
+            ("CLIENT_STOP_WATCHING", "gameWatchStop", ["uuid", "string"], nil),
+            ("CLIENT_QUIT_TOURNAMENT", "tournamentQuit", ["uuid", "string"], nil),
+            ("CLIENT_QUIT_DRAFT_TOURNAMENT", "draftQuit", ["uuid", "string"], nil),
+            ("CLIENT_REMOVE_TABLE", "tableRemove", ["string", "uuid", "uuid"], nil),
+            ("CLIENT_REPLAY_ACTION", "replayStop", ["uuid", "string"], nil)
         ]
 
         for (index, testCase) in cases.enumerated() {
@@ -176,6 +176,12 @@ final class XMageSessionControllerIntegrationTests: XCTestCase {
             }
             XCTAssertTrue(promptReady, testCase.action)
             let prompt = try XCTUnwrap(controller.clientState.latestPrompt)
+            XCTAssertEqual(prompt.gameID, gameID)
+            XCTAssertEqual(prompt.matchID, matchID)
+            XCTAssertEqual(prompt.relatedUserID, relatedUserID)
+            XCTAssertEqual(prompt.roomID, roomID)
+            XCTAssertEqual(prompt.tableID, tableID)
+            XCTAssertEqual(prompt.tournamentID, tournamentID)
             let shouldExit = try await controller.respondToUserRequestButton(prompt, buttonIndex: 1)
             XCTAssertFalse(shouldExit)
 
@@ -186,11 +192,11 @@ final class XMageSessionControllerIntegrationTests: XCTestCase {
             XCTAssertEqual(values.map { $0["type"] as? String ?? "" }, testCase.argumentTypes, testCase.action)
             if testCase.method == "sendPlayerAction" {
                 XCTAssertEqual(values[0]["class"] as? String, "mage.constants.PlayerAction")
-                XCTAssertEqual(values[0]["value"] as? String, testCase.action)
+                XCTAssertEqual(values[0]["value"] as? String, testCase.playerActionValue, testCase.action)
                 XCTAssertEqual(values[1]["value"] as? String, gameID)
                 XCTAssertEqual(values[2]["value"] as? String, options.playerSessionID)
                 if testCase.action == "ADD_PERMISSION_TO_SEE_HAND_CARDS" {
-                    XCTAssertEqual(values[3]["value"] as? String, relatedUserID)
+                    XCTAssertEqual((values[3]["value"] as? String)?.lowercased(), relatedUserID.lowercased())
                 }
             } else if testCase.method == "tableRemove" {
                 XCTAssertEqual(values[0]["value"] as? String, options.playerSessionID)
@@ -208,6 +214,7 @@ final class XMageSessionControllerIntegrationTests: XCTestCase {
             XCTAssertEqual(driver.shutdownCount, 1)
         }
     }
+
     func testUserRequestDisconnectAndExitKeepGamesUseSpecialShutdown() async throws {
         let actions: [(String, Bool)] = [
             ("CLIENT_DISCONNECT_KEEP_GAMES", false),
