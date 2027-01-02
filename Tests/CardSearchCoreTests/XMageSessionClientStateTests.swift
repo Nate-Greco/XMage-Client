@@ -562,6 +562,54 @@ final class XMageSessionClientStateTests: XCTestCase {
         XCTAssertEqual(player.timerActive, true)
     }
 
+    func testGameSnapshotDecodesMyHandAndServerAdvertisedPlayableObjects() {
+        let handCardID = "11111111-1111-1111-1111-111111111111"
+        let playableCardID = "22222222-2222-2222-2222-222222222222"
+        let abilityID = "33333333-3333-3333-3333-333333333333"
+        var state = XMageSessionClientState()
+        state.consume(event(
+            id: 93,
+            method: "GAME_UPDATE",
+            kind: "update.game_snapshot",
+            payload: """
+            {
+              "type": "game_snapshot",
+              "my_hand": {
+                "entries": [
+                  {
+                    "key_uuid": "\(handCardID)",
+                    "card": {"name": "Forest", "card_types": ["LAND"]}
+                  }
+                ]
+              },
+              "can_play_objects": {
+                "entries": [
+                  {
+                    "key_uuid": "\(playableCardID)",
+                    "stats": {
+                      "basic_play_abilities": [
+                        {"id": "\(abilityID)", "value": "Play Forest"}
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+            """
+        ))
+
+        let snapshot = try! XCTUnwrap(state.gameSnapshot)
+        let handCard = try! XCTUnwrap(snapshot.myHand?.entries?.first ?? nil)
+        let playable = try! XCTUnwrap(snapshot.canPlayObjects?.entries?.first ?? nil)
+        let ability = try! XCTUnwrap(playable.stats?.basicPlayAbilities?.first ?? nil)
+
+        XCTAssertEqual(handCard.keyUUID, handCardID)
+        XCTAssertEqual(handCard.card?.name, "Forest")
+        XCTAssertEqual(playable.keyUUID, playableCardID)
+        XCTAssertEqual(ability.id, abilityID)
+        XCTAssertEqual(ability.value, "Play Forest")
+    }
+
     func testGameSnapshotDecodesBattlefieldZonesStackManaAndHiddenCardFlags() {
         var state = XMageSessionClientState()
         state.consume(event(
